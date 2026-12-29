@@ -117,7 +117,13 @@ an `outputSchema` for their structured replies.
    Each array must be nonempty and free of duplicate pairs. IDs resolve
    against the proposed project after `edits`. A listen request sets
    `audition` to true and leaves the saved mix unchanged.
-5. `sig_history` supports `{"action":"undo"}` and `{"action":"redo"}`.
+5. Read `sig_history_list` for retained snapshots in nearest-first order.
+   Preview changes from the current state with `sig_diff`. Pass exactly
+   one target, for example `{"undo":1}`, `{"redo":2}` or `{"edits": ...}`
+   with a full `sig_apply` input. These [read-only tools](history.md)
+   accept `expected_revision`. Diff returns totals by kind and 32 changes
+   per page by default, up to 128. Each entry includes both values.
+6. `sig_history` supports `{"action":"undo"}` and `{"action":"redo"}`.
    Guard either operation with `expected_revision` to avoid undoing a
    concurrent edit.
 
@@ -144,7 +150,9 @@ onsets within a pattern. The end tick is exclusive. `audio` describes
 the exact [recording interval and fades](linear.md#timing-and-storage)
 in source frames, or is `null` if there is no separate interval.
 When `has_more` is true, request the next page with `offset` set to
-the previous `offset + returned`. Restart if the revision changes.
+the previous `offset + returned`. For `sig_inspect`, `sig_query` and
+`sig_diff`, pass the original `revision` as `expected_revision` to reject
+stale pages. Restart on a conflict.
 
 ### Edit a clip
 

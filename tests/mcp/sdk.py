@@ -76,6 +76,11 @@ async def exercise(root):
             "expected_revision": 1,
             "commands": [{"op": "clip.fade", "id": "tap", "fade_in": 100, "fade_out": 200}],
         }
+        history = await call("history_list", expected_revision=1)
+        assert history["undo"][0]["steps"] == 1 and history["redo"] == []
+        draft = await call("diff", edits=proposal, expected_revision=1)
+        assert draft["summary"]["audio_clip"]["updated"] == 1
+        assert draft["items"][0]["after"]["fade_in"] == 100
         await call("apply", dry_run=True, **proposal)
         preview = await call("render", edits=proposal, output="preview.wav", expected_revision=1)
         meter = await call("analyze", edits=proposal, expected_revision=1)
@@ -85,6 +90,9 @@ async def exercise(root):
             assert stream.getnchannels() == 2 and stream.getnframes() == preview["frames"]
         assert manifest.read_bytes() == before
         await call("apply", **proposal)
+        reverse = await call("diff", undo=1, expected_revision=2)
+        assert reverse["items"][0]["after"] == draft["items"][0]["before"]
+        await call("diff", undo=1, expected_revision=1, ok=False)
         stale = await call("render", edits=proposal, output="stale.wav", ok=False)
         assert stale["error"]["code"] == "conflict" and not (wav.parent / "stale.wav").exists()
         committed = await call("render", output="saved.wav", expected_revision=2)

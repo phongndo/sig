@@ -123,6 +123,15 @@ Revision checks happen under lock. A stale `expected_revision` fails with
 `conflict`. Omit it to edit the latest head. Request IDs are optional
 correlation labels. They do not deduplicate retries. Use revision guards.
 
+## Review history
+
+Use `sig history` to list available undo and redo steps. Compare the current
+project with `sig diff undo`, `sig diff redo 2` or `sig diff --edits try.json`.
+These [read-only comparisons](history.md) show exact musical changes,
+including note edits, clip moves, recording fades and mix settings.
+Use `--expected-revision N` to pin a read. For a diff, use `--offset N`
+and `--limit N` to page through changes. The default is 32, up to 128.
+
 ## Route a track to multiple outputs
 
 Start with a project containing a track named `kit`. These commands insert
@@ -305,8 +314,8 @@ with no clips can still have an audible return.
   note page. Both use `--offset 0 --limit 64` by default, with a maximum of
   512. Each JSON page includes `offset`, `limit`, `returned` and `has_more`.
   The overview's `duration_ticks` covers the entire arrangement including
-  muted clips. It excludes effect tails. Check that the revision stays
-  constant while paging.
+  muted clips. It excludes effect tails. Both `inspect` and `query` accept
+  `--expected-revision N` to reject stale pages.
 - `sig schema --json` lists all selectable `fields` and `defaults` under
   `queries` for each entity kind. For example, run
   `sig query clips --fields id,track_name,pattern_name,tick,end_tick,audio --json`.

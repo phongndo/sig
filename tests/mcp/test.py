@@ -92,6 +92,8 @@ def protocol(project):
         "sig_render",
         "sig_analyze",
         "sig_history",
+        "sig_history_list",
+        "sig_diff",
         "sig_midi_export",
     }
     assert all(t["inputSchema"]["type"] == "object" for t in tools)
@@ -100,7 +102,11 @@ def protocol(project):
         assert reader["annotations"]["readOnlyHint"]
         assert reader["inputSchema"]["properties"]["limit"]["maximum"] == 512
         assert reader["outputSchema"]["type"] == "object"
-    content(caps)
+    for item in tools:
+        if item["name"] in ("sig_history_list", "sig_diff"):
+            assert item["annotations"]["readOnlyHint"]
+            assert item["outputSchema"]["type"] == "object"
+    assert {"history_list", "diff"} <= set(content(caps)["methods"])
 
     # Bad envelopes retain a readable ID. Missing protocol fields are
     # rejected per request, even after a successful discovery.
@@ -199,6 +205,17 @@ def edits(project, other):
             ),
         ],
     )
+    preview, absent, bad_target = exchange(
+        project,
+        tool(1, "diff", edits=batch, limit=2),
+        tool(2, "diff", redo=1),
+        tool(3, "diff", undo=1, edits=batch),
+    )
+    draft = content(preview)
+    assert draft["after"]["request_id"] == "edit-001"
+    assert draft["after"]["origin"] == "mcp" and draft["has_more"] and draft["total"] == 4
+    content(absent, False)
+    content(bad_target, False)
     schema, dry, no_change, applied, conflict, state, notes, render, stats = exchange(
         project,
         tool(1, "schema"),
@@ -234,6 +251,18 @@ def edits(project, other):
         page.pop("origin", None)
     assert cli_notes == mcp_notes
 
+    current = before["revision"] + 1
+    stack, diff, old, stale_page = exchange(
+        project,
+        tool(1, "history_list", expected_revision=current),
+        tool(2, "diff", undo=1, expected_revision=current),
+        tool(3, "diff", edits=batch),
+        tool(4, "diff", undo=1, offset=2, expected_revision=current - 1),
+    )
+    assert content(stack)["current"]["request_id"] == "edit-001"
+    assert content(diff) == json.loads(run("diff", "undo", "--project", project, "--json"))
+    assert content(old, False)["request_id"] == "edit-001"
+    assert content(stale_page, False)["error"]["code"] == "conflict"
     rejected, bad, stale, undo, redo = exchange(
         project,
         tool(1, "render", output="../../escape.wav"),

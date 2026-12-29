@@ -90,6 +90,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 		"end_tick",
 		"offset",
 		"limit",
+		"expected_revision",
 	); why != "" {
 		return failure("invalid", why, r)
 	}

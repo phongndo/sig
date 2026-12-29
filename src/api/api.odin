@@ -84,6 +84,8 @@ arguments :: proc(obj: json.Object, allowed: ..string) -> string {
 		valid: bool
 		switch k {
 		case "offset",
+		     "undo",
+		     "redo",
 		     "limit",
 		     "rate",
 		     "version",
@@ -223,7 +225,11 @@ call_object :: proc(
 	case "library_use", "library_save":
 		why = arguments(obj, "id", "path", "expected_revision")
 	case "inspect":
-		why = arguments(obj, "pattern", "offset", "limit")
+		why = arguments(obj, "pattern", "offset", "limit", "expected_revision")
+	case "history_list":
+		why = arguments(obj, "expected_revision")
+	case "diff":
+		why = arguments(obj, "undo", "redo", "edits", "offset", "limit", "expected_revision")
 	case "query":
 		why = arguments(
 			obj,
@@ -237,6 +243,7 @@ call_object :: proc(
 			"end_tick",
 			"offset",
 			"limit",
+			"expected_revision",
 		)
 	case "apply", "validate":
 		why = arguments(obj, "version", "expected_revision", "request_id", "dry_run", "commands")
@@ -355,6 +362,8 @@ call_object :: proc(
 		methods := [dynamic]string {
 			"inspect",
 			"query",
+			"history_list",
+			"diff",
 			"apply",
 			"undo",
 			"redo",
@@ -421,13 +430,16 @@ call_object :: proc(
 			path:     string,
 			revision: int,
 		}{true, display_path, rev})
+	case "history_list", "diff":
+		return read_history(root, method, origin, obj)
 	case "inspect", "query", "render", "analyze", "midi_export", "stems", "clip_score":
 		p, r, err := snapshot(root)
 		if err != "" {return failure("project", err)}
+		if number(obj, "expected_revision", r) != r {
+			return failure("conflict", "project changed before reading snapshot", r)
+		}
 		if method == "inspect" {return inspect(p, r, obj, root)}
 		if method == "query" {return query(p, r, obj)}
-		if number(obj, "expected_revision", r) !=
-		   r {return failure("conflict", "project changed before export", r)}
 		if method == "clip_score" {return write_score(p, r, obj)}
 		if method == "midi_export" {return write_midi(p, r, root, obj, origin)}
 		if method == "stems" {return write_stems(p, r, root, obj, origin)}

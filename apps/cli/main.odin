@@ -78,6 +78,11 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
     --dry-run  --expected-revision N   Validate or guard clip edits
   arrangement repeat --start-tick N --end-tick N [--copies N]
   apply FILE|--stdin [--dry-run] Validate and apply one JSON transaction
+  history                        List undo and redo snapshots, nearest first
+  diff undo [N] | diff redo [N]  Compare current music with a retained snapshot
+  diff --edits FILE.json         Inspect a proposed batch without saving it
+    --offset N --limit N         Page through 1–128 changes (default 32)
+    --expected-revision N        Pin history, diff, inspect or query to a revision
   undo | redo                    Travel one transaction, advancing revision
   render --output FILE.wav       Write a new stereo PCM16 file
     --from BAR --to BAR          Slice from one bar to another, excluding the end
@@ -317,8 +322,10 @@ run :: proc(args: []string) -> int {
 	if cmd == "template" {return template_command(pos[1:], options, root, machine)}
 	if "tap" in options && cmd != "export" {return usage(machine, "--tap requires export stems")}
 	offline := cmd == "render" || cmd == "analyze" || cmd == "export"
+	reader := cmd == "history" || cmd == "diff" || cmd == "inspect" || cmd == "query"
 	if rev, ok := options["expected-revision"];
-	   (offline || cmd == "audio" || cmd == "midi") && ok {
+	   (reader || offline || cmd == "audio" || cmd == "midi" || cmd == "undo" || cmd == "redo") &&
+	   ok {
 		options["expected_revision"] = rev
 		delete_key(&options, "expected-revision")
 	}
@@ -363,8 +370,9 @@ run :: proc(args: []string) -> int {
 		options["listen"] = listen
 	}
 	if path, ok := options["edits"].(string); ok {
-		if cmd != "render" &&
-		   cmd != "analyze" {return usage(machine, "--edits requires render or analyze")}
+		if cmd != "render" && cmd != "analyze" && cmd != "diff" {
+			return usage(machine, "--edits requires diff, render or analyze")
+		}
 		raw, err := files.read(path, 2 << 20)
 		if err != "" {return usage(machine, err)}
 		proposal, why := api.parse_object(raw)
@@ -442,6 +450,27 @@ run :: proc(args: []string) -> int {
 		}
 		if len(options) > 0 {return usage(machine, "unexpected option for transport")}
 		return transport_command(root, pos[1:], machine, expected)
+	case "history":
+		if n != 1 {return usage(machine, "use sig history")}
+		method = "history_list"
+	case "diff":
+		if "edits" in options {
+			if n != 1 {return usage(machine, "choose either --edits or one undo/redo distance")}
+		} else {
+			if n > 3 || (sub != "undo" && sub != "redo") {
+				return usage(machine, "use sig diff undo [N], diff redo [N] or diff --edits FILE")
+			}
+			steps := 1
+			if n == 3 {
+				value, ok := strconv.parse_int(pos[2], 10)
+				if !ok ||
+				   value < 1 ||
+				   len(pos[2]) >
+					   16 {return usage(machine, "expected a positive snapshot distance")}
+				steps = value
+			}
+			options[sub] = i64(steps)
+		}
 	case "query":
 		if err := prepare_query(pos[:], &options); err != "" {return usage(machine, err)}
 	case "export":
@@ -828,6 +857,10 @@ execute :: proc(root, method: string, args: []byte, machine: bool) -> int {
 		show_project(obj, data)
 	case "query":
 		show_query(obj)
+	case "history_list":
+		show_history(obj)
+	case "diff":
+		show_diff(obj)
 	case:
 		pretty, _ := json.unparse(response, {pretty = true, sort_maps_by_key = true})
 		fmt.println(pretty)

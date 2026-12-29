@@ -140,12 +140,15 @@ Row_Clip :: struct {
 @(private)
 list_clip :: proc(c: ^Canvas, view: Box, clip: bool, points, pixels: int) -> Row_Clip {
 	shift, trim := 0, pixels
-	if clip && c.scale != math.trunc(c.scale) {
+	fractional := c.scale != math.trunc(c.scale)
+	if fractional {
+		// Changing from local to window coordinates for a whole row can
+		// move text sideways by one pixel at 125% and 175%.
 		shift = points % 4
 		trim +=
 			int(math.round(f32(points) * c.scale)) - int(math.round(f32(points - shift) * c.scale))
 	}
-	d := clip_rows(c, view, clip, trim)
+	d := clip_rows(c, view, clip || fractional, trim)
 	c.oy -= shift
 	return d
 }

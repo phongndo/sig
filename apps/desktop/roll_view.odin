@@ -233,6 +233,10 @@ roll_grid :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	rows := row_window(pitch_rows(e, l), l.pad_top, 128)
 	area := Box{LEFT, l.pad_top, c.w - LEFT - PAD, min(l.velocity - l.pad_top, 128 * l.height)}
 	e.roll.bounds = area
+	// The row viewport may be translated upward by a physical pixel.
+	// Draw fixed lines past the bottom and let that viewport clip them.
+	overscan := 2 if rows.points != 0 || rows.pixels != 0 else 0
+	line_h := area.h + overscan
 	sample := e.current.project.samples[g.row]
 	color := sample_color(c, g.row)
 	view := roll_window(e)
@@ -248,7 +252,7 @@ roll_grid :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		right := min(c.w - PAD, roll_x(c, e, min(stop, snap_onset(grid, slot + 1))))
 		if x >= LEFT &&
 		   tick % beat != 0 &&
-		   right - x >= 3 {fill(c, {x, area.y, 1, area.h}, c.theme.bg)}
+		   right - x >= 3 {fill(c, {x, area.y, 1, line_h}, c.theme.bg)}
 		if over_grid && c.mx >= x && c.mx < right && tick < g.pattern.length {
 			key := 127 - row_at(rows, c.my)
 			a^ = {
@@ -268,7 +272,7 @@ roll_grid :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	// A triplet or a coarse snap can skip the beat entirely.
 	for tick := (first + beat - 1) / beat * beat; tick < stop; tick += beat {
 		col := c.theme.soft if tick % grid.bar == 0 else c.theme.hover
-		fill(c, {roll_x(c, e, tick), area.y, 1, area.h}, col)
+		fill(c, {roll_x(c, e, tick), area.y, 1, line_h}, col)
 	}
 	if !e.hide_guides {guides(c, e, l, rows)}
 	d := e.drag.roll
@@ -296,7 +300,11 @@ roll_grid :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	view.first += f64(g.clip.tick)
 	head := window_head(view, e.frame, e.current.project.tempo_milli, area.w)
 	if head >= 0 && head < area.w {
-		fill(c, {LEFT + head, l.pad_top - 2, 1, l.velocity - l.pad_top + 2}, c.theme.playhead)
+		fill(
+			c,
+			{LEFT + head, l.pad_top - 2, 1, l.velocity - l.pad_top + 2 + overscan},
+			c.theme.playhead,
+		)
 	}
 }
 

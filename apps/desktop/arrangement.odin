@@ -123,7 +123,7 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 				delta = 1,
 			}}
 	}
-	saved := clip_rows(c, lanes, axis.limit > 0)
+	saved := clip_music_rows(c, lanes, rows, axis.limit > 0)
 	for i in rows.first ..< rows.end {
 		y := row_y(rows, i)
 		fill(c, {SIDE, y, GUTTER - 1, l.lane - 1}, c.theme.strip)
@@ -215,7 +215,7 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 			delta = tick,
 		}
 	}
-	saved = clip_rows(c, lanes, axis.limit > 0)
+	saved = clip_music_rows(c, lanes, rows, axis.limit > 0)
 	for clip, i in p.clips {
 		pattern_index := model.index(p.patterns, clip.pattern)
 		pat := &p.patterns[pattern_index]
@@ -387,9 +387,12 @@ draw_file_guide :: proc(c: ^Canvas, e: ^Editor, l: Layout, rows: Row_Window) {
 			end := min(l.split, row_y(rows, t.row + 1))
 			if end > top {
 				b := Box{SIDE, top, c.w - SIDE - PAD, end - top}
-				shade(c, b, ink, 42)
+				lanes := Box{SIDE, LANES, c.w - SIDE, l.split - LANES}
+				saved := clip_music_rows(c, lanes, rows)
+				shade(c, {b.x - c.ox, b.y - c.oy, b.w, b.h}, ink, 42)
 				outline(c, b, ink)
 				fill(c, {x - 1, top, 3, b.h}, ink)
+				restore_rows(c, saved)
 			}
 		}
 	}
@@ -436,7 +439,7 @@ draw_clip_ghost :: proc(c: ^Canvas, e: ^Editor, l: Layout, clock_height: int, ro
 			fill(c, {edge, LANES - 9, 1, max(0, b.y - LANES) + 9}, tint(c.theme.bg, col, 60))
 		}
 	}
-	saved := clip_rows(c, {SIDE, LANES, c.w - SIDE, l.split - LANES})
+	saved := clip_music_rows(c, {SIDE, LANES, c.w - SIDE, l.split - LANES}, rows)
 	defer restore_rows(c, saved)
 	shade(c, {b.x - c.ox, b.y - c.oy, b.w, b.h}, col, 64)
 	outline(c, b, col)

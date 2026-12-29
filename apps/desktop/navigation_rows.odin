@@ -1,7 +1,6 @@
 package main
 
 import ws "../../src/workspace"
-import "core:math"
 import s "vendor:sdl3"
 
 // first_track and base are the whole-row destination used by commands.
@@ -15,6 +14,7 @@ Row_Axis :: struct {
 
 Row_Window :: struct {
 	first, end, y, step: int,
+	points, pixels:      int, // same scroll translation for every layer and the hit map
 }
 
 row_y :: proc(v: Row_Window, row: int) -> int {
@@ -26,9 +26,15 @@ row_at :: proc(v: Row_Window, y: int) -> int {
 }
 
 row_window :: proc(axis: ^Row_Axis, top, count: int) -> Row_Window {
-	at := int(math.round(axis.motion.offset))
+	at, px := scroll_pixels(axis.motion.offset, axis.motion.paint_scale)
 	step := axis.step
-	return {at / step, min(count, (at + axis.span + step - 1) / step), top - at % step, step}
+	end := min(count, (at + axis.span + step - 1 + int(px != 0)) / step)
+	return {at / step, end, top - at % step, step, at, px}
+}
+
+@(private)
+clip_music_rows :: proc(c: ^Canvas, view: Box, rows: Row_Window, clip := true) -> Row_Clip {
+	return list_clip(c, view, clip, rows.points, rows.pixels)
 }
 
 row_goal :: proc(axis: ^Row_Axis) -> int {
@@ -97,6 +103,7 @@ stop_rows :: proc(e: ^Editor) {
 }
 
 advance_rows :: proc(c: ^Canvas, e: ^Editor, axis: ^Row_Axis, now: u64 = 0) {
+	axis.motion.paint_scale = c.scale
 	if c.pressed || e.drag.action.op != .None {stop_rows(e); return}
 	scroll_advance(&axis.motion, now if now > 0 else s.GetTicks())
 	axis.painted = axis.motion.offset
@@ -172,5 +179,5 @@ reveal_track :: proc(e: ^Editor, track: int) {
 key_window :: proc(e: ^Editor, top, height: int) -> Row_Window {
 	if e.nav.keys.span > 0 {return row_window(&e.nav.keys, top, 128)}
 	first := 128 - e.base - e.visible_keys
-	return {first, first + e.visible_keys, top, height}
+	return {first, first + e.visible_keys, top, height, 0, 0}
 }

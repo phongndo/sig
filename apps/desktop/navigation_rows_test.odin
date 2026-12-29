@@ -282,6 +282,7 @@ navigation_clipped_rows :: proc(t: ^testing.T) {
 			testing.expect(t, pixel_matches(surf, x, bottom, c.theme.rule))
 		}
 	}
+	scroll_row_pixels(t, &c)
 	when #config(SIG_FRAME_BENCH, false) {benchmark_row_motion(t, &c, e)}
 }
 
@@ -440,4 +441,59 @@ time_grip :: proc(t: ^testing.T) {
 		cancel_drag(e)
 		c.pressed = false
 	}
+}
+
+// At 2x, each half-point packet should translate the lane stripe or piano
+// keys by exactly one pixel. Compare a real column after each paint.
+@(private = "file")
+scroll_row_pixels :: proc(t: ^testing.T, c: ^Canvas) {
+	e := new(Editor)
+	defer free(e)
+	row_fixture(e)
+	defer delete(e.grid.rows)
+	for panel in ([2]ws.Panel{.Arrangement, .Roll}) {
+		r := e.space.geometry.panel_rects[panel]
+		prev: [192][3]u8
+		for i in 0 ..= 60 {
+			if i > 0 {
+				ev := s.MouseWheelEvent {
+					integer_y = SCROLL_BEGAN if i == 1 else SCROLL_CHANGED,
+					y         = -0.05,
+					mouse_x   = f32(r.x + 220),
+					mouse_y   = f32(r.y + 110),
+				}
+				navigation_wheel(c, e, ev, {}, .Contact if i < 20 else .Momentum)
+			}
+			fill(c, box_from_rect(r), c.theme.panel)
+			saved := enter_panel(c, panel, r, true)
+			l := layout(c, e)
+			c.mx, c.my = -100, -100
+			a: Action
+			if panel == .Arrangement {arrangement(c, e, l, &a)} else {detail(c, e, l, &a)}
+			leave_panel(c, saved, true)
+			x := r.x + 1 if panel == .Arrangement else r.x + 20
+			top := r.y + (LANES - HEADER if panel == .Arrangement else l.pad_top)
+			rect := s.Rect{i32(x * 2), i32(top * 2), 1, len(prev)}
+			surf := s.RenderReadPixels(c.renderer, &rect)
+			if !testing.expect(t, surf != nil) {return}
+			next: [len(prev)][3]u8
+			edges := 0
+			for &v, j in next {
+				v.x, v.y, v.z = surface_rgb(surf, 0, i32(j))
+				if j > 0 && v != next[j - 1] {edges += 1}
+			}
+			s.DestroySurface(surf)
+			if !testing.expect(t, edges > 0) {return}
+			if i > 0 {
+				for j in 1 ..< len(prev) {
+					if next[j - 1] != prev[j] {
+						testing.expectf(t, false, "%v frame %d skipped pixel %d", panel, i, j)
+						return
+					}
+				}
+			}
+			prev = next
+		}
+	}
+	c.wheel = {}
 }

@@ -364,7 +364,7 @@ piano :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	axis := pitch_rows(e, l)
 	advance_rows(c, e, axis)
 	rows := row_window(axis, l.pad_top, 128)
-	saved := clip_rows(c, {SIDE, l.pad_top, c.w - SIDE, axis.span})
+	saved := clip_music_rows(c, {SIDE, l.pad_top, c.w - SIDE, axis.span}, rows)
 	defer restore_rows(c, saved)
 	color := sample_color(c, g.row)
 	for row in rows.first ..< rows.end {

@@ -102,6 +102,7 @@ list_viewports :: proc(t: ^testing.T) {
 			}
 		}
 		list_pixel_edges(t, &c)
+		palette_text_origin(t, &c)
 		samples: [30]model.Sample
 		entries: [30]lib.Entry
 		matches: [30]int
@@ -415,5 +416,48 @@ benchmark_list_motion :: proc(t: ^testing.T, c: ^Canvas) {
 				samples[:],
 			)
 		}
+	}
+}
+
+// A vertical-only swipe must keep the same left edge of the title as
+// the clipped first row leaves the list. At 125%, the palette's origin
+// lies on a half pixel and rounding in window coordinates would differ.
+@(private = "file")
+palette_text_origin :: proc(t: ^testing.T, c: ^Canvas) {
+	items: [40]Palette_Item
+	for &item in items {
+		item = {
+			title   = "Track",
+			enabled = true,
+		}
+	}
+	p: Palette
+	mx, my := c.mx, c.my
+	defer {c.mx, c.my = mx, my}
+	c.mx, c.my = -1, -1
+	palette_open(&p)
+	list := palette_layout(c, len(items)).list
+	p.browsing = true
+	left: i32
+	for delta in -2 ..= 2 {
+		scroll_direct(&p.viewport, PALETTE_ROW_H + f64(delta) / f64(c.scale), 1000)
+		palette_draw(c, &p, items[:], nil)
+		rect := s.Rect {
+			i32(f32(list.x + 80) * c.scale),
+			i32(f32(list.y + 30) * c.scale),
+			i32(100 * c.scale),
+			i32(24 * c.scale),
+		}
+		surf := s.RenderReadPixels(c.renderer, &rect)
+		if !testing.expect(t, surf != nil) {return}
+		edge := rect.w
+		for y in i32(0) ..< rect.h {
+			for x in i32(0) ..< edge {
+				if !pixel_matches(surf, x, y, c.theme.bg) {edge = x; break}
+			}
+		}
+		s.DestroySurface(surf)
+		if delta == -2 {left = edge}
+		testing.expect(t, edge < rect.w && edge == left)
 	}
 }

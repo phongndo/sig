@@ -57,8 +57,8 @@ Lane_Span :: struct {
 //   Tempo (60_000_000_000 / tempo_milli rounded half-up), project time signature,
 //   and End of Track at the last placed pattern edge, including empty bars.
 // - Emits one musical track per active (arrangement track, sample) combination,
-//   ordered deterministically by (track index, sample index), on MIDI channel 0
-//   with explicit status bytes (0x90 Note On, 0x80 Note Off velocity 0).
+//   ordered by (track index, sample index). Use the track MIDI channel,
+//   falling back to channel 1 for unassigned and legacy tracks.
 // - Musical track names use "<track.name> / <sample.name>" in UTF-8, with
 //   " [<track.id>/<sample.id>]" appended only when needed to resolve display-name
 //   collisions, plus Instrument Name (0x04) set to sample.name.
@@ -233,6 +233,8 @@ encode :: proc(
 	// Musical tracks: one per active (track, sample) combination.
 	event_buf := make([]MIDI_Event, max_span_notes * 2, temp)
 	for span, idx in spans {
+		ti := int(span.lane) / num_samples
+		channel := byte(model.export_channel(p.tracks[ti]) - 1)
 		si := int(span.lane) % num_samples
 		sample := &p.samples[si]
 
@@ -270,7 +272,7 @@ encode :: proc(
 				return nil, 0, "MIDI delta time exceeds SMF 28-bit limit (268435455 ticks)"
 			}
 			status: byte = 0x90 if ev.kind == EVENT_NOTE_ON else 0x80
-			append(&buf, status, ev.key, ev.velocity)
+			append(&buf, status | channel, ev.key, ev.velocity)
 			prev_tick = ev.tick
 		}
 

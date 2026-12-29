@@ -35,7 +35,8 @@ sig --project "First take.sigproj" template save "Band setup" --setup-only
 sig template new "Band setup" "New song"
 ```
 
-This version keeps the sounds, mixer, routing, effects, tempo and meter.
+This version keeps the sounds, mixer, routing, effects, MIDI channel
+assignments, tempo and meter.
 It clears gain and pan automation and replaces the arrangement with a blank two-bar clip at the start of each
 track that had a clip or has no incoming routes. Empty returns and buses
 stay empty. An entirely trackless setup gets one playable track.

@@ -60,6 +60,7 @@ build_source_project :: proc(t: ^testing.T, root: string) -> int {
 					session.Import{"kick", "Velvet Kick"},
 					session.Import{"snare", "Paper Snare"},
 					session.Track_Create{"drums", "Drums"},
+					session.Track_MIDI_Channel{"drums", 10},
 					session.Mixer_Set{"drums", -7.5, -0.45},
 					session.Mixer_Mute{"drums", true},
 					session.Track_Create{long_id, "Lead Synth"},
@@ -135,12 +136,12 @@ sketch_preserves_kit_and_resets_music :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
 		p.tracks[0],
-		model.Track{"drums", "Drums", -7.5, -0.45, false, false, 0},
+		model.Track{"drums", "Drums", -7.5, -0.45, false, false, 0, 10},
 	)
 	testing.expect_value(
 		t,
 		p.tracks[1],
-		model.Track{long_id, "Lead Synth", 3.0, 0.8, false, false, 0},
+		model.Track{long_id, "Lead Synth", 3.0, 0.8, false, false, 0, 0},
 	)
 
 	if !testing.expect_value(t, len(p.patterns), 2) {return}

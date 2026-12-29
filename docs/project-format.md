@@ -1,4 +1,4 @@
-# Project format 13
+# Project format 14
 
 A portable project is a directory ending in `.sigproj`. Copy it as a unit.
 `project.json` is UTF-8 JSON with a stable field order on save and no
@@ -6,7 +6,7 @@ platform data. A blank bundle has this logical content.
 
 ```json
 {
-  "schema": 13,
+  "schema": 14,
   "revision": 0,
   "project": {
     "name": "Session",
@@ -29,12 +29,12 @@ platform data. A blank bundle has this logical content.
 }
 ```
 
-Aside from optional sample `kind`, fields are required exactly once.
+Sample `kind` and track `midi_channel` are optional. Other fields are required exactly once.
 Use literal ASCII keys. Unknown
 fields, nulls, quoted numeric values and unsupported schemas are rejected.
 The reader checks the manifest shape against the declared value types
 before decoding, then checks invariants on the current and historical
-documents. Schemas 1 through 12 remain readable. Every snapshot must use
+documents. Schemas 1 through 13 remain readable. Every snapshot must use
 the declared schema, including entries in undo and redo. Loading supplies
 these defaults for fields absent from older schemas.
 
@@ -52,9 +52,16 @@ these defaults for fields absent from older schemas.
 | 11 | Project `automation` | Empty array, static fader and pan |
 | 12 | Project `plugin_presets` | Empty array, no saved plug-in sounds |
 | 13 | Optional sample `kind` | Empty string, backed by WAV |
+| 14 | Optional track `midi_channel` | 0, unassigned |
 
-Only a successful write upgrades the manifest to schema 13. Keep a copy
+Only a successful write upgrades the manifest to schema 14. Keep a copy
 before editing if you need to reopen a project with an older binary.
+
+The writer emits an integer `midi_channel` on every track. Zero means
+unassigned and exports as channel 1. Values 1–16 select the MIDI channel
+for all notes placed on that track, including linked patterns and muted
+clips. A new track created by MIDI import inherits its source channel.
+Channel assignment leaves audio routing and input monitoring unchanged.
 
 ## Saved plug-in sounds
 
@@ -100,7 +107,7 @@ toggle a lane without invalidating the gain bound.
 
 | Entity | Fields and semantics |
 | --- | --- |
-| Track | `id`, `name`, `gain_db` from −120 to +12, `pan` from −1 left to +1 right, booleans `muted` and `solo`, `output_gain_db` from −120 to 0 for the primary output |
+| Track | `id`, `name`, `gain_db` from −120 to +12, `pan` from −1 left to +1 right, booleans `muted` and `solo`, `output_gain_db` from −120 to 0 for the primary output, `midi_channel` from 0 to 16 |
 | Pattern | `id`, `name`, `length` in ticks, `notes` in stable insertion order |
 | Note | `id`, `sample`, `tick` from zero up to but excluding pattern length, `key` 0–127, `velocity` 1–127, `duration` in ticks, 0 for one-shot, positive up to `length - tick` for held notes |
 | Clip | `id`, `track`, `pattern`, `tick` as absolute start, boolean `muted`. Spans the pattern once unless an audio range specifies the duration |

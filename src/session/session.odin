@@ -6,7 +6,7 @@ import "../model"
 import "core:fmt"
 import "core:slice"
 
-SCHEMA :: 13
+SCHEMA :: 14
 MAX_HISTORY :: 16
 MAX_COMMANDS :: 4096
 MAX_NOTE_SCANS :: 8 * model.MAX_NOTES
@@ -39,6 +39,10 @@ Track_Create :: struct {
 }
 Track_Rename :: struct {
 	id, name: string,
+}
+Track_MIDI_Channel :: struct {
+	id:      string,
+	channel: int,
 }
 Track_Remove :: struct {
 	id: string,
@@ -149,6 +153,7 @@ Preset_Remove :: struct {
 Command :: union {
 	Track_Create,
 	Track_Rename,
+	Track_MIDI_Channel,
 	Track_Remove,
 	Pattern_Create,
 	Pattern_Clone,
@@ -424,6 +429,13 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		i := model.index(d.tracks[:], c.id)
 		if i < 0 {return "unknown track"}
 		d.tracks[i].name = c.name
+	case Track_MIDI_Channel:
+		i := model.index(d.tracks[:], c.id)
+		if i < 0 {return "unknown track"}
+		if !model.valid_midi_channel(c.channel) {
+			return "expected MIDI channel 1..16 or 0 to clear"
+		}
+		d.tracks[i].midi_channel = c.channel
 	case Track_Remove:
 		i := model.index(d.tracks[:], c.id)
 		if i < 0 {return "unknown track"}

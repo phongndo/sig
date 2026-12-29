@@ -29,6 +29,7 @@ Query_Field :: enum {
 	Name,
 	Gain_Db,
 	Output_Gain_Db,
+	MIDI_Channel,
 	Pan,
 	Muted,
 	Solo,
@@ -252,6 +253,8 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 						row[key] = t.gain_db
 					case .Output_Gain_Db:
 						row[key] = t.output_gain_db
+					case .MIDI_Channel:
+						row[key] = i64(t.midi_channel)
 					case .Pan:
 						row[key] = t.pan
 					case .Muted:
@@ -656,6 +659,7 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		{"solo", .Solo},
 		{"clips", .Clips},
 		{"output_gain_db", .Output_Gain_Db},
+		{"midi_channel", .MIDI_Channel},
 	}
 	@(static) pattern_specs := [?]Query_Field_Spec {
 		{"id", .Id},

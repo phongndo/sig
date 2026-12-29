@@ -45,7 +45,10 @@ sig mcp --project New.sigproj --allow-new --import-dir ./incoming
   conductor. `channel` is 1–16. Filter on either or both. With one part
   selected, set `track` to an existing Sig track ID to layer a fresh clip.
   Each returned part identifies the selected source, note count and
-  destination IDs. See [MIDI placement and timing](commands.md#standard-midi-files)
+  destination IDs. New tracks inherit the source `channel`. An existing
+  track keeps its assignment. Compare `export_channel` with `channel` or
+  check `channel_mismatch` before applying a dry run.
+  See [MIDI placement and timing](commands.md#standard-midi-files)
   for the full receipt and file limits.
 - `--library-dir DIR` grants `sig_library_list` and `sig_library_use` for a
   dedicated sample tree. Use copies a sound into the project. The library
@@ -66,6 +69,12 @@ sig mcp --project New.sigproj --allow-new --import-dir ./incoming
 
 The flags are host arguments. An agent cannot enable them through the wire.
 Without an import or library grant, add sounds with the CLI or desktop.
+
+Use `sig_query` with `kind: "tracks"` and `fields: "id,midi_channel"` to
+read assignments. The `sig_apply` command
+`{"op":"track.midi_channel","id":"drums","channel":10}` changes the export
+channel for all parts on a track. Use 1–16 or 0 to clear the assignment.
+Unassigned tracks export on channel 1.
 
 The default `sig_midi_export` tool accepts `output` such as `take.mid`
 and optional `one_shot_ticks`, `expected_revision` and `notes_only`.

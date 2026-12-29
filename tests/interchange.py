@@ -142,7 +142,7 @@ def sample_free(root, score):
     assert mcp_content(replies[3], ok=False)["request_id"] == "draft"
     draft = mcp_content(replies[-1])
     assert draft["request_id"] == "draft"
-    assert draft["dry_run"] and draft["tracks"] == 2 and draft["commands"] == draft["notes"] + 7
+    assert draft["dry_run"] and draft["tracks"] == 2 and draft["commands"] == draft["notes"] + 9
     assert manifest.read_bytes() == before
     committed = cli(*load, "--instrument", "keys-v1", "--muted", "--expected-revision", 0)
     sound = committed["sample"]
@@ -276,6 +276,8 @@ def select_parts(root, sample):
     assert part == dict(
         source_track=2,
         channel=10,
+        export_channel=1,
+        channel_mismatch=True,
         notes=1,
         name="Band",
         sample=result["sample"],
@@ -308,6 +310,37 @@ def select_parts(root, sample):
     length = struct.unpack_from(">I", raw, 18)[0]
     assert raw[22 : 22 + length].endswith(bytes.fromhex("da3c ff2f00"))
 
+    # A muted or layered destination keeps its assignment. Changing the
+    # track channel updates both events and leaves timing untouched.
+    legacy_events = bytes.fromhex("877c 902478 8170 802400 00ff2f00")
+    assert parts(raw).endswith(legacy_events)
+    change = (*cmd, "track", "set-channel", "kit")
+    prior = manifest.read_bytes()
+    cli(*change, 10, "--dry-run", "--expected-revision", 6)
+    cli(*change, 10, "--expected-revision", 5, exit_code=3)
+    for bad in (-1, 17, "0.5", "none"):
+        cli(*change, bad, exit_code=2)
+    assert manifest.read_bytes() == prior
+    cli(*change, 10, "--expected-revision", 6)
+    query = (*cmd, "query", "tracks", "--fields", "id,midi_channel")
+    assert cli(*query)["items"][0] == dict(id="kit", midi_channel=10)
+    for channel in (2, 10):
+        check = cli(*load, "--track", "kit", "--source-track", 2, "--channel", channel, "--dry-run")
+        (part,) = check["parts"]
+        assert part["export_channel"] == 10 and part["channel_mismatch"] == (channel != 10)
+    assigned = root / "Kit.mid"
+    cli(*cmd, "midi", "export", "--notes-only", "--output", assigned)
+    events = bytes.fromhex("877c 992478 8170 892400 00ff2f00")
+    assert assigned.read_bytes() == raw.removesuffix(legacy_events) + events
+    cli(*cmd, "undo")
+    assert cli(*query)["items"][0]["midi_channel"] == 0
+    cli(*cmd, "redo")
+    assert cli(*query)["items"][0]["midi_channel"] == 10
+    cli(*change, 0)
+    reset = root / "Reset.mid"
+    cli(*cmd, "midi", "export", "--notes-only", "--output", reset)
+    assert reset.read_bytes() == raw
+
     # Import/export into clean projects repeatedly. Leading and trailing time
     # survive, including the rest after the last selected note.
     for generation in range(3):
@@ -318,6 +351,9 @@ def select_parts(root, sample):
             *cmd, "midi", "import", score, "--instrument", "midi", "--adopt-meter", "--adopt-tempo"
         )
         assert r["source_end_tick"] == 11520 and r["notes"] == 3
+        assert [part["channel"] for part in r["parts"]] == [2, 10, 2]
+        assert [part["export_channel"] for part in r["parts"]] == [2, 10, 2]
+        assert not any(part["channel_mismatch"] for part in r["parts"])
         doc = json.loads((project / "project.json").read_bytes())["project"]
         assert doc["meter"] == dict(numerator=6, denominator=8) and doc["tempo_milli"] == 80000
         assert [pat["length"] for pat in doc["patterns"]] == [11520] * 3
@@ -353,7 +389,7 @@ def full_parts(root):
         and last["notes"] == 1
         and last["parts"][0]["source_track"] == 129
     )
-    assert len(cli(*load)["parts"]) == 128
+    assert [part["channel"] for part in cli(*load)["parts"]] == list(range(1, 17)) * 8
 
 
 with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
@@ -394,16 +430,16 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     # The trailing rest takes the score to 3840 ticks. This fits one
     # common-time bar, or two 7/8 bars (6720 ticks) if adopting the meter.
     latest = 1_000_000_000 - 6720
-    assert cli(*load, "--tick", latest, "--adopt-meter", "--dry-run")["commands"] == 6
+    assert cli(*load, "--tick", latest, "--adopt-meter", "--dry-run")["commands"] == 7
     cli(*load, "--tick", latest + 1, "--adopt-meter", exit_code=2)
-    assert cli(*load, "--tick", latest + 1, "--dry-run")["commands"] == 5
+    assert cli(*load, "--tick", latest + 1, "--dry-run")["commands"] == 6
     fail = cli(*source, "midi", "import", changing, "--sample", "tone", exit_code=2)
     assert "changing time signature" in fail["error"]["message"], fail
     # Crossing the public batch cap still yields one import receipt.
     full = root / "Full.mid"
     full.write_bytes(
         format_zero(
-            bytes.fromhex("00 90 3c 50 01 80 3c 00") * 4088
+            bytes.fromhex("00 90 3c 50 01 80 3c 00") * 4086
             + bytes.fromhex("00 91 3c 50 01 81 3c 00 00 ff 2f 00")
         )
     )
@@ -426,7 +462,7 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     tempo_only = cli(*source, "inspect")
     assert tempo_only["tempo_milli"] == 100000 and tempo_only["meter"] == common
     cli(*source, "undo")
-    assert cli(*command, "--adopt-tempo", "--adopt-meter")["commands"] == 7
+    assert cli(*command, "--adopt-tempo", "--adopt-meter")["commands"] == 8
     cli(*source, "undo")
     undone = cli(*source, "inspect")
     assert undone["tempo_milli"] == 120000 and undone["meter"] == common
@@ -468,7 +504,7 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     for reply in replies[1:5]:
         mcp_content(reply, ok=False)
     preview = mcp_content(replies[5])
-    assert preview["dry_run"] and preview["source_meter"] == seven and preview["commands"] == 7
+    assert preview["dry_run"] and preview["source_meter"] == seven and preview["commands"] == 8
     assert mcp_content(replies[6])["revision"] == 3
     assert mcp_content(replies[7], ok=False)["error"]["code"] == "conflict"
     assert mcp_content(replies[8], ok=False)["error"]["code"] == "denied"
@@ -639,13 +675,13 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
         mcp_tool(1, "midi_import", **args, dry_run=True, expected_revision=1),
         grants=("--midi-dir", root),
     )
-    assert mcp_content(preview)["commands"] == 32768 + 3 * 16 + 2
+    assert mcp_content(preview)["commands"] == 32768 + 4 * 16 + 2
     load = (*target, "midi", "import", take, "--sample", sid, "--adopt-meter", "--adopt-tempo")
     cli(*load, "--expected-revision", 0, exit_code=3)
     assert path.read_bytes() == before
     receipt = cli(*load, "--muted", "--tick", 123, "--expected-revision", 1)
     assert receipt["revision"] == 2 and receipt["tracks"] == 16 and receipt["notes"] == 32768
-    assert receipt["commands"] == 32768 + 3 * 16 + 2
+    assert receipt["commands"] == 32768 + 4 * 16 + 2
     committed = path.read_bytes()
     disk = json.loads(committed)
     assert len(disk["undo"]) == 2 and disk["undo"][-1]["project"] == json.loads(before)["project"]

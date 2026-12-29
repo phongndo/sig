@@ -18,6 +18,7 @@ registry :: proc() -> []Registration {
 		[]Registration {
 			{"track.create", session.Track_Create{}},
 			{"track.rename", session.Track_Rename{}},
+			{"track.midi_channel", session.Track_MIDI_Channel{}},
 			{"track.remove", session.Track_Remove{}},
 			{"pattern.create", session.Pattern_Create{}},
 			{"pattern.clone", session.Pattern_Clone{}},

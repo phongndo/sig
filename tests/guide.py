@@ -120,6 +120,7 @@ def main():
     for op, topic in (
         ("project.tempo", "tempo"),
         ("project.meter", "meter"),
+        ("track.midi_channel", "track"),
         ("parameter.set", "effect"),
         ("note.transform", "note"),
         ("clip.fade", "clip"),

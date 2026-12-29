@@ -117,6 +117,7 @@ See [the document contract](project-format.md) for ranges and units.
 | Operations | Arguments after op |
 | --- | --- |
 | track.create, track.rename | id, name |
+| track.midi_channel | id, channel (1–16 or 0 to clear) |
 | track.remove, pattern.remove, clip.remove | id |
 | pattern.create | id, name, bars |
 | pattern.clone | id, name, source |
@@ -629,6 +630,8 @@ sig midi import idea.mid --sample keys --tick 3840
 sig midi import take.mid --sample keys --muted
 sig midi import band.mid --instrument midi --dry-run --json
 sig midi import band.mid --source-track 2 --channel 10 --track drums --sample kit
+sig track set-channel drums 10
+sig query tracks --fields id,midi_channel
 sig midi export --output score.mid --one-shot-ticks 240
 sig midi export --notes-only --output performance.mid
 ```
@@ -651,6 +654,13 @@ selects MIDI channel 1–16 across tracks. Combine both for a single part.
 Sig validates the entire file and keeps its timeline, even when you import
 just one part. It rounds the duration up to whole project bars. A second
 import at the same tick with a different selection can use another sound.
+
+Each new track inherits its source channel. The import receipt gives the
+source `channel` and destination `export_channel` for every part. When they
+differ, `channel_mismatch` is true. Reusing a track preserves its channel,
+including 0 (unassigned), which exports as channel 1. Use `sig track set-channel ID N`
+to change every part on a track or pass 0 to clear.
+This export setting leaves playback, monitoring and audio routing unchanged.
 
 `--track ID` places exactly one selected part on an existing Sig track.
 It adds a new pattern and clip, keeping the track mix and all previous
@@ -688,9 +698,9 @@ no file if there are no placed notes.
 Export writes format 1 at 960 PPQ with tempo and meter on the conductor
 track. The conductor ends at the last placed pattern edge, preserving
 leading and trailing rests including empty or muted placements. Skipped
-recordings do not extend this time. The source channel is available in the
-import receipt only. Export uses MIDI channel 1 for every part, with one
-part per populated track and sample pair, including muted music. A one-shot
+recordings do not extend this time. Each populated track and sample pair
+exports as one part on the assigned track channel, including muted music.
+Parts can share a channel. Programs and controllers are omitted. A one-shot
 uses a sixteenth by default, bounded by the pattern end. Use 1–3840 ticks
 to change that. Simultaneous same-pitch notes on the same part merge at
 maximum velocity and length. Later retriggers trim the preceding note.

@@ -47,6 +47,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   au list | inspect MFR SUB | bounce MFR SUB SRC.wav --output DST.wav [--set K=V,...]
   track add ID [--name TEXT]     Add a mixer track
   track rename ID NAME           Keep ID and change the label
+  track set-channel ID N         Set MIDI export channel 1..16 or 0 to clear
   mixer list | mute|solo TRACK on|off | set TRACK [--gain DB] [--pan PAN]
         output TRACK DEST|@master | send TRACK DEST [--gain DB] | remove-send TRACK DEST
         bus TRACK --id ID [--name NAME]
@@ -750,6 +751,13 @@ run :: proc(args: []string) -> int {
 			} else {
 				op = fmt.aprintf("%s.create", cmd)
 			}
+		case "track.set-channel":
+			if n != 4 ||
+			   "channel" in options {return usage(machine, "use sig track set-channel ID 0..16")}
+			channel, ok := strconv.parse_int(pos[3], 10)
+			if !ok || len(pos[3]) > 16 {return usage(machine, "expected a MIDI channel number")}
+			op = "track.midi_channel"
+			options["channel"] = i64(channel)
 		case "track.rename", "pattern.rename", "pattern.clone":
 			if n != 4 ||
 			   "name" in options {return usage(machine, "expected source ID and destination")}
@@ -971,6 +979,12 @@ execute :: proc(root, method: string, args: []byte, machine: bool) -> int {
 				row["clip"].(string),
 				row["name"].(string),
 			)
+			if row["channel_mismatch"].(bool) {
+				fmt.printf(
+					"    Kept destination MIDI export channel %d\n",
+					row["export_channel"].(i64),
+				)
+			}
 		}
 	case "render", "analyze", "loudness":
 		if audition, _ := obj["audition"].(bool); audition {

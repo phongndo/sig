@@ -31,6 +31,7 @@ def exercise(root):
     p = ("--project", source)
     cli(*p, "mixer", "bus", "kit", "--id", "drums")
     cli(*p, "mixer", "send", "bass", "drums", "--gain", "-9")
+    cli(*p, "track", "set-channel", "kit", "10")
     cli(*p, "automation", "set", "drums", "pan", "0:-1", "960:1")
     edit = cli(
         *p,
@@ -85,6 +86,7 @@ def exercise(root):
     state = json.loads((fresh / "project.json").read_bytes())
     assert state["revision"] == 0 and not state["undo"] and not state["redo"]
     expected = json.loads(before)["project"]
+    assert {t["id"]: t["midi_channel"] for t in expected["tracks"]}["kit"] == 10
     expected["name"] = "Fresh take"
     assert state["project"] == expected
     cli("--project", fresh, "render", "--output", "copy.wav", "--from", "1", "--to", "2")

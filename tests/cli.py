@@ -143,11 +143,13 @@ def durations():
             return run(*target, "inspect", "--pattern", "part")["notes"][0]
 
         now = path.read_bytes()
-        for legacy in range(1, 13):
+        for legacy in range(1, 14):
             disk = json.loads(now)
             disk.pop("schema")
             disk["schema"] = legacy  # header order must not influence shape checks
             for version in [disk, *disk["undo"], *disk["redo"]]:
+                for tr in version["project"]["tracks"]:
+                    del tr["midi_channel"]
                 if legacy < 12:
                     del version["project"]["plugin_presets"]
                 if legacy < 11:
@@ -185,7 +187,7 @@ def durations():
             run(*target, "redo")
             migrated = json.loads(path.read_bytes())
             assert (
-                migrated["schema"] == 13
+                migrated["schema"] == 14
                 and migrated["project"]["routes"] == []
                 and head()["duration"] == 0
             )
@@ -196,7 +198,7 @@ def durations():
                 for sample in snapshot["project"]["samples"]
             )
             assert all(
-                t["output_gain_db"] == 0
+                t["output_gain_db"] == t["midi_channel"] == 0
                 for snap in [migrated, *migrated["undo"]]
                 for t in snap["project"]["tracks"]
             )
@@ -215,7 +217,9 @@ def durations():
                 assert snapshot["project"]["meter"] == {"numerator": 4, "denominator": 4}
                 assert snapshot["project"]["automation"] == []
                 assert snapshot["project"]["plugin_presets"] == []
-            if legacy == 12:
+            if legacy == 13:
+                disk["redo"][0]["project"]["tracks"][0]["midi_channel"] = 0
+            elif legacy == 12:
                 disk["redo"][0]["project"]["samples"][0]["kind"] = "midi"
             elif legacy == 11:
                 disk["redo"][0]["project"]["plugin_presets"] = []

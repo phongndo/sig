@@ -12,7 +12,7 @@ import "core:io"
 MAX_ENCODE_BYTES :: 16 << 20
 MAX_ENCODE_CONTAINERS :: 140_000
 
-#assert(session.SCHEMA == 13)
+#assert(session.SCHEMA == 14)
 #assert(intrinsics.type_struct_field_count(Disk_State) == 7)
 #assert(intrinsics.type_struct_field_count(Disk_Snapshot) == 4)
 #assert(intrinsics.type_struct_field_count(model.Project) == 12)
@@ -113,6 +113,8 @@ preflight_project :: proc(p: ^model.Project, containers, min_bytes, est: ^int) -
 	if !add_cap(containers, len(p.audio_clips), MAX_ENCODE_CONTAINERS) {return false}
 	add_clamped(est, len(p.audio_clips) * 240)
 	if !add_cap(containers, len(p.tracks), MAX_ENCODE_CONTAINERS) {return false}
+	// Schema 14 writes a channel even on unassigned tracks.
+	add_clamped(est, len(p.tracks) * 18)
 	if !add_cap(containers, len(p.clips), MAX_ENCODE_CONTAINERS) {return false}
 	if !add_cap(containers, len(p.samples), MAX_ENCODE_CONTAINERS) {return false}
 	for &s in p.samples {

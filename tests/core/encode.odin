@@ -45,13 +45,13 @@ encode_differential_empty_and_all_fields :: proc(t: ^testing.T) {
 	// empty vs populated arrays, both history stacks, reuse entries, and varied note values.
 	neg_zero := -0.0
 	tracks := []model.Track {
-		{"t0", "Plain", 0.0, neg_zero, false, false, 0},
-		{"t1", `Room 🎚 "A"\B/C'D`, -120.0, 1.0, true, false, -12.345},
-		{"t2", "Café — 日本語 𝄞", 12.0, -1.0, false, true, 0},
-		{"t3", "Ctrl:\b\f\n\r\t\x01\x1f\x7f", -3.5, 0.1234567890123456, true, true, 0},
-		{"t4", "Comb:\u0300 ZW:\u200b Astral:\U000e0001", 1e-6, 1e-7, false, false, 0},
-		{"t5", "BadUTF8:\xff\xfe", -1e-8, 1e21, false, false, 0},
-		{"t6", "LargeFloat", 1e20, -0.0000005, true, false, 0},
+		{"t0", "Plain", 0.0, neg_zero, false, false, 0, 0},
+		{"t1", `Room 🎚 "A"\B/C'D`, -120.0, 1.0, true, false, -12.345, 16},
+		{"t2", "Café — 日本語 𝄞", 12.0, -1.0, false, true, 0, 0},
+		{"t3", "Ctrl:\b\f\n\r\t\x01\x1f\x7f", -3.5, 0.1234567890123456, true, true, 0, 0},
+		{"t4", "Comb:\u0300 ZW:\u200b Astral:\U000e0001", 1e-6, 1e-7, false, false, 0, 0},
+		{"t5", "BadUTF8:\xff\xfe", -1e-8, 1e21, false, false, 0, 0},
+		{"t6", "LargeFloat", 1e20, -0.0000005, true, false, 0, 0},
 	}
 	samples := []model.Sample {
 		{"s0", "OneShot", 0, 0, ""},
@@ -146,7 +146,7 @@ encode_differential_10k_compressed :: proc(t: ^testing.T) {
 		project = model.Project {
 			name = "Dense 10k",
 			tempo_milli = 128000,
-			tracks = []model.Track{{"t1", "Drums", -3.25, 0.125, false, true, 0}},
+			tracks = []model.Track{{"t1", "Drums", -3.25, 0.125, false, true, 0, 0}},
 			patterns = []model.Pattern{{"lane", "Lane", 16 * model.BAR, notes}},
 			clips = []model.Clip{{"c1", "t1", "lane", 0, true}},
 			samples = []model.Sample{{"kick", "Kick", 32, 512, ""}},
@@ -202,7 +202,7 @@ encode_caps_and_errors :: proc(t: ^testing.T) {
 			project = model.Project {
 				name = "Bad",
 				tempo_milli = 120000,
-				tracks = []model.Track{{"t", "T", bad, 0, false, false, 0}},
+				tracks = []model.Track{{"t", "T", bad, 0, false, false, 0, 0}},
 			},
 		}
 		_, jerr := json.marshal(d, {})
@@ -273,7 +273,7 @@ encode_caps_and_errors :: proc(t: ^testing.T) {
 	// Runtime bounded-writer cap stops oversized strings inside delegated json.marshal_to_writer.
 	d_track := store.Disk_State {
 		schema = session.SCHEMA,
-		project = {tracks = []model.Track{{"t", huge_str, 0, 0, false, false, 0}}},
+		project = {tracks = []model.Track{{"t", huge_str, 0, 0, false, false, 0, 0}}},
 	}
 	got_track, ok_track := store.encode(d_track)
 	testing.expect(t, !ok_track && got_track == nil)

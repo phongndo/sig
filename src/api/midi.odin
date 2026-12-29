@@ -44,6 +44,8 @@ midi_sound :: proc(s: ^session.State, kind: string) -> session.Sound_Create {
 @(private)
 MIDI_Part :: struct {
 	source_track, channel, notes:       int,
+	export_channel:                     int,
+	channel_mismatch:                   bool,
 	name, track, pattern, clip, sample: string,
 }
 
@@ -88,8 +90,8 @@ arrange_midi :: proc(
 	   source > midi.IMPORT_MAX_TRACKS {return nil, nil, {}, "source_track must be 1..129"}
 	if channel == 0 || channel > 16 {return nil, nil, {}, "channel must be 1..16"}
 	target, reuse := options["track"].(string)
-	if reuse &&
-	   model.index(p.tracks, target) < 0 {return nil, nil, {}, "unknown destination track"}
+	target_index := model.index(p.tracks, target)
+	if reuse && target_index < 0 {return nil, nil, {}, "unknown destination track"}
 	lanes := make([dynamic]midi.Track, 0, len(song.tracks))
 	total := 0
 	for lane in song.tracks {
@@ -105,7 +107,7 @@ arrange_midi :: proc(
 	muted, _ := options["muted"].(bool)
 	adopt_tempo, _ := options["adopt_tempo"].(bool)
 	adopt_meter, _ := options["adopt_meter"].(bool)
-	size := int(provision) + int(adopt_tempo) + int(adopt_meter) + 3 * len(lanes) - int(reuse)
+	size := int(provision) + int(adopt_tempo) + int(adopt_meter) + 4 * len(lanes) - 2 * int(reuse)
 	remaining := model.MAX_NOTES
 	for pattern in p.patterns {remaining -= len(pattern.notes)}
 	if total > remaining {return nil, nil, {}, "too many notes"}
@@ -155,9 +157,18 @@ arrange_midi :: proc(
 			name,
 		) {name = fmt.aprintf("MIDI %d · Ch %d", lane.source_track + 1, lane.channel + 1)}
 		track := target
-		if !reuse {
+		source_channel := lane.channel + 1
+		export_channel := source_channel
+		if reuse {
+			// A new clip must never retarget earlier material on the same track.
+			export_channel = model.export_channel(p.tracks[target_index])
+		} else {
 			track = id
-			append(&commands, session.Track_Create{id, name})
+			append(
+				&commands,
+				session.Track_Create{id, name},
+				session.Track_MIDI_Channel{id, source_channel},
+			)
 		}
 		append(
 			&commands,
@@ -165,14 +176,16 @@ arrange_midi :: proc(
 			session.Clip_Insert{id, track, id, at, muted},
 		)
 		receipt.parts[index] = {
-			source_track = lane.source_track + 1,
-			channel      = lane.channel + 1,
-			notes        = len(lane.notes),
-			name         = name,
-			track        = track,
-			pattern      = id,
-			clip         = id,
-			sample       = sample,
+			source_track     = lane.source_track + 1,
+			channel          = source_channel,
+			export_channel   = export_channel,
+			channel_mismatch = source_channel != export_channel,
+			notes            = len(lane.notes),
+			name             = name,
+			track            = track,
+			pattern          = id,
+			clip             = id,
+			sample           = sample,
 		}
 		for note, i in lane.notes {
 			append(

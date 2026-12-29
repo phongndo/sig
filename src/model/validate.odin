@@ -68,6 +68,7 @@ validate :: proc(p: ^Project) -> string {
 	   !index_unique(p.samples, &sample_ids) ||
 	   !unique(p.clips) {return "invalid or duplicate entity ID"}
 	for t in p.tracks {
+		if !valid_midi_channel(t.midi_channel) {return "invalid MIDI channel"}
 		if !(t.output_gain_db >= -120 &&
 			   t.output_gain_db <= 0) {return "output gain must be -120..0 dB"}
 		if !valid_name(t.name) ||

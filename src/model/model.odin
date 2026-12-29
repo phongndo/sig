@@ -20,7 +20,18 @@ Track :: struct {
 	gain_db, pan:   f64,
 	muted, solo:    bool,
 	output_gain_db: f64, // Primary path only, including the implicit Master output.
+	midi_channel:   int, // File export only. Zero is the unassigned legacy default.
 }
+
+valid_midi_channel :: proc(channel: int) -> bool {
+	return channel >= 0 && channel <= 16
+}
+
+// Return a 1-based MIDI channel for a validated track.
+export_channel :: proc(track: Track) -> int {
+	return 1 if track.midi_channel == 0 else track.midi_channel
+}
+
 Pattern :: struct {
 	id, name: string,
 	length:   int,

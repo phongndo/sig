@@ -110,7 +110,7 @@ sound_schema_and_history :: proc(t: ^testing.T) {
 	fresh, read_err := os.read_entire_file(path, context.allocator)
 	if !testing.expect(t, read_err == nil) {return}
 	invalid := [][2]string {
-		{`"schema":13`, `"schema":12`},
+		{`"schema":14`, `"schema":12`},
 		{`"kind":"keys-v1"`, `"kind":"future"`},
 		{`"kind":"keys-v1"`, `"kind":null`},
 		{`"kind":"keys-v1"`, `"kind":"midi","kind":"keys-v1"`},

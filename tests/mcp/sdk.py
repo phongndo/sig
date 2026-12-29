@@ -68,6 +68,8 @@ async def exercise(root):
         manifest = project / "project.json"
         before = manifest.read_bytes()
         schema = await call("schema")
+        assert schema["commands"]["track.midi_channel"] == dict(id="string", channel="integer")
+        assert "midi_channel" in schema["queries"]["tracks"]["fields"]
         assert schema["sound_kinds"] == ["keys-v1", "midi"]
         sound = dict(op="sound.create", id="score", name="Score", kind="midi")
         assert schema["commands"]["sound.create"] == dict.fromkeys(("id", "name", "kind"), "string")
@@ -194,6 +196,7 @@ async def exercise(root):
         assert added.structured_content["revision"] == 4
         assert added.structured_content["parts"] == draft.structured_content["parts"]
         (part,) = added.structured_content["parts"]
+        assert part["export_channel"] == 1 and not part["channel_mismatch"]
         assert part["track"] == track and part["sample"] == "tap" and part["clip"] != "tap"
         assert (
             part["source_track"] == part["channel"] == 1
@@ -273,6 +276,25 @@ async def exercise(root):
         before = manifest.read_bytes()
         preview = await client.call_tool("sig_apply", dict(**edits, dry_run=True))
         assert not preview.is_error and manifest.read_bytes() == before
+
+        command = dict(op="track.midi_channel", id=track, channel=16)
+        edits = dict(version=1, expected_revision=5, commands=[command])
+        for invalid in (None, True, "1", 1.5, -1, 17):
+            bad = dict(edits, commands=[dict(command, channel=invalid)])
+            assert (await client.call_tool("sig_apply", bad)).is_error
+        diff = await client.call_tool("sig_diff", dict(edits=edits))
+        (item,) = diff.structured_content["items"]
+        assert item["kind"] == "track" and item["before"]["midi_channel"] == 0
+        assert item["after"]["midi_channel"] == 16 and manifest.read_bytes() == before
+        assert not (await client.call_tool("sig_apply", edits)).is_error
+        query = dict(kind="tracks", fields="id,midi_channel", expected_revision=6)
+        page = await client.call_tool("sig_query", query)
+        assert dict(id=track, midi_channel=16) in page.structured_content["items"]
+        reuse = dict(data, dry_run=True, expected_revision=6)
+        draft = await client.call_tool("sig_midi_import", reuse)
+        check_import.validate(draft.structured_content)
+        (part,) = draft.structured_content["parts"]
+        assert part["channel"] == 1 and part["export_channel"] == 16 and part["channel_mismatch"]
 
 
 if __name__ == "__main__":

@@ -113,6 +113,9 @@ sketch :: proc(
 			session.Pattern_Create{pat_id, pat_name, SKETCH_BARS},
 			session.Clip_Insert{clip_id, track.id, pat_id, 0, nil},
 		)
+		if track.midi_channel != 0 {
+			append(&edits, session.Track_MIDI_Channel{track.id, track.midi_channel})
+		}
 		if track.output_gain_db !=
 		   0 {append(&edits, session.Mixer_Output_Gain{track.id, track.output_gain_db})}
 	}

@@ -1241,3 +1241,33 @@ malformed_inputs_and_leak_free :: proc(t: ^testing.T) {
 		testing.expect(t, err != "" && b == nil && ov == 0)
 	}
 }
+
+@(test)
+track_export_channels :: proc(t: ^testing.T) {
+	arena: vm.Arena
+	defer vm.arena_destroy(&arena)
+	context.allocator = vm.arena_allocator(&arena)
+	p := base_project()
+	legacy, _, why := midi.encode(&p, 240)
+	if !testing.expect_value(t, why, "") {return}
+	for channel in 1 ..= 16 {
+		p.tracks[0].midi_channel = channel
+		data, _, problem := midi.encode(&p, 240)
+		if !testing.expect_value(t, problem, "") {return}
+		testing.expect_value(t, slice.equal(data, legacy), channel == 1)
+		smf, err := parse_smf(data)
+		if !testing.expect_value(t, err, "") ||
+		   !testing.expect_value(t, len(smf.tracks), 2) {return}
+		count := 0
+		for ev in smf.tracks[1].events {
+			if ev.kind == .Note_On || ev.kind == .Note_Off {
+				testing.expect_value(t, int(ev.channel), channel - 1)
+				count += 1
+			}
+		}
+		testing.expect_value(t, count, 2)
+	}
+	p.tracks[0].midi_channel = 17
+	bad, _, err := midi.encode(&p, 240)
+	testing.expect(t, bad == nil && err != "")
+}

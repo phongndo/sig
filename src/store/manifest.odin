@@ -12,7 +12,7 @@ import "core:reflect"
 // allocating arrays. Intersect the versions allowed by each object so
 // schema may appear anywhere and a mixed head/history cannot pass.
 manifest :: proc(data: []byte) -> bool {
-	#assert(session.SCHEMA == 13)
+	#assert(session.SCHEMA == 14)
 	if !wire.safe(data) {return false}
 	t := json.make_tokenizer(string(data), .JSON, true)
 	ms := Manifest_State {
@@ -119,6 +119,8 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 					ms.schema = 12
 				case "13":
 					ms.schema = 13
+				case "14":
+					ms.schema = 14
 				case:
 					return false
 				}
@@ -199,6 +201,17 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 	since: int
 	switch id {
 	case model.Track:
+		// Assignments are optional only from v14 onward. If present, the
+		// rest of the track must have the full shape, including in history.
+		for name, i in names {
+			if name != "midi_channel" {continue}
+			bit := u64(1) << uint(i)
+			if seen & bit != 0 {
+				ms.oldest = max(ms.oldest, 14)
+				return seen == all
+			}
+			all &~= bit
+		}
 		// v8 added a primary output attenuator. Earlier tracks default
 		// to unity. Intersect every track including those in undo/redo.
 		if seen == all {
@@ -211,7 +224,7 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 		ms.newest = min(ms.newest, 7)
 		since = 2
 	case model.Sample:
-		// Only v13 can name a virtual sound. WAV rows still have the
+		// From v13, a sample can name a virtual sound. WAV rows still have the
 		// same shape as v3, even alongside virtual sounds in history.
 		for name, i in names {
 			if name == "kind" {

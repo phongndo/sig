@@ -93,15 +93,24 @@ waveform :: proc(root, id: string) -> (Waveform, string) {
 	return waveform_sample(sample)
 }
 
-// Compile a solo one-shot sample plan in memory using the caller's arena,
-// trimmed to the exact resampled sample length with no trailing silence.
-audition :: proc(root, id: string, key, rate: int, lease: ^Asset_Lease = nil) -> (^Plan, string) {
+// Compile a solo one-shot in the caller's arena. Use the exact resampled
+// length for WAVs and one second for a virtual sound.
+audition :: proc(
+	root, id: string,
+	key, rate: int,
+	lease: ^Asset_Lease = nil,
+	kind := "",
+) -> (
+	^Plan,
+	string,
+) {
 	tracks := [1]model.Track{{id = "audition", name = "Audition"}}
 	notes := [1]model.Note{{id = "audition", sample = id, tick = 0, key = key, velocity = 127}}
+	if kind != "" {notes[0].duration = 2 * model.PPQ}
 	patterns := [1]model.Pattern {
-		{id = "audition", name = "Audition", length = 1, notes = notes[:]},
+		{id = "audition", name = "Audition", length = max(1, notes[0].duration), notes = notes[:]},
 	}
-	samples := [1]model.Sample{{id = id, name = id}}
+	samples := [1]model.Sample{{id = id, name = id, kind = kind}}
 	clips := [1]model.Clip{{id = "audition", track = "audition", pattern = "audition", tick = 0}}
 	p := model.Project {
 		name        = "Audition",

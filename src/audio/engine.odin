@@ -15,6 +15,7 @@ Event :: struct {
 	gain:       [2]f32,
 	velocity:   f32, // linear velocity scale so live preview can re-apply balance
 	source:     [][2]f32,
+	keys:       ^Keys_Pitch, // native Keys when source is nil, both nil for silent live MIDI
 	track:      int,
 	fade:       int, // de-click release taper length in output frames (0 = none)
 	loop_start: int, // source frame loop start (inclusive)
@@ -96,6 +97,10 @@ mix :: proc "contextless" (
 ) {
 	ramping :: Gain == [][2]f32
 	#assert(ramping || Gain == [2]f32)
+	if event.source == nil {
+		if event.keys != nil {mix_keys(event, offset, output, gain, tap, overwrite, bus)}
+		return
+	}
 	if event.loop_xfade == 0 && event.fade == 0 && event.window == nil {
 		phase := u64(offset) * event.step
 		for &dst, j in output {

@@ -5,7 +5,7 @@ import struct
 import tempfile
 from pathlib import Path
 
-from studio import batch, cli, mcp_call, mcp_content, mcp_exchange, mcp_tool
+from studio import batch, cli, mcp_call, mcp_content, mcp_exchange, mcp_tool, read_pcm
 
 
 def format_zero(events):
@@ -78,6 +78,40 @@ def compose(root, sample):
     orphan.write_bytes(b"orphan")
     out = cli("--project", project, "audio", "import", sample, "--expected-revision", 1)
     assert out["revision"] == 2 and orphan.read_bytes() == b"orphan"
+
+
+def piano(root, score, sample):
+    project = root / "Piano.sigproj"
+    cli("new", project)
+    target = ("--project", project)
+    load = (*target, "midi", "import", score, "--instrument")
+    # Occupy the next editor-style ID before asking for a fresh keys sound.
+    cli(*target, "sound", "add", "keys-2", "--kind", "keys-v1")
+    keys = cli(*load, "keys-v1", "--muted")["sample"]
+    assert keys != "keys-2"
+    silent = cli(*load, "midi")["sample"]
+    muted, part = cli(*target, "inspect")["clips"]
+    (project / "assets" / f"{silent}.wav").write_bytes(sample.read_bytes())
+    (project / "assets" / "keys-2.wav").write_bytes(b"orphan")
+    assert cli(*target, "analyze", "peaks")["rms"] == 0
+
+    # Audition the reassignment, then compare it to the original imported piano.
+    manifest = project / "project.json"
+    before = manifest.read_bytes()
+    change = dict(op="note.replace_sample", pattern=part["pattern"], source=silent, sample="keys-2")
+    proposal = batch([change], expected_revision=3)
+    (draft,) = mcp_exchange(project, mcp_tool(1, "render", output="keys.wav", edits=proposal))
+    assert mcp_content(draft)["audition"] and manifest.read_bytes() == before
+    reference = read_pcm(project / "renders" / "keys.wav")
+    assert any(reference)
+    cli(*target, "clip", "mute", muted["id"], "off")
+    cli(*target, "render", "--output", root / "piano.wav")
+    assert read_pcm(root / "piano.wav") == reference
+    cli(*target, "undo")
+    assert cli(*target, "analyze", "peaks")["rms"] == 0
+    cli(*target, "redo")
+    cli(*target, "render", "--output", root / "redo.wav")
+    assert read_pcm(root / "redo.wav") == reference
 
 
 def sample_free(root, score):
@@ -207,6 +241,7 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
         )
     )
     compose(root, sample)
+    piano(root, score, sample)
     sample_free(root, full)
     budget = (*source, "midi", "import", full, "--sample", "tone", "--adopt-meter")
     assert cli(*budget, "--dry-run")["commands"] == 4096

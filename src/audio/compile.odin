@@ -12,13 +12,34 @@ MAX_EVENTS :: 262144
 @(private)
 Sample_Slot :: struct {
 	data:       Sample,
+	kind:       string,
 	generation: u64,
 	index:      int,
 	loop_start: int,
 	loop_end:   int,
 }
 
-// Lower a validated project to scheduled one-shots. The project may be freed
+@(private)
+Pattern_Slot :: struct {
+	using original: ^model.Pattern,
+	scheduled:      []model.Note,
+}
+
+@(private)
+valid_note :: proc(n: model.Note, length: int) -> bool {
+	return(
+		n.tick >= 0 &&
+		n.tick < length &&
+		n.duration >= 0 &&
+		n.duration <= length - n.tick &&
+		n.key >= 0 &&
+		n.key <= 127 &&
+		n.velocity >= 1 &&
+		n.velocity <= 127 \
+	)
+}
+
+// Lower a validated project to scheduled voices. The project may be freed
 // on return. Allocate plan data from the caller's arena and keep indices,
 // sorted events and lane-assignment scratch local to this compilation.
 compile :: proc(
@@ -106,32 +127,70 @@ compile_plan :: proc(
 	for track, i in mix_tracks {
 		audible[i] = topo.audible[i] if routed else (!track.muted && (!any_solo || track.solo))
 	}
-	patterns := make(map[string]^model.Pattern, len(p.patterns), temp)
-	for &pattern in p.patterns {
-		patterns[pattern.id] = &pattern
-	}
 	samples := make(map[string]Sample_Slot, len(p.samples), temp)
+	has_midi := false
 	for sample, i in p.samples {
+		if sample.kind != "" {
+			if !model.valid_sound(sample.kind) || !model.valid_id(sample.id) {
+				return nil, "invalid sound"
+			}
+			if sample.loop_start != 0 || sample.loop_end != 0 {return nil, "only WAVs can loop"}
+			if sample.kind == model.SOUND_MIDI {has_midi = true}
+		}
 		if !model.valid_loop(sample.loop_start, sample.loop_end) {
 			return nil, "invalid sample loop bounds"
 		}
 		samples[sample.id] = {
 			index      = i,
+			kind       = sample.kind,
 			loop_start = sample.loop_start,
 			loop_end   = sample.loop_end,
 		}
+	}
+
+	// A linked MIDI-only score can represent millions of silent events.
+	// Filter once per pattern. Retain the original for recording validation.
+	patterns := make(map[string]Pattern_Slot, len(p.patterns), temp)
+	remaining := model.MAX_NOTES
+	for &pattern in p.patterns {
+		notes := pattern.notes
+		if has_midi {
+			if len(notes) > remaining {return nil, "too many notes"}
+			remaining -= len(notes)
+			count := 0
+			for n in notes {
+				if samples[n.sample].kind != model.SOUND_MIDI {
+					count += 1
+				} else if !valid_note(n, pattern.length) {
+					return nil, "invalid note"
+				}
+			}
+			if count == 0 {
+				notes = nil
+			} else if count < len(notes) {
+				notes = make([]model.Note, count, temp)
+				i := 0
+				for n in pattern.notes {
+					if samples[n.sample].kind == model.SOUND_MIDI {continue}
+					notes[i] = n
+					i += 1
+				}
+			}
+		}
+		patterns[pattern.id] = {&pattern, notes}
 	}
 
 	if len(p.audio_clips) > len(p.clips) {return nil, "too many audio clips"}
 	count, length, edits := 0, 0, 0
 	for clip in p.clips {
 		track, pattern := tracks[clip.track], patterns[clip.pattern]
-		if pattern == nil || track == nil {
+		if pattern.original == nil || track == nil {
 			return nil, "clip references unknown track or pattern"
 		}
 		if a, ok := model.audio_clip(p, clip.id); ok {
 			edits += 1
-			if !model.valid_audio_clip(a, clip, pattern^, p.tempo_milli) {
+			if samples[a.sample].kind != "" ||
+			   !model.valid_audio_clip(a, clip, pattern.original^, p.tempo_milli) {
 				return nil, "invalid audio clip"
 			}
 			step := u64(4294967296.0 * f64(a.rate) / f64(rate) + 0.5)
@@ -153,10 +212,10 @@ compile_plan :: proc(
 		}
 		track_index := model.index(p.tracks, clip.track)
 		if clip.muted || !audible[track_index] {continue}
-		selected := len(pattern.notes)
+		selected := len(pattern.scheduled)
 		if mask != nil {
 			selected = 0
-			for note in pattern.notes {
+			for note in pattern.scheduled {
 				slot, ok := samples[note.sample]
 				if !ok {return nil, "note references unknown sample"}
 				if lane_enabled(mask, track_index, slot.index) {selected += 1}
@@ -176,21 +235,15 @@ compile_plan :: proc(
 		len(p.audio_clips) == len(p.clips) &&
 		length >= model.frame(8 * model.BAR, p.tempo_milli, rate)
 	index := 0
+	keys: ^Keys_Bank
 	for clip in p.clips {
 		track, pattern := tracks[clip.track], patterns[clip.pattern]
 		track_index := model.index(p.tracks, clip.track)
 		enabled := !clip.muted && audible[track_index]
 		bal := balance(track.gain_db, track.pan)
 		a, edited := model.audio_clip(p, clip.id)
-		for note in pattern.notes {
-			if note.tick < 0 ||
-			   note.tick >= pattern.length ||
-			   note.duration < 0 ||
-			   note.duration > pattern.length - note.tick ||
-			   note.key < 0 ||
-			   note.key > 127 ||
-			   note.velocity < 1 ||
-			   note.velocity > 127 {
+		for note in pattern.scheduled {
+			if !valid_note(note, pattern.length) {
 				return nil, "invalid note"
 			}
 			slot, ok := samples[note.sample]
@@ -198,6 +251,19 @@ compile_plan :: proc(
 				return nil, "note references unknown sample"
 			}
 			if !enabled || !lane_enabled(mask, track_index, slot.index) {continue}
+			start_tick := clip.tick + note.tick
+			start := model.frame(start_tick, p.tempo_milli, rate)
+			vel := f32(note.velocity) / 127
+			ev_gain := [2]f32{vel, vel} if routed else bal * vel
+			if slot.kind == model.SOUND_KEYS {
+				if keys == nil {keys = keys_bank(rate)}
+				duration := note.duration
+				if duration == 0 {duration = min(model.PPQ / 4, pattern.length - note.tick)}
+				end := model.frame(start_tick + duration, p.tempo_milli, rate)
+				events[index] = keys_event(keys, note.key, start, end, ev_gain, vel, track_index)
+				index += 1
+				continue
+			}
 			if slot.data.frames == nil {
 				loaded, err := load_sample(root, note.sample, &budget, lease, &slot.generation)
 				if err != "" {
@@ -229,10 +295,6 @@ compile_plan :: proc(
 					) ==
 					pattern.length
 			}
-			start_tick := clip.tick + note.tick
-			start := model.frame(start_tick, p.tempo_milli, rate)
-			vel := f32(note.velocity) / 127
-			ev_gain := [2]f32{vel, vel} if routed else bal * vel
 			ev := one_shot(slot.data, note.key, rate, start, ev_gain)
 			ev.track = track_index
 			ev.velocity = vel
@@ -427,11 +489,29 @@ prepare_keyboard :: proc(
 	rate: int,
 	loop_start := 0,
 	loop_end := 0,
+	kind := "",
 ) -> (
 	^Keyboard,
 	string,
 ) {
 	if rate < MIN_RATE || rate > MAX_RATE {return nil, "invalid rate"}
+	if kind != "" {
+		if !model.valid_sound(kind) || !model.valid_id(id) {return nil, "invalid sound"}
+		if loop_start != 0 || loop_end != 0 {return nil, "only WAVs can loop"}
+		keys := new(Keyboard)
+		keys.rate = rate
+		pitches: ^Keys_Bank
+		if kind == model.SOUND_KEYS {pitches = keys_bank(rate)}
+		for &note, key in keys.notes {
+			if pitches != nil {
+				note = keys_event(pitches, key, 0, rate, {1, 1}, 1, 0)
+			} else {
+				// A silent MIDI voice still owns its key, note-off and sustain.
+				note.end = rate
+			}
+		}
+		return keys, ""
+	}
 	if !model.valid_loop(loop_start, loop_end) {return nil, "invalid sample loop bounds"}
 	budget := 32 << 20
 	sample, err := load_sample(root, id, &budget)
@@ -447,18 +527,24 @@ prepare_keyboard :: proc(
 	return keys, ""
 }
 
+// Gain includes any velocity scaling. The separate normalized strike
+// velocity shapes the Keys timbre without changing the monitor level.
 trigger :: proc "contextless" (
 	keys: ^Keyboard,
 	key: int,
 	gain: f32,
 	gated := false,
+	velocity: f32 = 1,
 ) -> Live_Voice {
 	v := Live_Voice {
 		event = keys.notes[key],
 		rate  = keys.rate,
 	}
 	v.event.gain *= gain
-	if gated && keys.loop_xfade > 0 {
+	if v.event.source == nil {
+		v.event.velocity = clamp(velocity, 0, 1)
+		if gated {v.infinite, v.event.fade = true, 0}
+	} else if gated && keys.loop_xfade > 0 {
 		v.event.loop_start = keys.loop_start
 		v.event.loop_end = keys.loop_end
 		v.event.loop_xfade = keys.loop_xfade

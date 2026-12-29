@@ -24,7 +24,7 @@ Performance :: struct {
 Controller_Bank :: struct {
 	arena:                vm.Arena,
 	keys:                 ^Keyboard,
-	root, id:             string,
+	root, id, kind:       string,
 	rate:                 int,
 	loop_start, loop_end: int,
 	sample:               [64]byte,
@@ -95,6 +95,7 @@ bind_controller :: proc(
 	p: ^Controller,
 	root, id: string,
 	rate, loop_start, loop_end: int,
+	kind := "",
 ) -> string {
 	if p == nil {return "missing controller"}
 	if id == "" {
@@ -107,6 +108,7 @@ bind_controller :: proc(
 	   b != nil &&
 	   b.id == id &&
 	   b.root == root &&
+	   b.kind == kind &&
 	   b.rate == rate &&
 	   b.loop_start == loop_start &&
 	   b.loop_end == loop_end {
@@ -128,6 +130,7 @@ bind_controller :: proc(
 	slot.keys = nil
 	slot.root = ""
 	slot.id = ""
+	slot.kind = ""
 	slot.rate = 0
 	slot.loop_start = 0
 	slot.loop_end = 0
@@ -139,7 +142,7 @@ bind_controller :: proc(
 	err: string
 	{
 		context.allocator = alloc
-		keys, err = prepare_keyboard(root, id, rate, loop_start, loop_end)
+		keys, err = prepare_keyboard(root, id, rate, loop_start, loop_end, kind)
 	}
 	if err != "" {
 		vm.arena_free_all(&slot.arena)
@@ -148,6 +151,7 @@ bind_controller :: proc(
 	slot.keys = keys
 	slot.root = strings.clone(root, alloc)
 	slot.id = strings.clone(id, alloc)
+	slot.kind = strings.clone(kind, alloc)
 	slot.rate = rate
 	slot.loop_start = loop_start
 	slot.loop_end = loop_end
@@ -589,7 +593,7 @@ controller_note_on :: proc "contextless" (
 		key     = key,
 		order   = p.next_order,
 		bank    = bank,
-		voice   = trigger(bank.keys, key, gain, true),
+		voice   = trigger(bank.keys, key, gain, true, f32(vel) / 127),
 	}
 	p.active_voices += 1
 

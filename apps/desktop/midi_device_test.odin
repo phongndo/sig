@@ -284,3 +284,30 @@ plugin_timed_keys :: proc(t: ^testing.T, e: ^Editor) -> bool {
 	}
 	return true
 }
+
+@(test)
+midi_expression_route :: proc(t: ^testing.T) {
+	e := new(Editor)
+	defer free(e)
+	midi_init(e)
+	defer midi_close(e)
+	p := new(bridge.Page)
+	defer free(p)
+	msgs := [3]u32{0x7f01b2, 0x7f7fe2, 0x56d2}
+	// A wheel flood with no instrument must never evict a sampler note or pedal.
+	midi_sink(&e.rt, 0x403c92)
+	for _ in 0 ..< 2048 {
+		for msg in msgs {midi_sink(&e.rt, msg)}
+	}
+	midi_sink(&e.rt, 0x7f40b2)
+	testing.expect_value(t, e.rt.controller.event_write, 2)
+	bridge.connect(&e.rt.monitor, p)
+	for msg in msgs {midi_sink(&e.rt, msg)}
+	bridge.connect(&e.rt.monitor, nil)
+	testing.expect_value(t, p.midi.write, 3)
+	testing.expect_value(t, e.rt.controller.event_write, 2)
+	for msg in msgs {midi_sink(&e.rt, msg)}
+	midi_sink(&e.rt, 0x003c82)
+	testing.expect_value(t, p.midi.write, 3)
+	testing.expect_value(t, e.rt.controller.event_write, 3)
+}

@@ -60,6 +60,12 @@ query :: proc "c" (self: rawptr, iid: ^v.UID, out: ^rawptr) -> i32 {
 		out^ = &scale_object
 		return 0
 	}
+	if self == &controller &&
+	   tone &&
+	   iid^ == v.uid(0xdf0ff9f7, 0x49b74669, 0xb63ab732, 0x7adbf5e5) {
+		out^ = &mapping
+		return 0
+	}
 	if self == &component {
 		if iid^ == v.IID_PROCESSOR {out^ = &processor; return 0}
 		if tone && iid^ == v.IID_CONTROLLER {out^ = &controller; return 0}
@@ -69,6 +75,23 @@ query :: proc "c" (self: rawptr, iid: ^v.UID, out: ^rawptr) -> i32 {
 
 retain :: proc "c" (self: rawptr) -> u32 {return 1}
 UNKNOWN :: v.Unknown_VTable{query, retain, retain}
+
+// The three controls alias Level on channel 16. Channel 15 advertises
+// a stale ID to test defensive mapping.
+mapping := v.Midi_Mapping{&mapping_table}
+mapping_table := v.Midi_Mapping_VTable {
+	base = UNKNOWN,
+	assignment = proc "c" (
+		self: ^v.Midi_Mapping,
+		bus: i32,
+		channel, number: i16,
+		id: ^u32,
+	) -> i32 {
+		if bus != 0 || channel < 14 || (number != 1 && number != 128 && number != 129) {return 1}
+		id^ = param_id() if channel == 15 else 999
+		return 0
+	},
+}
 
 factory_table := v.Factory_VTable {
 	base = UNKNOWN,
@@ -325,6 +348,7 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 	changes := data.params_in
 	if changes == nil {return 1}
 	cv := (^v.Changes_VTable)(changes.table)
+	variable: ^v.Queue
 	if cv.count(changes) > 0 {
 		if (mode == v.OFFLINE && frame != 0) || cv.count(changes) != 1 {return 1}
 		queue := cv.get(changes, 0)
@@ -333,10 +357,14 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 		value: f64
 		offset: i32
 		if qv.id(queue) != param_id() ||
-		   qv.count(queue) != 1 ||
-		   qv.get(queue, 0, &offset, &value) != 0 ||
-		   offset != 0 {return 1}
-		gain = f32(value)
+		   qv.count(queue) < 1 ||
+		   qv.get(queue, 0, &offset, &value) != 0 {return 1}
+		if mode == v.REALTIME && tone {
+			variable = queue
+		} else {
+			if qv.count(queue) != 1 || offset != 0 {return 1}
+			gain = f32(value)
+		}
 		// Deliberately reject this valid live change for the host diagnostic test.
 		if mode == v.REALTIME && !tone && gain == 0.3125 {return 1}
 	}
@@ -355,8 +383,7 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 			   abs(event.beat - beat - f64(event.offset) * clock.tempo / (60 * rate)) >
 				   1e-9 {return 1}
 			for at < event.offset {
-				out[0][at] = gain * velocity
-				out[1][at] = -0.5 * out[0][at]
+				out[0][at] = velocity
 				at += 1
 			}
 			if event.flags & 1 != u16(mode == v.REALTIME) {return 1}
@@ -366,15 +393,34 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 			if event.kind == 0 && event.data.on.pitch == 113 {soft = true}
 			if event.kind == 0 && event.data.on.pitch == 114 {refuse_save = true}
 			held[id] = event.data.on.velocity if event.kind == 0 else 0
+			if event.data.on.channel == 15 && event.data.on.pitch == 116 {held[id] *= 0.5}
 			velocity = 0
 			for level in held {velocity += level}
 			if soft {velocity *= 0.5}
 		}
 		for at < data.frames {
-			out[0][at] = gain * velocity
-			out[1][at] = -0.5 * out[0][at]
+			out[0][at] = velocity
 			at += 1
 		}
+		// Apply the mapped Level points at their sample offsets. A second
+		// point at the same offset would invalidate the parameter queue.
+		next := i32(0)
+		if variable != nil {
+			qv := (^v.Queue_VTable)(variable.table)
+			for i in i32(0) ..< qv.count(variable) {
+				offset: i32
+				value: f64
+				if qv.get(variable, i, &offset, &value) != 0 ||
+				   offset < next ||
+				   offset >= data.frames {return 1}
+				for j in next ..< offset {out[0][j] *= gain}
+				gain = f32(value)
+				out[0][offset] *= gain
+				next = offset + 1
+			}
+		}
+		for j in next ..< data.frames {out[0][j] *= gain}
+		for j in i32(0) ..< data.frames {out[1][j] = -0.5 * out[0][j]}
 	} else {
 		if data.inputs != 1 {return 1}
 		for i in i32(0) ..< data.frames {

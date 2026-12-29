@@ -27,7 +27,19 @@ layout :: proc(t: ^testing.T) {
 	testing.expect_value(t, size_of(v.Factory_VTable), 7 * 8)
 	testing.expect_value(t, size_of(v.Component_VTable), 14 * 8)
 	testing.expect_value(t, size_of(v.Controller_VTable), 18 * 8)
+	testing.expect_value(t, offset_of(v.Midi_Mapping_VTable, assignment), 3 * 8)
 	testing.expect_value(t, size_of(v.Processor_VTable), 11 * 8)
+}
+
+@(test)
+midi_assignment_change :: proc(t: ^testing.T) {
+	inst := v.Instance {
+		mode       = v.REALTIME,
+		note_input = true,
+	}
+	testing.expect(t, !v.reopen_requested(&inst))
+	inst.handler.restart_flags = 1 << 5
+	testing.expect(t, v.reopen_requested(&inst))
 }
 
 @(test)

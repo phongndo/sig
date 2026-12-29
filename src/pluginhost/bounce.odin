@@ -63,8 +63,17 @@ schedule :: proc(notes: []Note, rate: int) -> (events: []Event, frames: int, err
 		start := (n.start_ms * rate + 500) / 1000
 		end := ((n.start_ms + n.duration_ms) * rate + 500) / 1000
 		frames = max(frames, end)
-		events[2 * i] = {start, i, n.key, n.velocity}
-		events[2 * i + 1] = {end, i, n.key, 0}
+		events[2 * i] = {
+			offset   = start,
+			note_id  = i,
+			key      = n.key,
+			velocity = n.velocity,
+		}
+		events[2 * i + 1] = {
+			offset  = end,
+			note_id = i,
+			key     = n.key,
+		}
 	}
 	sort_events(events)
 	return

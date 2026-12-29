@@ -56,7 +56,7 @@ stream_instrument :: proc(p: ^m.Page, format, path, id, state, staged: string) -
 instrument_blocks :: proc(p: ^m.Page, inst: ^host.Instance) -> string {
 	keys: m.Keys
 	notes: [m.MAX_NOTES]m.Note
-	events: [m.MAX_NOTES]host.Event
+	events: [m.MAX_LIVE_EVENTS]host.Event
 	values: [m.MAX_CHANGES]m.Control
 	changes: [m.MAX_CHANGES]host.Setting
 	// The native processor may retain its bus pointers until deactivation.
@@ -90,17 +90,10 @@ instrument_blocks :: proc(p: ^m.Page, inst: ^host.Instance) -> string {
 			continue
 		}
 		count := m.notes(&keys, p, &notes)
-		for e, i in notes[:count] {
-			events[i] = {
-				offset   = e.offset,
-				note_id  = e.id,
-				key      = e.pitch,
-				velocity = e.velocity,
-			}
-		}
+		packet := instrument_events(notes[:count], m.gestures(&keys), &events)
 		n := m.drain_controls(p, &values)
 		for v, i in values[:n] {changes[i] = {v.id, v.value}}
-		if !host.process_live(inst, input, output, events[:count], changes[:n], frame, tempo) {
+		if !host.process_live(inst, input, output, packet, changes[:n], frame, tempo) {
 			return host.live_error_message(inst.live_error)
 		}
 		// Capacity is a multiple of the block size. The block cannot straddle
@@ -115,4 +108,36 @@ instrument_blocks :: proc(p: ^m.Page, inst: ^host.Instance) -> string {
 		sync.atomic_store(&p.write, head)
 	}
 	return ""
+}
+
+@(private)
+instrument_events :: proc(
+	notes: []m.Note,
+	gestures: []m.Gesture,
+	events: ^[m.MAX_LIVE_EVENTS]host.Event,
+) -> []host.Event {
+	// Keep controller ordering at ties without inserting fake notes into
+	// the performance transcript. Typing shares MIDI channel 1.
+	i, j := 0, 0
+	for i < len(notes) || j < len(gestures) {
+		if j < len(gestures) && gestures[j].before == i {
+			g := gestures[j]
+			events[i + j] = {
+				offset = g.offset,
+				midi   = g.msg,
+			}
+			j += 1
+		} else {
+			e := notes[i]
+			events[i + j] = {
+				offset   = e.offset,
+				note_id  = e.id,
+				key      = e.pitch,
+				velocity = e.velocity,
+				channel  = e.channel & 15,
+			}
+			i += 1
+		}
+	}
+	return events[:i + j]
 }

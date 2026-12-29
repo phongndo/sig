@@ -38,6 +38,8 @@ Instance :: struct {
 	host:                                                             Loop_Owner,
 	handler:                                                          Handler,
 	mode:                                                             i32,
+	note_channels:                                                    int,
+	midi:                                                             [16][3]Binding,
 	queue_storage:                                                    []Queue,
 	prepared_count:                                                   int,
 	initialized, separate, controller_initialized, handler_installed: bool,
@@ -255,8 +257,12 @@ open :: proc(
 			if n == 0 || dir != 0 {continue}
 			b: Bus_Info
 			if c.v.bus_info(c, kind, dir, 0, &b) != 0 {return nil, "cannot inspect VST3 input bus"}
-			if kind ==
-			   0 {inst.audio_input = b.kind == 0} else {inst.note_input = b.kind == 0 && b.channels > 0}
+			if kind == 0 {
+				inst.audio_input = b.kind == 0
+			} else if b.kind == 0 && b.channels > 0 {
+				inst.note_input = true
+				inst.note_channels = min(int(b.channels), 16)
+			}
 		}
 	}
 	ok = true

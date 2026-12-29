@@ -34,7 +34,15 @@ push :: proc "contextless" (p: ^Page, queue: ^Commands, msg: u32, stamp_ms := u3
 	}
 	epoch := sync.atomic_load(&p.note_epoch)
 	w := sync.atomic_load(&queue.write)
-	if w - sync.atomic_load(&queue.read) >= EVENTS {
+	depth := w - sync.atomic_load(&queue.read)
+	// Reserve room for all voice releases and pedal-up behind a flood.
+	// The worker neutralizes touched controllers on this overrun. It
+	// needs no extra slot and never releases a key for a lost gesture.
+	if depth >= EVENTS - MAX_VOICES - 1 && queue == &p.midi && controller(msg) >= 0 {
+		sync.atomic_add(&p.dropped, 1)
+		return false
+	}
+	if depth >= EVENTS {
 		sync.atomic_add(&p.dropped, 1)
 		request_panic(p)
 		return false

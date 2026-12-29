@@ -95,7 +95,9 @@ notes and lets you play again immediately.
 The displayed plug-in delay excludes device and queue latency. An underrun
 ramps down the last sample, and a nonresponsive process is stopped.
 The editor does not execute plug-in code in its callback.
-System-exclusive messages, aftertouch, MIDI learn, persistent third-party
+Try the [pitch wheel, modulation and channel pressure](midi-expression.md)
+on a compatible instrument. Only the WAV captures how those gestures sound.
+System-exclusive messages, polyphonic aftertouch, MIDI learn, persistent third-party
 inserts and restoring live instances with the project remain future work.
 
 If the instrument stops, check the message below its controls. A restart

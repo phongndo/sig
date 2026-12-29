@@ -166,6 +166,8 @@ reports identical timestamps can still make notes sound together. Device
 latency is uncompensated. [Live plug-ins](plugins.md#play-an-instrument-live)
 follow the same 10 ms timing window, including across 128-frame worker
 blocks. Playing on the computer keyboard starts on a block boundary.
+A compatible plug-in can also receive [pitch bend, modulation and channel
+pressure](midi-expression.md). The sampler ignores those messages.
 Plug-in notes stay outside the sampler take. In **Play live**, use
 [Record](plugins.md#record-an-instrument) to save a performance with
 its own audio and MIDI. The sampler waits to reload until you leave

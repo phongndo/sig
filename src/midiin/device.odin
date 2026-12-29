@@ -30,9 +30,8 @@ INPUT_FILTER ::
 	pm.FILT_REALTIME |
 	pm.FILT_SYSEX |
 	pm.FILT_SYSTEMCOMMON |
-	pm.FILT_AFTERTOUCH |
-	pm.FILT_PROGRAM |
-	pm.FILT_PITCHBEND
+	pm.FILT_POLY_AFTERTOUCH |
+	pm.FILT_PROGRAM
 
 Device :: struct {
 	id:            int,
@@ -206,8 +205,15 @@ set_test_driver :: proc(drv: ^Driver) -> bool {
 	return true
 }
 
+// Only the live instrument accepts these filtered messages. Keep them
+// out of the sampler's note queue even when the instrument is disarmed.
+expression :: proc "contextless" (msg: u32) -> bool {
+	status := msg & 0xf0
+	return status == 0xd0 || status == 0xe0 || (status == 0xb0 && (msg >> 8) & 255 == 1)
+}
+
 // Filter a raw PortMidi packed message (low byte status, data1<<8, data2<<16)
-// to Note Off (0x8n), Note On (0x9n), and CC 64, 120, 121, 123 only.
+// to notes, channel pressure, pitch bend and CC 1, 64, 120, 121, 123.
 filter_message :: proc "contextless" (raw: u32) -> (u32, bool) {
 	status := raw & 0xFF
 	data1 := (raw >> 8) & 0xFF
@@ -215,15 +221,17 @@ filter_message :: proc "contextless" (raw: u32) -> (u32, bool) {
 	if status < 0x80 || status >= 0xF0 {
 		return 0, false
 	}
+	// Channel pressure has just one data byte. Ignore driver padding.
+	if status & 0xf0 == 0xd0 && data1 < 128 {return raw & 0xffff, true}
 	if (data1 | data2) & 0x80 != 0 {
 		return 0, false
 	}
 	switch status & 0xF0 {
-	case 0x80, 0x90:
+	case 0x80, 0x90, 0xe0:
 		return raw & 0x00FF_FFFF, true
 	case 0xB0:
 		switch data1 {
-		case 64, 120, 121, 123:
+		case 1, 64, 120, 121, 123:
 			return raw & 0x00FF_FFFF, true
 		}
 	}

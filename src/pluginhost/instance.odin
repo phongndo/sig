@@ -41,6 +41,9 @@ Setting :: vst.Setting
 
 Event :: struct {
 	offset, note_id, key, velocity: int,
+	channel:                        int,
+	// A nonzero packed controller message replaces all note fields.
+	midi:                           u32,
 }
 
 Instance :: struct {
@@ -52,6 +55,7 @@ Instance :: struct {
 	vst_instance:                 ^vst.Instance,
 	clap_events:                  []clap.Event,
 	vst_events:                   []vst.Event,
+	vst_midi:                     []vst.Midi_Event,
 	live:                         bool,
 	live_error:                   Live_Error,
 	rate, max_frames, next_frame: int,
@@ -216,6 +220,7 @@ prepare_native :: proc(inst: ^Instance, rate, max_frames: int, overrides: []Sett
 	if problem != "" {return problem}
 	if p := inst.vst_instance; p != nil {
 		inst.vst_events = make([]vst.Event, MAX_NOTES * 2)
+		if inst.live && p.note_input {inst.vst_midi = make([]vst.Midi_Event, MAX_NOTES * 2)}
 		if why := vst.prepare(p, rate, max_frames, settings); why != "" {return why}
 		inst.latency, inst.tail = p.latency, p.tail
 		return ""
@@ -253,11 +258,28 @@ processor_timing :: proc(inst: ^Instance) -> (latency, tail: int) {
 }
 
 @(private)
+valid_controller :: proc(msg: u32) -> bool {
+	if msg & 0xff808000 != 0 {return false}
+	switch msg & 0xf0 {
+	case 0xb0:
+		return (msg >> 8) & 127 == 1
+	case 0xd0:
+		return msg >> 16 == 0
+	case 0xe0:
+		return true
+	}
+	return false
+}
+
+@(private)
 valid_events :: proc(events: []Event, frames, n_settings: int) -> bool {
 	if len(events) > MAX_NOTES * 2 ||
 	   len(events) + n_settings > clap.MAX_EVENTS_PER_BLOCK {return false}
 	for e, i in events {
-		if e.key < 0 ||
+		if e.channel < 0 ||
+		   e.channel >= 16 ||
+		   (e.midi != 0 && !valid_controller(e.midi)) ||
+		   e.key < 0 ||
 		   e.key > 127 ||
 		   e.velocity < 0 ||
 		   e.velocity > 127 ||
@@ -281,14 +303,26 @@ process :: proc(
 ) -> bool {
 	if !inst.live && !valid_events(events, len(output[0]), 0) {return false}
 	if p := inst.vst_instance; p != nil {
-		notes := inst.vst_events[:len(events)]
-		for e, i in events {
+		notes := inst.vst_events
+		n, mapped := 0, 0
+		for e in events {
+			if e.midi != 0 {
+				if !inst.live {return false}
+				inst.vst_midi[mapped] = {i32(e.offset), e.midi}
+				mapped += 1
+				continue
+			}
+			// Keep single-channel instruments playable from any keyboard.
+			ch := i16(e.channel) if e.channel < p.note_channels else 0
+			i := n
+			n += 1
 			notes[i] = {
 				offset = i32(e.offset),
 				flags  = u16(inst.live),
 			}
 			if e.velocity > 0 {
 				notes[i].data.on = {
+					channel  = ch,
 					pitch    = i16(e.key),
 					id       = i32(e.note_id),
 					velocity = f32(e.velocity) / 127,
@@ -296,8 +330,9 @@ process :: proc(
 			} else {
 				notes[i].kind = 1
 				notes[i].data.off = {
-					pitch = i16(e.key),
-					id    = i32(e.note_id),
+					channel = ch,
+					pitch   = i16(e.key),
+					id      = i32(e.note_id),
 				}
 			}
 		}
@@ -306,7 +341,7 @@ process :: proc(
 		p.transport.denominator = i32(pos.meter.denominator)
 		p.transport.project_frame = pos.frame
 		p.transport.continuous_frame = pos.frame
-		ok := vst.process(p, input, output, notes, pos.beat, settings)
+		ok := vst.process(p, input, output, notes[:n], pos.beat, settings, inst.vst_midi[:mapped])
 		if !ok && inst.live {
 			inst.live_error = .VST3_Restart if vst.reopen_requested(p) else .VST3_Process
 		}
@@ -334,8 +369,21 @@ process :: proc(
 			flags    = clap.EVENT_IS_LIVE,
 		}
 	}
-	for e, i in events {
-		notes[len(settings) + i] = clap.Note_Event {
+	used := len(settings)
+	for e in events {
+		if e.midi != 0 {
+			if !inst.live {return false}
+			if !inst.clap_instance.ports.supports_midi {continue}
+			notes[used] = clap.Midi_Event {
+				flags         = clap.EVENT_IS_LIVE,
+				sample_offset = u32(e.offset),
+				data          = {u8(e.midi), u8(e.midi >> 8), u8(e.midi >> 16)},
+			}
+			used += 1
+			continue
+		}
+		notes[used] = clap.Note_Event {
+			channel       = i16(e.channel),
 			flags         = clap.EVENT_IS_LIVE if inst.live else 0,
 			sample_offset = u32(e.offset),
 			note_id       = i32(e.note_id),
@@ -343,7 +391,9 @@ process :: proc(
 			kind          = .Note_On if e.velocity > 0 else .Note_Off,
 			velocity      = f64(e.velocity) / 127,
 		}
+		used += 1
 	}
+	notes = notes[:used]
 	clock := clap_transport(pos)
 	_, err := clap.process(
 		inst.clap_instance,

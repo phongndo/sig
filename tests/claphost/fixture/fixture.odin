@@ -463,12 +463,27 @@ apply_event :: proc "c" (
 			}
 		}
 	case claphost.EVENT_MIDI:
-		if !s.midi_only || hdr.size != size_of(claphost.Event_Midi) {return}
+		if s.kind != .Tone_Instrument || hdr.size != size_of(claphost.Event_Midi) {return}
 		ev := (^claphost.Event_Midi)(hdr)
 		if ev.port_index != 0 || ev.data[1] > 127 || ev.data[2] > 127 {return}
-		switch ev.data[0] {
+		// A tiny test synth routes all three controllers on channel 16
+		// to Level. Other channels deliberately ignore them.
+		if ev.data[0] & 15 == 15 && hdr.flags & claphost.EVENT_IS_LIVE != 0 {
+			switch ev.data[0] {
+			case 0xbf:
+				if ev.data[1] == 1 {s.param_value = f64(ev.data[2]) / 127}
+			case 0xdf:
+				if ev.data[2] == 0 {s.param_value = f64(ev.data[1]) / 127}
+			case 0xef:
+				v := int(ev.data[1]) + 128 * int(ev.data[2])
+				s.param_value = f64(v) / 16384 if v <= 8192 else 1 - f64(16383 - v) / 16382
+			}
+		}
+		if !s.midi_only {return}
+		switch ev.data[0] & 0xf0 {
 		case 0x90:
 			s.held[ev.data[1]] = f64(ev.data[2]) / 127
+			if ev.data[0] == 0x9f && ev.data[1] == 116 {s.held[ev.data[1]] *= 0.5}
 		case 0x80:
 			s.held[ev.data[1]] = 0
 		}
@@ -484,6 +499,7 @@ apply_event :: proc "c" (
 		if ne.key == 113 {s.soft = true}
 		if ne.key == 114 {s.refuse_save = true}
 		s.held[ne.note_id] = ne.velocity
+		if ne.channel == 15 && ne.key == 116 {s.held[ne.note_id] *= 0.5}
 		s.note_velocity = 0
 		for level in s.held {s.note_velocity += level}
 	case claphost.EVENT_NOTE_OFF, claphost.EVENT_NOTE_CHOKE:
@@ -797,7 +813,7 @@ note_ports_get :: proc "c" (
 	)
 	dialect := claphost.NOTE_DIALECT_MIDI if s.midi_only else claphost.NOTE_DIALECT_CLAP
 	if host_ports == nil || host_ports.supported_dialects(s.host) & dialect == 0 {return false}
-	info.supported_dialects = dialect
+	info.supported_dialects = dialect | claphost.NOTE_DIALECT_MIDI
 	info.preferred_dialect = dialect
 	copy_ascii(info.name[:], "Note In")
 	return true

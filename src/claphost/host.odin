@@ -126,7 +126,16 @@ Param_Event :: struct {
 	flags:         u32,
 }
 
+// Raw MIDI 1.0 controllers on the first note input. A dual-dialect port
+// still receives each note exactly once as a native note with its ID.
+Midi_Event :: struct {
+	sample_offset: u32,
+	data:          [3]u8,
+	flags:         u32,
+}
+
 Event :: union {
+	Midi_Event,
 	Param_Event,
 	Note_Event,
 }
@@ -160,6 +169,7 @@ Port_Caps :: struct {
 	supports_in_place: bool,
 	note_in_count:     u32,
 	note_dialect:      u32,
+	supports_midi:     bool,
 }
 
 Host_Requests :: struct {
@@ -1035,6 +1045,22 @@ encode_input_events :: proc(inst: ^Instance, frames: u32, events: []Event) -> (u
 				key = -1,
 				value = e.value,
 			}
+		case Midi_Event:
+			if !inst.ports.supports_midi ||
+			   e.sample_offset >= frames ||
+			   e.sample_offset < prev_time {
+				return 0, .Event_Invalid
+			}
+			prev_time = e.sample_offset
+			inst.in_storage[i].midi = {
+				header = {
+					size = size_of(Event_Midi),
+					time = e.sample_offset,
+					type = EVENT_MIDI,
+					flags = e.flags,
+				},
+				data = e.data,
+			}
 		case Note_Event:
 			if e.sample_offset >= frames || (i > 0 && e.sample_offset < prev_time) {
 				return 0, .Event_Invalid
@@ -1148,6 +1174,7 @@ probe_ports :: proc(inst: ^Instance, desc: Descriptor) -> (Port_Caps, Error) {
 		caps.note_in_count = inst.note_ports.count(inst.plugin, true)
 		info: Note_Port_Info
 		if caps.note_in_count != 0 && inst.note_ports.get(inst.plugin, 0, true, &info) {
+			caps.supports_midi = info.supported_dialects & NOTE_DIALECT_MIDI != 0
 			if info.supported_dialects & NOTE_DIALECT_CLAP != 0 {
 				caps.note_dialect = NOTE_DIALECT_CLAP
 			} else if info.supported_dialects & NOTE_DIALECT_MIDI != 0 {

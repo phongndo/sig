@@ -1,0 +1,51 @@
+# Playing an instrument with MIDI expression
+
+Choose a MIDI input, arm a trusted [CLAP or VST3 instrument](plugins.md)
+and hold a note while moving the pitch or modulation wheel. A keyboard
+with channel aftertouch can also change the sound as you press harder.
+Try MIDI channel 1 first. The instrument and its preset determine what
+you hear, including the pitch bend range.
+
+Sig sends 14-bit pitch bend, 7-bit modulation (CC1) and 7-bit channel
+pressure. Hardware events share the notes' timing, including short bursts
+up to 10 ms. Computer keys play on MIDI channel 1, so a hardware wheel
+on that channel can affect them too. The built-in sampler ignores these
+three messages. Polyphonic aftertouch, MPE, MIDI 2.0 and MIDI learn
+are outside this path.
+
+**Keep the stereo WAV for the performance you heard.** The accompanying
+MIDI file is a note transcript. It preserves note timing, channels,
+velocity and sustain-adjusted durations. It omits wheel and pressure
+movements. They do not create project automation or update Sig's
+parameter sliders.
+
+## Which instruments respond
+
+- **CLAP** uses the first [note input](https://github.com/free-audio/clap/blob/e0657772aac32bb40ab383d9bc2e342ee77aab6a/include/clap/ext/note-ports.h).
+  A MIDI 1.0 port receives raw MIDI notes and controllers. If the port also
+  supports native CLAP notes, Sig sends native notes with IDs and raw MIDI
+  controllers. Each note is [encoded only once](https://github.com/free-audio/clap/blob/e0657772aac32bb40ab383d9bc2e342ee77aab6a/include/clap/events.h).
+  Some dual-dialect instruments ignore mixed events. A native-only CLAP
+  port gets notes without these controllers.
+- **VST3** uses the first event input and the instrument's
+  [IMidiMapping assignments](https://steinbergmedia.github.io/vst3_doc/vstinterfaces/classSteinberg_1_1Vst_1_1IMidiMapping.html).
+  Sig sends timed changes only to exposed, writable parameter IDs mapped on
+  the incoming channel. If two messages address one parameter at the same
+  sample, the last wins. The instrument decides how to interpolate changes.
+  Outside the bus's declared channel range, notes fall back to MIDI
+  channel 1 and controllers are ignored. Reopen the instrument if its
+  assignments change.
+
+## Releasing notes
+
+CC64 holds released keys on the sending channel. CC121 lifts that pedal,
+finishes deferred notes and returns changed controllers to neutral while
+you keep playing held keys. CC120 and CC123 release all voices on that
+channel. Panic releases every voice and resets changed controllers.
+Neutral means centered bend, zero modulation and zero pressure.
+
+If controller traffic overwhelms the input queue, Sig protects note releases
+and pedal messages first. It discards the overloaded batch of wheel and
+pressure changes and returns those controllers to neutral. Move a wheel
+again to resume control. If the note queue itself fills, Sig releases the
+held notes.

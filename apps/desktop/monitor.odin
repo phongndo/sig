@@ -444,7 +444,7 @@ monitor_update :: proc(e: ^Editor) -> bool {
 		m.dropped = dropped
 		// The child may already have recovered and accepted newer keys.
 		// Keep physical bindings until key-up so their releases still arrive.
-		notice(&b.status, "Live input overflow · released all notes", true)
+		notice(&b.status, "Live MIDI overflow · check held notes and controllers", true)
 		refresh = true
 	}
 	if held := sync.atomic_load(&p.held); held != m.held_notes {

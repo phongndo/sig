@@ -5,6 +5,7 @@ import "core:dynlib"
 import "core:fmt"
 import "core:math"
 import "core:os"
+import "core:sync"
 import "core:testing"
 
 @(private)
@@ -14,8 +15,15 @@ Fixture_Handle :: struct {
 	owned:    bool,
 }
 
+// The fixture libraries have static plug-in state. Serialize even
+// caller-supplied images under the default parallel test runner.
+@(private)
+fixture_lock: sync.Mutex
+
 @(private)
 acquire_fixture :: proc(t: ^testing.T, kind := "clap") -> (fh: Fixture_Handle, ok: bool) {
+	sync.mutex_lock(&fixture_lock)
+	defer if !ok {sync.mutex_unlock(&fixture_lock)}
 	env := "SIG_VST3_FIXTURE" if kind == "vst3" else "SIG_CLAP_FIXTURE"
 	if env_path, found := os.lookup_env(env, context.allocator); found {
 		if len(env_path) > 0 {
@@ -24,6 +32,15 @@ acquire_fixture :: proc(t: ^testing.T, kind := "clap") -> (fh: Fixture_Handle, o
 		delete(env_path)
 	}
 
+	when ODIN_OS == .Darwin {
+		return cached_fixture(t, kind)
+	} else {
+		return build_fixture(t, kind)
+	}
+}
+
+@(private)
+build_fixture :: proc(t: ^testing.T, kind: string) -> (Fixture_Handle, bool) {
 	tmp, err := os.mkdir_temp("", "sig-claphost-fixture-*", context.allocator)
 	if !testing.expect(t, err == nil, "mkdir_temp for fixture") {return {}, false}
 
@@ -79,7 +96,12 @@ acquire_fixture :: proc(t: ^testing.T, kind := "clap") -> (fh: Fixture_Handle, o
 
 @(private)
 release_fixture :: proc(fh: ^Fixture_Handle) {
-	if fh == nil {return}
+	destroy_fixture(fh)
+	sync.mutex_unlock(&fixture_lock)
+}
+
+@(private)
+destroy_fixture :: proc(fh: ^Fixture_Handle) {
 	if len(fh.temp_dir) > 0 {
 		_ = os.remove_all(fh.temp_dir)
 		delete(fh.temp_dir)

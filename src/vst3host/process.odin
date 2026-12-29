@@ -6,8 +6,8 @@ import "base:intrinsics"
 MAX_LIVE_SETTINGS :: 64
 
 @(private)
-// Reload, bus layout, latency, parameter flags/steps, or ID mapping changed.
-REOPEN_FLAGS :: (1 << 0) | (1 << 1) | LATENCY_CHANGED | (1 << 4) | (1 << 11)
+// Reload, bus layout, latency, parameter flags/steps, MIDI or ID mapping changed.
+REOPEN_FLAGS :: (1 << 0) | (1 << 1) | LATENCY_CHANGED | (1 << 4) | (1 << 5) | (1 << 11)
 
 @(private)
 LATENCY_CHANGED :: 1 << 3
@@ -148,7 +148,7 @@ prepare :: proc(inst: ^Instance, rate, max_frames: int, settings: []Setting) -> 
 	inst.events.obj = {&event_table, IID_EVENTS, 1}
 	// Keep the first block's restored values until process. Reserve room
 	// for additional controls arriving alongside the very first notes.
-	extra := MAX_LIVE_SETTINGS if inst.mode == REALTIME else 0
+	extra := MAX_LIVE_SETTINGS + prepare_midi(inst, max_frames) if inst.mode == REALTIME else 0
 	inst.queue_storage = make([]Queue, len(settings) + extra)
 	for &q in inst.queue_storage {q.obj = {&queue_table, IID_QUEUE, 1}}
 	inst.changes.queues = inst.queue_storage[:len(settings)]
@@ -194,11 +194,13 @@ process :: proc(
 	events: []Event,
 	beat := -1.0,
 	settings: []Setting = nil,
+	midi: []Midi_Event = nil,
 ) -> bool {
 	if inst == nil ||
 	   !inst.processing ||
 	   len(settings) > MAX_LIVE_SETTINGS ||
-	   (len(settings) > 0 && inst.mode != REALTIME) ||
+	   ((len(settings) + len(midi) > 0) && inst.mode != REALTIME) ||
+	   len(midi) > MAX_MIDI_EVENTS ||
 	   len(events) > 512 ||
 	   (len(events) > 0 && !inst.note_input) {return false}
 	n := len(output[0])
@@ -219,6 +221,11 @@ process :: proc(
 		   (i > 0 && e.offset < events[i - 1].offset) {return false}
 		e.beat = t.beat + f64(e.offset) * beats_per_frame
 	}
+	for e, i in midi {
+		if e.offset < 0 ||
+		   int(e.offset) >= n ||
+		   (i > 0 && e.offset < midi[i - 1].offset) {return false}
+	}
 	if reopen_requested(inst) {return false}
 	// The DSP receives one queue per ID. A live edit on the first block
 	// replaces its prepared value. No controller/UI code runs here.
@@ -231,6 +238,7 @@ process :: proc(
 		inst.queue_storage[i].id = s.id
 		inst.queue_storage[i].value = s.value
 	}
+	used = queue_midi(inst, midi, used)
 	inst.changes.queues = inst.queue_storage[:used]
 	for row, dir in inst.buses {
 		for &bus, i in row {
@@ -257,6 +265,7 @@ process :: proc(
 	p := inst.processor
 	status := p.v.process(p, &data)
 	inst.events.events = nil
+	if len(midi) > 0 {for &q in inst.changes.queues {q.count = 0}}
 	inst.changes.queues = nil
 	t.project_frame += i64(n)
 	t.continuous_frame = t.project_frame

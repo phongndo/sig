@@ -61,17 +61,29 @@ instrument :: proc(t: ^testing.T, kind, path, id: string) {
 		testing.expect(t, !block(p, out, start, settings = {change}))
 		testing.expect_value(t, p.live_error, h.Live_Error.Bad_Parameter)
 	}
-	for event in ([]h.Event{{128, 1, 0, 0}, {0, 256, 0, 0}, {0, 1, 128, 0}, {0, 1, 0, 128}}) {
+	for event in ([]h.Event{{offset = 128}, {note_id = 256}, {key = 128}, {velocity = 128}}) {
 		testing.expect(t, !block(p, out, start, {event}))
 	}
-	testing.expect(t, !block(p, out, start, {{1, 0, 60, 127}, {0, 0, 60, 0}}))
+	testing.expect(t, !block(p, out, start, {{offset = 1, key = 60, velocity = 127}, {key = 60}}))
 	full: [512]h.Event
 	testing.expect(t, !block(p, out, start, full[:], {{10, 1}}))
 	testing.expect_value(t, h.live_error_message(p.live_error), "Invalid live instrument events")
 
 	// The first live edit replaces the prepared queue entry with the same
 	// ID. Sustain across unequal block sizes, then release and retrigger.
-	testing.expect(t, block(p, out, start, {{3, 7, 60, 127}, {127, 8, 64, 127}}, {{10, 0.25}}))
+	testing.expect(
+		t,
+		block(
+			p,
+			out,
+			start,
+			{
+				{offset = 3, note_id = 7, key = 60, velocity = 127},
+				{offset = 127, note_id = 8, key = 64, velocity = 127},
+			},
+			{{10, 0.25}},
+		),
+	)
 	testing.expect_value(t, h.live_error_message(p.live_error), "")
 	for left, i in out[0] {
 		want: f32 = 0 if i < 3 else 0.25 if i < 127 else 0.5
@@ -86,7 +98,17 @@ instrument :: proc(t: ^testing.T, kind, path, id: string) {
 	out = {samples[0][:7], samples[1][:7]}
 	testing.expect(
 		t,
-		block(p, out, start + 384, {{0, 7, 60, 0}, {0, 9, 60, 127}, {2, 8, 64, 0}, {6, 9, 60, 0}}),
+		block(
+			p,
+			out,
+			start + 384,
+			{
+				{note_id = 7, key = 60},
+				{note_id = 9, key = 60, velocity = 127},
+				{offset = 2, note_id = 8, key = 64},
+				{offset = 6, note_id = 9, key = 60},
+			},
+		),
 	)
 	for x, i in out[0] {
 		want: f32 = 0.25 if i < 2 else 0.125 if i < 6 else 0
@@ -96,6 +118,8 @@ instrument :: proc(t: ^testing.T, kind, path, id: string) {
 	testing.expect(t, block(p, out, start + 391, tempo = 106))
 	testing.expect_value(t, out[0][0], f32(0))
 
+	controller_blocks(t, p, start + 392)
+	controller_child(t, kind, path, id)
 	// A restart or structural rescan invalidates the prepared instance.
 	message := "VST3 configuration changed. Reopen the plug-in."
 	if kind == "clap" {
@@ -114,9 +138,9 @@ instrument :: proc(t: ^testing.T, kind, path, id: string) {
 		table := (^v.Handler_VTable)(handler.table)
 		_ = table.restart(handler, 1 << 1)
 	}
-	testing.expect(t, !block(p, out, start + 392))
+	testing.expect(t, !block(p, out, start + 648))
 	testing.expect_value(t, h.live_error_message(p.live_error), message)
-	testing.expect(t, !block(p, out, start + 392))
+	testing.expect(t, !block(p, out, start + 648))
 	testing.expect_value(t, h.live_error_message(p.live_error), message)
 }
 
@@ -138,7 +162,7 @@ effect :: proc(t: ^testing.T, kind, path, id: string, expect_nan := false) {
 	testing.expect(t, !block(p, output, 0, input = input))
 	dry[0][2] = 0
 	testing.expect(t, !block(p, input, 0, input = input))
-	testing.expect(t, !block(p, output, 0, {{0, 0, 60, 127}}, input = input))
+	testing.expect(t, !block(p, output, 0, {{key = 60, velocity = 127}}, input = input))
 	testing.expect(t, block(p, output, 0, input = input))
 	testing.expect_value(t, wet[1][1], f32(-0.25))
 	if expect_nan {

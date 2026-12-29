@@ -37,8 +37,17 @@ read_score :: proc(
 		start := score.start_tick + n.tick
 		on := model.frame(start, score.tempo_milli, rate) - first
 		off := model.frame(start + n.duration, score.tempo_milli, rate) - first
-		events[2 * i] = {on, i, n.key, n.velocity}
-		events[2 * i + 1] = {off, i, n.key, 0}
+		events[2 * i] = {
+			offset   = on,
+			note_id  = i,
+			key      = n.key,
+			velocity = n.velocity,
+		}
+		events[2 * i + 1] = {
+			offset  = off,
+			note_id = i,
+			key     = n.key,
+		}
 	}
 	sort_events(events)
 	return

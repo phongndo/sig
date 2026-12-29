@@ -20,6 +20,7 @@ Gate :: struct {
 }
 
 Keys :: struct {
+	wheels: Wheels,
 	voices: [MAX_VOICES]Gate,
 	pedal:  [17]bool,
 	serial: u64,
@@ -116,6 +117,7 @@ offset_in_block :: proc(keys: ^Keys, stamp_ms: u32) -> int {
 // Snapshot both write heads before the generation. A concurrent panic
 // may invalidate older events, never a fresh event behind the snapshot.
 notes :: proc(keys: ^Keys, p: ^Page, dst: ^[MAX_NOTES]Note) -> int {
+	dropped := sync.atomic_load(&p.dropped)
 	queues := [2]^Commands{&p.midi, &p.keyboard}
 	r, w: [2]u32
 	bad := false
@@ -125,11 +127,24 @@ notes :: proc(keys: ^Keys, p: ^Page, dst: ^[MAX_NOTES]Note) -> int {
 	}
 	epoch := sync.atomic_load(&p.note_epoch)
 	count := 0
-	if bad || keys.epoch != epoch {
+	keys.wheels.count = 0
+	panic_requested := bad || keys.epoch != epoch
+	if panic_requested {
 		keys.epoch = epoch
 		keys.burst = {}
 		count = release_all(keys, dst[:])
+		keys.wheels.skip = 0
 	}
+	if !bad && dropped != keys.wheels.dropped {
+		// A discarded controller might have been the wheel springing
+		// back. Skip expression in the overloaded snapshot, including
+		// events still scheduled across later blocks. Keys keep priority.
+		keys.wheels.skip = w[0] - r[0]
+	}
+	if panic_requested || dropped != keys.wheels.dropped {
+		for _, ch in keys.wheels.touched {reset_wheels(&keys.wheels, ch, count, 0)}
+	}
+	keys.wheels.dropped = dropped
 	if bad {r = w}
 
 	// Resolve gates in actual sample order. Preserve the historical tie
@@ -138,17 +153,22 @@ notes :: proc(keys: ^Keys, p: ^Page, dst: ^[MAX_NOTES]Note) -> int {
 	for pass in 0 ..< 3 {
 		i := 1 if pass == 1 else 0
 		offset := 0
-		for r[i] != w[i] && count <= MAX_NOTES - MAX_VOICES {
+		for r[i] != w[i] &&
+		    count <= MAX_NOTES - MAX_VOICES &&
+		    count + keys.wheels.count <= MAX_LIVE_EVENTS - MAX_VOICES - 3 {
 			ev := queues[i].messages[r[i] & (EVENTS - 1)]
-			if ev.epoch == epoch {
+			skip := i == 0 && keys.wheels.skip > 0 && controller(ev.msg) >= 0
+			if ev.epoch == epoch && !skip {
 				if i == 0 {
 					offset = max(offset, offset_in_block(keys, ev.stamp_ms))
 					if offset >= BLOCK || (pass == 0 && offset > 0) {break}
+					gesture(&keys.wheels, ev.msg, count, offset)
 				}
 				n := receive(keys, ev.msg, i == 1, dst[count:])
 				for &note in dst[count:count + n] {note.offset = offset}
 				count += n
 			}
+			if i == 0 && keys.wheels.skip > 0 {keys.wheels.skip -= 1}
 			r[i] += 1
 		}
 	}

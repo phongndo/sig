@@ -42,6 +42,8 @@ Queue :: struct {
 	using obj: Object,
 	id:        u32,
 	value:     f64,
+	points:    []Point,
+	count:     int,
 }
 
 @(private)
@@ -131,9 +133,15 @@ changes_table := Changes_VTable {
 queue_table := Queue_VTable {
 	base = UNKNOWN,
 	id = proc "c" (self: ^Queue) -> u32 {return self.id},
-	count = proc "c" (self: ^Queue) -> i32 {return 1},
+	count = proc "c" (self: ^Queue) -> i32 {return i32(max(1, self.count))},
 	get = proc "c" (self: ^Queue, index: i32, offset: ^i32, value: ^f64) -> i32 {
-		if index != 0 || offset == nil || value == nil {return 1}
+		if index < 0 || offset == nil || value == nil {return 1}
+		if int(index) < self.count {
+			p := self.points[index]
+			offset^, value^ = p.offset, p.value
+			return 0
+		}
+		if index != 0 {return 1}
 		offset^ = 0
 		value^ = self.value
 		return 0

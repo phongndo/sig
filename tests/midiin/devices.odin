@@ -60,12 +60,25 @@ midiin_driver_free_message_parser :: proc(t: ^testing.T) {
 		testing.expect_value(t, got, on)
 	}
 
-	// Only CC 64, 120, 121, 123 pass on all 16 channels; all other CCs are dropped.
+	// Two-byte pressure ignores padding. Wheel messages use both data bytes.
+	for ch in u8(0) ..< 16 {
+		p := pack(0xd0 | ch, 65, 0)
+		got, ok := midiin.filter_message(p | 0xffff0000)
+		testing.expect(t, ok && got == p && midiin.expression(got))
+		for value in ([]u8{0, 1, 64, 127}) {
+			raw := pack(0xe0 | ch, 127 - value, value)
+			got, ok = midiin.filter_message(raw)
+			testing.expect(t, ok && got == raw && midiin.expression(got))
+		}
+	}
+
+	// Only CC 1, 64, 120, 121, 123 pass on all 16 channels.
 	for ch in u8(0) ..< 16 {
 		for cc in u8(0) ..< 128 {
 			raw := pack(0xB0 | ch, cc, 127)
 			got, ok := midiin.filter_message(raw)
-			want := cc == 64 || cc == 120 || cc == 121 || cc == 123
+			testing.expect_value(t, midiin.expression(raw), cc == 1)
+			want := cc == 1 || cc == 64 || cc == 120 || cc == 121 || cc == 123
 			testing.expect_value(t, ok, want)
 			if want {
 				testing.expect_value(t, got, raw)
@@ -75,16 +88,17 @@ midiin_driver_free_message_parser :: proc(t: ^testing.T) {
 		}
 	}
 
-	// Rejected statuses: zero panic sentinel, data bytes, aftertouch, program,
-	// pitch bend, SysEx, system common, real-time, and invalid 8-bit data bytes.
+	// Rejected statuses: zero panic sentinel, data bytes, poly pressure,
+	// program, SysEx, system common, real-time, and invalid 8-bit data bytes.
 	rejected := []u32 {
 		0,
 		pack(0x00, 60, 100),
 		pack(0x7F, 60, 100),
 		pack(0xA0, 60, 64), // poly aftertouch
 		pack(0xC0, 12, 0), // program change
-		pack(0xD0, 64, 0), // channel pressure
-		pack(0xE0, 0, 64), // pitch bend
+		pack(0xD0, 128, 0), // invalid pressure
+		pack(0xE0, 128, 64), // invalid bend LSB
+		pack(0xE0, 0, 128), // invalid bend MSB
 		pack(0xF0, 0x7E, 0x7F), // sysex start
 		pack(0xF1, 0, 0), // MTC
 		pack(0xF2, 0, 0), // song position
@@ -432,9 +446,9 @@ midiin_lifecycle_thread_ownership_and_cleanup :: proc(t: ^testing.T) {
 
 	// 3. Queue mixed valid/invalid messages, open input, verify filtering & single client.
 	m_note_on := pack(0x90, 60, 100)
-	m_cc1 := pack(0xB0, 1, 64) // filtered out
+	m_cc1 := pack(0xB0, 1, 64)
 	m_cc64 := pack(0xB0, 64, 127)
-	m_pitch := pack(0xE0, 0, 64) // filtered out
+	m_pitch := pack(0xE0, 0, 64)
 	m_cc120 := pack(0xB2, 120, 0)
 	m_cc121 := pack(0xB2, 121, 0)
 	m_cc123 := pack(0xB2, 123, 0)
@@ -444,6 +458,7 @@ midiin_lifecycle_thread_ownership_and_cleanup :: proc(t: ^testing.T) {
 	mock_push(m_cc1, -1)
 	mock_push(m_cc64, 1)
 	mock_push(m_pitch)
+	mock_push(pack(0xa0, 66, 95)) // filtered out
 	mock_push(m_cc120)
 	mock_push(m_cc121)
 	mock_push(m_cc123)
@@ -461,16 +476,18 @@ midiin_lifecycle_thread_ownership_and_cleanup :: proc(t: ^testing.T) {
 	other: midiin.Input
 	testing.expect(t, midiin.open(&other, 2, record_sink, &log) != "")
 
-	testing.expect(t, wait_for_count(&log, 6))
-	testing.expect_value(t, sync.atomic_load_explicit(&log.count, .Acquire), 6)
-	testing.expect_value(t, log.msgs[0], m_note_on)
-	testing.expect_value(t, log.msgs[1], m_cc64)
-	testing.expect_value(t, log.msgs[2], m_cc120)
-	testing.expect_value(t, log.msgs[3], m_cc121)
-	testing.expect_value(t, log.msgs[4], m_cc123)
-	testing.expect_value(t, log.msgs[5], m_note_off)
+	testing.expect_value(
+		t,
+		g_mock.filter_mask & (pm.FILT_CHANNEL_AFTERTOUCH | pm.FILT_PITCHBEND | pm.FILT_CONTROL),
+		0,
+	)
+	want := [?]u32{m_note_on, m_cc1, m_cc64, m_pitch, m_cc120, m_cc121, m_cc123, m_note_off}
+	testing.expect(t, wait_for_count(&log, len(want)))
+	testing.expect_value(t, sync.atomic_load_explicit(&log.count, .Acquire), len(want))
+	for msg, i in want {testing.expect_value(t, log.msgs[i], msg)}
 	testing.expect_value(t, log.stamps[0], max(u32) - 1)
-	testing.expect_value(t, log.stamps[1], 1)
+	testing.expect_value(t, log.stamps[1], max(u32))
+	testing.expect_value(t, log.stamps[2], 1)
 
 	// Clean close joins worker before closing stream and terminating PortMidi.
 	midiin.close(&input)

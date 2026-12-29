@@ -18,6 +18,7 @@ SMF_Event_Kind :: enum {
 	Meta_Instrument_Name,
 	Meta_Tempo,
 	Meta_Time_Sig,
+	Meta_Rest,
 	Meta_End_Of_Track,
 }
 
@@ -114,6 +115,11 @@ parse_smf :: proc(data: []byte, allocator := context.allocator) -> (smf: SMF_Fil
 				payload := body[tpos:tpos + mlen]
 				tpos += mlen
 				switch meta_type {
+				case 0x01:
+					if ti != 0 || mlen != 0 || delta != midi.MAX_VLQ {
+						return {}, "expected empty conductor text spanning a long rest"
+					}
+					append(&events, SMF_Event{tick = tick, delta = delta, kind = .Meta_Rest})
 				case 0x03:
 					text := string(payload)
 					if !utf8.valid_string(text) {return {}, "invalid UTF-8 track name"}
@@ -915,6 +921,42 @@ same_pitch_overlaps :: proc(t: ^testing.T) {
 	if !testing.expect_value(t, err_rev, "") {return}
 	testing.expect_value(t, ov_rev, 7)
 	testing.expect(t, slice.equal(raw, raw_rev))
+}
+
+@(test)
+conductor_carries_placed_rests :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+	p := base_project()
+	p.clips[0].tick = 480
+	p.patterns = []model.Pattern{p.patterns[0], {id = "empty", name = "Empty", length = 1}}
+	p.clips = []model.Clip{p.clips[0], {id = "c2", track = "t1", pattern = "empty", muted = true}}
+
+	// Even a silent, muted placement extends the song. Each VLQ spacer
+	// consumes seven bytes and advances time without generating notes.
+	ends := []int{2 * model.BAR, midi.MAX_VLQ, midi.MAX_VLQ + 1, model.MAX_TICK}
+	for end in ends {
+		p.clips[1].tick = end - 1
+		raw, _, err := midi.encode(&p, 240)
+		if !testing.expect_value(t, err, "") {return}
+		smf, why := parse_smf(raw)
+		if !testing.expect_value(t, why, "") {return}
+		events := smf.tracks[0].events
+		spacers := (end - 1) / midi.MAX_VLQ
+		if !testing.expect_value(t, len(events), 4 + spacers) {return}
+		for i in 0 ..< spacers {
+			testing.expect_value(t, events[3 + i].kind, SMF_Event_Kind.Meta_Rest)
+		}
+		last := events[len(events) - 1]
+		testing.expect_value(t, last.kind, SMF_Event_Kind.Meta_End_Of_Track)
+		testing.expect_value(t, last.tick, end)
+		song, issue := midi.decode(raw)
+		if !testing.expect_value(t, issue, "") {return}
+		testing.expect_value(t, song.end_tick, end)
+		testing.expect_value(t, song.total_notes, 1)
+		testing.expect_value(t, song.tracks[0].notes[0].tick, 480)
+	}
 }
 
 @(test)

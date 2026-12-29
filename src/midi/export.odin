@@ -55,7 +55,7 @@ Lane_Span :: struct {
 //   min(one_shot_ticks, pattern.length - note.tick).
 // - Track 0 is the conductor track: UTF-8 sequence name (project name), Set
 //   Tempo (60_000_000_000 / tempo_milli rounded half-up), project time signature,
-//   and End of Track.
+//   and End of Track at the last placed pattern edge, including empty bars.
 // - Emits one musical track per active (arrangement track, sample) combination,
 //   ordered deterministically by (track index, sample index), on MIDI channel 0
 //   with explicit status bytes (0x90 Note On, 0x80 Note Off velocity 0).
@@ -130,9 +130,10 @@ encode :: proc(
 	}
 
 	// Bound expanded events before allocating note buffers.
-	raw_notes := 0
+	raw_notes, end_tick := 0, 0
 	for clip in clips {
 		pi := pattern_index[clip.pattern]
+		end_tick = max(end_tick, clip.tick + p.patterns[pi].length)
 		n := len(p.patterns[pi].notes)
 		if n > MAX_EXPANDED_NOTES - raw_notes {
 			return nil, 0, "arrangement exceeds 262144 expanded MIDI note events"
@@ -217,8 +218,15 @@ encode :: proc(
 	est_bytes := 64 + len(p.name) + len(spans) * 64 + len(resolved) * 14
 	buf := make([dynamic]byte, 0, est_bytes, temp)
 
-	if why := append_conductor(&buf, ntrks, PPQ, p.name, tempo_us(p.tempo_milli), p.meter);
-	   why != "" {
+	if why := append_conductor(
+		&buf,
+		ntrks,
+		PPQ,
+		p.name,
+		tempo_us(p.tempo_milli),
+		p.meter,
+		end_tick,
+	); why != "" {
 		return nil, 0, why
 	}
 
@@ -374,7 +382,15 @@ append_conductor :: proc(
 	if !append_meta(buf, 0, 0x58, time_sig[:]) {
 		return "failed to encode time signature"
 	}
-	if !end_track(buf, body_start, end_tick) {
+	// The conductor has no events after tick zero. Preserve long rests
+	// without introducing a new failure for songs longer than one VLQ.
+	// Each empty text event advances by MAX_VLQ (at most three per song).
+	gap := end_tick
+	for gap > MAX_VLQ {
+		if !append_meta(buf, MAX_VLQ, 0x01, nil) {return "failed to encode conductor rest"}
+		gap -= MAX_VLQ
+	}
+	if !end_track(buf, body_start, gap) {
 		return "conductor track exceeds SMF chunk size limit"
 	}
 	return ""

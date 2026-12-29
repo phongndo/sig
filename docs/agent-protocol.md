@@ -40,6 +40,13 @@ sig mcp --project New.sigproj --allow-new --import-dir ./incoming
   take without doubling playback. Only the new clips are muted. The
   default is `false`. Other options include `tick`, `adopt_tempo`,
   `adopt_meter`, `request_id`, `expected_revision` and `dry_run`.
+  Preview with `dry_run` and inspect `parts` to choose a file track and
+  channel. `source_track` counts all file tracks from 1 including the
+  conductor. `channel` is 1–16. Filter on either or both. With one part
+  selected, set `track` to an existing Sig track ID to layer a fresh clip.
+  Each returned part identifies the selected source, note count and
+  destination IDs. See [MIDI placement and timing](commands.md#standard-midi-files)
+  for the full receipt and file limits.
 - `--library-dir DIR` grants `sig_library_list` and `sig_library_use` for a
   dedicated sample tree. Use copies a sound into the project. The library
   stays read-only.

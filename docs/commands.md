@@ -627,13 +627,15 @@ sig midi import score.mid --instrument midi
 sig midi import idea.mid --sample keys --tick 3840 --dry-run
 sig midi import idea.mid --sample keys --tick 3840
 sig midi import take.mid --sample keys --muted
+sig midi import band.mid --instrument midi --dry-run --json
+sig midi import band.mid --source-track 2 --channel 10 --track drums --sample kit
 sig midi export --output score.mid --one-shot-ticks 240
 sig midi export --notes-only --output performance.mid
 ```
 
-Import creates one track, pattern and clip per populated file track and
-MIDI channel. Choose exactly one source for all imported notes. Use
-`--sample ID` for an existing WAV or sound. Use `--instrument keys-v1`
+By default, import creates a track, pattern and clip for each populated
+combination of file track and MIDI channel. Choose one sound for all
+selected parts. Use `--sample ID` for an existing WAV or sound. Use `--instrument keys-v1`
 or `--instrument midi` to create one new sound in the same edit. In this
 case the JSON receipt includes its generated ID as `sample`. A dry run
 returns the same ID as a commit at the same revision. The default start
@@ -642,17 +644,38 @@ is tick zero. Imports keep project tempo and meter by default. Use
 the whole project. A missing MIDI signature means 4/4. Undo reverses
 the complete transaction.
 
-Use `--muted` to keep an editable MIDI performance alongside its
-audio take without doubling playback. This mutes only the new clips.
-Play a part with `sig clip mute ID off`. MIDI export includes muted clips.
+Use `--dry-run --json` to list populated parts and the proposed IDs.
+`--source-track N` selects a file track, counting from 1 and including the
+conductor and empty tracks. Format 0 has only track 1. `--channel N`
+selects MIDI channel 1–16 across tracks. Combine both for a single part.
+Sig validates the entire file and keeps its timeline, even when you import
+just one part. It rounds the duration up to whole project bars. A second
+import at the same tick with a different selection can use another sound.
+
+`--track ID` places exactly one selected part on an existing Sig track.
+It adds a new pattern and clip, keeping the track mix and all previous
+notes intact. Overlapping clips play together. Use `--muted` to keep an
+editable MIDI performance alongside its audio take without doubling playback.
+This mutes only the new clips. A recording assigned with `--sample` would
+retrigger the recording on every note. Choose another sound before you
+unmute it. Play a part with `sig clip mute ID off`. MIDI export includes
+muted clips.
+
+In JSON, `tracks` and `notes` count selected parts and notes. Each entry
+in `parts` gives its `source_track`, `channel`, `name`, `notes` and the
+destination `track`, `pattern`, `clip` and `sample` IDs. IDs stay stable
+between a dry run and commit for the same file, options and project revision.
+`source_parts` counts all populated parts before filtering. `source_ppq`
+is the original division. `source_end_tick` is the full file end in Sig's
+960 PPQ time, before bar padding or placement.
 
 Sig reads format 0 and 1 files in PPQ time with a single signature and
 constant tempo. It rounds absolute events to 960 PPQ, incorporates sustain pedal
 into durations, and assigns at least one tick to each note. Pitch bend,
 pressure, program changes, other expression and external instruments are
-not reproduced. The reader accepts up to 1 MiB, 131,072 events, 128
-source tracks, 128 populated parts and 32,768 notes. Project limits
-still apply, including 32,768 notes across all patterns. The receipt's
+not reproduced. The reader accepts up to 1 MiB, 131,072 events, 129
+source tracks including the conductor, 128 populated parts and 32,768 notes.
+Project limits still apply, including 32,768 notes across all patterns. The receipt's
 `commands` count includes one insert per note and can exceed 4,096 for
 this single undoable import. The `apply` limit stays at 4,096 commands.
 
@@ -663,13 +686,17 @@ as a recording. This mode reports `skipped_audio_clips` in JSON and writes
 no file if there are no placed notes.
 
 Export writes format 1 at 960 PPQ with tempo and meter on the conductor
-track. Trailing empty bars after the final note can be lost on reimport.
-There is one part per populated track and sample pair, including muted music. A one-shot
+track. The conductor ends at the last placed pattern edge, preserving
+leading and trailing rests including empty or muted placements. Skipped
+recordings do not extend this time. The source channel is available in the
+import receipt only. Export uses MIDI channel 1 for every part, with one
+part per populated track and sample pair, including muted music. A one-shot
 uses a sixteenth by default, bounded by the pattern end. Use 1–3840 ticks
 to change that. Simultaneous same-pitch notes on the same part merge at
 maximum velocity and length. Later retriggers trim the preceding note.
 The response counts these resolutions in `overlaps`. The export limit
-is 131,072 expanded notes. WAVs, routing, gain, effects and exact pattern
+is 131,072 expanded notes. Large exports can exceed the import limits.
+WAVs, routing, gain, effects and exact pattern
 linkage remain in Sig. MIDI interchange is intentionally lossy.
 
 ## User settings

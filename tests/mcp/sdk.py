@@ -163,17 +163,42 @@ async def exercise(root):
         assert midi.keys() == names | {"sig_midi_import"}
         spec = midi["sig_midi_import"].input_schema
         Draft202012Validator.check_schema(spec)
-        data = dict(path=note.name, sample="tap", tick=73, muted=True, expected_revision=3)
+        output_schema = midi["sig_midi_import"].output_schema
+        Draft202012Validator.check_schema(output_schema)
+        check_import = Draft202012Validator(output_schema)
+        data = dict(
+            path=note.name,
+            sample="tap",
+            track=track,
+            tick=73,
+            muted=True,
+            expected_revision=3,
+            source_track=1,
+            channel=1,
+        )
         validator = Draft202012Validator(spec)
         validator.validate(data)
         assert not validator.is_valid(dict(data, instrument="midi"))
+        assert not validator.is_valid(dict(data, channel=0))
+        assert not validator.is_valid(dict(data, source_track=130))
+        invalid = await client.call_tool("sig_midi_import", dict(data, source_track=2))
+        assert invalid.is_error
+        check_import.validate(invalid.structured_content)
         assert not validator.is_valid(dict(path=note.name))
         assert not validator.is_valid(dict(path=note.name, instrument="wav"))
         before = manifest.read_bytes()
         draft = await client.call_tool("sig_midi_import", dict(data, dry_run=True))
         assert not draft.is_error and manifest.read_bytes() == before
         added = await client.call_tool("sig_midi_import", data)
+        check_import.validate(added.structured_content)
         assert added.structured_content["revision"] == 4
+        assert added.structured_content["parts"] == draft.structured_content["parts"]
+        (part,) = added.structured_content["parts"]
+        assert part["track"] == track and part["sample"] == "tap" and part["clip"] != "tap"
+        assert (
+            part["source_track"] == part["channel"] == 1
+            and added.structured_content["source_ppq"] == 96
+        )
         result = await client.call_tool("sig_query", dict(kind="clips", fields="tick,muted"))
         assert dict(tick=73, muted=True) in result.structured_content["items"]
 
@@ -202,10 +227,18 @@ async def exercise(root):
             pos += 4 + raw[pos + 3]
         assert raw[pos:] == bytes.fromhex("49 903c5a 8740 803c00 00ff2f00")
 
-        args = dict(path=note.name, instrument="keys-v1", expected_revision=4)
+        args = dict(path=note.name, instrument="keys-v1", track=track, expected_revision=4)
         validator.validate(args)
         created = (await client.call_tool("sig_midi_import", args)).structured_content
-        assert created["revision"] == 5 and created["commands"] == 5
+        check_import.validate(created)
+        assert created["revision"] == 5 and created["commands"] == 4
+        assert (
+            created["parts"][0]["track"] == track
+            and created["parts"][0]["sample"] == created["sample"]
+        )
+        current = await client.call_tool("sig_inspect")
+        assert current.structured_content["tracks"] == info["tracks"]
+        assert current.structured_content["audio_clips"] == info["audio_clips"]
         query = dict(kind="samples", fields="id,kind,notes", expected_revision=5)
         result = await client.call_tool("sig_query", query)
         assert (

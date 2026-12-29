@@ -90,6 +90,8 @@ arguments :: proc(obj: json.Object, allowed: ..string) -> string {
 		     "rate",
 		     "version",
 		     "expected_revision",
+		     "source_track",
+		     "channel",
 		     "min_key",
 		     "max_key",
 		     "min_velocity",
@@ -272,6 +274,9 @@ call_object :: proc(
 			"path",
 			"sample",
 			"instrument",
+			"source_track",
+			"channel",
+			"track",
 			"tick",
 			"expected_revision",
 			"dry_run",
@@ -547,9 +552,9 @@ mutate :: proc(
 		return failure("conflict", message, r, request_id)
 	}
 	imported: []session.Note_Insert
-	created_sound: string
+	midi_receipt: MIDI_Import
 	if method == "midi_import" {
-		b.commands, imported, created_sound, err = arrange_midi(s, song, obj)
+		b.commands, imported, midi_receipt, err = arrange_midi(s, song, obj)
 		if err != "" {return failure("invalid", err, r, request_id)}
 	}
 	count := 1
@@ -649,27 +654,10 @@ mutate :: proc(
 	}
 	if method == "audio_import" {return reply(take)}
 	if method == "midi_import" {
-		return reply(struct {
-			ok:                                bool,
-			revision, commands:                int,
-			dry_run:                           bool,
-			request_id, origin:                string,
-			tracks, notes, source_tempo_milli: int,
-			source_meter:                      model.Meter,
-			sample:                            string `json:",omitempty"`,
-		} {
-			true,
-			s.revision,
-			count,
-			b.dry_run,
-			request_id,
-			origin,
-			len(song.tracks),
-			song.total_notes,
-			song.tempo_milli,
-			song.meter,
-			created_sound,
-		})
+		midi_receipt.ok, midi_receipt.revision, midi_receipt.commands = true, s.revision, count
+		midi_receipt.dry_run, midi_receipt.request_id, midi_receipt.origin =
+			b.dry_run, request_id, origin
+		return reply(midi_receipt)
 	}
 	return reply(struct {
 		ok:                 bool,

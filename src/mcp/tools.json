@@ -403,7 +403,7 @@
   },
   {
     "name": "sig_midi_import",
-    "description": "Import the notes of a .mid file from the host's MIDI directory. Choose sample for an existing ID or instrument to create one sound for the whole file and return its sample ID. Set adopt_tempo and adopt_meter independently to change the whole project. Returns source_tempo_milli and source_meter.",
+    "description": "Import the notes of a .mid file from the host's MIDI directory. Choose sample for an existing ID or instrument to create one sound for the whole file and return its sample ID. Set adopt_tempo and adopt_meter independently to change the whole project. Returns source_tempo_milli, source_meter, source_ppq, source_end_tick in Sig ticks, source_parts count and parts with source track, channel, note count, name and destination IDs. Dry-run returns the same IDs for an unchanged source and project revision.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -413,6 +413,18 @@
           "type": "string",
           "enum": ["keys-v1", "midi"],
           "description": "New built-in keys or silent MIDI lane."
+        },
+        "source_track": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 129,
+          "description": "Select this file track, counting the conductor and empty tracks. Format 0 uses 1."
+        },
+        "channel": {"type": "integer", "minimum": 1, "maximum": 16, "description": "Select this source MIDI channel."},
+        "track": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Existing project track ID. Requires one selected part and creates a fresh pattern and clip on that track."
         },
         "tick": {"type": "integer", "minimum": 0},
         "muted": {
@@ -429,6 +441,66 @@
       "required": ["path"],
       "oneOf": [{"required": ["sample"]}, {"required": ["instrument"]}],
       "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {"type": "boolean"},
+        "error": {"type": "object"},
+        "revision": {"type": "integer"},
+        "commands": {"type": "integer"},
+        "dry_run": {"type": "boolean"},
+        "sample": {"type": "string", "minLength": 1},
+        "tracks": {"type": "integer", "minimum": 1, "maximum": 128},
+        "notes": {"type": "integer", "minimum": 1, "maximum": 32768},
+        "source_parts": {"type": "integer", "minimum": 1, "maximum": 128},
+        "source_ppq": {"type": "integer", "minimum": 1, "maximum": 32767},
+        "source_end_tick": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000,
+          "description": "End of the full source in 960 PPQ ticks before bar padding."
+        },
+        "source_tempo_milli": {"type": "integer", "minimum": 20000, "maximum": 400000},
+        "source_meter": {"type": "object"},
+        "parts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "properties": {
+              "source_track": {"type": "integer", "minimum": 1, "maximum": 129},
+              "channel": {"type": "integer", "minimum": 1, "maximum": 16},
+              "notes": {"type": "integer", "minimum": 1, "maximum": 32768},
+              "name": {"type": "string", "minLength": 1},
+              "track": {"type": "string", "minLength": 1},
+              "pattern": {"type": "string", "minLength": 1},
+              "clip": {"type": "string", "minLength": 1},
+              "sample": {"type": "string", "minLength": 1}
+            },
+            "required": ["source_track", "channel", "notes", "name", "track", "pattern", "clip", "sample"]
+          }
+        }
+      },
+      "required": ["ok"],
+      "if": {"properties": {"ok": {"const": true}}},
+      "then": {
+        "required": [
+          "revision",
+          "commands",
+          "dry_run",
+          "tracks",
+          "notes",
+          "source_parts",
+          "source_ppq",
+          "source_end_tick",
+          "source_tempo_milli",
+          "source_meter",
+          "parts"
+        ]
+      },
+      "else": {"required": ["error"]}
     }
   },
   {

@@ -807,14 +807,16 @@ import_limits_notes_tracks_events_bytes_and_timeline :: proc(t: ^testing.T) {
 	_, err_many := midi.decode(build_n_notes(midi.IMPORT_MAX_NOTES + 1))
 	testing.expect(t, strings.contains(err_many, "32768"))
 
-	// 3. Source track limit (129 MTrk chunks rejected).
+	// 3. Source track limit (129 MTrk chunks accepted including conductor).
 	empty := []byte{0x00, 0xFF, 0x2F, 0x00}
-	tracks_129 := make([][]byte, midi.IMPORT_MAX_TRACKS + 1)
-	for i in 0 ..< len(tracks_129) {
-		tracks_129[i] = empty
+	chunks := make([][]byte, midi.IMPORT_MAX_TRACKS + 1)
+	for i in 0 ..< len(chunks) {
+		chunks[i] = empty
 	}
-	_, err_trks := midi.decode(imp_build_smf(1, 960, tracks_129))
-	testing.expect(t, strings.contains(err_trks, "128"))
+	_, allowed := midi.decode(imp_build_smf(1, 960, chunks[:129]))
+	testing.expect_value(t, allowed, "")
+	_, err_trks := midi.decode(imp_build_smf(1, 960, chunks))
+	testing.expect(t, strings.contains(err_trks, "129"))
 
 	// 4. Output (source_track, channel) limit: 8*16 = 128 succeeds; 9*16 = 144 rejected.
 	all_ch := make([dynamic]byte)

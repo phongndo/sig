@@ -150,6 +150,8 @@ def main():
     assert topics["analyze"] == run_json("analyze", "loudness", "--help")
     for topic, flag in (("reference", "--linear"), ("midi", "--notes-only"), ("midi", "--muted")):
         assert any(f.split()[0] == flag for f in topics[topic]["flags"]), (topic, flag)
+    for arg in ("--source-track", "--channel", "--track"):
+        assert any(f.split()[0] == arg for f in topics["midi"]["flags"]), arg
     for arg in ("--edits", "--offset", "--limit"):
         assert any(arg in f for f in topics["diff"]["flags"]), arg
     assert run_json("--style", "hyperhouse", "studio", "--help") == topics["studio"]

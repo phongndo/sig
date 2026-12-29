@@ -189,6 +189,173 @@ def sample_free(root, score):
     assert cli(*load, "--sample", made, "--dry-run")["dry_run"]
 
 
+def format_one(*chunks):
+    return struct.pack(">4sIHHH", b"MThd", 6, 1, len(chunks), 480) + b"".join(
+        struct.pack(">4sI", b"MTrk", len(body)) + body for body in chunks
+    )
+
+
+def select_parts(root, sample):
+    # Four bars in 6/8 at 80 BPM. Two channels on track 2, channel 2 also on track 3.
+    score = root / "Band.mid"
+    score.write_bytes(
+        format_one(
+            bytes.fromhex("00 ff5804 06032408 00 ff5103 0b71b0 ad00 ff2f00"),
+            bytes.fromhex("00 ff0304 42616e64 78 913c22 78 813c00 8170 992478 78 892400 00 ff2f00"),
+            bytes.fromhex("00 ff0303 506164 00 913c38 78 813c00 00 ff2f00"),
+        )
+    )
+    project = root / "Parts.sigproj"
+    cli("new", project)
+    cmd = ("--project", project)
+    cli(*cmd, "track", "add", "kit")
+    cli(*cmd, "mixer", "set", "kit", "--gain", -7, "--pan", 0.25)
+    load = (*cmd, "midi", "import", score, "--instrument", "keys-v1")
+    manifest = project / "project.json"
+    original = manifest.read_bytes()
+    all_parts = cli(*load, "--dry-run")
+    assert all_parts["source_ppq"] == 480 and all_parts["source_end_tick"] == 11520
+    assert all_parts["source_parts"] == all_parts["tracks"] == 3
+    assert [(p["source_track"], p["channel"], p["name"]) for p in all_parts["parts"]] == [
+        (2, 2, "Band"),
+        (2, 10, "Band"),
+        (3, 2, "Pad"),
+    ]
+    assert cli(*load, "--source-track", 2, "--dry-run")["tracks"] == 2
+    assert cli(*load, "--channel", 2, "--dry-run")["tracks"] == 2
+    for flags in [
+        ("--track", "kit"),
+        ("--track", "kit", "--channel", 2),
+        ("--channel", 10, "--track", "missing"),
+        ("--source-track", 0),
+        ("--source-track", 1),
+        ("--source-track", 130),
+        ("--channel", 0),
+        ("--channel", 17),
+        ("--source-track", 3, "--channel", 10),
+    ]:
+        cli(*load, *flags, exit_code=2)
+    selected = (
+        *load,
+        "--track",
+        "kit",
+        "--channel",
+        10,
+        "--source-track",
+        2,
+        "--tick",
+        60,
+        "--expected-revision",
+        2,
+    )
+    draft = cli(*selected, "--dry-run")
+    opts = dict(
+        path=score.name,
+        instrument="keys-v1",
+        track="kit",
+        channel=10,
+        source_track=2,
+        tick=60,
+        expected_revision=2,
+    )
+    invalid = [dict(opts, source_track=v) for v in [True, 1.5, None, "2", 0]]
+    invalid.extend([dict(opts, channel=False), dict(opts, track=42), dict(opts, channel=17)])
+    *rejected, preview = mcp_exchange(
+        project,
+        *(mcp_tool(i, "midi_import", **bad) for i, bad in enumerate(invalid)),
+        mcp_tool(99, "midi_import", dry_run=True, **opts),
+        grants=("--midi-dir", root),
+    )
+    for reply in rejected:
+        mcp_content(reply, ok=False)
+    assert dict(mcp_content(preview), origin="cli") == draft
+    assert manifest.read_bytes() == original
+    result = cli(*selected)
+    assert result["parts"] == draft["parts"] and result["commands"] == 4
+    (part,) = result["parts"]
+    assert part == dict(
+        source_track=2,
+        channel=10,
+        notes=1,
+        name="Band",
+        sample=result["sample"],
+        track="kit",
+        pattern="midi-3-1",
+        clip="midi-3-1",
+    )
+    committed = manifest.read_bytes()
+    p = json.loads(committed)["project"]
+    assert p["tracks"] == json.loads(original)["project"]["tracks"]
+    assert p["tempo_milli"] == 120000 and p["meter"] == dict(numerator=4, denominator=4)
+    assert len(p["clips"]) == 1 and p["clips"][0]["tick"] == 60
+    pattern = p["patterns"][0]
+    assert pattern["length"] == 11520 and pattern["notes"][0]["tick"] == 960
+    assert pattern["notes"][0]["velocity"] == 120 and pattern["notes"][0]["key"] == 36
+    cli(*selected, exit_code=3)
+    assert manifest.read_bytes() == committed
+    cli(*cmd, "undo")
+    assert json.loads(manifest.read_bytes())["project"] == json.loads(original)["project"]
+    cli(*cmd, "redo")
+    assert json.loads(manifest.read_bytes())["project"] == p
+
+    # A later skipped recording cannot stretch a notes-only export. The
+    # original placement at tick 60 ends at 11580, encoded as VLQ DA 3C.
+    cli(*cmd, "audio", "import", sample, "--start-tick", 40000, "--expected-revision", 5)
+    subset = root / "OnlyNotes.mid"
+    exported = cli(*cmd, "midi", "export", "--notes-only", "--output", subset)
+    assert exported["skipped_audio_clips"] == 1
+    raw = subset.read_bytes()
+    length = struct.unpack_from(">I", raw, 18)[0]
+    assert raw[22 : 22 + length].endswith(bytes.fromhex("da3c ff2f00"))
+
+    # Import/export into clean projects repeatedly. Leading and trailing time
+    # survive, including the rest after the last selected note.
+    for generation in range(3):
+        project = root / f"Round{generation}.sigproj"
+        cli("new", project)
+        cmd = ("--project", project)
+        r = cli(
+            *cmd, "midi", "import", score, "--instrument", "midi", "--adopt-meter", "--adopt-tempo"
+        )
+        assert r["source_end_tick"] == 11520 and r["notes"] == 3
+        doc = json.loads((project / "project.json").read_bytes())["project"]
+        assert doc["meter"] == dict(numerator=6, denominator=8) and doc["tempo_milli"] == 80000
+        assert [pat["length"] for pat in doc["patterns"]] == [11520] * 3
+        assert [pat["notes"][0]["tick"] for pat in doc["patterns"]] == [240, 960, 0]
+        score = root / f"Round{generation}.mid"
+        cli(*cmd, "midi", "export", "--output", score)
+        raw = score.read_bytes()
+        size = struct.unpack_from(">I", raw, 18)[0]
+        assert raw[22 : 22 + size].endswith(bytes.fromhex("da00 ff2f00"))
+
+
+def full_parts(root):
+    # 128 populated parts need 129 SMF tracks on output with the conductor.
+    body = bytearray()
+    for channel in range(16):
+        body.extend([0, 0x90 + channel, 60, 89, 1, 0x80 + channel, 60, 0])
+    body.extend(bytes.fromhex("00 ff2f00"))
+    source = root / "Full-parts.mid"
+    source.write_bytes(format_one(*([body] * 8)))
+    project = root / "Full-parts.sigproj"
+    cli("new", project)
+    made = cli("--project", project, "midi", "import", source, "--instrument", "midi")
+    assert len(made["parts"]) == 128
+    dest = root / "Packed.mid"
+    cli("--project", project, "midi", "export", "--output", dest)
+    assert struct.unpack_from(">H", dest.read_bytes(), 10)[0] == 129
+    fresh = root / "Packed.sigproj"
+    cli("new", fresh)
+    load = ("--project", fresh, "midi", "import", dest, "--instrument", "midi")
+    last = cli(*load, "--source-track", 129, "--dry-run")
+    assert (
+        last["source_parts"] == 128
+        and last["notes"] == 1
+        and last["parts"][0]["source_track"] == 129
+    )
+    assert len(cli(*load)["parts"]) == 128
+
+
 with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     root = Path(name)
     score = root / "Idea 1.mid"
@@ -240,6 +407,8 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
             + bytes.fromhex("00 91 3c 50 01 81 3c 00 00 ff 2f 00")
         )
     )
+    select_parts(root, sample)
+    full_parts(root)
     compose(root, sample)
     piano(root, score, sample)
     sample_free(root, full)
@@ -405,7 +574,8 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     tag, size = struct.unpack_from(">4sI", exported, 14)
     conductor = exported[22 : 22 + size]
     assert tag == b"MTrk" and conductor.count(b"\xff\x58") == 1
-    assert conductor.endswith(bytes.fromhex("00 ff 58 04 07 03 0c 08 00 ff 2f 00"))
+    # Leading rest (960 ticks) + two bars of 7/8 (6720) = VLQ BC 00.
+    assert conductor.endswith(bytes.fromhex("00 ff 58 04 07 03 0c 08 bc 00 ff 2f 00"))
     cli(*source, "midi", "export", "--output", out, exit_code=1)
     before = manifest.read_bytes()
     cli(*source, "midi", "import", out, "--sample", "missing", exit_code=2)

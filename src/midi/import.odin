@@ -40,7 +40,7 @@
 //   after End of Track (FF 2F 00), invalid running status (including after
 //   meta or SysEx events), invalid system status bytes (0xF1..0xF6, 0xF8..0xFE),
 //   and high-bit data bytes.
-// - Resource and timeline excess: >1 MiB input, >128 source MTrk chunks or
+// - Resource and timeline excess: >1 MiB input, >129 source MTrk chunks or
 //   output (track, channel) lanes, >32768 notes, >131072 events, overflowing
 //   VLQs, or ticks exceeding model.MAX_TICK.
 //
@@ -59,7 +59,8 @@ import "core:strings"
 import "core:unicode/utf8"
 
 IMPORT_MAX_BYTES :: 1 << 20 // 1 MiB raw SMF byte limit
-IMPORT_MAX_TRACKS :: model.MAX_ITEMS // 128 source tracks and 128 output tracks
+IMPORT_MAX_PARTS :: model.MAX_ITEMS
+IMPORT_MAX_TRACKS :: IMPORT_MAX_PARTS + 1 // Leave room for the conductor in a full format 1 export.
 IMPORT_MAX_NOTES :: model.MAX_NOTES
 IMPORT_MAX_EVENTS :: 131072 // Note On + Off, plus bounded metadata and controllers
 IMPORT_DEFAULT_TEMPO_US :: u32(500_000) // 120 BPM per SMF 1.0
@@ -157,7 +158,7 @@ decode :: proc(data: []byte) -> (Song, string) {
 		return {}, "MIDI format 0 must contain exactly 1 track"
 	}
 	if ntrks > IMPORT_MAX_TRACKS {
-		return {}, "MIDI file exceeds 128 track limit"
+		return {}, "MIDI file exceeds 129 source tracks"
 	}
 	if division & 0x8000 != 0 {
 		return {}, "unsupported SMPTE time division; only metrical PPQ is supported"
@@ -468,7 +469,7 @@ decode :: proc(data: []byte) -> (Song, string) {
 			if len(channels[ch].notes) == 0 {
 				continue
 			}
-			if len(staged) >= IMPORT_MAX_TRACKS {
+			if len(staged) >= IMPORT_MAX_PARTS {
 				return {}, "MIDI file exceeds 128 output track/channel limit"
 			}
 			append(

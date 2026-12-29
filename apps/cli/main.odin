@@ -76,7 +76,8 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   sample score CLIP (--sample ID | --whole-pattern) --output FILE
   sample freeze CLIP FILE.wav (--sample ID | --whole-pattern) --id ID --expected-revision N
   sample loop ID START END       Sustain between WAV frames, 0 0 disables
-  midi import FILE.mid (--sample ID | --instrument keys-v1|midi) [--tick N] [--muted] [--adopt-tempo] [--adopt-meter] [--dry-run]
+  midi import FILE.mid (--sample ID | --instrument keys-v1|midi) [--tick N] [--muted]
+        [--source-track N] [--channel N] [--track ID] [--adopt-tempo] [--adopt-meter] [--dry-run]
   midi export --output FILE.mid [--notes-only] [--one-shot-ticks N]
   note insert PATTERN ID --sample ID --tick N [--key 60] [--velocity 127] [--duration TICKS]
   note update PATTERN ID --sample ID --tick N [--key 60] [--velocity 127] [--duration TICKS]
@@ -236,6 +237,8 @@ run :: proc(args: []string) -> int {
 		     "pattern",
 		     "sample",
 		     "instrument",
+		     "source-track",
+		     "channel",
 		     "ids",
 		     "amount",
 		     "min-key",
@@ -281,6 +284,8 @@ run :: proc(args: []string) -> int {
 			     "end-tick",
 			     "copies",
 			     "bars",
+			     "source-track",
+			     "channel",
 			     "amount",
 			     "min-key",
 			     "max-key",
@@ -597,6 +602,10 @@ run :: proc(args: []string) -> int {
 		if sub == "import" && n == 3 {
 			method = "midi_import"
 			options["path"] = pos[2]
+			if source, ok := options["source-track"]; ok {
+				options["source_track"] = source
+				delete_key(&options, "source-track")
+			}
 			for pair in ([3][2]string{{"adopt-tempo", "adopt_tempo"}, {"adopt-meter", "adopt_meter"}, {"dry-run", "dry_run"}}) {
 				key := pair[0]
 				if key in options {
@@ -938,14 +947,31 @@ execute :: proc(root, method: string, args: []byte, machine: bool) -> int {
 			obj["revision"].(i64),
 		)
 	case "midi_import":
+		notes, parts := obj["notes"].(i64), obj["tracks"].(i64)
 		fmt.printf(
-			"%s · %d notes across %d tracks · revision %d\n",
+			"%s · %d %s · %d %s · revision %d\n",
 			"Validated" if obj["dry_run"].(bool) else "Imported",
-			obj["notes"].(i64),
-			obj["tracks"].(i64),
+			notes,
+			"note" if notes == 1 else "notes",
+			parts,
+			"part" if parts == 1 else "parts",
 			obj["revision"].(i64),
 		)
 		if id, made := obj["sample"].(string); made {fmt.printf("Sound ID   %s\n", id)}
+		for part in obj["parts"].(json.Array) {
+			row := part.(json.Object)
+			count := row["notes"].(i64)
+			fmt.printf(
+				"  T%d Ch%d · %d %s · track %s · clip %s · %s\n",
+				row["source_track"].(i64),
+				row["channel"].(i64),
+				count,
+				"note" if count == 1 else "notes",
+				row["track"].(string),
+				row["clip"].(string),
+				row["name"].(string),
+			)
+		}
 	case "render", "analyze", "loudness":
 		if audition, _ := obj["audition"].(bool); audition {
 			fmt.printf("Audition · revision %v unchanged\n", obj["revision"])

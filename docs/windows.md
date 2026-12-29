@@ -84,7 +84,12 @@ exercise Track → In mix → Listen, Bypass and Stop at 1× and 2×. It also
 records synthetic CLAP and VST3 instruments, checks a stereo WAV and
 the accompanying MIDI file, verifies a held voice during the transition
 and cancels a count-in. It drives audio callbacks directly without
-opening a device.
+opening a device. From 0.9 the harness also compares instrument,
+full-mix and placed WAV samples with expected values on channel 16.
+The same runner replays fractional wheel input, command palette
+momentum, keyboard navigation and MIDI controller edits without a
+physical device. Rehearse on macOS with
+`python3 -B tests/windows_listen.py build/sig` in the pinned shell.
 
 Verify each digest against your local files. Remove both test assets from
 the draft before publishing the end-user archives.

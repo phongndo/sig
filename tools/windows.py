@@ -22,6 +22,21 @@ MODULES = {
     "vst3": Path("Sig Test.vst3/Contents/x86_64-win/Sig Test.vst3"),
 }
 LISTEN_TEST = Path("listen-test.exe")
+# Replay input without a physical trackpad on the native x64 runner.
+# Use the same names for the local rehearsal. Keep the SDL tests serial.
+DESKTOP_CASES = (
+    "listen_release",
+    "palette_batched_first_flick",
+    "palette_flick_cadence",
+    "palette_modifier_grip",
+    "palette_retina_keyboard",
+    "list_retina_keyboard",
+    "scroll_unphased_surface",
+    "scroll_unphased_boundaries",
+    "controller_lane_pixels",
+    "point_editor_keyboard",
+)
+DESKTOP_FILTER = "-define:ODIN_TEST_NAMES=" + ",".join("main." + name for name in DESKTOP_CASES)
 FIXTURE_FILES = (*MODULES.values(), LISTEN_TEST)
 APPS = {"apps/cli": "sig.exe", "apps/desktop": "sig-editor.exe"}
 SUITES = (
@@ -251,7 +266,8 @@ def link_listen_test(zig, stage, marker, vendor, destination):
         "-build-mode:obj",
         "-use-single-module",
         "-define:SIG_LISTEN_SMOKE=true",
-        "-define:ODIN_TEST_NAMES=main.listen_release",
+        DESKTOP_FILTER,
+        "-define:ODIN_TEST_THREADS=1",
         "-define:ODIN_TEST_INLINE=true",
         "-define:ODIN_TEST_FANCY=false",
         "-vet",

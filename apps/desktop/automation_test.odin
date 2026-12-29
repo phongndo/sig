@@ -107,6 +107,14 @@ automation_editor_points :: proc(t: ^testing.T) {
 	lane = automation_current(e)
 	testing.expect(t, lane.track == "bus" && lane.parameter == "pan" && len(lane.points) == 1)
 	testing.expect_value(t, e.current.revision, rev + 13)
+	// Changing axes must not retarget a held point into an empty lane.
+	press(&c, e, automation_action(.Point, 1, 0), false)
+	testing.expect(t, automation_valid(e, e.drag))
+	dispatch(e, automation_action(.Gain, 1))
+	testing.expect(t, !automation_valid(e, e.drag))
+	release(e)
+	testing.expect_value(t, e.current.revision, rev + 13)
+	testing.expect_value(t, len(automation_current(e).points), 0)
 }
 
 @(test)
@@ -121,7 +129,7 @@ automation_editor_touch :: proc(t: ^testing.T) {
 	dispatch(e, {op = .Toggle, row = 0, col = 0})
 	dispatch(e, automation_action(.Pan, 0))
 	points := []model.Automation_Point{{0, -1, "linear"}, {960, -1, "step"}}
-	automation_commit(e, automation_current(e), points, -1)
+	automation_write_range(e, automation_current(e), 0, 961, points, -1)
 	start := e.current
 	rev := start.revision
 	if !testing.expect(t, start.plan != nil && len(automation_current(e).points) == 2) {return}

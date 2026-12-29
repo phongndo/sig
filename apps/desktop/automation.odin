@@ -25,6 +25,8 @@ Automation_Op :: enum {
 }
 
 Automation_Drag :: struct {
+	track:                 Mixer_Id,
+	pan:                   bool,
 	revision, index, step: int,
 	insert, fine, stepped: bool,
 	start_tick, tick:      int,
@@ -98,7 +100,7 @@ automation_selection :: proc(u: ^Automation, points: []model.Automation_Point) -
 	return i if i < len(points) && points[i].tick == u.tick else -1
 }
 
-// Copy only while previewing a drag or submitting a complete replacement.
+// A temporary copy exists only while previewing a drag.
 // The model enforces the joint point and path gain budgets on commit.
 automation_change :: proc(
 	points: []model.Automation_Point,
@@ -136,31 +138,32 @@ automation_edit :: proc(e: ^Editor, commands: string, tick: int) {
 	edit_after(e, commands, selection, automation_committed)
 }
 
-automation_commit :: proc(
+// A point move cannot cross its neighbours. Only its old and new positions
+// lie inside this half-open replacement, even at the last timeline tick.
+automation_write_range :: proc(
 	e: ^Editor,
 	lane: model.Automation_Lane,
+	start, end: int,
 	points: []model.Automation_Point,
 	selected: int,
 ) {
-	if len(points) == 0 {
-		automation_edit(e, encode(struct {
-				op, track, parameter: string,
-			}{"automation.remove", lane.track, lane.parameter}), -1)
-	} else {
-		automation_edit(e, encode(struct {
-				op, track, parameter: string,
-				points:               []model.Automation_Point,
-			}{"automation.set", lane.track, lane.parameter, points}), selected)
-	}
+	automation_edit(e, encode(struct {
+			op, track, parameter: string,
+			start_tick, end_tick: int,
+			points:               []model.Automation_Point,
+		}{"automation.splice", lane.track, lane.parameter, start, end, points}), selected)
+}
+
+automation_commit :: proc(e: ^Editor, lane: model.Automation_Lane, d: Automation_Drag) {
+	old := d.tick if d.insert else lane.points[d.index].tick
+	point := [1]model.Automation_Point{{d.tick, d.value, "step" if d.stepped else "linear"}}
+	automation_write_range(e, lane, min(old, d.tick), max(old, d.tick) + 1, point[:], d.tick)
 }
 
 automation_delete :: proc(e: ^Editor, lane: model.Automation_Lane, i: int) {
-	points := lane.points
-	if i < 0 || i >= len(points) {return}
-	remaining := make([]model.Automation_Point, len(points) - 1, context.temp_allocator)
-	copy(remaining[:i], points[:i])
-	copy(remaining[i:], points[i + 1:])
-	automation_commit(e, lane, remaining, -1)
+	if i < 0 || i >= len(lane.points) {return}
+	tick := lane.points[i].tick
+	automation_write_range(e, lane, tick, tick + 1, lane.points[i:i], -1)
 }
 
 automation_dispatch :: proc(e: ^Editor, a: Action) {
@@ -205,7 +208,7 @@ automation_dispatch :: proc(e: ^Editor, a: Action) {
 			value   = pt.value,
 			stepped = pt.shape != "step",
 		}
-		automation_commit(e, lane, automation_change(lane.points, d), pt.tick)
+		automation_commit(e, lane, d)
 	case .Bypass:
 		lane := automation_current(e)
 		if len(lane.points) == 0 {return}
@@ -252,6 +255,7 @@ automation_press :: proc(c: ^Canvas, e: ^Editor, d: ^Drag, right: bool, mod: s.K
 	if right {automation_delete(e, lane, i); return}
 	if i >= len(points) {return}
 	g := &d.automation
+	g.track, g.pan = u.track, u.pan
 	g.revision, g.step = e.current.revision, clip_step(e, mod)
 	g.fine = mod & s.KMOD_SHIFT != {}
 	if i < 0 {
@@ -276,6 +280,8 @@ automation_valid :: proc(e: ^Editor, d: Drag) -> bool {
 		e.automation.open &&
 		e.current != nil &&
 		d.automation.revision == e.current.revision &&
+		d.automation.track == e.automation.track &&
+		d.automation.pan == e.automation.pan &&
 		d.row == automation_row(e) \
 	)
 }
@@ -308,7 +314,7 @@ automation_finish :: proc(e: ^Editor, d: Drag) {
 		e.automation.tick, e.automation.selected = g.tick, true
 		return
 	}
-	automation_commit(e, lane, automation_change(lane.points, g), g.tick)
+	automation_commit(e, lane, g)
 }
 
 automation_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
@@ -377,7 +383,7 @@ automation_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 		d.value = automation_clamp(d.value + f64(dir) * unit * (10 if coarse else 1), u.pan)
 	}
 	if d.value != pt.value || d.tick != pt.tick {
-		automation_commit(e, lane, automation_change(lane.points, d), d.tick)
+		automation_commit(e, lane, d)
 	}
 	return true
 }

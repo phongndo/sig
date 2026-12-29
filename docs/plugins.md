@@ -55,6 +55,13 @@ The editor does not execute plug-in code in its callback.
 System-exclusive messages, aftertouch, MIDI learn, live third-party effects
 and restoring live instances with the project remain future work.
 
+If the instrument stops, check the message below its controls. A restart
+request or a change to the plug-in's configuration or parameter definitions
+requires a fresh instance. Reopen the plug-in, load your saved state if
+needed and choose **Play live** again. Sig also reports processing errors
+and discards any block containing NaN or infinity before it reaches the
+mixer. If the error repeats, try the same class with its initial settings.
+
 ### Reuse a sound
 
 After adjusting the controls, choose **Save state** (Cmd/Ctrl S) and a new
@@ -64,6 +71,11 @@ appears under the class name. A failed load keeps the previous controls.
 On success the editor keeps a private copy for subsequent renders, so an
 external change to the file cannot change your next take. Switching classes,
 rescanning or closing the panel discards this copy.
+
+**Save state** stops live monitoring. It opens a fresh instance with the
+loaded snapshot and saves your control changes alongside its native state.
+Internal changes made only inside the running instrument, such as a
+randomized sound that has no published controls, may be lost.
 
 **Load only state files you trust.** The plug-in interprets its own bytes
 and may use external resources. Keep its libraries installed. Sig does
@@ -251,8 +263,9 @@ has changed, export a fresh score before trying again.
   values before processing or at sample zero. Native editor windows,
   third-party preset files, parameter automation, live inserts and sidechain
   routing are unsupported.
-- CLAP uses its native note dialect, one stereo output and zero or one stereo
-  input. MIDI-only note ports are unsupported. VST3 uses the first stereo
+- CLAP uses one stereo output and zero or one stereo input. Sig prefers
+  native CLAP notes on the first note input and falls back to MIDI 1.0
+  note-on and note-off messages when supported. VST3 uses the first stereo
   main output, optional main input and first event input. Other buses are
   inactive. Both hosts send a 4/4 clock with the score tempo and position,
   or 120 BPM from zero for standalone notes or a WAV. A plug-in requiring

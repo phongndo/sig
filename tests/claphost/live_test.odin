@@ -1,5 +1,6 @@
 package claphost_tests
 
+import c "../../src/claphost"
 import h "../../src/pluginhost"
 import v "../../src/vst3host"
 import "core:math"
@@ -47,9 +48,16 @@ instrument :: proc(t: ^testing.T, kind, path, id: string) {
 	testing.expect(t, !block(p, out, start, input = out))
 	testing.expect(t, !block(p, {out[0], out[0]}, start))
 	testing.expect(t, !block(p, {samples[0][:], samples[1][:]}, start))
+	testing.expect_value(
+		t,
+		h.live_error_message(p.live_error),
+		"Invalid live audio buffers or timing",
+	)
 	testing.expect(t, !block(p, out, start, settings = {{10, 0.2}, {10, 0.4}}))
+	testing.expect_value(t, p.live_error, h.Live_Error.Bad_Parameter)
 	for change in ([]h.Setting{{999, 0}, {10, -1}, {10, 2}, {10, math.nan_f64()}}) {
 		testing.expect(t, !block(p, out, start, settings = {change}))
+		testing.expect_value(t, p.live_error, h.Live_Error.Bad_Parameter)
 	}
 	for event in ([]h.Event{{128, 1, 0, 0}, {0, 256, 0, 0}, {0, 1, 128, 0}, {0, 1, 0, 128}}) {
 		testing.expect(t, !block(p, out, start, {event}))
@@ -57,10 +65,12 @@ instrument :: proc(t: ^testing.T, kind, path, id: string) {
 	testing.expect(t, !block(p, out, start, {{1, 0, 60, 127}, {0, 0, 60, 0}}))
 	full: [512]h.Event
 	testing.expect(t, !block(p, out, start, full[:], {{10, 1}}))
+	testing.expect_value(t, h.live_error_message(p.live_error), "Invalid live instrument events")
 
 	// The first live edit replaces the prepared queue entry with the same
 	// ID. Sustain across unequal block sizes, then release and retrigger.
 	testing.expect(t, block(p, out, start, {{3, 7, 60, 127}, {127, 8, 64, 127}}, {{10, 0.25}}))
+	testing.expect_value(t, h.live_error_message(p.live_error), "")
 	for left, i in out[0] {
 		want: f32 = 0 if i < 3 else 0.25 if i < 127 else 0.5
 		testing.expect_value(t, left, want)
@@ -84,17 +94,28 @@ instrument :: proc(t: ^testing.T, kind, path, id: string) {
 	testing.expect(t, block(p, out, start + 391, tempo = 106))
 	testing.expect_value(t, out[0][0], f32(0))
 
-	// A restart request cannot reuse the existing bus layout.
+	// A restart or structural rescan invalidates the prepared instance.
+	message := "VST3 configuration changed. Reopen the plug-in."
 	if kind == "clap" {
 		host := &p.clap_instance.clap_host
-		host.request_restart(host)
+		if id == "dev.sig.test.midi" {
+			params := (^c.Host_Params)(host.get_extension(host, c.EXT_PARAMS))
+			if !testing.expect(t, params != nil) {return}
+			params.rescan(host, c.PARAM_RESCAN_ALL)
+			message = "CLAP parameter definitions changed. Reopen the plug-in."
+		} else {
+			host.request_restart(host)
+			message = "CLAP plug-in requested a restart. Reopen the plug-in."
+		}
 	} else {
 		handler := &p.vst_instance.handler
 		table := (^v.Handler_VTable)(handler.table)
 		_ = table.restart(handler, 1 << 1)
 	}
 	testing.expect(t, !block(p, out, start + 392))
+	testing.expect_value(t, h.live_error_message(p.live_error), message)
 	testing.expect(t, !block(p, out, start + 392))
+	testing.expect_value(t, h.live_error_message(p.live_error), message)
 }
 
 @(private)
@@ -120,6 +141,11 @@ effect :: proc(t: ^testing.T, kind, path, id: string, expect_nan := false) {
 	testing.expect_value(t, wet[1][1], f32(-0.25))
 	if expect_nan {
 		testing.expect(t, !block(p, output, 128, input = input))
+		testing.expect_value(
+			t,
+			h.live_error_message(p.live_error),
+			"Stopped the live instrument after invalid audio (NaN or infinity).",
+		)
 		testing.expect_value(t, wet, [2][128]f32{})
 		testing.expect(t, !block(p, output, 128, input = input))
 		return
@@ -130,6 +156,12 @@ effect :: proc(t: ^testing.T, kind, path, id: string, expect_nan := false) {
 	testing.expect(t, block(p, output, 128, settings = {{1, gain}}, input = input))
 	testing.expect(t, block(p, output, 256, input = input))
 	testing.expect_value(t, wet[0][1], f32(gain / 2))
+	// Both effect fixtures return a native process error at this gain.
+	testing.expect(t, !block(p, output, 384, settings = {{1, 0.3125}}, input = input))
+	testing.expect_value(t, wet, [2][128]f32{})
+	want :=
+		"CLAP plug-in failed to process live audio" if kind == "clap" else "VST3 plug-in failed to process live audio"
+	testing.expect_value(t, h.live_error_message(p.live_error), want)
 }
 
 @(test)

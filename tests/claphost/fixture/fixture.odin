@@ -547,6 +547,8 @@ plugin_process :: proc "c" (
 		switch s.kind {
 		case .Gain_Effect, .Separate_Effect:
 			g := f32(s.param_value)
+			// Deliberately reject this valid live change for the host diagnostic test.
+			if !s.offline && g == 0.3125 {return .Error}
 			if s.offline {
 				i := s.delay_index
 				out_l[frame], out_r[frame] = s.delay[i][0], s.delay[i][1]

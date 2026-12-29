@@ -54,6 +54,7 @@ Instance :: struct {
 	clap_events:                  []clap.Event,
 	vst_events:                   []vst.Event,
 	live:                         bool,
+	live_error:                   Live_Error,
 	rate, max_frames, next_frame: int,
 	controls:                     map[u32]^Parameter,
 }
@@ -290,9 +291,26 @@ process :: proc(
 		p.transport.tempo = pos.tempo
 		p.transport.project_frame = pos.frame
 		p.transport.continuous_frame = pos.frame
-		return vst.process(p, input, output, notes, pos.beat, settings)
+		ok := vst.process(p, input, output, notes, pos.beat, settings)
+		if !ok && inst.live {
+			inst.live_error = .VST3_Restart if vst.reopen_requested(p) else .VST3_Process
+		}
+		return ok
 	}
-	if inst.live && !clap.service_live(inst.clap_instance) {return false}
+	if inst.live {
+		switch clap.service_live(inst.clap_instance) {
+		case .Ready:
+		case .Restart_Requested:
+			inst.live_error = .CLAP_Restart
+			return false
+		case .Parameters_Changed:
+			inst.live_error = .CLAP_Parameters
+			return false
+		case .Invalid_State:
+			inst.live_error = .CLAP_Service
+			return false
+		}
+	}
 	notes := inst.clap_events[:len(settings) + len(events)]
 	for s, i in settings {
 		notes[i] = clap.Param_Event {
@@ -320,5 +338,8 @@ process :: proc(
 		notes,
 		transport = &clock,
 	)
+	if err != .None && inst.live {
+		inst.live_error = .Bad_Events if err == .Event_Invalid else .CLAP_Process
+	}
 	return err == .None
 }

@@ -6,6 +6,50 @@ import "core:math"
 
 MAX_LIVE_SETTINGS :: vst.MAX_LIVE_SETTINGS
 
+// The isolated worker owns the instance and reads this only after a failed
+// block. Avoid formatting, logging or touching shared memory in the host.
+Live_Error :: enum {
+	None,
+	Bad_Block,
+	Bad_Events,
+	Bad_Parameter,
+	CLAP_Restart,
+	CLAP_Parameters,
+	CLAP_Service,
+	CLAP_Process,
+	VST3_Restart,
+	VST3_Process,
+	Non_Finite,
+}
+
+live_error_message :: proc(err: Live_Error) -> string {
+	switch err {
+	case .None:
+		return ""
+	case .Bad_Block:
+		return "Invalid live audio buffers or timing"
+	case .Bad_Events:
+		return "Invalid live instrument events"
+	case .Bad_Parameter:
+		return "Invalid live parameter change. Reopen the plug-in to refresh controls."
+	case .CLAP_Restart:
+		return "CLAP plug-in requested a restart. Reopen the plug-in."
+	case .CLAP_Parameters:
+		return "CLAP parameter definitions changed. Reopen the plug-in."
+	case .CLAP_Service:
+		return "Cannot service the live CLAP plug-in"
+	case .CLAP_Process:
+		return "CLAP plug-in failed to process live audio"
+	case .VST3_Restart:
+		return "VST3 configuration changed. Reopen the plug-in."
+	case .VST3_Process:
+		return "VST3 plug-in failed to process live audio"
+	case .Non_Finite:
+		return "Stopped the live instrument after invalid audio (NaN or infinity)."
+	}
+	unreachable()
+}
+
 // Open with live = true. Setup, sequential blocks and close all belong to
 // the isolated host's main thread. No instance crosses into Sig's mixer.
 prepare_live :: proc(inst: ^Instance, rate, max_frames: int, settings: []Setting) -> string {
@@ -48,6 +92,12 @@ valid_buffers :: proc(input, output: [2][]f32, has_input: bool) -> bool {
 	return !clap.slices_overlap(input[0], input[1]) && finite_audio(input)
 }
 
+@(private)
+reject_live :: proc(inst: ^Instance, reason: Live_Error) -> bool {
+	inst.live_error = reason
+	return false
+}
+
 // The first frame can be nonzero. Each subsequent block starts where the
 // previous one ended. Changes precede all notes at offset zero. A native
 // failure or a reconfiguration request ends the stream until reopened.
@@ -60,34 +110,44 @@ process_live :: proc(
 	tempo: f64,
 ) -> bool {
 	n := len(output[0])
-	if inst == nil ||
-	   !inst.live ||
+	if inst == nil {return false}
+	// Keep the first fatal reason until close. A rejected packet can be
+	// corrected and resubmitted at the same frame.
+	if inst.live && inst.rate != 0 && inst.max_frames == 0 {return false}
+	if !inst.live ||
 	   n < 1 ||
 	   n > inst.max_frames ||
-	   len(settings) > MAX_LIVE_SETTINGS ||
-	   !valid_events(events, n, len(settings)) ||
-	   (len(events) != 0 && !inst.info.has_note_input) ||
 	   frame < 0 ||
 	   (inst.next_frame >= 0 && frame != inst.next_frame) ||
 	   !(tempo >= 20 && tempo <= 400) ||
 	   !valid_buffers(input, output, inst.info.has_audio_input) {
-		return false
-	}
-	for s, i in settings {
-		p := inst.controls[s.id]
-		if p == nil || !(s.value >= p.min && s.value <= p.max) || !valid_step(p^, s.value) {
-			return false
-		}
-		for prev in settings[:i] {if prev.id == s.id {return false}}
+		return reject_live(inst, .Bad_Block)
 	}
 	pos := at_frame({rate = f64(inst.rate), tempo = tempo}, frame)
 	// CLAP timestamps are signed 33.31 fixed point. Bound seconds as well
 	// as beats before rounding, including when a worker gets a bad frame.
-	if pos.beat >= 1 << 32 || f64(frame) / pos.rate >= 1 << 32 {return false}
+	if pos.beat >= 1 << 32 || f64(frame) / pos.rate >= 1 << 32 {
+		return reject_live(inst, .Bad_Block)
+	}
+	if len(settings) > MAX_LIVE_SETTINGS {return reject_live(inst, .Bad_Parameter)}
+	if !valid_events(events, n, len(settings)) || (len(events) != 0 && !inst.info.has_note_input) {
+		return reject_live(inst, .Bad_Events)
+	}
+	for s, i in settings {
+		p := inst.controls[s.id]
+		if p == nil || !(s.value >= p.min && s.value <= p.max) || !valid_step(p^, s.value) {
+			return reject_live(inst, .Bad_Parameter)
+		}
+		for prev in settings[:i] {if prev.id == s.id {return reject_live(inst, .Bad_Parameter)}}
+	}
+	inst.live_error = .None
 	for channel in output {for &x in channel {x = 0}}
-	if process(inst, input, output, events, pos, settings) && finite_audio(output) {
-		inst.next_frame = frame + n
-		return true
+	if process(inst, input, output, events, pos, settings) {
+		if finite_audio(output) {
+			inst.next_frame = frame + n
+			return true
+		}
+		inst.live_error = .Non_Finite
 	}
 	for channel in output {for &x in channel {x = 0}}
 	inst.max_frames = 0

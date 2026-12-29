@@ -8,6 +8,14 @@ MAX_LIVE_SETTINGS :: 64
 // Reload, bus layout, latency, parameter flags/steps, or ID mapping changed.
 REOPEN_FLAGS :: (1 << 0) | (1 << 1) | (1 << 3) | (1 << 4) | (1 << 11)
 
+// Structural restart flags stay latched until a new instance is opened.
+reopen_requested :: proc(inst: ^Instance) -> bool {
+	return(
+		inst.mode == REALTIME &&
+		intrinsics.atomic_load(&inst.handler.restart_flags) & REOPEN_FLAGS != 0 \
+	)
+}
+
 Setting :: struct {
 	id:    u32,
 	value: f64,
@@ -167,8 +175,7 @@ process :: proc(
 		   (i > 0 && e.offset < events[i - 1].offset) {return false}
 		e.beat = t.beat + f64(e.offset) * beats_per_frame
 	}
-	if inst.mode == REALTIME &&
-	   intrinsics.atomic_load(&inst.handler.restart_flags) & REOPEN_FLAGS != 0 {return false}
+	if reopen_requested(inst) {return false}
 	// The DSP receives one queue per ID. A live edit on the first block
 	// replaces its prepared value. No controller/UI code runs here.
 	used := len(inst.changes.queues)

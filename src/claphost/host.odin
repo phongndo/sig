@@ -813,19 +813,29 @@ requires_reopen :: proc(req: Host_Requests) -> bool {
 	return req.restart_requested || req.params_rescan_flags & PARAM_RESCAN_ALL != 0
 }
 
+Service_Result :: enum {
+	Ready,
+	Invalid_State,
+	Restart_Requested,
+	Parameters_Changed,
+}
+
 // The regular process call satisfies request_process and request_flush.
 // Run at most one main-thread callback per block. A changed layout or
 // parameter definition invalidates the prepared buffers or control map.
-service_live :: proc(inst: ^Instance) -> bool {
-	if inst == nil || inst.state != .Processing {return false}
+service_live :: proc(inst: ^Instance) -> Service_Result {
+	if inst == nil || inst.state != .Processing {return .Invalid_State}
 	req := take_host_requests(inst)
-	if requires_reopen(req) {return false}
+	if req.restart_requested {return .Restart_Requested}
+	if req.params_rescan_flags & PARAM_RESCAN_ALL != 0 {return .Parameters_Changed}
 	if req.callback_requested {
-		if dispatch_main_thread_callback(inst) != .None {return false}
-		if intrinsics.atomic_load(&inst.req_restart) != 0 ||
-		   intrinsics.atomic_load(&inst.req_params_rescan) & PARAM_RESCAN_ALL != 0 {return false}
+		if dispatch_main_thread_callback(inst) != .None {return .Invalid_State}
+		if intrinsics.atomic_load(&inst.req_restart) != 0 {return .Restart_Requested}
+		if intrinsics.atomic_load(&inst.req_params_rescan) & PARAM_RESCAN_ALL != 0 {
+			return .Parameters_Changed
+		}
 	}
-	return true
+	return .Ready
 }
 
 // --- Internal helpers ---

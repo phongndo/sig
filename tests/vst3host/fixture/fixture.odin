@@ -286,6 +286,8 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 		   qv.get(queue, 0, &offset, &value) != 0 ||
 		   offset != 0 {return 1}
 		gain = f32(value)
+		// Deliberately reject this valid live change for the host diagnostic test.
+		if mode == v.REALTIME && !tone && gain == 0.3125 {return 1}
 	}
 	out := data.output[0].buffers
 	if tone {

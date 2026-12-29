@@ -424,6 +424,11 @@ plugin_test_live :: proc(t: ^testing.T, e: ^Editor, c: ^Canvas, format: string) 
 		time.sleep(3 * time.Millisecond)
 	}
 	if !plugin_wait(t, e, true) {return false}
+	testing.expect_value(
+		t,
+		string(b.status.hint[:b.status.hint_size]),
+		"Invalid live parameter change. Reopen the plug-in to refresh controls.",
+	)
 	process(&e.rt, out[:])
 	if !testing.expect(
 		t,

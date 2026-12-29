@@ -93,7 +93,7 @@ instrument_blocks :: proc(p: ^m.Page, inst: ^host.Instance) -> string {
 		n := m.drain_controls(p, &values)
 		for v, i in values[:n] {changes[i] = {v.id, v.value}}
 		if !host.process_live(inst, input, output, events[:count], changes[:n], frame, tempo) {
-			return "Instrument rejected live processing or returned invalid audio"
+			return host.live_error_message(inst.live_error)
 		}
 		// Capacity is a multiple of the block size. The block cannot straddle
 		// the end even when a counter wraps.

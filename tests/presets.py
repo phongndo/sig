@@ -4,10 +4,11 @@ import hashlib
 import os
 import struct
 import tempfile
+import wave
 import zlib
 from pathlib import Path
 
-from query import cli_json, mcp, mcp_raw
+from query import cli_json, cli_text, mcp, mcp_raw
 
 CLAP = "dev.Sig.Tone"
 VST3 = "BA43010274724D0EA6ED32719D412F71"
@@ -140,6 +141,70 @@ def exercise(root):
     rows = call("inspect")["plugin_presets"]
     assert rows[1]["name"] == "Wide" and rows[1]["track"] == "keys"
 
+    # No plug-in binary is present. Assignment and recall metadata remain
+    # available to either client without loading code or granting a path.
+    assert schema["commands"]["sound.preset"] == {"sample": "string", "preset": "string"}
+    call("sound", "add", "part", "--kind", "midi")
+    call("pattern", "create", "score")
+    call("note", "insert", "score", "n", "--sample", "part", "--tick", 0)
+    rev = call("clip", "insert", "c", "--track", "keys", "--pattern", "score", "--tick", 0)[
+        "revision"
+    ]
+    link = dict(op="sound.preset", sample="part", preset="room")
+    proposal = dict(version=1, expected_revision=rev, commands=[link])
+    before = manifest.read_bytes()
+    for bad in [
+        dict(op="sound.preset", sample="part"),
+        dict(link, preset=None),
+        dict(link, path=str(output)),
+        dict(link, preset="missing"),
+    ]:
+        mcp(project, "apply", ok=False, version=1, commands=[bad])
+    call("sound", "preset", "part", exit_code=2)
+    call("sound", "preset", "part", "room", "--expected-revision", rev - 1, exit_code=3)
+    assert call("sound", "preset", "part", "room", "--dry-run")["dry_run"]
+    assert mcp(project, "apply", **proposal, dry_run=True)["dry_run"]
+    (item,) = mcp(project, "diff", edits=proposal)["items"]
+    assert item["kind"] == "sample" and "preset" not in item["before"]
+    assert item["after"] == dict(item["before"], preset="room")
+    assert manifest.read_bytes() == before
+    assert (
+        call("sound", "preset", "part", "room", "--expected-revision", rev)["revision"] == rev + 1
+    )
+    assert "(preset room)" in cli_text("--project", project, "inspect")
+    fields = "id,preset"
+    linked = call("query", "samples", "--fields", fields)
+    assert linked == mcp(project, "query", kind="samples", fields=fields)
+    assert linked["items"] == [dict(id="part", preset="room")]
+    assert call("diff", "undo") == mcp(project, "diff", undo=1)
+    before = manifest.read_bytes()
+    blocked = preset("remove", "room", exit_code=2)
+    assert (
+        blocked["error"]["message"]
+        == "commands[0]: detach the preset from MIDI sounds before removing it"
+    )
+    blocked = preset(
+        "import", output, "--id", "room", "--replace", "--expected-revision", rev + 1, exit_code=2
+    )
+    assert (
+        blocked["error"]["message"]
+        == "commands[0]: detach the preset from MIDI sounds before changing its plug-in class"
+    )
+    assert manifest.read_bytes() == before
+    call("sound", "detach", "part")
+    assert call("query", "samples", "--fields", fields)["items"][0]["preset"] == ""
+    call("undo")
+    assert mcp(project, "inspect")["samples"] == [item["after"]]
+    call("redo")
+    assert "preset" not in call("inspect")["samples"][0]
+    mcp(project, "apply", version=1, commands=[link])
+    assert call("inspect")["samples"] == [item["after"]]
+
+    kit = root / "Kit.sigproj"
+    call("sketch", kit)
+    sketch = cli_json("--project", kit, "inspect")
+    assert sketch["samples"] == [item["before"]] and not sketch["plugin_presets"]
+
     # The old asset remains for undo. Only current, verified states enter a template.
     bank = {digest(data) + ".sigstate": data for data in [bright, wet]}
     for name, flags in [("Song", []), ("Setup", ["--setup-only"])]:
@@ -159,18 +224,35 @@ def exercise(root):
     assert call("inspect")["missing_presets"] == ["room"]
     asset.unlink()
     assert mcp(project, "inspect")["missing_presets"] == ["room"]
+    # Even with the state gone, an ordinary agent render of the only
+    # placed note stays silent and does not need a native host.
+    mcp(project, "render", output="silent.wav")
+    with wave.open(str(project / "renders" / "silent.wav"), "rb") as audio:
+        frames = audio.getnframes()
+        assert frames > 0 and not any(audio.readframes(frames))
     if os.name != "nt":
         source.write_bytes(wet)
         asset.symlink_to(source)
         preset("export", "room", "--output", root / "Alias.sigstate", exit_code=1)
         assert call("inspect")["missing_presets"] == ["room"]
     assert manifest.read_bytes() == before
+    assert call("inspect")["samples"] == [item["after"]]
+    mcp(
+        project,
+        "apply",
+        version=1,
+        commands=[dict(link, preset=""), dict(op="preset.remove", id="room")],
+    )
+    assert "preset" not in call("inspect")["samples"][0]
+    call("undo")
+    assert call("inspect")["samples"] == [item["after"]]
 
     for name in ["Song", "Setup"]:
         fresh = root / f"Fresh {name}.sigproj"
         cli_json("template", "new", name, fresh)
         cloned = cli_json("--project", fresh, "inspect")
         assert cloned["revision"] == 0 and cloned["plugin_presets"] == rows
+        assert cloned["samples"] == [item["after"]]
         assert {p.name: p.read_bytes() for p in (fresh / "assets").iterdir()} == bank
         cli_json("--project", fresh, "preset", "import", output, "--id", "soft")
         assert mcp(fresh, "query", kind="presets", search=CLAP)["total"] == 2

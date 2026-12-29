@@ -16,7 +16,7 @@ MAX_ENCODE_CONTAINERS :: 140_000
 #assert(intrinsics.type_struct_field_count(Disk_State) == 7)
 #assert(intrinsics.type_struct_field_count(Disk_Snapshot) == 4)
 #assert(intrinsics.type_struct_field_count(model.Project) == 12)
-#assert(intrinsics.type_struct_field_count(model.Sample) == 5)
+#assert(intrinsics.type_struct_field_count(model.Sample) == 6)
 #assert(intrinsics.type_struct_field_count(model.Plugin_Preset) == 7)
 #assert(intrinsics.type_struct_field_count(model.Automation_Lane) == 4)
 #assert(intrinsics.type_struct_field_count(model.Automation_Point) == 3)
@@ -120,6 +120,8 @@ preflight_project :: proc(p: ^model.Project, containers, min_bytes, est: ^int) -
 	for &s in p.samples {
 		if !add_cap(min_bytes, len(s.kind), MAX_ENCODE_BYTES) {return false}
 		if s.kind != "" {add_clamped(est, 10 + len(s.kind))}
+		if !add_cap(min_bytes, len(s.preset), MAX_ENCODE_BYTES) {return false}
+		if s.preset != "" {add_clamped(est, 12 + len(s.preset))}
 	}
 	if !add_cap(containers, len(p.routes), MAX_ENCODE_CONTAINERS) {return false}
 	// Each effect and pattern also owns a parameters or notes array.

@@ -79,6 +79,11 @@ validate :: proc(p: ^Project) -> string {
 	}
 	for s in p.samples {
 		if !valid_name(s.name) {return "invalid sample name"}
+		if s.preset != "" {
+			if s.kind != SOUND_MIDI {return "only MIDI sounds can use a plug-in preset"}
+			if index(p.plugin_presets, s.preset) <
+			   0 {return "MIDI sound refers to missing plug-in preset"}
+		}
 		if s.kind != "" {
 			if !valid_sound(s.kind) {return "unknown sound kind"}
 			if s.loop_start != 0 || s.loop_end != 0 {return "sample loops require a WAV"}

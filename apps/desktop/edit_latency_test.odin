@@ -27,7 +27,7 @@ depth_fixture :: proc(e: ^Editor) {
 	disk.project.tracks = []model.Track{{id = "main", name = "Main", gain_db = -24}}
 	disk.project.patterns = []model.Pattern{{"lane", "Lane", len(notes) * 6, notes, nil}}
 	disk.project.clips = []model.Clip{{"clip", "main", "lane", 0, false}}
-	disk.project.samples = []model.Sample{{"pulse", "Pulse", 0, 0, ""}}
+	disk.project.samples = []model.Sample{{id = "pulse", name = "Pulse"}}
 	bytes, err := json.marshal(disk)
 	assert(err == nil)
 	assert(files.publish(e.manifest, bytes, true) == "" && refresh(e, true))

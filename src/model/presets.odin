@@ -16,6 +16,13 @@ Plugin_Preset :: struct {
 	bytes:                    int,
 }
 
+// Track tags organize the bank. Only a MIDI sound can refer to a preset.
+preset_in_use :: proc(p: ^Project, id: string) -> bool {
+	if id == "" {return false}
+	for &s in p.samples {if s.preset == id {return true}}
+	return false
+}
+
 valid_plugin_class :: proc(format, id: string) -> bool {
 	switch format {
 	case "vst3":

@@ -82,7 +82,11 @@ null_device :: proc(t: ^testing.T) {
 grid :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
-		fresh_id([]model.Sample{{id = "sample-7"}, {"sample-7-1", "tone", 0, 0, ""}}, "sample", 6),
+		fresh_id(
+			[]model.Sample{{id = "sample-7"}, {id = "sample-7-1", name = "tone"}},
+			"sample",
+			6,
+		),
 		"sample-7-2",
 	)
 	p := model.Project {
@@ -158,10 +162,10 @@ software_canvas :: proc(t: ^testing.T) {
 		name        = "Signal test",
 		tempo_milli = 124500,
 		samples     = []model.Sample {
-			{"test", "Impulse.wav", 0, 0, ""},
-			{"tone", "Triangle.wav", 0, 0, ""},
-			{"sine", "Sine.wav", 0, 0, ""},
-			{"noise", "Noise.wav", 0, 0, ""},
+			{id = "test", name = "Impulse.wav"},
+			{id = "tone", name = "Triangle.wav"},
+			{id = "sine", name = "Sine.wav"},
+			{id = "noise", name = "Noise.wav"},
 		},
 		patterns    = []model.Pattern {
 			{

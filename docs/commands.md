@@ -40,6 +40,26 @@ sounds are in use. A WAV has an empty `kind` in queries and no `kind` field
 in `inspect.samples`. Only WAVs can have sample loops, back recording clips,
 serve as sample impulses or be copied to the sample library.
 
+Use a [saved project preset](plugins.md#project-presets) to remember which
+instrument sound belongs to a MIDI part. For a MIDI sound named `score`
+and a preset named `warm`, use their IDs.
+
+```sh
+sig sound preset score warm
+sig query samples --fields id,kind,preset
+sig sound detach score
+```
+
+Every use of `score` shares this link, including clips on different tracks.
+The link stores no module path. It leaves ordinary playback silent and never
+executes code. To render, choose the trusted plug-in and pass `--preset warm`
+explicitly. Verify the instrument accepts notes when you load it. A project
+preset can also describe an effect.
+
+You can detach a missing sound and undo the edit. Detach all users before
+removing the preset or replacing it with a different plug-in class. Replacing
+the state for the same class updates every link in one undoable edit.
+
 ## Watch committed changes
 
 Run `sig watch` inside a project for a compact summary of its current saved
@@ -132,6 +152,7 @@ See [the document contract](project-format.md) for ranges and units.
 | note.duration | pattern, id, duration |
 | note.replace_sample | pattern, source, sample (replacement) |
 | sound.create | id, name, kind (`keys-v1` or `midi`) |
+| sound.preset | sample, preset (MIDI sound ID and project preset ID, empty preset to detach) |
 | sample.loop | sample, loop_start, loop_end |
 | note.quantize | pattern, sample, from_tick, to_tick, grid, strength |
 | note.remove | pattern, id |
@@ -271,9 +292,10 @@ and `--limit N` to page through changes. The default is 32, up to 128.
 Use `sig preset list` or `sig query presets` for metadata. Default fields
 are `id,name,track,format,class_id`. Request `sha256,bytes` for content
 identity. Filter by track ID or search by name, ID, class or format.
-The three metadata edits above accept dry runs, revision checks and
-undo as part of a batch. Assignment helps a musician find a sound for
-a track. It has no effect on a render and never loads plug-in code.
+The metadata edits accept dry runs, revision checks and undo as part of
+a batch. `preset.assign` tags a preset with a track for browsing. It is
+independent of the `sound.preset` link on a MIDI sound. Neither operation
+loads plug-in code or changes a render.
 
 ## Automate a fader
 
@@ -528,7 +550,8 @@ with no clips can still have an audible return.
   per-occurrence audio data. Existing default columns stay the same.
 - `sig studio NAME` creates an eight-bar arrangement with eight synthesized sounds.
   `sig --project SOURCE.sigproj sketch NAME` reuses the kit in an independent
-  two-bar project. Local project paths are unavailable to MCP.
+  two-bar project. It leaves out presets and their MIDI links. Use a setup-only
+  template to keep them. Local project paths are unavailable to MCP.
   `sig mixer mute TRACK on` and `sig mixer solo TRACK off` set explicit flags.
 - `sig audio import PATH --expected-revision N` adds a WAV, FLAC or MP3 as a
   [new recording track](linear.md#add-a-track) in one edit. Include

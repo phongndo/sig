@@ -29,7 +29,12 @@ h_pat :: proc(id: string, notes: []model.Note) -> model.Pattern {
 @(private = "file")
 h_proj :: proc(pats: ..model.Pattern) -> model.Project {
 	tr := make([]model.Track, 1); tr[0] = {"t", "T", 0, 0, false, false, 0, 0}
-	sm := make([]model.Sample, 1); sm[0] = {"kick", "Kick", 32, 512, ""}
+	sm := make([]model.Sample, 1); sm[0] = {
+		id         = "kick",
+		name       = "Kick",
+		loop_start = 32,
+		loop_end   = 512,
+	}
 	ps := make([]model.Pattern, len(pats)); copy(ps, pats)
 	return {
 		name = "Test",

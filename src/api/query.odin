@@ -40,6 +40,7 @@ Query_Field :: enum {
 	Track,
 	Pattern,
 	Sample,
+	Preset,
 	Tick,
 	End_Tick,
 	Key,
@@ -342,6 +343,8 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 						row[key] = s.name
 					case .Kind:
 						row[key] = s.kind
+					case .Preset:
+						row[key] = s.preset
 					case .Loop_Start:
 						row[key] = i64(s.loop_start)
 					case .Loop_End:
@@ -723,6 +726,7 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		{"kind", .Kind},
 		{"loop_start", .Loop_Start},
 		{"loop_end", .Loop_End},
+		{"preset", .Preset},
 		{"notes", .Notes},
 	}
 	@(static) clip_specs := [?]Query_Field_Spec {

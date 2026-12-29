@@ -73,6 +73,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
     [--track ID] [--name TEXT] [--id ID]  Add to a mixer track or create one.
     Frames use the source rate. Negative starts hide pre-roll.
   sound add ID --kind keys-v1|midi [--name TEXT]   Create a sample-free sound
+  sound preset ID PRESET | sound detach ID        Link a MIDI sound to a saved preset or clear it
   sample import FILE.wav --id ID Copy a PCM WAV into the project
   sample score CLIP (--sample ID | --whole-pattern) --output FILE
   sample freeze CLIP FILE.wav (--sample ID | --whole-pattern) --id ID --expected-revision N
@@ -762,6 +763,17 @@ run :: proc(args: []string) -> int {
 			} else {
 				op = fmt.aprintf("%s.create", cmd)
 			}
+		case "sound.preset", "sound.detach":
+			if len(options) != 1 ||
+			   (sub == "preset" && (n != 4 || pos[3] == "")) ||
+			   (sub == "detach" && n != 3) {
+				return usage(machine, "use sig sound preset ID PRESET or sig sound detach ID")
+			}
+			op = "sound.preset"
+			options = json.Object {
+				"sample" = id,
+				"preset" = pos[3] if sub == "preset" else "",
+			}
 		case "track.set-channel":
 			if n != 4 ||
 			   "channel" in options {return usage(machine, "use sig track set-channel ID 0..16")}
@@ -1123,7 +1135,8 @@ show_project :: proc(obj: json.Object, data: []byte) {
 	}
 	for sample in overview.samples {
 		kind := sample.kind if sample.kind != "" else "sample"
-		fmt.printf("  %-8s %-18s %s\n", kind, sample.id, sample.name)
+		label := fmt.tprintf("  (preset %s)", sample.preset) if sample.preset != "" else ""
+		fmt.printf("  %-8s %-18s %s%s\n", kind, sample.id, sample.name, label)
 	}
 	for clip in overview.clips {
 		fmt.printf(

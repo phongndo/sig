@@ -237,6 +237,17 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 		ms.newest = min(ms.newest, 7)
 		since = 2
 	case model.Sample:
+		// An assigned preset requires a complete virtual sound in v14.
+		// Check first so field order cannot hide a v14 row in older history.
+		for name, i in names {
+			if name != "preset" {continue}
+			bit := u64(1) << uint(i)
+			if seen & bit != 0 {
+				ms.oldest = max(ms.oldest, 14)
+				return seen == all
+			}
+			all &~= bit
+		}
 		// From v13, a sample can name a virtual sound. WAV rows still have the
 		// same shape as v3, even alongside virtual sounds in history.
 		for name, i in names {

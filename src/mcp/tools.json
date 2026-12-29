@@ -1,7 +1,7 @@
 [
   {
     "name": "sig_query",
-    "description": "Filter and page entities. Discover columns via sig_schema. In tracks, midi_channel is 0 (unassigned) or 1–16. In samples, kind is keys-v1, midi or the empty string for a WAV. Use clips for the arrangement and notes for a pattern. Clip ranges test overlap in arrangement ticks. Note and expression ranges use pattern ticks. Expression includes phase, value and insertion index. Inclusive key or velocity filters require notes and a pattern. Automation ranges test individual points in arrangement ticks. Presets contain metadata only, with no paths or state blobs. The end is exclusive.",
+    "description": "Filter and page entities. Discover columns via sig_schema. In tracks, midi_channel is 0 (unassigned) or 1–16. In samples, kind is keys-v1, midi or the empty string for a WAV. Request preset for the linked project preset ID or an empty string. Use clips for the arrangement and notes for a pattern. Clip ranges test overlap in arrangement ticks. Note and expression ranges use pattern ticks. Expression includes phase, value and insertion index. Inclusive key or velocity filters require notes and a pattern. Automation ranges test individual points in arrangement ticks. Presets contain metadata only, with no paths or state blobs. The end is exclusive.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -158,7 +158,7 @@
   },
   {
     "name": "sig_apply",
-    "description": "Validate and commit one atomic edit batch. Use dry_run to preview and expected_revision to guard against concurrent edits. Discover command fields with sig_schema. track.midi_channel takes id and channel (1–16 or 0 to clear). expression.insert and expression.update take pattern, id, tick, kind, value and phase. note.patch needs pattern and id plus at least one of sample, tick, key, velocity, duration. It preserves omitted fields. note.transform selects explicit IDs and note.phrase selects onsets by range in a pattern. sound.create uses id, name and kind (keys-v1 or midi). automation.set replaces a whole lane of absolute tick/value/shape points. automation.splice replaces only points in [start_tick,end_tick). Supply [] to erase points.",
+    "description": "Validate and commit one atomic edit batch. Use dry_run to preview and expected_revision to guard against concurrent edits. Discover command fields with sig_schema. track.midi_channel takes id and channel (1–16 or 0 to clear). expression.insert and expression.update take pattern, id, tick, kind, value and phase. note.patch needs pattern and id plus at least one of sample, tick, key, velocity, duration. It preserves omitted fields. note.transform selects explicit IDs and note.phrase selects onsets by range in a pattern. sound.create uses id, name and kind (keys-v1 or midi). sound.preset links a MIDI sample ID to a project preset ID without loading code. Both sample and preset strings are required. An empty preset detaches. automation.set replaces a whole lane of absolute tick/value/shape points. automation.splice replaces only points in [start_tick,end_tick). Supply [] to erase points.",
     "inputSchema": {
       "type": "object",
       "properties": {

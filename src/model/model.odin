@@ -125,6 +125,7 @@ Sample :: struct {
 	id, name:             string,
 	loop_start, loop_end: int, // optional source frames [start, end) for held notes
 	kind:                 string `json:",omitempty"`,
+	preset:               string `json:",omitempty"`, // Inert project preset ID for MIDI sounds.
 }
 
 PPQ :: 960

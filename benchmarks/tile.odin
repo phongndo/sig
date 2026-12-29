@@ -41,7 +41,10 @@ tile_plan :: proc(
 		clips[i] = {fmt.aprintf("c%d", i), tr[i].id, pid, 0, false}
 	}
 	samples := make([]model.Sample, 1)
-	samples[0] = {"pulse", "Pulse", 0, 0, ""}
+	samples[0] = {
+		id   = "pulse",
+		name = "Pulse",
+	}
 	p := model.Project {
 		name        = "Tiles",
 		tempo_milli = tempo_milli,

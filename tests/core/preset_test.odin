@@ -202,3 +202,120 @@ preset_manifest_migration_and_limits :: proc(t: ^testing.T) {
 	_, encoded := store.encode(disk)
 	testing.expect(t, !encoded)
 }
+
+@(test)
+midi_preset_references :: proc(t: ^testing.T) {
+	arena: vm.Arena
+	defer vm.arena_destroy(&arena)
+	context.allocator = vm.arena_allocator(&arena)
+	s := session.create("Sounds")
+	s.project.samples = []model.Sample {
+		{id = "a", name = "Score", kind = model.SOUND_MIDI},
+		{id = "b", name = "Double", kind = model.SOUND_MIDI},
+		{id = "c", name = "Keys", kind = model.SOUND_KEYS},
+		{id = "d", name = "Wave"},
+	}
+	a := preset("lead", 1)
+	s.project.plugin_presets = []model.Plugin_Preset{a}
+	testing.expect(t, !model.preset_in_use(&s.project, ""))
+	bind := []session.Command{session.Sound_Preset{"a", "lead"}, session.Sound_Preset{"b", "lead"}}
+	if !testing.expect_value(t, session.apply(&s, {commands = bind}), "") {return}
+	testing.expect(
+		t,
+		model.preset_in_use(&s.project, "lead") && s.undo[0].project.samples[0].preset == "",
+	)
+	other := preset("lead", 2)
+	other.class_id = "dev.Sig.Other"
+	invalid := []session.Command {
+		session.Sound_Preset{"x", "lead"},
+		session.Sound_Preset{"a", "unknown"},
+		session.Sound_Preset{"c", "lead"},
+		session.Sound_Preset{"d", "lead"},
+		session.Sound_Preset{"c", ""},
+		session.Preset_Remove{"lead"},
+		session.Preset_Import{other, true},
+	}
+	for bad in invalid {
+		partial := []session.Command{session.Sound_Preset{"a", ""}, bad}
+		testing.expect(t, session.apply(&s, {commands = partial}) != "")
+		testing.expect(
+			t,
+			s.revision == 1 &&
+			s.project.samples[0].preset == "lead" &&
+			s.project.plugin_presets[0] == a,
+		)
+	}
+	replace := []session.Command{session.Preset_Import{preset("lead", 3), true}}
+	testing.expect_value(t, session.apply(&s, {commands = replace}), "")
+	testing.expect_value(t, s.project.plugin_presets[0], preset("lead", 3))
+	testing.expect_value(t, session.travel(&s, false, 2, "test"), "")
+	testing.expect_value(t, s.project.plugin_presets[0], a)
+	drop := []session.Command {
+		session.Sound_Preset{"a", ""},
+		session.Sound_Preset{"b", ""},
+		session.Preset_Remove{"lead"},
+	}
+	testing.expect_value(t, session.apply(&s, {commands = drop}), "")
+	testing.expect(
+		t,
+		!model.preset_in_use(&s.project, "lead") && len(s.project.plugin_presets) == 0,
+	)
+	testing.expect_value(t, session.travel(&s, false, 4, "test"), "")
+	testing.expect(t, model.preset_in_use(&s.project, "lead") && s.project.plugin_presets[0] == a)
+	testing.expect_value(t, session.travel(&s, true, 5, "test"), "")
+	testing.expect(t, !model.preset_in_use(&s.project, "lead"))
+}
+
+@(test)
+midi_preset_history_migration :: proc(t: ^testing.T) {
+	arena: vm.Arena
+	defer vm.arena_destroy(&arena)
+	context.allocator = vm.arena_allocator(&arena)
+	root, err := os.mkdir_temp("", "sig-assignment-*", context.allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer os.remove_all(root)
+	path := fmt.aprintf("%s/project.json", root)
+	s := session.create("Sounds")
+	s.project.samples = []model.Sample{{id = "a", name = "Score", kind = model.SOUND_MIDI}}
+	s.project.plugin_presets = []model.Plugin_Preset{preset("lead", 1)}
+	s.revision = 2
+	s.undo = []session.Snapshot{{project = s.project}}
+	s.redo = []session.Snapshot{{project = s.project}}
+	disk := store.compress(&s)
+	disk.schema = 13
+	data, ok := store.encode(disk)
+	if !testing.expect(
+		t,
+		ok &&
+		!strings.contains(string(data), `"preset"`) &&
+		os.write_entire_file(path, data) == nil,
+	) {return}
+	loaded, why := store.load(root)
+	if !testing.expect_value(t, why, "") {return}
+	for p in ([3]model.Project{loaded.project, loaded.undo[0].project, loaded.redo[0].project}) {
+		testing.expect_value(t, p.samples[0].preset, "")
+	}
+	// Only redo requires schema 14. Each link must resolve in its own
+	// snapshot even when the state asset itself is unavailable.
+	loaded.redo[0].project.samples[0].preset = "lead"
+	if !testing.expect_value(t, store.save(root, loaded), "") {return}
+	reopened, problem := store.load(root)
+	if !testing.expect_value(t, problem, "") {return}
+	testing.expect_value(t, reopened.redo[0].project.samples[0].preset, "lead")
+	fresh, read_err := os.read_entire_file(path, context.allocator)
+	if !testing.expect(t, read_err == nil) {return}
+	invalid := [][2]string {
+		{`"schema":14`, `"schema":13`},
+		{`"preset":"lead"`, `"preset":"gone"`},
+		{`"preset":"lead"`, `"preset":null`},
+		{`"preset":"lead"`, `"preset":"lead","preset":"lead"`},
+		{`"kind":"midi","preset"`, `"preset"`},
+		{`"kind":"midi","preset"`, `"kind":"keys-v1","preset"`},
+	}
+	for replacement in invalid {
+		bad, changed := strings.replace(string(fresh), replacement[0], replacement[1], 1)
+		if !testing.expect(t, changed && os.write_entire_file(path, bad) == nil) {return}
+		_, why_bad := store.load(root)
+		testing.expectf(t, why_bad != "", "accepted %s", replacement[1])
+	}
+}

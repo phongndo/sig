@@ -223,7 +223,11 @@ pass selected columns to `sig_query` as a comma-separated string.
 
 Use `sig_query` with `{"kind":"presets","track":"piano","fields":"id,name,format"}`
 to find saved sounds. Metadata actions `preset.rename`, `preset.assign` and
-`preset.remove` use `sig_apply`. Missing assets appear in
+`preset.remove` use `sig_apply`. To link a MIDI sound to an existing preset,
+send `{"op":"sound.preset","sample":"score","preset":"warm"}` in a batch.
+An empty `preset` string detaches the link. Read it with `sig_query` using
+`{"kind":"samples","fields":"id,kind,preset"}`. The link is inert.
+Missing assets appear in
 `sig_inspect.missing_presets`. The [local preset commands](plugins.md#project-presets)
 are the only file import and export path for saved plug-in state. No MCP
 grant can open a native module or retrieve the contents of a state file.

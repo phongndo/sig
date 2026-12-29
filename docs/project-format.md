@@ -53,7 +53,7 @@ these defaults for fields absent from older schemas.
 | 11 | Project `automation` | Empty array, static fader and pan |
 | 12 | Project `plugin_presets` | Empty array, no saved plug-in sounds |
 | 13 | Optional sample `kind` | Empty string, backed by WAV |
-| 14 | Optional track `midi_channel` and pattern `expression` | 0, unassigned, and no controller events |
+| 14 | Optional track `midi_channel`, pattern `expression` and MIDI sound `preset` | Unassigned channel, no controller events or preset link |
 
 Only a successful write upgrades the manifest to schema 14. Keep a copy
 before editing if you need to reopen a project with an older binary.
@@ -80,7 +80,15 @@ a track unassigns its presets. `format` is `clap` or `vst3`. `class_id`
 is the exact printable CLAP identifier up to 1,024 UTF-8 bytes or the
 32 uppercase hexadecimal digits used by the VST3 adapter.
 
-The other fields are the byte count `bytes` and lowercase hex `sha256`
+A sample with `kind: "midi"` can store a `preset` string. It refers to a
+preset ID in the same snapshot, independently of the optional track tag.
+An empty or absent ID means no assignment. The writer omits empty links.
+Multiple MIDI sounds can share a preset. Each link follows replacements
+within the same format and class. Detach all links before removal or a class
+change. Missing state files or plug-ins do not prevent opening the project.
+A link contains no executable path and grants no permission to load code.
+
+The remaining preset fields are the byte count `bytes` and lowercase hex `sha256`
 of a complete Sig state envelope. The only file implied by a record is
 `assets/<sha256>.sigstate`. Each snapshot permits 128 records, each up to
 8,395,808 bytes, and 128 MiB of unique state data. Replacing or removing

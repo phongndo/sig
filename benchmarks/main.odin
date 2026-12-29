@@ -51,7 +51,10 @@ project :: proc(count: int) -> session.State {
 	p.clips = make([]model.Clip, 1)
 	p.clips[0] = {"clip", "main", "lane", 0, false}
 	p.samples = make([]model.Sample, 1)
-	p.samples[0] = {"pulse", "Pulse", 0, 0, ""}
+	p.samples[0] = {
+		id   = "pulse",
+		name = "Pulse",
+	}
 	return s
 }
 

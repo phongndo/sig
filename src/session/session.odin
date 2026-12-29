@@ -89,6 +89,9 @@ Note_Duration :: struct {
 Sound_Create :: struct {
 	id, name, kind: string,
 }
+Sound_Preset :: struct {
+	sample, preset: string,
+}
 Sample_Loop :: struct {
 	sample:               string,
 	loop_start, loop_end: int,
@@ -174,6 +177,7 @@ Command :: union {
 	Note_Remove,
 	Note_Duration,
 	Sound_Create,
+	Sound_Preset,
 	Sample_Loop,
 	Clip_Create,
 	Clip_Duplicate,
@@ -638,6 +642,14 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 	case Sound_Create:
 		if !model.valid_sound(c.kind) {return "expected sound kind keys-v1 or midi"}
 		append(&d.samples, model.Sample{id = c.id, name = c.name, kind = c.kind})
+	case Sound_Preset:
+		i := model.index(d.samples[:], c.sample)
+		if i < 0 {return "unknown sample"}
+		if d.samples[i].kind !=
+		   model.SOUND_MIDI {return "only MIDI sounds can use a plug-in preset"}
+		if c.preset != "" &&
+		   model.index(d.plugin_presets[:], c.preset) < 0 {return "unknown preset"}
+		d.samples[i].preset = c.preset
 	case Sample_Loop:
 		i := model.index(d.samples[:], c.sample)
 		if i < 0 {return "unknown sample"}
@@ -694,6 +706,11 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		i := model.index(d.plugin_presets[:], c.preset.id)
 		if c.replace {
 			if i < 0 {return "unknown preset"}
+			old := d.plugin_presets[i]
+			if (old.format != c.preset.format || old.class_id != c.preset.class_id) &&
+			   model.preset_in_use(&model.Project{samples = d.samples[:]}, old.id) {
+				return "detach the preset from MIDI sounds before changing its plug-in class"
+			}
 			d.plugin_presets[i] = c.preset
 		} else {
 			if i >= 0 {return "duplicate preset ID"}
@@ -712,6 +729,9 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 	case Preset_Remove:
 		i := model.index(d.plugin_presets[:], c.id)
 		if i < 0 {return "unknown preset"}
+		if model.preset_in_use(&model.Project{samples = d.samples[:]}, c.id) {
+			return "detach the preset from MIDI sounds before removing it"
+		}
 		ordered_remove(&d.plugin_presets, i)
 	case Import:
 		append(&d.samples, model.Sample{id = c.id, name = c.name})

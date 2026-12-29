@@ -47,6 +47,28 @@ queue_stress :: proc(t: ^testing.T) {
 }
 
 @(test)
+reset_controllers :: proc(t: ^testing.T) {
+	p: m.Page
+	keys: m.Keys
+	events: [m.MAX_NOTES]m.Note
+	// Pedal holds C on two channels. D is still physically down on channel 3.
+	sequence := [?]u32{0x7f40b2, 0x7f40b3, 0x603c92, 0x603c93, 0x603e92, 0x003c82, 0x003c83}
+	for msg in sequence {
+		m.push(&p, &p.midi, msg)
+	}
+	testing.expect_value(t, m.notes(&keys, &p, &events), 3)
+	a, b, d := events[0].id, events[1].id, events[2].id
+
+	m.push(&p, &p.midi, 0x0079b2) // Reset only channel 3.
+	testing.expect_value(t, m.notes(&keys, &p, &events), 1)
+	testing.expect(t, events[0].id == a && events[0].velocity == 0 && p.held >> 8 == 2)
+	m.push(&p, &p.midi, 0x003e82)
+	m.push(&p, &p.midi, 0x0040b3)
+	testing.expect_value(t, m.notes(&keys, &p, &events), 2)
+	testing.expect(t, events[0].id == d && events[1].id == b && p.held == 0)
+}
+
+@(test)
 packet_boundaries :: proc(t: ^testing.T) {
 	p: m.Page
 	controls: [m.MAX_CHANGES]m.Control

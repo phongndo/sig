@@ -47,15 +47,17 @@ receive :: proc(keys: ^Keys, msg: u32, laptop: bool, dst: []Note) -> int {
 	key := int((msg >> 8) & 127)
 	value := int((msg >> 16) & 127)
 	if status == 0xb0 {
-		if key == 64 {
-			keys.pedal[channel] = value >= 64
-			if value >= 64 {return 0}
+		// CC121 resets sustain without releasing physically held keys.
+		pedal_only := key == 64 || key == 121
+		if pedal_only {
+			keys.pedal[channel] = key == 64 && value >= 64
+			if keys.pedal[channel] {return 0}
 		} else if key == 120 || key == 123 {
 			keys.pedal[channel] = false
 		} else {return 0}
 		n := 0
 		for voice, i in keys.voices {
-			if voice.channel == channel && (key != 64 || voice.sustained) {
+			if voice.channel == channel && (!pedal_only || voice.sustained) {
 				n += release(keys, i, dst[n:])
 			}
 		}

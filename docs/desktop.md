@@ -299,6 +299,15 @@ Audio, connect a [MIDI controller](control.md#play-a-midi-keyboard), or
 change editing defaults, shortcuts, colors, workspace and library folders.
 See the [settings rationale](decisions/004-settings.md).
 
+In Mixer, swipe horizontally across the channel strips or turn the wheel
+to move one channel per notch. Vertical swipes over the strips also move
+across the bank. Master and the inspector stay fixed. Scroll the list of
+sends, destinations or insert choices vertically, or drag its scrollbar.
+Scrolling keeps the selected channel and levels unchanged. Grab a visible
+part of a pan control or fader to stop scrolling and edit that channel.
+When the focused channel is offscreen, Left or Right in the channel
+inspector resumes from the nearest full strip in that direction.
+
 For parallel processing, open Mixer, select a channel and press **O**.
 Use **New bus** to insert a bus before the current destination. Choose
 **+ Feed** on another destination, then drag the level for that feed.

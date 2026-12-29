@@ -351,7 +351,13 @@ navigation_wheel :: proc(
 	}
 	p, x, w, ok := navigation_target(c, e)
 	if !ok {
-		if dy != 0 {panel_scroll(c, e, 1 if dy > 0 else -1, dy)}
+		if dy != 0 ||
+		   dx != 0 &&
+			   !navigation_overlay(e) &&
+			   e.space.geometry.visible[.Mixer] &&
+			   over(c, e.mix.bank_area) {
+			panel_scroll(c, e, 1 if dy > 0 else -1, dy, dx)
+		}
 		return
 	}
 	n := &e.nav

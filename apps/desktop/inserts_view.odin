@@ -135,8 +135,8 @@ mix_channel_view :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, a: 
 		}
 		y += row
 	}
-	m.count, m.rows = 0, 0
 	if ch.row < 0 {
+		m.count, m.rows = 0, 0
 		mix_section(c, {b.x, y + 4, b.w, 24}, "OUTPUT")
 		label(c, {b.x + 6, y + 29, b.w - 156, row}, "Stereo master", c.theme.dim)
 		if action_button(
@@ -165,26 +165,7 @@ mix_channel_view :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, a: 
 	y += row
 	fill(c, {b.x, y, b.w, 1}, c.theme.rule)
 	mix_section(c, {b.x, y + 1, b.w, 24}, "SENDS")
-	m.list_area, m.list_step = {b.x, y, b.w, b.y + b.h - y}, row
-	m.count = ch.send_count
-	m.rows = max(0, (b.y + b.h - y - 26) / row)
-	m.offset = clamp(m.offset, 0, max(0, m.count - m.rows))
-	if m.count > m.rows && m.rows > 0 {
-		if tool(
-			c,
-			{right - 85, y, 26, 24},
-			.Left,
-			false,
-			m.offset > 0,
-		) {a^ = mix_button(.Pick, -m.rows)}
-		if tool(
-			c,
-			{right - 59, y, 26, 24},
-			.Right,
-			false,
-			m.offset + m.rows < m.count,
-		) {a^ = mix_button(.Pick, m.rows)}
-	}
+	r := mixer_rows(m, {b.x, y + 26, b.w, b.y + b.h - y - 26}, row, ch.send_count)
 	if tool(
 		c,
 		{right - 26, y, 26, 24},
@@ -192,15 +173,27 @@ mix_channel_view :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, a: 
 		false,
 		len(p.tracks) > ch.send_count + 1 + (1 if ch.output >= 0 else 0),
 	) {a^ = mix_button(.Page, int(Mixer_Page.Send))}
-	y += 26
-	for idx in ch.sends[m.offset:min(m.offset + m.rows, m.count)] {
-		r := p.routes[idx]
-		dst := model.index(p.tracks, r.destination)
+	if r.v == nil {return}
+	d := rows_begin(c, r)
+	for i in d.first ..< d.end {
+		top := d.y + (i - d.first) * row
+		idx := ch.sends[i]
+		dst := model.index(p.tracks, p.routes[idx].destination)
 		if dst < 0 {continue}
-		mix_control(c, e, {b.x, y, b.w - 28, row - 1}, p.tracks[dst].name, .Send_Level, idx, 0, a)
-		if tool(c, {right - 26, y, 26, row - 1}, .Trash) {a^ = mix_button(.Remove_Send, idx)}
-		y += row
+		mix_control(
+			c,
+			e,
+			{b.x, top, d.w - 28, row - 1},
+			p.tracks[dst].name,
+			.Send_Level,
+			idx,
+			0,
+			a,
+		)
+		if tool(c, {b.x + d.w - 26, top, 26, row - 1}, .Trash) {a^ = mix_button(.Remove_Send, idx)}
 	}
+	rows_end(c, r, d)
+	mixer_list_pager(c, m, r, {right - 85, y, 26, 24}, a)
 }
 
 @(private)
@@ -402,29 +395,13 @@ mix_choices :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, a: ^Acti
 	if asset {count = impulse_count(p)}
 	if add {count = 6}
 	h := min(35, max(24, b.h / max(1, min(6, count))))
-	m.list_area, m.list_step = b, h
-	if output && m.count == 0 {m.offset = m.field - max(1, b.h / h) / 2}
-	m.count, m.rows = count, max(1, b.h / h)
+	if output && m.count == 0 {m.offset = max(0, m.field - max(1, b.h / h) / 2)}
+	r := mixer_rows(m, b, h, count)
+	if r.v == nil {return}
 	m.field = clamp(m.field, 0, max(0, count - 1))
-	m.offset = clamp(m.offset, 0, max(0, count - m.rows))
-	if count > m.rows {
-		if tool(
-			c,
-			{right - 52, b.y - 34, 26, 30},
-			.Left,
-			false,
-			m.offset > 0,
-		) {a^ = mix_button(.Pick, -m.rows)}
-		if tool(
-			c,
-			{right - 26, b.y - 34, 26, 30},
-			.Right,
-			false,
-			m.offset + m.rows < count,
-		) {a^ = mix_button(.Pick, m.rows)}
-	}
-	for i in m.offset ..< min(m.count, m.offset + m.rows) {
-		row := Box{b.x, b.y + (i - m.offset) * h, b.w, h - 1}
+	d := rows_begin(c, r)
+	for i in d.first ..< d.end {
+		row := Box{b.x, d.y + (i - d.first) * h, d.w, h - 1}
 		if output {
 			mix_output_row(c, e, row, ch, i - 1, a)
 			continue
@@ -443,13 +420,26 @@ mix_choices :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, a: ^Acti
 		if enabled {
 			icon(
 				c,
-				{right - 30, row.y, 26, row.h},
+				{b.x + d.w - 30, row.y, 26, row.h},
 				.Check if checked else (.Right if add && i == 4 else .Plus),
 				c.theme.accent if checked || hot else c.theme.dim,
 			)
 		}
 		if hot {a^ = button}
 	}
+	rows_end(c, r, d)
+	mixer_list_pager(c, m, r, {right - 52, b.y - 34, 26, 30}, a)
+}
+
+// Draw after the rows so the final frame of a glide also updates
+// the enabled state at either end.
+@(private)
+mixer_list_pager :: proc(c: ^Canvas, m: ^Mixer_State, r: List_Rows, b: Box, a: ^Action) {
+	limit := rows_limit(r)
+	if limit == 0 {return}
+	if tool(c, b, .Left, false, m.list.offset > 0) {a^ = mix_button(.Pick, -m.rows)}
+	next := Box{b.x + b.w, b.y, b.w, b.h}
+	if tool(c, next, .Right, false, m.list.offset < f64(limit)) {a^ = mix_button(.Pick, m.rows)}
 }
 
 @(private)

@@ -21,6 +21,7 @@ Mixer_Layout :: struct {
 	master_x, master_w: int,
 	visible:            int,
 	step:               int,
+	slide, pixels:      int,
 	strip_w:            int,
 	first:              int,
 	count:              int,
@@ -83,7 +84,7 @@ mixer_layout :: proc(c_w, split, bottom, track_count, first_track: int) -> Mixer
 }
 
 mixer_strip_parts :: proc(ml: Mixer_Layout, col: int) -> Mixer_Strip_Parts {
-	sx := SIDE + 10 + ml.step * col
+	sx := SIDE + 10 + ml.step * col - ml.slide
 	sw := ml.strip_w
 	y := ml.y
 	top := ml.fader_top
@@ -209,14 +210,14 @@ mixer_pager :: proc(c: ^Canvas, e: ^Editor, ml: Mixer_Layout, b: Box, a: ^Action
 		{b.x, b.y, 24, b.h},
 		.Left,
 		false,
-		ml.first > 0,
+		ml.first > 0 || ml.slide > 0 || ml.pixels > 0,
 	) {a^ = mix_button(.Bank, -ml.visible)}
 	if tool(
 		c,
 		{b.x + b.w - 24, b.y, 24, b.h},
 		.Right,
 		false,
-		ml.first + ml.count < total,
+		e.mix.bank.painted < f64(e.mix.bank.limit),
 	) {a^ = mix_button(.Bank, ml.visible)}
 	label(
 		c,
@@ -427,16 +428,20 @@ mixer_master :: proc(
 mixer :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	p := e.current.project
 	ml, panel, wide := mixer_geometry(c, e, l)
-	e.mix.wide, e.mix.visible = wide, ml.visible
+	e.mix.wide = wide
 	e.mix.list_area = {}
 	// Keep hit testing independent of the last mouse motion. Wheel
 	// packets can arrive before the next draw updates hover state.
-	defer if c.local && e.mix.list_area.w > 0 {
+	defer if c.local {
 		r := e.space.geometry.panel_rects[.Mixer]
-		e.mix.list_area.x += r.x - c.ox
-		e.mix.list_area.y += r.y - c.oy
+		for area in ([2]^Box{&e.mix.list_area, &e.mix.bank_area}) {
+			if area.w <= 0 {continue}
+			area.x += r.x - c.ox
+			area.y += r.y - c.oy
+			area.h = min(area.h, r.y + r.h - area.y)
+		}
 	}
-	e.mix.first = ml.first
+	bank := mixer_bank(c, e, &ml, panel, !wide && e.mix.open)
 	paging := !mixer_bar(c, e, ml, a) && len(p.tracks) > ml.visible
 	channel := mix_channel(e)
 	inspect := wide || e.mix.open
@@ -447,6 +452,8 @@ mixer :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		if t.solo {any_solo = true; break}
 	}
 
+	clipped := ml.slide != 0 || ml.pixels != 0 || bank.w < ml.count * ml.step
+	clip := list_clip(c, bank, clipped, ml.first * ml.step + ml.slide, ml.pixels, true)
 	for col in 0 ..< ml.count {
 		i := ml.first + col
 		t := p.tracks[i]
@@ -680,6 +687,7 @@ mixer :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		)
 	}
 
+	restore_rows(c, clip)
 	mixer_empty_bay(c, ml, a)
 	mixer_master(c, e, ml, a, inspect && channel.row < 0, paging)
 	if inspect {
@@ -713,6 +721,8 @@ vertical_level :: proc(c: ^Canvas, b: Box, peak: f32, headroom := 0) {
 mixer_drag :: proc(e: ^Editor, c: ^Canvas, l: Layout, d: ^Drag) {
 	ml, _, _ := mixer_geometry(c, e, l)
 	if d.action.op == .Pan {
+		pos, _ := scroll_pixels(e.mix.bank.painted, c.scale)
+		ml.first, ml.slide = pos / ml.step, pos % ml.step
 		d.value = mixer_pan_delta(mixer_strip_parts(ml, d.row - ml.first).pan_bar, c.mx)
 	} else {
 		d.value = mixer_fader_gain(ml, c.my)

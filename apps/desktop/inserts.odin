@@ -36,6 +36,10 @@ Mixer_State :: struct {
 	selected, open, wide, keyboard: bool,
 	list_area:                      Box,
 	list_step:                      int,
+	list:                           List_Scroll,
+	bank_area:                      Box,
+	bank:                           Row_Axis,
+	horizontal:                     bool,
 	track, effect:                  Mixer_Id,
 	page:                           Mixer_Page,
 	offset, rows, count:            int,
@@ -126,6 +130,7 @@ mix_page :: proc(m: ^Mixer_State, page: Mixer_Page) {
 	m.page = page
 	m.keyboard = false
 	m.offset, m.count, m.field = 0, 0, 0
+	m.list_area, m.list = {}, {}
 	m.open = true
 }
 
@@ -138,7 +143,12 @@ mix_focus :: proc(e: ^Editor, row: int) {
 	m.track = {}
 	if row >= 0 {
 		m.track = mix_id(p.tracks[row].id)
-		if row < m.first ||
+		if m.bank.step > 0 {
+			mixer_stop(m)
+			bind_rows(&m.bank, m.first, len(p.tracks), m.bank.step, m.bank.span)
+			reveal_row(&m.bank, row)
+			m.first = row_goal(&m.bank)
+		} else if row < m.first ||
 		   row >= m.first + max(1, m.visible) {m.first = max(0, row - max(1, m.visible) + 1)}
 	}
 	mix_page(m, .Channel)
@@ -309,15 +319,20 @@ mix_action :: proc(e: ^Editor, a: Action) {
 	case .Measure:
 		measurement_action(e, Measure_Action(a.row))
 	case .Close:
+		mix_page(m, .Channel)
 		m.open = false
-		m.page = .Channel
 	case .Page:
 		mix_page(m, Mixer_Page(a.row))
 		if m.page == .Output {m.field = ch.output + 1}
 	case .Bank:
 		m.first = clamp(m.first + a.row, 0, max(0, len(p.tracks) - max(1, m.visible)))
+		m.bank = {}
 	case .Pick:
-		m.offset = clamp(m.offset + a.row, 0, max(0, m.count - m.rows))
+		r := mixer_list(m)
+		if r.v != nil {
+			scroll_direct(r.v, r.v.painted + f64(a.row * r.step), rows_limit(r))
+			m.offset = rows_first(r)
+		}
 	case .Open, .Power, .Remove, .Move:
 		if a.row < 0 || a.row >= len(p.effects) {return}
 		fx := p.effects[a.row]
@@ -379,21 +394,6 @@ mix_action :: proc(e: ^Editor, a: Action) {
 	}
 }
 
-mixer_wheel :: proc(e: ^Editor, direction: int, list := false) -> bool {
-	m := &e.mix
-	if list {
-		if m.count <= m.rows || m.rows == 0 {return true}
-		m.offset = clamp(m.offset - direction, 0, max(0, m.count - m.rows))
-	} else {
-		m.first = clamp(
-			m.first - direction,
-			0,
-			max(0, len(e.current.project.tracks) - max(1, m.visible)),
-		)
-	}
-	return true
-}
-
 mixer_help :: proc(a: Action) -> string {
 	#partial switch Mix_Op(a.delta) {
 	case .Parameter, .Send_Level, .Output_Level:
@@ -443,6 +443,7 @@ mixer_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 	vertical := k == s.K_UP || k == s.K_DOWN
 	horizontal := k == s.K_LEFT || k == s.K_RIGHT
 	confirm := k == s.K_RETURN || k == s.K_KP_ENTER
+	if vertical || horizontal || confirm || k == s.K_ESCAPE {mixer_stop(m)}
 	if k == s.K_ESCAPE {
 		if m.page == .Loudness && measuring(e) {
 			measurement_invalidate(e)
@@ -491,7 +492,16 @@ mixer_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 	case .Channel:
 		if horizontal {
 			row := ch.row if ch.row >= 0 else len(p.tracks)
-			row = clamp(row + direction, 0, len(p.tracks))
+			if ch.row >= 0 && m.bank.step > 0 {
+				// Transpose the same clipped-row rule used by the pickers.
+				r := List_Rows {
+					view = {h = m.bank.span},
+					step = m.bank.step,
+					v = &m.bank.motion,
+				}
+				row = rows_key_target(r, row, direction)
+			} else {row += direction}
+			row = clamp(row, 0, len(p.tracks))
 			mix_focus(e, row if row < len(p.tracks) else -1)
 			return true
 		}
@@ -524,9 +534,13 @@ mixer_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 		if m.count <= 0 {return false}
 		if vertical {
 			m.keyboard = true
-			m.field = (m.field + m.count + direction) % m.count
-			m.offset = clamp(m.offset, max(0, m.field - m.rows + 1), m.field)
+			r := mixer_list(m)
+			m.field = (rows_key_target(r, m.field, direction) + m.count) % m.count
+			rows_reveal(r, m.field)
 			return true
+		}
+		if confirm || m.page == .Output && (horizontal || k == s.K_BACKSPACE) {
+			rows_reveal(mixer_list(m), m.field)
 		}
 		if m.page == .Output {
 			dst := m.field - 1

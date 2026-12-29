@@ -138,7 +138,13 @@ Row_Clip :: struct {
 // as 125%, four logical points always advance by an integral pixel count.
 // Keeping that grid fixed avoids rounding text and row edges differently.
 @(private)
-list_clip :: proc(c: ^Canvas, view: Box, clip: bool, points, pixels: int) -> Row_Clip {
+list_clip :: proc(
+	c: ^Canvas,
+	view: Box,
+	clip: bool,
+	points, pixels: int,
+	horizontal := false,
+) -> Row_Clip {
 	shift, trim := 0, pixels
 	fractional := c.scale != math.trunc(c.scale)
 	if fractional {
@@ -148,12 +154,18 @@ list_clip :: proc(c: ^Canvas, view: Box, clip: bool, points, pixels: int) -> Row
 		trim +=
 			int(math.round(f32(points) * c.scale)) - int(math.round(f32(points - shift) * c.scale))
 	}
-	d := clip_rows(c, view, clip || fractional, trim)
-	c.oy -= shift
+	d := clip_rows(c, view, clip || fractional, trim, horizontal)
+	if horizontal {c.ox -= shift} else {c.oy -= shift}
 	return d
 }
 
-clip_rows :: proc(c: ^Canvas, view: Box, clip := true, trim_px := 0) -> Row_Clip {
+clip_rows :: proc(
+	c: ^Canvas,
+	view: Box,
+	clip := true,
+	trim_px := 0,
+	horizontal := false,
+) -> Row_Clip {
 	d := Row_Clip {
 		mx = c.mx,
 		my = c.my,
@@ -175,13 +187,16 @@ clip_rows :: proc(c: ^Canvas, view: Box, clip := true, trim_px := 0) -> Row_Clip
 		max(0, min(i32(w), d.viewport.w - i32(x))),
 		max(0, min(i32(h), d.viewport.h - i32(y))),
 	}
-	trim := i32(trim_px)
-	rect.y -= trim
-	rect.h += trim
+	dx, dy := i32(0), i32(trim_px)
+	if horizontal {dx, dy = dy, dx}
+	rect.x -= dx
+	rect.w += dx
+	rect.y -= dy
+	rect.h += dy
 	s.SetRenderViewport(c.renderer, &rect)
-	if trim > 0 {
+	if trim_px > 0 {
 		d.trimmed = true
-		bounds := s.Rect{0, trim, rect.w, rect.h - trim}
+		bounds := s.Rect{dx, dy, rect.w - dx, rect.h - dy}
 		s.SetRenderClipRect(c.renderer, &bounds)
 	}
 	c.ox, c.oy = view.x, view.y
@@ -313,6 +328,7 @@ lists_animating :: proc(e: ^Editor) -> bool {
 	}
 	if e.space.geometry.visible[.Arrangement] &&
 	   e.nav.tracks.motion.goal != e.nav.tracks.motion.offset {return true}
+	if e.space.geometry.visible[.Mixer] && mixer_animating(&e.mix) {return true}
 	if e.space.geometry.visible[.Roll] &&
 	   e.grid.pattern != nil &&
 	   len(e.grid.rows) > 0 &&
@@ -322,7 +338,9 @@ lists_animating :: proc(e: ^Editor) -> bool {
 }
 
 cancel_lists :: proc(e: ^Editor) {
+	mixer_stop(&e.mix)
 	views := [?]^List_Scroll {
+		&e.mix.list,
 		&e.browser.project_scroll,
 		&e.browser.library_scroll,
 		&e.settings.devices,

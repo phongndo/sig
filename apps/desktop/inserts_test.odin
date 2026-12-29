@@ -108,7 +108,7 @@ mixer_send_route_and_isolated_scroll :: proc(t: ^testing.T) {
 	e.space.focus = .Mixer
 	old := e.first_track
 	e.mix.visible = 1
-	testing.expect(t, mixer_wheel(e, -1))
+	mix_action(e, mix_button(.Bank, 1))
 	testing.expect(t, e.mix.first == 1 && e.first_track == old)
 	mix_focus(e, 0)
 	dispatch(e, mix_button(.Set_Send, 1))

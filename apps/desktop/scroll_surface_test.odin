@@ -82,7 +82,10 @@ scroll_surface_ownership :: proc(t: ^testing.T) {
 	group := &g.groups[0]
 	group.rect = {0, HEADER, 1250, 620}
 	group.active = .Mixer
+	g.visible[.Mixer] = true
 	m := &e.mix
+	m.bank_area = {10, 160, 720, 300}
+	bind_rows(&m.bank, 0, len(tracks), 140, 840)
 	m.visible, m.rows, m.count = 6, 5, 12
 	m.list_step, m.list_area = 28, {750, 160, 300, 190}
 	ev := s.MouseWheelEvent {
@@ -103,9 +106,10 @@ scroll_surface_ownership :: proc(t: ^testing.T) {
 	navigation_wheel(&c, &e, ev, {}, .Momentum)
 	testing.expect(t, m.offset == 2 && m.first == 0 && c.mx == 60 && c.my == 220)
 	m.list_area = {}
+	m.bank_area.w = 1000 // closing an overlay uncovers strips at the gesture origin
 	navigation_wheel(&c, &e, ev, {}, .Momentum)
-	testing.expect(t, m.offset == 2 && m.first == 0)
-	ev.integer_y, ev.y = SCROLL_BEGAN, -4.4
+	testing.expect(t, m.offset == 2 && m.first == 0 && m.bank.motion.offset == 0)
+	ev.mouse_x, ev.integer_y, ev.y = 60, SCROLL_BEGAN, -14
 	navigation_wheel(&c, &e, ev, {}, .Contact)
 	testing.expect(t, m.first == 1 && e.first_track == 0)
 	ev.integer_y = SCROLL_CANCELLED

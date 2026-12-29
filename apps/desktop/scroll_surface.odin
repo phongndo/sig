@@ -106,7 +106,14 @@ grip_wheel :: proc(c: ^Canvas, e: ^Editor, mod: s.Keymod, interrupted: uintptr) 
 		   interrupted == uintptr(axis) {stop_row_axis(e, axis)}
 		return
 	} else if !navigation_overlay(e) {
-		r = browser_dock_rows(e)
+		m := &e.mix
+		if e.space.geometry.visible[.Mixer] && over(c, m.bank_area) {
+			v := &m.bank.motion
+			if v.goal != v.offset || interrupted == uintptr(v) {mixer_stop(m)}
+			return
+		}
+		if e.space.geometry.visible[.Mixer] &&
+		   over(c, m.list_area) {r = mixer_list(m)} else {r = browser_dock_rows(e)}
 	}
 	v := r.v
 	if v == nil || v.dragging || v.goal == v.offset && interrupted != uintptr(v) {return}

@@ -906,6 +906,7 @@ panel_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool, mod:
 			!right &&
 			(a.op == .Move || a.op == .Seek && (double || mod & s.KMOD_SHIFT != {}))
 		if st.focus != g.active && !defer_focus {choose_view(e, g.active)}
+		if g.active == .Mixer && !right && rows_press(c, mixer_list(&e.mix)) {return}
 		v := enter_panel(c, g.active, panel_bounds(g.active, g.rect), false)
 		defer leave_panel(c, v, false)
 		press(c, e, a, right, mod, double)
@@ -919,6 +920,11 @@ panel_motion :: proc(c: ^Canvas, e: ^Editor) {
 	if e.settings.active {settings_motion(c, e); return}
 	if e.plugin.active {plugin_motion(c, e); return}
 	if browser_scroll_motion(c, e) {return}
+	if e.mix.list.dragging {
+		if !e.space.geometry.visible[.Mixer] ||
+		   !rows_motion(c, mixer_list(&e.mix)) {e.mix.list.dragging = false}
+		return
+	}
 	st, d := &e.space, &e.drag
 	#partial switch d.action.op {
 	case .None:
@@ -944,7 +950,7 @@ panel_motion :: proc(c: ^Canvas, e: ^Editor) {
 	}
 }
 
-panel_scroll :: proc(c: ^Canvas, e: ^Editor, direction: int, dy: f64 = 0) {
+panel_scroll :: proc(c: ^Canvas, e: ^Editor, direction: int, dy: f64 = 0, dx: f64 = 0) {
 	dir := direction
 	if e.starter.active {starter_scroll(c, e, dir, dy); return}
 	if e.settings.active {
@@ -981,20 +987,7 @@ panel_scroll :: proc(c: ^Canvas, e: ^Editor, direction: int, dy: f64 = 0) {
 		case .Arrangement:
 			if !precise {dispatch(e, {op = .TrackPage, delta = -dir})}
 		case .Mixer:
-			m := &e.mix
-			list := over(c, m.list_area)
-			if precise {
-				if list {dir = surface_steps(&c.wheel, &m.offset, dy, m.list_step, m.count - m.rows)} else {
-					dir = surface_steps(
-						&c.wheel,
-						&m.first,
-						dy,
-						44,
-						len(e.current.project.tracks) - max(1, m.visible),
-					)
-				}
-			}
-			if dir != 0 {mixer_wheel(e, dir, list)}
+			mixer_scroll(c, e, dx, dy, s.GetTicks())
 		case .Sounds:
 			if dy == 0 {browser_wheel(e, dir)} else {browser_scroll(c, e, dy, s.GetTicks())}
 		case .Roll:

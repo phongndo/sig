@@ -58,6 +58,9 @@ process_region :: proc "contextless" (
 		run_inserts(plan, cursor, output, window, levels)
 		return
 	}
+	// With no inserts or fader ramp, complete laps have identical samples,
+	// meter maxima and cursor state. Always render partial laps normally.
+	repeatable := levels == nil || !levels.mix.active
 	has_start := false
 	start_cursor: Cursor
 	if cursor.frame < window.start || cursor.frame >= window.end {
@@ -84,6 +87,12 @@ process_region :: proc "contextless" (
 				cursor.frame = start_cursor.frame
 				for i in 0 ..< plan.voices {
 					cursor.next[i] = start_cursor.next[i]
+				}
+			}
+			if repeatable && n == window.end - window.start {
+				for len(output) - at >= n {
+					copy(output[at:at + n], chunk)
+					at += n
 				}
 			}
 		}

@@ -177,6 +177,15 @@ These synthetic timings exclude devices, inserts and scheduling jitter
 from other audio work. Leave headroom for effects and for peaks when
 layering many voices.
 
+For a region shorter than one callback, a stateless complete lap can be
+copied into the same output block. Partial laps still render normally.
+This path excludes plans with inserts, external live input and active
+gain/pan previews. The reference test compares the stereo output, cursor,
+fader state and peak meters with processing one frame at a time. In the
+synthetic one-frame loop at 192 kHz the 128-track routed workload above
+took 4.4 µs at p99 on M4 Max. Such a tiny region is an engine stress case,
+well below the musical tick grid.
+
 `process_metered` uses the same voice loop and interpolation as `process`.
 A 64-frame tile accumulates post-gain and post-pan stereo contributions
 in a fixed scratch buffer per track. On the direct path, a track’s first

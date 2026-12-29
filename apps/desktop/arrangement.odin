@@ -152,11 +152,12 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 				.Bold,
 			)
 		} else {label(c, {SIDE + 15, y + 2, 111, header / 2}, t.name, c.theme.fg, .Bold)}
+		gain, automated, dragging := strip_reading(e, i, false)
 		level_readout(
 			c,
 			{SIDE + 5, y + header / 2 - 1, 65, header / 2 - 2},
-			t.gain_db,
-			c.theme.dim,
+			f64(gain) / 10,
+			c.theme.accent if automated || dragging else c.theme.dim,
 		)
 		for peak, k in e.channels[i] {meter(c, {SIDE + 77, y + 3 * header / 4 - 6 + k * 5, 36, 3}, peak)}
 		mix_switch(c, a, LEFT - 60, y + (header - 21) / 2, i, t)

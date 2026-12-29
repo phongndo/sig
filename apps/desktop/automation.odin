@@ -65,19 +65,25 @@ automation_refresh :: proc(e: ^Editor) {
 	if u.open && automation_row(e) < 0 {u^ = {}}
 }
 
-// Lower bound works for both inserting and navigating points outside the
-// current view. Exact endpoints belong to the next segment.
-automation_index :: proc(points: []model.Automation_Point, tick: int) -> int {
-	lo, hi := 0, len(points)
-	for lo < hi {
-		i := (lo + hi) / 2
-		if points[i].tick < tick {lo = i + 1} else {hi = i}
-	}
-	return lo
+// All channel readouts share a quantized display value and one drag state.
+// Persistent base values stay intact when a live override is released.
+strip_reading :: proc(e: ^Editor, row: int, pan: bool) -> (v: int, automated, dragging: bool) {
+	p := e.current.project
+	t := p.tracks[row]
+	axis := automation_parameter(pan)
+	lane, ok := model.automation_lane(p, t.id, axis)
+	automated = ok && !lane.bypassed
+	op := Operation.Pan if pan else Operation.Fader
+	dragging = e.drag.action.op == op && e.drag.action.row == row
+	if dragging {return e.drag.value, automated, true}
+	value := t.pan if pan else t.gain_db
+	if automated {value = automation_value(lane.points, e.tick, value)}
+	v = int(math.round(value * (100 if pan else 10)))
+	return
 }
 
 automation_value :: proc(points: []model.Automation_Point, tick: int, base: f64) -> f64 {
-	i := automation_index(points, tick)
+	i := model.point_lower_bound(points, tick)
 	if i < len(points) && points[i].tick == tick {return points[i].value}
 	if i == 0 {return base}
 	p := points[i - 1]
@@ -88,7 +94,7 @@ automation_value :: proc(points: []model.Automation_Point, tick: int, base: f64)
 
 automation_selection :: proc(u: ^Automation, points: []model.Automation_Point) -> int {
 	if !u.selected {return -1}
-	i := automation_index(points, u.tick)
+	i := model.point_lower_bound(points, u.tick)
 	return i if i < len(points) && points[i].tick == u.tick else -1
 }
 
@@ -252,7 +258,7 @@ automation_press :: proc(c: ^Canvas, e: ^Editor, d: ^Drag, right: bool, mod: s.K
 	g.fine = mod & s.KMOD_SHIFT != {}
 	if i < 0 {
 		g.tick = automation_tick(c, e, g.step)
-		i = automation_index(points, g.tick)
+		i = model.point_lower_bound(points, g.tick)
 		g.insert = i == len(points) || points[i].tick != g.tick
 		if g.insert &&
 		   len(points) >=
@@ -323,7 +329,7 @@ automation_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 		if len(lane.points) > 0 {
 			next := i + (1 if event.key == s.K_RIGHT else -1)
 			if i < 0 {
-				next = automation_index(lane.points, e.tick)
+				next = model.point_lower_bound(lane.points, e.tick)
 				if event.key == s.K_LEFT {next -= 1}
 			}
 			pt := lane.points[clamp(next, 0, len(lane.points) - 1)]
@@ -352,7 +358,7 @@ automation_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 	   event.key != s.K_DOWN {return false}
 	if i < 0 {
 		if len(lane.points) > 0 {
-			next := min(len(lane.points) - 1, automation_index(lane.points, e.tick))
+			next := min(len(lane.points) - 1, model.point_lower_bound(lane.points, e.tick))
 			automation_committed(e, {u.track, u.pan, lane.points[next].tick})
 		}
 		return true

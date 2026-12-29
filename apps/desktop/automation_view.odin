@@ -62,8 +62,13 @@ automation_help :: proc(a: Action) -> string {
 
 automation_level :: proc(value: f64, pan: bool) -> string {
 	if !pan {return fmt.tprintf("%.1f dB", value)}
-	if value == 0 {return "C"}
-	return fmt.tprintf("%d %s", int(math.round(abs(value) * 100)), "L" if value < 0 else "R")
+	v := int(math.round(value * 100))
+	return pan_text(v)
+}
+
+pan_text :: proc(v: int) -> string {
+	if v == 0 {return "C"}
+	return fmt.tprintf("%d %s", abs(v), "L" if v < 0 else "R")
 }
 
 automation_feedback :: proc(e: ^Editor) -> string {
@@ -228,7 +233,7 @@ automation_controls :: proc(
 automation_hit :: proc(c: ^Canvas, e: ^Editor, b: Box, points: []model.Automation_Point) -> int {
 	best, dist := -1, 8 * 8 + 1
 	lo, hi := automation_ticks(timeline_window(e))
-	for i := automation_index(points, lo); i < len(points); i += 1 {
+	for i := model.point_lower_bound(points, lo); i < len(points); i += 1 {
 		pt := points[i]
 		if pt.tick > hi {break}
 		x := clamp(timeline_x(c, e, pt.tick), b.x + 3, b.x + b.w - 4)
@@ -331,7 +336,7 @@ automation_curve :: proc(
 	pan := e.automation.pan
 	view := timeline_window(e)
 	lo, hi := automation_ticks(view)
-	from := automation_index(points, lo)
+	from := model.point_lower_bound(points, lo)
 	right := b.x + b.w - 1
 	value := automation_value(points, lo, base)
 	x := b.x

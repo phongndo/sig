@@ -293,3 +293,47 @@ benchmark_automation :: proc(t: ^testing.T, e: ^Editor) {
 		samples[119],
 	)
 }
+
+@(test)
+automation_readout_consistency :: proc(t: ^testing.T) {
+	p := model.Project {
+		tracks     = []model.Track{{id = "bus", name = "Bus", gain_db = -4}},
+		automation = []model.Automation_Lane {
+			{
+				"bus",
+				"gain_db",
+				false,
+				[]model.Automation_Point{{0, -18, "linear"}, {960, -6, "step"}},
+			},
+			{
+				"bus",
+				"pan",
+				false,
+				[]model.Automation_Point{{0, 0.001, "linear"}, {960, 1, "step"}},
+			},
+		},
+	}
+	e := new(Editor)
+	defer free(e)
+	e.current = &Snapshot{project = &p}
+	e.tick = 480
+	gain, active, drag := strip_reading(e, 0, false)
+	testing.expect(t, gain == -120 && active && !drag)
+	testing.expect_value(t, block_value(e, .TrackGain, 0).text, "-12.0 dB")
+	testing.expect_value(t, block_value(e, .TrackPan, 0).text, "50 R")
+	testing.expect_value(t, automation_level(0.001, true), "C")
+	e.drag.action = {
+		op  = .Fader,
+		row = 0,
+	}
+	e.drag.value = 35
+	gain, active, drag = strip_reading(e, 0, false)
+	testing.expect(t, gain == 35 && active && drag)
+	testing.expect_value(t, block_value(e, .TrackGain, 0).text, "3.5 dB")
+	testing.expect_value(t, block_value(e, .TrackPan, 0).text, "50 R")
+	e.drag = {}
+	p.automation[0].bypassed = true
+	gain, active, drag = strip_reading(e, 0, false)
+	testing.expect(t, gain == -40 && !active && !drag)
+	testing.expect_value(t, block_value(e, .TrackGain, 0).text, "-4.0 dB")
+}

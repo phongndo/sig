@@ -205,13 +205,10 @@ block_value :: proc(e: ^Editor, source: blocks.Source, track: int) -> Block_Valu
 		}
 	case .TrackGain, .TrackPan:
 		if track < 0 {break}
-		t := p.tracks[track]
 		pan := source == .TrackPan
 		op := Operation.Pan if pan else Operation.Fader
-		v := int(math.round(t.pan * 100)) if pan else int(math.round(t.gain_db * 10))
-		if e.drag.action.op == op && e.drag.row == track {v = e.drag.value}
-		text := "C"
-		if !pan {text = fmt.tprintf("%.1f dB", f64(v) / 10)} else if v != 0 {text = fmt.tprintf("%d %s", abs(v), "L" if v < 0 else "R")}
+		v, _, _ := strip_reading(e, track, pan)
+		text := pan_text(v) if pan else fmt.tprintf("%.1f dB", f64(v) / 10)
 		return {text, {op = op, row = track, delta = v, grip = true}, true}
 	case .Master:
 	}

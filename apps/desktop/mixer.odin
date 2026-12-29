@@ -519,25 +519,16 @@ mixer :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		if mixer_switch(c, parts.listen, "L", listen_id(&e.listen.bus) == t.id, c.theme.warn) {
 			a^ = listen_button(.Bus, i)
 		}
-		pan_curve, pan_on := model.automation_lane(p, t.id, "pan")
-		gain_curve, gain_on := model.automation_lane(p, t.id, "gain_db")
-		pan_on = pan_on && !pan_curve.bypassed
-		gain_on = gain_on && !gain_curve.bypassed
-		pan_value, gain_value := t.pan, t.gain_db
-		if pan_on {pan_value = automation_value(pan_curve.points, e.tick, t.pan)}
-		if gain_on {gain_value = automation_value(gain_curve.points, e.tick, t.gain_db)}
-		pan := int(math.round(pan_value * 100))
-		gain := int(math.round(gain_value * 10))
-		dragging_pan := e.drag.action.op == .Pan && e.drag.action.row == i
-		dragging_fader := e.drag.action.op == .Fader && e.drag.action.row == i
-		if dragging_pan {pan = e.drag.value}
-		if dragging_fader {gain = e.drag.value}
-
-		pos := "C" if pan == 0 else fmt.tprintf("%d %s", abs(pan), "L" if pan < 0 else "R")
+		pan, pan_on, dragging_pan := strip_reading(e, i, true)
+		gain, gain_on, dragging_fader := strip_reading(e, i, false)
 		pan_col: u32 =
 			c.theme.accent if dragging_pan || pan_on else (c.theme.soft if pan == 0 else c.theme.dim)
 		automation_readout(c, a, parts.pan_read, i, true, pan_on, dragging_pan)
-		label(c, parts.pan_read, pos, pan_col, .Small, true)
+		// Pin the L/R suffix and the units column during a sweep.
+		value_box := parts.pan_read
+		value_box.w -= (value_box.w - 31) / 2
+		if pan ==
+		   0 {label(c, parts.pan_read, "C", pan_col, .Small, true)} else {figures(c, value_box, pan_text(pan), pan_col)}
 
 		// Precision bipolar pan slider with center detent.
 		pb := parts.pan_bar

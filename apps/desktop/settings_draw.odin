@@ -392,7 +392,7 @@ settings_audio :: proc(c: ^Canvas, e: ^Editor, b: Box, a: ^Action) {
 	if name != "" && name != AUDIO_OFFLINE && output_match(d, name) < 0 {
 		label(c, {x, y + 152, w, 22}, fmt.tprintf("Unavailable    %s", name), c.theme.warn, .Small)
 	}
-	label(c, {x, y + 181, 225, 29}, "Buffer size", c.theme.fg, .Bold)
+	label(c, {x, y + 181, 225, 29}, "Engine block", c.theme.fg, .Bold)
 	choice, _ := settings_choice(e, .Frames)
 	settings_segments(
 		c,
@@ -406,7 +406,7 @@ settings_audio :: proc(c: ^Canvas, e: ^Editor, b: Box, a: ^Action) {
 	label(
 		c,
 		{x, y + 212, w, 28},
-		"Frames per buffer. Smaller buffers respond faster and leave less time to process audio.",
+		"Frames per block at 48 kHz. The device can use a different buffer size.",
 		c.theme.dim,
 		.Small,
 	)
@@ -418,7 +418,7 @@ settings_audio :: proc(c: ^Canvas, e: ^Editor, b: Box, a: ^Action) {
 		fmt.tprintf("%s   /   %s", audio_backend(e), audio_current(e)),
 		c.theme.fg,
 	)
-	label(c, {x, y + 288, 108, 26}, "Actual buffer", c.theme.dim, .Small)
+	label(c, {x, y + 288, 108, 26}, "Device buffer", c.theme.dim, .Small)
 	if d.stream != nil && d.actual_rate > 0 && d.actual_frames > 0 {
 		figures(
 			c,
@@ -444,15 +444,17 @@ settings_audio :: proc(c: ^Canvas, e: ^Editor, b: Box, a: ^Action) {
 			.Body,
 		)
 		label(c, {x + 375, y + 288, 50, 26}, "kHz", c.theme.dim, .Small)
-		if d.actual_frames != d.frames {
-			label(
-				c,
-				{x + 423, y + 288, 187, 26},
-				fmt.tprintf("Driver adjusted from %d", d.frames),
-				c.theme.caution,
-				.Small,
-			)
-		}
+		// Compare durations, not frame counts across different sample rates.
+		// Keep the applied block visible while the user edits the draft above.
+		label(c, {x + 424, y + 288, 56, 26}, "Engine", c.theme.dim, .Small)
+		figures(
+			c,
+			{x + 478, y + 288, 54, 26},
+			fmt.tprintf("%.2f", 1000.0 * f64(d.frames) / RATE),
+			c.theme.fg,
+			.Body,
+		)
+		label(c, {x + 540, y + 288, w - 540, 26}, "ms", c.theme.dim, .Small)
 	} else {label(c, {x + 111, y + 288, w - 111, 26}, "No live output", c.theme.soft)}
 	fill(c, {x, y + 330, w, 1}, c.theme.rule)
 	label(c, {x, y + 353, 231, 30}, "Preview level", c.theme.fg, .Bold)
@@ -466,7 +468,7 @@ settings_audio :: proc(c: ^Canvas, e: ^Editor, b: Box, a: ^Action) {
 	)
 	if transport_running(
 		&e.rt,
-	) {label(c, {x, y + 412, w, 24}, "Press Space to pause before switching output or changing the buffer.", c.theme.accent, .Small)}
+	) {label(c, {x, y + 412, w, 24}, "Press Space to pause before changing the output or engine block.", c.theme.accent, .Small)}
 }
 
 settings_midi :: proc(c: ^Canvas, e: ^Editor, b: Box, a: ^Action) {

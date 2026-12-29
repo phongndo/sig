@@ -35,7 +35,7 @@ settings_terms :: proc(field: Settings_Field) -> string {
 	case .Output:
 		return "output device driver headphones speakers sound sample rate hardware offline"
 	case .Frames:
-		return "buffer size frames latency delay period"
+		return "engine block buffer size frames latency delay period"
 	case .Preview:
 		return "preview volume level audition gain"
 	case .CaptureDevice:

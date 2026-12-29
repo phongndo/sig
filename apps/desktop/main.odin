@@ -428,7 +428,7 @@ default_project :: proc(home: string) -> string {
 }
 
 main :: proc() {
-	usage :: "Usage   sig-editor [PROJECT.sigproj [--config FILE.lua] [--snapshot FILE.png [steps|roll|compose|mixer|loudness [CLIP_ID [TICK [SWAP_SAMPLE_ID]]]]]]\n        sig-editor PROJECT.sigproj --probe 64|128|256"
+	usage :: "Usage   sig-editor [PROJECT.sigproj [--config FILE.lua] [--snapshot FILE.png [steps|roll|compose|mixer|loudness [CLIP_ID [TICK [SWAP_SAMPLE_ID]]]]]]\n        sig-editor PROJECT.sigproj --probe native|64|128|256|512|1024"
 	args := os.args
 	if len(args) > 1 && args[1] == "--plugin-window" {os.exit(plugin_window_child(args[2:]))}
 	preview := ""
@@ -445,11 +445,12 @@ main :: proc() {
 		args = parsed
 	}
 	if len(args) == 4 && args[2] == "--probe" {
+		if args[3] == "native" {os.exit(probe(args[1], 0))}
 		size, ok := strconv.parse_int(args[3], 10)
-		if !ok ||
-		   (size != 64 &&
-				   size != 128 &&
-				   size != 256) {fmt.eprintln("Choose 64, 128 or 256 frames"); os.exit(2)}
+		if !ok || !output_period(size) {
+			fmt.eprintln("Choose native or a block size of 64, 128, 256, 512 or 1024 frames")
+			os.exit(2)
+		}
 		os.exit(probe(args[1], size))
 	}
 	if len(args) == 3 && args[1] == "--iconset" {if !write_iconset(args[2]) {os.exit(1)}; return}

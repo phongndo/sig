@@ -553,7 +553,7 @@ the editor for the actual connected device.
 | Key | Default | Accepted values |
 | --- | --- | --- |
 | `audio_output` | System default | Output device name, or `@offline` to disable output |
-| `buffer_frames` | 256 | 64, 128, 256, 512 or 1024 |
+| `buffer_frames` | 256 | Engine block at 48 kHz. 64, 128, 256, 512 or 1024 frames. The driver can use another size. |
 | `recording_count_in_bars` | 0 | 0 (off), 1 or 2 project bars before recording from stopped playback |
 | `recording_offset_frames` | 0 | Integer from −48000 to 48000 at 48 kHz. Negative moves the take earlier. |
 | `midi_input` | No automatic connection | A unique MIDI input name |

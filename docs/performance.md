@@ -186,7 +186,22 @@ odin test apps/desktop -o:speed -define:SIG_SCOPE_BENCH=true -define:ODIN_TEST_N
 odin run benchmarks/spectrum -o:speed
 ```
 
-## Silent CoreAudio probe, 28 December 2026
+## Silent device probe
+
+`build/sig-editor PROJECT.sigproj --probe native` times the variable-size
+blocks delivered by miniaudio after any format and rate conversion. To
+test the same fixed-size adapter used in the editor, substitute the
+engine block size in frames for `native` (64, 128, 256, 512 or 1024).
+The probe uses the default output, renders into scratch and sends silence.
+It never starts a microphone. It opens a hidden window to exercise normal
+editor drawing while measuring audio.
+
+Compare the device period and sample rate in the report header with
+the engine block duration. A 512-frame device at 48 kHz can request four
+128-frame engine blocks in a burst. The intervals in that case describe
+batching as well as scheduling. A long gap alone cannot diagnose a dropout.
+
+### Silent CoreAudio probe, 28 December 2026
 
 Run the following on a Mac with an available output device. Use an
 unmodified example created by `sig studio Afterglow` for this comparison.
@@ -200,7 +215,7 @@ for period in 64 128 256; do
 done
 ```
 
-The M4 Max delivered the requested frame count at 48 kHz in all three
+The original M4 Max build delivered the requested frame count at 48 kHz in all three
 runs. This measured the real callback processing an eight-sample,
 four-track arrangement into private scratch, including track meters and
 silencing the hardware output. The bounds-checked release build uses
@@ -505,7 +520,7 @@ Use `just bench-recording` for the separate
 Create a project with `build/sig studio Motion --style hyperhouse`. Run
 `build/sig-editor Motion.sigproj --probe 64` and repeat with 128 and 256.
 The silent output probe renders into scratch while submitting hidden
-Metal frames. Observed CoreAudio quantum sizes matched the requests at
+Metal frames. In this earlier build, CoreAudio quantum sizes matched the requests at
 48 kHz in this short run. Times are callback body durations in µs.
 
 | Frames | Callbacks | Median | p95 | p99 | Maximum |

@@ -237,8 +237,7 @@ capture_drain :: proc(j: ^Capture_Job, writer: ^files.Writer) -> bool {
 }
 
 @(private)
-capture_device :: proc(j: ^Capture_Job, writer: ^files.Writer) -> string {
-	if sync.atomic_load(&j.stop) {return ""}
+capture_config :: proc(j: ^Capture_Job) -> ma.device_config {
 	cfg := ma.device_config_init(.capture)
 	cfg.capture.format = .s16
 	cfg.capture.channels = 0 // Preserve native channel order; never fold surround channels into 1 + 2.
@@ -248,6 +247,13 @@ capture_device :: proc(j: ^Capture_Job, writer: ^files.Writer) -> string {
 	cfg.dataCallback = capture_data
 	cfg.notificationCallback = capture_notice
 	cfg.pUserData = j
+	return cfg
+}
+
+@(private)
+capture_device :: proc(j: ^Capture_Job, writer: ^files.Writer) -> string {
+	if sync.atomic_load(&j.stop) {return ""}
+	cfg := capture_config(j)
 	source := &j.choice.source
 	ctx: ma.context_type
 	context_ptr: ^ma.context_type

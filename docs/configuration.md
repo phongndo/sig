@@ -213,7 +213,7 @@ loading an exported script in a release that predates the recording controls.
 
 The editor polls the installed file or explicit preview about every
 250 ms. Finish the drag, close open dialogs and exit typing keyboard
-mode to let it reload. Changes to audio output, buffer size or MIDI
+mode to let it reload. Changes to audio output, engine block size or MIDI
 input can also wait for transport and auditions to stop.
 
 A background worker checks the replacement. If it fails, the editor

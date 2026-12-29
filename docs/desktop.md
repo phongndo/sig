@@ -231,7 +231,7 @@ value after the gesture.
 
 ## Set up the desk
 
-Open **Settings** with Cmd/Ctrl-comma. Choose an output and buffer in
+Open **Settings** with Cmd/Ctrl-comma. Choose an output and engine block in
 Audio, connect a [MIDI controller](control.md#play-a-midi-keyboard), or
 change editing defaults, shortcuts, colors, workspace and library folders.
 See the [settings rationale](decisions/004-settings.md).
@@ -267,9 +267,12 @@ Finish saving or exporting before switching projects. Quitting drains
 accepted edits and joins workers.
 
 Miniaudio requests stereo float32 at 48 kHz, converting to the native
-device rate as needed. The requested period defaults to 256 frames and
-can range from 64 to 1,024 frames in powers of two. The backend determines
-the actual period. Pause transport to change output. The UI joins the
+device rate as needed. The engine processes 256 frames per block by default.
+You can choose 64, 128, 256, 512 or 1,024 frames. Settings shows the active
+engine block duration and the device buffer at the driver's sample rate.
+One driver request can result in several engine calls or consume part of
+a single block. Neither duration measures round-trip latency. Pause
+transport to change output. The UI joins the
 previous stream before starting another and attempts to restore the
 previous device if opening the new one fails. A disconnect pauses transport
 and leaves editing and offline export available.

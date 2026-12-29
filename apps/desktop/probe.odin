@@ -96,7 +96,7 @@ report_callbacks :: proc(p: ^Probe) {
 		if delta * RATE >= i64(p.frames[i - 1]) * 1_000_000_000 {long += 1}
 	}
 	fmt.printfln(
-		"Observed frames %d–%d    callbacks %d (recorded %d)    above nominal duration %d    gaps >= 2 periods %d",
+		"Observed frames %d–%d    callbacks %d (recorded %d)    above nominal duration %d    gaps >= 2 engine blocks %d",
 		lo,
 		hi,
 		p.total,
@@ -146,6 +146,17 @@ report_frames :: proc(frames: []Probe_Frame) {
 	}
 }
 
+// A zero period opts out of application-side fixed block conversion for
+// the diagnostic. Format and rate conversion still apply at the backend.
+@(private = "file")
+probe_config :: proc(period: int, p: ^Probe) -> ma.device_config {
+	cfg := output_config(period)
+	cfg.noFixedSizedCallback = period == 0
+	cfg.dataCallback = probe_audio
+	cfg.pUserData = p
+	return cfg
+}
+
 probe :: proc(root: string, period: int) -> int {
 	e := Editor {
 		root      = root,
@@ -179,9 +190,7 @@ probe :: proc(root: string, period: int) -> int {
 	p.rt = &e.rt
 	if !start_primer(&e.rt) {fmt.eprintln("Could not start the playback worker"); return 1}
 	defer stop_primer(&e.rt)
-	cfg := output_config(period)
-	cfg.dataCallback = probe_audio
-	cfg.pUserData = p
+	cfg := probe_config(period, p)
 	device: ma.device
 	frames: [PROBE_FRAMES]Probe_Frame
 	{
@@ -190,13 +199,20 @@ probe :: proc(root: string, period: int) -> int {
 		defer ma.device_uninit(&device)
 		if device.pContext.backend == .null {fmt.eprintln("No native output device"); return 1}
 		fmt.printfln(
-			"Silent %v    requested %d at %d Hz    backend period %d at %d Hz",
+			"Silent %v    engine %s at %d Hz    backend period %d at %d Hz",
 			device.pContext.backend,
-			period,
+			"variable" if period == 0 else fmt.tprintf("%d", period),
 			RATE,
 			device.playback.internalPeriodSizeInFrames,
 			device.playback.internalSampleRate,
 		)
+		if period > 0 &&
+		   i64(period) * i64(device.playback.internalSampleRate) !=
+			   i64(RATE) * i64(device.playback.internalPeriodSizeInFrames) {
+			fmt.println(
+				"The device and engine periods differ. Fixed callbacks may arrive in batches. Use --probe native to disable batching.",
+			)
+		}
 		e.device = true
 		transport_play(&e.rt)
 		if r := ma.device_start(&device);
@@ -233,6 +249,25 @@ probe :: proc(root: string, period: int) -> int {
 	report_callbacks(p)
 	report_frames(frames[:])
 	return 0
+}
+
+@(test)
+probe_device_contract :: proc(t: ^testing.T) {
+	p := new(Probe)
+	defer free(p)
+	for frames in AUDIO_PERIODS {
+		cfg := output_config(frames)
+		testing.expect(t, cfg.periodSizeInFrames == u32(frames) && !cfg.noFixedSizedCallback)
+		testing.expect(t, cfg.sampleRate == RATE && !cfg.coreaudio.allowNominalSampleRateChange)
+		fixed := probe_config(frames, p)
+		testing.expect(t, fixed.periodSizeInFrames == u32(frames) && !fixed.noFixedSizedCallback)
+	}
+	native := probe_config(0, p)
+	testing.expect(t, native.periodSizeInFrames == 0 && bool(native.noFixedSizedCallback))
+	testing.expect(t, native.dataCallback == probe_audio && native.pUserData == p)
+	testing.expect(t, !native.coreaudio.allowNominalSampleRateChange)
+	input := capture_config(nil)
+	testing.expect(t, !input.coreaudio.allowNominalSampleRateChange && input.sampleRate == RATE)
 }
 
 @(test)

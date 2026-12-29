@@ -271,7 +271,7 @@ output_switch :: proc(
 		return false
 	}
 	if index < -1 || index >= d.count || !output_period(frames) {
-		notice(e, "Select a listed output and valid buffer size", true)
+		notice(e, "Select a listed output and valid engine block size", true)
 		return false
 	}
 	if index >= 0 && d.ctx == nil && !audio_scan(e) {return false}

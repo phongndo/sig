@@ -638,7 +638,10 @@ output_config :: proc(frames: int) -> ma.device_config {
 	cfg.playback.format = .f32
 	cfg.playback.channels = 2
 	cfg.sampleRate = RATE
+	// Fixed blocks belong to miniaudio's application-side adapter. The
+	// backend's period at its own sample rate can differ from this value.
 	cfg.periodSizeInFrames = u32(frames)
+	cfg.noFixedSizedCallback = false
 	cfg.coreaudio.allowNominalSampleRateChange = false
 	return cfg
 }

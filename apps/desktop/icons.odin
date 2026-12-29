@@ -49,6 +49,7 @@ Icon :: enum {
 	Record,
 	Recording,
 	Metronome,
+	Freeze,
 }
 
 // Center all controls on the same 20 pt tile. The standard stroke runs
@@ -121,6 +122,18 @@ icon_distance :: proc(i: Icon, x0, y: f32) -> f32 {
 		return abs(circle(x, y, 6.25)) - stroke
 	case .Recording:
 		return circle(x, y, 6.5)
+	case .Freeze:
+		// Mirror a vertical arm and its sixty-degree rotation into six tips.
+		return(
+			min(
+				seg(ax, ay, 0, 0, 0, edge),
+				seg(ax, ay, 0, 0, 6.06, 3.5),
+				seg(ax, ay, 0, 3.65, 2.05, 5.55),
+				seg(ax, ay, 3.16, 1.83, 3.78, 4.55),
+				seg(ax, ay, 3.16, 1.83, 5.83, 1.00),
+			) -
+			stroke \
+		)
 	case .Metronome:
 		// Trapezoid, foot and swinging pendulum. Leave space around the
 		// top of the arm so it reads as a metronome at toolbar density.

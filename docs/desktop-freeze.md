@@ -19,6 +19,14 @@ It keeps the stem in `renders/` and saves a verified copy with the
 project. A clipped render, changed WAV or conflicting project edit
 cannot replace the lane. No audio device is required.
 
+## Find a print in Arrangement
+
+A snowflake beside a track name opens the frozen MIDI lane in **Source**.
+Click again to cycle through prints on that track. A warning square means
+a stale print is blocking audio export. Sig shows that lane first.
+A dim snowflake means every print on the track is bypassed or muted.
+Clicking the snowflake never loads a plug-in or changes your song.
+
 ## Update or remove a print
 
 - **Frozen** in Source means the print matches its MIDI and preset.

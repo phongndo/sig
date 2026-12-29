@@ -21,6 +21,7 @@ Editor :: struct {
 	signature:                                   Signature_Edit,
 	channel:                                     Channel_Choice,
 	freezes:                                     Freeze_Cache,
+	freeze_cursor:                               int,
 	recorder:                                    Recorder,
 	measurement:                                 ^Measurement,
 	settings:                                    Settings_State,
@@ -147,6 +148,7 @@ Operation :: enum {
 	ImportMidi,
 	ImportExpression,
 	MidiChannel,
+	ShowFreeze,
 	FreezeBypass,
 	Thaw,
 	ExportMidi,
@@ -495,6 +497,7 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	if e.hint_size > 0 &&
 	   (e.error ||
 			   a.op != .MidiChannel &&
+				   a.op != .ShowFreeze &&
 				   a.op != .FreezeBypass &&
 				   a.op != .Thaw &&
 				   a.op != .ControlPoint &&

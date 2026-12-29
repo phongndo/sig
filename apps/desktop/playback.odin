@@ -37,6 +37,7 @@ Snapshot :: struct {
 	input:                  bridge.Port,
 	tap:                    Instrument_Tap,
 	validated:              api.Validated,
+	freezes:                ^Freeze_Cache,
 	arena:                  virtual.Arena,
 	project:                ^model.Project,
 	revision:               int,

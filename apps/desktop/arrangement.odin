@@ -151,6 +151,8 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 				c.theme.accent,
 				.Bold,
 			)
+		} else if freeze_badge(c, e, a, i, y, header) {
+			fitted_label(c, {SIDE + 15, y + 2, 82, header / 2}, t.name, c.theme.fg, .Bold)
 		} else {label(c, {SIDE + 15, y + 2, 111, header / 2}, t.name, c.theme.fg, .Bold)}
 		gain, automated, dragging := strip_reading(e, i, false)
 		level_readout(

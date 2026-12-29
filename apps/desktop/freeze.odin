@@ -2,24 +2,59 @@ package main
 
 import "../../src/model"
 
-// Reset on every presentation, including a same-revision reload. Opening
-// the inspector hashes just the selected lane, once per snapshot.
+Freeze_Tone :: enum u8 {
+	None,
+	Bypassed,
+	Muted,
+	Frozen,
+	Stale,
+}
+
+Track_Freezes :: struct {
+	tone:  Freeze_Tone,
+	count: u8,
+}
+
 Freeze_Cache :: struct {
-	checked, current, muted: bit_set[0 ..< model.MAX_FREEZES;u32],
+	current, muted: bit_set[0 ..< model.MAX_FREEZES;u32],
+	tracks:         [model.MAX_ITEMS]Track_Freezes,
+	indexed:        bool,
+}
+
+// The compile worker builds a small value index. Present replaces the
+// whole index on every snapshot, even a reload at the same revision.
+@(private)
+index_freezes :: proc(p: ^model.Project) -> (cache: Freeze_Cache) {
+	cache.indexed = true
+	for &f, i in p.freezes {
+		row := model.index(p.tracks, f.track)
+		if row < 0 {continue}
+		tone := Freeze_Tone.Stale
+		if model.freeze_current(p, &f) {
+			cache.current += {i}
+			tone = .Frozen
+		} else if model.freeze_presence(p, &f) == .Muted {
+			cache.muted += {i}
+			tone = .Muted
+		}
+		if f.bypassed {tone = .Bypassed}
+		group := &cache.tracks[row]
+		group.count += 1
+		group.tone = max(group.tone, tone)
+	}
+	return
+}
+
+@(private)
+freeze_indexed :: proc(e: ^Editor) -> ^Freeze_Cache {
+	// Embedded views can provide a project without compiling an audio plan.
+	if !e.freezes.indexed {e.freezes = index_freezes(e.current.project)}
+	return &e.freezes
 }
 
 @(private)
 freeze_ready :: proc(e: ^Editor, i: int) -> bool {
-	cache := &e.freezes
-	if i not_in cache.checked {
-		p := e.current.project
-		if model.freeze_current(
-			p,
-			&p.freezes[i],
-		) {cache.current += {i}} else if model.freeze_presence(p, &p.freezes[i]) == .Muted {cache.muted += {i}}
-		cache.checked += {i}
-	}
-	return i in cache.current
+	return i in freeze_indexed(e).current
 }
 
 @(private)
@@ -69,9 +104,9 @@ freeze_attach :: proc(e: ^Editor, job: ^Plugin_Job, path: string) {
 	// submit_edit copies the filename, identifiers and stamp before the
 	// plugin job and recalled page can retire. The write pins its own base.
 	args := encode(struct {
-			track, sample, preset, path: string,
-			expected_revision:           int,
-		}{job.track, job.lane, job.preset.id, path, job.revision})
+		track, sample, preset, path: string,
+		expected_revision:           int,
+	}{job.track, job.lane, job.preset.id, path, job.revision})
 	if !submit_edit(e, "lane_freeze", args, stamp = job.printed_stamp) {
 		e.plugin.status = e.report
 		return

@@ -158,6 +158,8 @@ help :: proc(a: Action) -> string {
 		return "Silent lane for MIDI export, sound assignment or plug-in rendering"
 	case .ImportExpression:
 		return "New MIDI-only tracks with pitch bend, modulation, pressure and sustain"
+	case .ShowFreeze:
+		return freeze_help(a)
 	case .Thaw:
 		return(
 			"Remove this lane’s frozen audio   ·   Keep the MIDI and preset   ·   Undo restores the print" \

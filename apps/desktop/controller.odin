@@ -48,6 +48,11 @@ compile_snapshot :: proc(
 	slot.project, slot.revision = state.project, state.revision
 	slot.undo_depth, slot.redo_depth, slot.origin =
 		state.undo_depth, state.redo_depth, state.origin
+	slot.freezes = nil
+	if len(slot.project.freezes) > 0 {
+		slot.freezes = new(Freeze_Cache, vm.arena_allocator(&slot.arena))
+		slot.freezes^ = index_freezes(slot.project)
+	}
 	prepare_snapshot(slot, slot.project, root, listen)
 }
 
@@ -105,6 +110,8 @@ present :: proc(e: ^Editor, slot: ^Snapshot, force: bool, armed: ^Snapshot = nil
 	meter_changed := model.resolved_meter(e.grid.meter) != model.resolved_meter(slot.project.meter)
 	e.current = slot
 	e.freezes = {}
+	if slot.freezes != nil {e.freezes = slot.freezes^}
+	e.freeze_cursor = 0
 	automation_refresh(e)
 	// The plan length excludes effect tails. Fall back to the document if
 	// the device-independent plan could not be built (e.g. missing media).
@@ -679,6 +686,8 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		submit_edit(e, method, encode(struct {
 				expected_revision: int,
 			}{s.revision}))
+	case .ShowFreeze:
+		show_freeze(e, a)
 	case .Thaw, .FreezeBypass:
 		freeze_action(e, a)
 	case .MidiChannel:

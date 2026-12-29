@@ -5,6 +5,7 @@ import "../../src/files"
 import "../../src/model"
 import "../../src/plugins"
 import "../../src/pluginstate"
+import "../../src/workspace"
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -128,14 +129,17 @@ plugin_test_freeze :: proc(t: ^testing.T, e: ^Editor, c: ^Canvas, format: string
 			want,
 		)
 	}
-	if !verify(t, e, true) {return false}
+	if !verify(t, e, true) || !check_freeze_badge(t, e, c) {return false}
 	freeze_shot(t, e, c, "frozen", format)
 	if !freeze_click(t, e, c, .FreezeBypass) || !verify(t, e, false) {return false}
+	if !testing.expect_value(t, e.freezes.tracks[0].tone, Freeze_Tone.Bypassed) {return false}
+	freeze_shot(t, e, c, "bypassed", format)
 	if !freeze_click(t, e, c, .FreezeBypass) || !verify(t, e, true) {return false}
 	if !edit(e, `{"op":"note.patch","id":"hold","pattern":"a","velocity":103}`) ||
 	   !wait_edits(e) ||
 	   !verify(t, e, false) {return false}
-	if !testing.expect_value(t, freeze_label(e, 0), "Stale") {return false}
+	if !testing.expect_value(t, freeze_label(e, 0), "Stale") ||
+	   !testing.expect_value(t, e.freezes.tracks[0].tone, Freeze_Tone.Stale) {return false}
 	freeze_shot(t, e, c, "stale", format)
 	if !freeze_recall(t, e, format) {return false}
 	plugin_key(e, {key = s.K_RETURN, mod = TEST_PRIMARY})
@@ -149,7 +153,8 @@ plugin_test_freeze :: proc(t: ^testing.T, e: ^Editor, c: ^Canvas, format: string
 	   !verify(t, e, true) {return false}
 	if !freeze_click(t, e, c, .Thaw) ||
 	   !verify(t, e, false) ||
-	   !testing.expect_value(t, len(e.current.project.freezes), 0) {return false}
+	   !testing.expect_value(t, len(e.current.project.freezes), 0) ||
+	   !testing.expect_value(t, e.freezes.tracks[0].tone, Freeze_Tone.None) {return false}
 	dispatch(e, {op = .Undo})
 	return(
 		wait_edits(e) &&
@@ -251,4 +256,115 @@ freeze_identity :: proc(t: ^testing.T) {
 			hint,
 		)
 	}
+}
+
+// The real Song print can be reached from a different clip. A stale hit
+// must not act on a replacement snapshot with the same revision number.
+@(private)
+check_freeze_badge :: proc(t: ^testing.T, e: ^Editor, c: ^Canvas) -> bool {
+	select_clip(e, 1)
+	if !testing.expect(
+		t,
+		e.current.freezes != nil && e.current.freezes.tracks[0].tone == .Frozen && e.grid.row == 1,
+	) {return false}
+	before := e.current.revision
+	workspace_action(e, {op = .ClosePanel, delta = int(workspace.Panel.Inspector)})
+	draw(c, e)
+	if !testing.expect(t, !e.space.geometry.visible[.Inspector]) {return false}
+	r := e.space.geometry.panel_rects[.Arrangement]
+	lane := e.nav.tracks.step
+	y := r.y + LANES - HEADER
+	ops := [5]Operation{.Track, .ShowFreeze, .Track, .Mute, .Solo}
+	for x, i in ([5]int{90, 110, 110, 135, 161}) {
+		c.mx = r.x + x
+		c.my = y + (lane / 2 if i >= 3 else lane / 4 + 2)
+		if i == 2 {c.my += lane}
+		hit := draw(c, e)
+		expected := ops[i]
+		if !testing.expectf(
+			t,
+			hit.op == expected,
+			"Expected %v at %v,%v (lane %v in %v), saw %v",
+			expected,
+			c.mx,
+			c.my,
+			lane,
+			r,
+			hit,
+		) {return false}
+	}
+	c.mx, c.my = r.x + 110, y + lane / 4 + 2
+	e.rename = start_rename(e.current.project.tracks[0], 0)
+	rename_hit := draw(c, e)
+	e.rename = {}
+	if !testing.expect_value(t, rename_hit.op, Operation.Track) {return false}
+	old := draw(c, e)
+	if !testing.expect(t, refresh(e, true)) {return false}
+	dispatch(e, old)
+	if !testing.expect(t, e.grid.clip_index == 1 && e.grid.row == 1) {return false}
+	panel_press(c, e, draw(c, e), false, false, {})
+	draw(c, e)
+	return testing.expect(
+		t,
+		e.grid.clip_index == 0 &&
+		e.grid.row == 0 &&
+		e.space.focus == .Inspector &&
+		e.space.geometry.visible[.Inspector] &&
+		e.base > 90 &&
+		!e.plugin.active &&
+		e.plugin.job == nil &&
+		e.monitor.job == nil &&
+		!edit_busy(e) &&
+		e.current.revision == before,
+	)
+}
+
+// One track can contain multiple prints. The incoming selection already
+// points at a bypassed print. The stale one is on page three, on a row
+// that starts outside both the sequencer and pitch viewports.
+@(test)
+freeze_badge_cycle :: proc(t: ^testing.T) {
+	e := new(Editor)
+	defer free(e)
+	row_fixture(e)
+	defer delete(e.grid.rows)
+	sequencer_fixture(e)
+	p, g := e.current.project, &e.grid
+	p.samples[0].kind, p.samples[63].kind = model.SOUND_MIDI, model.SOUND_MIDI
+	p.patterns[0].length = 4 * model.BAR
+	p.patterns[0].notes[1] = {
+		sample   = p.samples[63].id,
+		key      = 108,
+		tick     = 2 * model.BAR + STEP,
+		velocity = 90,
+	}
+	lanes := [2]model.Frozen_Lane {
+		{track = "0", sample = "hat", bypassed = true},
+		{track = "0", sample = p.samples[63].id},
+	}
+	p.freezes = lanes[:]
+	reindex(g, p)
+	hit := proc(e: ^Editor) {dispatch(e, {op = .ShowFreeze, row = 0, col = int(e.grid.epoch)})}
+	hit(e)
+	testing.expect(t, e.freezes.tracks[0].count == 2 && e.freezes.tracks[0].tone == .Stale)
+	testing.expect(t, g.row == 63 && g.page == 2 && g.column == 1 && g.first > 0 && e.base > 90)
+	hit(e)
+	testing.expect(t, g.row == 0 && g.page == 0 && g.first == 0)
+	hit(e)
+	testing.expect_value(t, g.row, 63)
+
+	// A single print should never reset an already selected bar,
+	// viewport or note selection. Suppress warnings on an all-muted lane.
+	p.freezes = lanes[1:]
+	p.clips[0].muted = true
+	e.freezes = index_freezes(p)
+	g.page = 3
+	reindex(g, p)
+	e.roll.focused = true
+	before := g.epoch
+	hit(e)
+	testing.expect(
+		t,
+		g.page == 3 && g.epoch == before && e.roll.focused && e.freezes.tracks[0].tone == .Muted,
+	)
 }

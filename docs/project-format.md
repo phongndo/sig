@@ -1,4 +1,4 @@
-# Project format 10
+# Project format 11
 
 A portable project is a directory ending in `.sigproj`. Copy it as a unit.
 `project.json` is UTF-8 JSON with a stable field order on save and no
@@ -6,7 +6,7 @@ platform data. A blank bundle has this logical content.
 
 ```json
 {
-  "schema": 10,
+  "schema": 11,
   "revision": 0,
   "project": {
     "name": "Session",
@@ -18,7 +18,8 @@ platform data. A blank bundle has this logical content.
     "routes": [],
     "effects": [],
     "audio_clips": [],
-    "meter": {"numerator": 4, "denominator": 4}
+    "meter": {"numerator": 4, "denominator": 4},
+    "automation": []
   },
   "undo": [],
   "redo": [],
@@ -31,7 +32,7 @@ All fields are required exactly once, with literal ASCII keys. Unknown
 fields, nulls, quoted numeric values and unsupported schemas are rejected.
 The reader checks the manifest shape against the declared value types
 before decoding, then checks invariants on the current and historical
-documents. Schemas 1 through 9 remain readable. Every snapshot must use
+documents. Schemas 1 through 10 remain readable. Every snapshot must use
 the declared schema, including entries in undo and redo. Loading supplies
 these defaults for fields absent from older schemas.
 
@@ -46,9 +47,28 @@ these defaults for fields absent from older schemas.
 | 8 | Track `output_gain_db` | 0 dB, unity on the primary output |
 | 9 | Project `audio_clips` | Empty array, no source ranges or fades |
 | 10 | Project `meter` with integer `numerator` and `denominator` | 4/4 in every snapshot |
+| 11 | Project `automation` | Empty array, static fader and pan |
 
-Only a successful write upgrades the manifest to schema 10. Keep a copy
+Only a successful write upgrades the manifest to schema 11. Keep a copy
 before editing if you need to reopen a project with an older binary.
+
+## Automation
+
+Each lane has a track ID in `track`, one `parameter` (`gain_db` or `pan`),
+a `bypassed` boolean and a nonempty `points` array. Lanes appear once,
+sorted by track ID then parameter. Points contain absolute integer arrangement
+`tick`, numeric `value` and outgoing `shape` (`linear` or `step`).
+Ticks increase strictly. A point at tick zero can override the initial
+mix. The static fader applies before the first point and while bypassed.
+After the last point the value holds without extending the arrangement.
+
+Values span −120 to +12 dB or −1 (left) to 1 (right). Linear segments
+interpolate in those units between the two absolute sample positions.
+A step holds the previous value until the next point's exact frame.
+Up to 2,048 points per lane and 4,096 per project fit each snapshot.
+The routing headroom test uses the largest of the static setting and all
+gain points on each track, including bypassed lanes. A project can always
+toggle a lane without invalidating the gain bound.
 
 ## Musical values
 

@@ -79,6 +79,17 @@ compact :: proc(stack: []session.Snapshot, head: ^model.Project) -> []Disk_Snaps
 Lengths :: [model.MAX_ITEMS]int
 
 @(private)
+automation_fits :: proc(lanes: []model.Automation_Lane) -> bool {
+	if len(lanes) > 2 * model.MAX_ITEMS {return false}
+	total := 0
+	for &lane in lanes {
+		if len(lane.points) > model.MAX_LANE_POINTS {return false}
+		total += len(lane.points)
+	}
+	return total <= model.MAX_AUTOMATION_POINTS
+}
+
+@(private)
 check_lengths :: proc(
 	p: ^model.Project,
 	runs: []Reuse,
@@ -92,7 +103,8 @@ check_lengths :: proc(
 	   len(p.clips) > model.MAX_CLIPS ||
 	   len(p.audio_clips) > len(p.clips) ||
 	   len(p.routes) > model.MAX_ROUTES ||
-	   len(p.effects) > model.MAX_EFFECTS {
+	   len(p.effects) > model.MAX_EFFECTS ||
+	   !automation_fits(p.automation) {
 		return {}, "project entity limit exceeded"
 	}
 	for fx in p.effects {

@@ -117,7 +117,9 @@ validate :: proc(p: ^Project) -> string {
 	}
 	if edits != len(p.audio_clips) {return "unknown audio clip"}
 	if len(p.routes) > 0 {
-		if _, err := compile_routing(p.tracks, p.routes); err != "" {return err}
+		if _, err := compile_routing(p.tracks, p.routes, p.automation); err != "" {return err}
+	} else if len(p.automation) > 0 {
+		if err := validate_automation(p); err != "" {return err}
 	}
 	if len(p.effects) > 0 {
 		if err := validate_effects(p.tracks, p.samples, p.effects); err != "" {return err}

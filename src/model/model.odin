@@ -11,6 +11,7 @@ Project :: struct {
 	effects:     []Effect,
 	audio_clips: []Audio_Clip,
 	meter:       Meter,
+	automation:  []Automation_Lane,
 }
 
 Track :: struct {

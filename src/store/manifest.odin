@@ -12,7 +12,7 @@ import "core:reflect"
 // allocating arrays. Intersect the versions allowed by each object so
 // schema may appear anywhere and a mixed head/history cannot pass.
 manifest :: proc(data: []byte) -> bool {
-	#assert(session.SCHEMA == 10)
+	#assert(session.SCHEMA == 11)
 	if !wire.safe(data) {return false}
 	t := json.make_tokenizer(string(data), .JSON, true)
 	ms := Manifest_State {
@@ -26,6 +26,7 @@ manifest :: proc(data: []byte) -> bool {
 @(private)
 Manifest_State :: struct {
 	schema, oldest, newest: int,
+	automation_points:      int,
 }
 
 @(private)
@@ -51,7 +52,15 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 		if v.kind != .Open_Bracket {return false}
 		item := next(t)
 		if item.kind == .Close_Bracket {return true}
-		for {
+		// Reject oversized envelopes before the general decoder allocates
+		// point arrays. A project owns its own budget, including in history.
+		for count := 1;; count += 1 {
+			if elem == model.Automation_Lane && count > 2 * model.MAX_ITEMS {return false}
+			if elem == model.Automation_Point {
+				ms.automation_points += 1
+				if count > model.MAX_LANE_POINTS ||
+				   ms.automation_points > model.MAX_AUTOMATION_POINTS {return false}
+			}
 			if !matches(t, item, elem, ms) {return false}
 			sep := next(t)
 			if sep.kind == .Close_Bracket {return true}
@@ -60,6 +69,7 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 		}
 	}
 	if v.kind != .Open_Brace {return false}
+	if id == model.Project {ms.automation_points = 0}
 	names := reflect.struct_field_names(id)
 	types := reflect.struct_field_types(id)
 	count := len(names)
@@ -102,6 +112,8 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 					ms.schema = 9
 				case "10":
 					ms.schema = 10
+				case "11":
+					ms.schema = 11
 				case:
 					return false
 				}
@@ -116,6 +128,14 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 	}
 	all := (u64(1) << uint(count)) - 1
 	if id == model.Project {
+		if seen == all {
+			ms.oldest = max(ms.oldest, 11)
+			return true
+		}
+		for name, i in names {
+			if name == "automation" {all &~= u64(1) << uint(i)}
+		}
+		ms.newest = min(ms.newest, 10)
 		if seen == all {
 			ms.oldest = max(ms.oldest, 10)
 			return true

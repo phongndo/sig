@@ -6,7 +6,7 @@ import "../model"
 import "core:fmt"
 import "core:slice"
 
-SCHEMA :: 10
+SCHEMA :: 11
 MAX_HISTORY :: 16
 MAX_COMMANDS :: 4096
 // Account for both the initial draft and a full replacement. Repeated
@@ -161,6 +161,9 @@ Command :: union {
 	Mixer_Route,
 	Mixer_Send,
 	Mixer_Remove_Send,
+	Automation_Set,
+	Automation_Remove,
+	Automation_Bypass,
 	Effect_Insert,
 	Effect_Remove,
 	Effect_Bypass,
@@ -238,19 +241,21 @@ Lane :: struct {
 	by_id: map[string]int,
 }
 Draft :: struct {
-	tempo:           int,
-	meter:           model.Meter,
-	tracks:          [dynamic]model.Track,
-	patterns:        [dynamic]model.Pattern,
-	clips:           [dynamic]model.Clip,
-	samples:         [dynamic]model.Sample,
-	routes:          [dynamic]model.Route,
-	effects:         [dynamic]model.Effect,
-	lanes:           map[string]^Lane,
-	allocated_notes: int,
-	scanned_notes:   int,
-	audio:           map[string]model.Audio_Clip,
-	lookup:          Recording_Lookup,
+	tempo:            int,
+	meter:            model.Meter,
+	tracks:           [dynamic]model.Track,
+	patterns:         [dynamic]model.Pattern,
+	clips:            [dynamic]model.Clip,
+	samples:          [dynamic]model.Sample,
+	routes:           [dynamic]model.Route,
+	effects:          [dynamic]model.Effect,
+	automation:       [dynamic]model.Automation_Lane,
+	submitted_points: int,
+	lanes:            map[string]^Lane,
+	allocated_notes:  int,
+	scanned_notes:    int,
+	audio:            map[string]model.Audio_Clip,
+	lookup:           Recording_Lookup,
 }
 
 add_lane :: proc(d: ^Draft, id: string, notes: []model.Note) -> bool {
@@ -276,17 +281,18 @@ apply :: proc(s: ^State, b: Batch, lookup := Recording_Lookup{}) -> string {
 	if !metadata_ok(b.origin, b.request_id) {return "invalid origin or request ID"}
 	p := s.project
 	d := Draft {
-		tempo    = p.tempo_milli,
-		meter    = model.resolved_meter(p.meter),
-		tracks   = slice.clone_to_dynamic(p.tracks),
-		patterns = slice.clone_to_dynamic(p.patterns),
-		clips    = slice.clone_to_dynamic(p.clips),
-		samples  = slice.clone_to_dynamic(p.samples),
-		routes   = slice.clone_to_dynamic(p.routes),
-		effects  = slice.clone_to_dynamic(p.effects),
-		lanes    = make(map[string]^Lane),
-		lookup   = lookup,
-		audio    = make(map[string]model.Audio_Clip, len(p.audio_clips)),
+		tempo      = p.tempo_milli,
+		meter      = model.resolved_meter(p.meter),
+		tracks     = slice.clone_to_dynamic(p.tracks),
+		patterns   = slice.clone_to_dynamic(p.patterns),
+		clips      = slice.clone_to_dynamic(p.clips),
+		samples    = slice.clone_to_dynamic(p.samples),
+		routes     = slice.clone_to_dynamic(p.routes),
+		effects    = slice.clone_to_dynamic(p.effects),
+		automation = slice.clone_to_dynamic(p.automation),
+		lanes      = make(map[string]^Lane),
+		lookup     = lookup,
+		audio      = make(map[string]model.Audio_Clip, len(p.audio_clips)),
 	}
 	for a in p.audio_clips {d.audio[a.id] = a}
 	for pat in p.patterns {
@@ -321,6 +327,7 @@ apply :: proc(s: ^State, b: Batch, lookup := Recording_Lookup{}) -> string {
 		d.effects[:],
 		regions,
 		d.meter,
+		d.automation[:],
 	}
 	if err := model.validate(&p); err != "" {return err}
 	if !b.dry_run {
@@ -387,6 +394,16 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		return edit_send(d, c)
 	case Mixer_Remove_Send:
 		return remove_send(d, c)
+	case Automation_Set:
+		return edit_automation_set(d, c)
+	case Automation_Remove:
+		i, ok := model.automation_index(d.automation[:], c.track, c.parameter)
+		if !ok {return "unknown automation lane"}
+		ordered_remove(&d.automation, i)
+	case Automation_Bypass:
+		i, ok := model.automation_index(d.automation[:], c.track, c.parameter)
+		if !ok {return "unknown automation lane"}
+		d.automation[i].bypassed = c.value
 	case Effect_Insert:
 		return edit_effect_insert(d, c)
 	case Effect_Remove:

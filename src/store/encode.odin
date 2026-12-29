@@ -1,5 +1,5 @@
 // Fast bit-identical JSON encoder for Disk_State. Specializes the hot
-// model.Note loops while delegating floats, unusual strings, and smaller
+// note and automation loops while delegating floats, unusual strings, and smaller
 // entity arrays directly to core:encoding/json to prevent format drift.
 package store
 
@@ -12,10 +12,17 @@ import "core:io"
 MAX_ENCODE_BYTES :: 16 << 20
 MAX_ENCODE_CONTAINERS :: 140_000
 
-#assert(session.SCHEMA == 10)
+#assert(session.SCHEMA == 11)
 #assert(intrinsics.type_struct_field_count(Disk_State) == 7)
 #assert(intrinsics.type_struct_field_count(Disk_Snapshot) == 4)
-#assert(intrinsics.type_struct_field_count(model.Project) == 10)
+#assert(intrinsics.type_struct_field_count(model.Project) == 11)
+#assert(intrinsics.type_struct_field_count(model.Automation_Lane) == 4)
+#assert(intrinsics.type_struct_field_count(model.Automation_Point) == 3)
+#assert(offset_of(model.Automation_Lane, track) < offset_of(model.Automation_Lane, parameter))
+#assert(offset_of(model.Automation_Lane, parameter) < offset_of(model.Automation_Lane, bypassed))
+#assert(offset_of(model.Automation_Lane, bypassed) < offset_of(model.Automation_Lane, points))
+#assert(offset_of(model.Automation_Point, tick) < offset_of(model.Automation_Point, value))
+#assert(offset_of(model.Automation_Point, value) < offset_of(model.Automation_Point, shape))
 #assert(intrinsics.type_struct_field_count(model.Pattern) == 4)
 #assert(intrinsics.type_struct_field_count(model.Note) == 6)
 #assert(intrinsics.type_struct_field_count(model.Effect) == 6)
@@ -69,8 +76,20 @@ add_clamped :: proc(acc: ^int, delta: int) {
 
 @(private = "file")
 preflight_project :: proc(p: ^model.Project, containers, min_bytes, est: ^int) -> bool {
-	// Every head and snapshot has a project object, seven arrays and a meter object.
-	if !add_cap(containers, 9, MAX_ENCODE_CONTAINERS) {return false}
+	// Every head and snapshot has a project object, eight arrays and a meter object.
+	if !add_cap(containers, 10, MAX_ENCODE_CONTAINERS) {return false}
+	// Each lane owns a points array. History stores the full lane.
+	if !automation_fits(p.automation) {return false}
+	if !add_cap(containers, 2 * len(p.automation), MAX_ENCODE_CONTAINERS) {return false}
+	for &lane in p.automation {
+		if !add_cap(containers, len(lane.points), MAX_ENCODE_CONTAINERS) {return false}
+		if !add_cap(min_bytes, len(lane.track), MAX_ENCODE_BYTES) {return false}
+		if !add_cap(min_bytes, len(lane.parameter), MAX_ENCODE_BYTES) {return false}
+		for point in lane.points {
+			if !add_cap(min_bytes, len(point.shape), MAX_ENCODE_BYTES) {return false}
+		}
+		add_clamped(est, 64 + len(lane.track) + len(lane.parameter) + len(lane.points) * 64)
+	}
 	if !add_cap(containers, len(p.audio_clips), MAX_ENCODE_CONTAINERS) {return false}
 	add_clamped(est, len(p.audio_clips) * 240)
 	if !add_cap(containers, len(p.tracks), MAX_ENCODE_CONTAINERS) {return false}
@@ -338,6 +357,8 @@ write_project :: proc(e: ^Encoder, p: ^model.Project) {
 	write_json(e, p.audio_clips)
 	write_raw(e, `,"meter":`)
 	write_json(e, p.meter)
+	write_raw(e, `,"automation":`)
+	write_automation(e, p.automation)
 	write_byte(e, '}')
 }
 
@@ -384,6 +405,36 @@ write_notes :: proc(e: ^Encoder, notes: []model.Note) {
 			write_byte(e, '}')
 			if !e.ok {return}
 		}
+	}
+	write_byte(e, ']')
+}
+
+// A full history can hold 69,632 points. Keep reflection off the field
+// names and tick values, while leaving float formatting to core:encoding/json.
+@(private = "file")
+write_automation :: proc(e: ^Encoder, lanes: []model.Automation_Lane) {
+	write_byte(e, '[')
+	for &lane, i in lanes {
+		if i > 0 {write_byte(e, ',')}
+		write_raw(e, `{"track":`)
+		write_str(e, lane.track)
+		write_raw(e, `,"parameter":`)
+		write_str(e, lane.parameter)
+		write_raw(e, `,"bypassed":`)
+		write_raw(e, "true" if lane.bypassed else "false")
+		write_raw(e, `,"points":[`)
+		for &point, j in lane.points {
+			if j > 0 {write_byte(e, ',')}
+			write_raw(e, `{"tick":`)
+			write_int(e, point.tick)
+			write_raw(e, `,"value":`)
+			write_json(e, point.value)
+			write_raw(e, `,"shape":`)
+			write_str(e, point.shape)
+			write_byte(e, '}')
+			if !e.ok {return}
+		}
+		write_raw(e, `]}`)
 	}
 	write_byte(e, ']')
 }

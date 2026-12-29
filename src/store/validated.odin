@@ -47,6 +47,7 @@ detach_project :: proc(p: ^model.Project) -> model.Project {
 		routes      = slice.clone(p.routes),
 		effects     = slice.clone(p.effects),
 		audio_clips = slice.clone(p.audio_clips),
+		automation  = slice.clone(p.automation),
 	}
 	for &t in result.tracks {t.id, t.name = strings.clone(t.id), strings.clone(t.name)}
 	for &s in result.samples {s.id, s.name = strings.clone(s.id), strings.clone(s.name)}
@@ -58,6 +59,11 @@ detach_project :: proc(p: ^model.Project) -> model.Project {
 		fx.kind, fx.asset = strings.clone(fx.kind), strings.clone(fx.asset)
 		fx.parameters = slice.clone(fx.parameters)
 		for &param in fx.parameters {param.name = strings.clone(param.name)}
+	}
+	for &lane in result.automation {
+		lane.track, lane.parameter = strings.clone(lane.track), strings.clone(lane.parameter)
+		lane.points = slice.clone(lane.points)
+		for &point in lane.points {point.shape = strings.clone(point.shape)}
 	}
 	for &a in result.audio_clips {
 		a.id, a.sample = strings.clone(a.id), strings.clone(a.sample)

@@ -42,6 +42,13 @@ r_collect_project_ptrs :: proc(out: ^[dynamic]rawptr, p: ^model.Project) {
 		r_add_str(out, c.track)
 		r_add_str(out, c.pattern)
 	}
+	r_add_slice(out, p.automation)
+	for &lane in p.automation {
+		r_add_str(out, lane.track)
+		r_add_str(out, lane.parameter)
+		r_add_slice(out, lane.points)
+		for &point in lane.points {r_add_str(out, point.shape)}
+	}
 	r_add_slice(out, p.patterns)
 	for pat in p.patterns {
 		r_add_str(out, pat.id)
@@ -194,6 +201,7 @@ r_seed_rich_project :: proc(t: ^testing.T, root: string, note_count: int) {
 		session.Track_Create{"bass", "Bass_1"},
 		session.Mixer_Mute{"bass", true},
 		session.Mixer_Solo{"drums", true},
+		session.Automation_Set{"drums", "gain_db", {{0, -5, "linear"}, {960, -3, "step"}}, nil},
 		session.Import{"kick", "Kick1"},
 		session.Import{"snare", "Snare"},
 		session.Sample_Loop{"kick", 32, 256},

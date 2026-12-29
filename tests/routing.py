@@ -613,10 +613,10 @@ def test_migrated_legacy_manifests(root):
         assert q["revision"] == 2 and q["total"] == 0 and q["items"] == []
         assert (proj / "project.json").read_bytes() == raw
 
-        # Adding a send upgrades disk manifest cleanly to schema 10 with routes on head + undo history.
+        # Adding a send upgrades disk manifest cleanly to schema 11 with routes on head + undo history.
         apply_cli(proj, [{"op": "mixer.send", "track": "a", "output": "b", "gain_db": -7.5}])
         upgraded = json.loads((proj / "project.json").read_text())
-        assert upgraded["schema"] == 10
+        assert upgraded["schema"] == 11
         assert upgraded["project"]["routes"] == [
             {"source": "a", "destination": "b", "gain_db": -7.5, "send": True}
         ]

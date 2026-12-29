@@ -99,7 +99,14 @@ advance_rows :: proc(c: ^Canvas, e: ^Editor, axis: ^Row_Axis, now: u64 = 0) {
 	axis.painted = axis.motion.offset
 }
 
-wheel_rows :: proc(e: ^Editor, panel: ws.Panel, dy: f64, now: u64, precise: bool) {
+wheel_rows :: proc(
+	e: ^Editor,
+	panel: ws.Panel,
+	dy: f64,
+	now: u64,
+	precise: bool,
+	device: u32 = 0,
+) {
 	if dy == 0 {return}
 	h := e.space.geometry.panel_rects[panel].h
 	axis: ^Row_Axis
@@ -111,12 +118,16 @@ wheel_rows :: proc(e: ^Editor, panel: ws.Panel, dy: f64, now: u64, precise: bool
 	// Untagged high-resolution wheels report fractions of a detent.
 	// AppKit contact and momentum are already in tenths of a point.
 	axis.motion.painted, axis.motion.has_paint = axis.painted, true
-	if !precise && math.trunc(dy) != dy {
-		at := axis.painted if axis.motion.offset != axis.motion.goal else axis.motion.offset
-		scroll_direct(&axis.motion, at - dy * f64(axis.step), axis.limit)
-	} else {
-		scroll_wheel(&axis.motion, dy, axis.step, axis.limit, now, precise)
-	}
+	scroll_wheel(
+		&axis.motion,
+		dy,
+		axis.step,
+		axis.limit,
+		now,
+		precise,
+		device,
+		fractional_rows = true,
+	)
 	if panel == .Arrangement {e.first_track = row_goal(axis)} else {
 		e.base = 128 - e.visible_keys - row_goal(axis)
 	}

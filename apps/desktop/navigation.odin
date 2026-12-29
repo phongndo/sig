@@ -267,7 +267,7 @@ Wheel_Phase :: enum {
 list_wheel :: proc(c: ^Canvas, v: ^List_Scroll, dy: f64, step, limit: int, now: u64) -> bool {
 	g := &c.wheel
 	if !wheel_claim(g, uintptr(v)) {return false}
-	scroll_wheel(v, dy, step, limit, now, g.phase != .Wheel)
+	scroll_wheel(v, dy, step, limit, now, g.phase != .Wheel, g.device)
 	return true
 }
 
@@ -321,7 +321,7 @@ navigation_wheel :: proc(
 	}
 	pan_step := 48.0 if phase == .Wheel else 10.0
 	if dx != 0 {navigate_time(e, p, 0, 1, pan_step * dx / f64(w))}
-	wheel_rows(e, p, dy, now, phase != .Wheel)
+	wheel_rows(e, p, dy, now, phase != .Wheel, g.device)
 }
 
 navigation_pinch :: proc(c: ^Canvas, e: ^Editor, event: s.PinchFingerEvent) {

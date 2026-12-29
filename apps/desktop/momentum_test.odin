@@ -117,3 +117,46 @@ coast_stays_with_original_list :: proc(t: ^testing.T) {
 	navigation_wheel(&c, &e, ev, {}, .Momentum)
 	testing.expect(t, abs(v.offset - 49.5) < 0.00001)
 }
+
+@(test)
+palette_wheel_device_handoff :: proc(t: ^testing.T) {
+	c := Canvas {
+		w = 1280,
+		h = 800,
+	}
+	p := Palette {
+		active  = true,
+		count   = 64,
+		visible = PALETTE_VISIBLE_MAX,
+	}
+	v := &p.viewport
+	ev := s.MouseWheelEvent {
+		which = 7,
+	}
+	for dy, i in ([2]f64{-0.5, -1}) {
+		now := 100 + 5 * u64(i)
+		wheel_begin(&c, ev, .Wheel, {}, now)
+		palette_wheel(&c, &p, dy, now)
+	}
+	unit := 10.0 when ODIN_OS == .Darwin else f64(PALETTE_ROW_H)
+	testing.expect_value(t, v.offset, unit * 1.5)
+	// A separate mouse inside the high-resolution gesture timeout gets
+	// an eased, full-row step starting exactly at the previous position.
+	ev.which = 9
+	wheel_begin(&c, ev, .Wheel, {}, 110)
+	palette_wheel(&c, &p, -1, 110)
+	testing.expect_value(t, v.offset, unit * 1.5)
+	testing.expect_value(t, v.goal, unit * 1.5 + PALETTE_ROW_H)
+	scroll_advance(v, 232)
+	testing.expect_value(t, v.offset, v.goal)
+}
+
+@(test)
+wheel_deadline_at_edge :: proc(t: ^testing.T) {
+	// Spinning against the same boundary must not push back the time at
+	// which the last visible fraction settles into place.
+	v: List_Scroll
+	for i in 0 ..= 15 {scroll_wheel(&v, -1, 28, 28, 100 + 8 * u64(i))}
+	scroll_advance(&v, 222)
+	testing.expect_value(t, v.offset, 28.0)
+}

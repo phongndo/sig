@@ -115,7 +115,11 @@ panel. A key, click or pinch cancels the glide. A click on a moving command
 uses its last displayed position. Precise scrolling over BPM leaves the
 tempo alone. Drag the BPM number to change it. In a list, each mouse wheel
 detent moves one row and carries forward the velocity from the previous
-detent. Switching to a trackpad takes over at the displayed position.
+detent. Repeated turns against an edge finish at the original landing time.
+Switching to a trackpad takes over at the displayed position. On systems
+without gesture phases, Sig treats whole units within 180 ms of fractional
+motion as part of the same gesture. When SDL provides device IDs this
+applies only to the wheel or pad that started it.
 Drag the scrollbar for fine control or click its rail for a longer jump.
 At high display densities, a list can move one physical pixel at a time.
 

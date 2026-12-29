@@ -282,3 +282,27 @@ navigation_clipped_rows :: proc(t: ^testing.T) {
 	}
 	when #config(SIG_FRAME_BENCH, false) {benchmark_row_motion(t, &c, e)}
 }
+
+@(test)
+navigation_mixed_detent_samples :: proc(t: ^testing.T) {
+	e := new(Editor)
+	defer free(e)
+	row_fixture(e)
+	defer delete(e.grid.rows)
+	tracks := track_rows(e, arrangement_layout(e, 199 + HEADER))
+	keys := pitch_rows(e, detail_layout(e, 396, .Roll))
+	from := keys.motion.offset
+	// One high-resolution burst before the next paint. The middle sample
+	// carries a whole unit but belongs to the same device and gesture.
+	for dy, i in ([3]f64{-0.25, -1, -0.75}) {
+		wheel_rows(e, .Arrangement, dy, 100 + 5 * u64(i), false)
+		wheel_rows(e, .Roll, dy, 100 + 5 * u64(i), false)
+	}
+	testing.expect_value(t, tracks.motion.offset, 2 * f64(tracks.step))
+	testing.expect_value(t, keys.motion.offset, from + 2 * f64(keys.step))
+	testing.expect(t, !lists_animating(e))
+	// A lone detent after a pause must still ease.
+	wheel_rows(e, .Arrangement, 1, 400, false)
+	testing.expect_value(t, tracks.motion.offset, 2 * f64(tracks.step))
+	testing.expect_value(t, tracks.motion.goal, f64(tracks.step))
+}

@@ -9,6 +9,7 @@ List_Scroll :: struct {
 	painted:                f64, // last list position available for hit testing
 	duration, tangent:      f64,
 	started, precise_until: u64,
+	precise_device:         u32,
 	dragging, has_paint:    bool,
 	grab_y:                 int,
 	grab_offset:            f64,
@@ -53,28 +54,41 @@ scroll_advance :: proc(s: ^List_Scroll, now: u64) -> f64 {
 	return (6 * span * t * k + s.tangent * k * (1 - 3 * t)) / s.duration
 }
 
-scroll_wheel :: proc(s: ^List_Scroll, dy: f64, row, limit: int, now: u64, precise := false) {
+scroll_wheel :: proc(
+	s: ^List_Scroll,
+	dy: f64,
+	row, limit: int,
+	now: u64,
+	precise := false,
+	device: u32 = 0,
+	fractional_rows := false,
+) {
 	if dy == 0 || s.dragging || math.is_nan(dy) || math.is_inf(dy) {return}
 	// SDL exposes precise and detent events through the same field. Preserve
-	// integral samples in a trackpad gesture including OS-supplied momentum.
-	if precise || math.trunc(dy) != dy || (s.precise_until != 0 && now <= s.precise_until) {
+	// integral samples within a burst, but only from the same device.
+	burst := s.precise_until != 0 && now <= s.precise_until && s.precise_device == device
+	if precise || math.trunc(dy) != dy || burst {
 		s.precise_until = 0 if precise else now + 180
+		s.precise_device = device
 		// SDL's Cocoa backend converts precise motion to 0.1 units per point.
-		unit := 10.0 if precise || ODIN_OS == .Darwin else f64(row)
+		unit := 10.0 if precise || ODIN_OS == .Darwin && !fractional_rows else f64(row)
 		// A finger taking over from an animated wheel starts at the frame
 		// on screen. Continue accumulating subsequent precise packets.
 		base := s.painted if s.has_paint && s.goal != s.offset else s.offset
 		scroll_direct(s, base - dy * unit, limit)
 		return
 	}
+	s.precise_until = 0
 	// A detent moves one row. Reverse at the displayed position so the list
 	// never moves the wrong way while cancelling a previous wheel burst.
 	reverse := (s.goal - s.offset) * dy > 0
 	if reverse && s.has_paint {scroll_direct(s, s.painted, limit)}
 	speed := scroll_advance(s, now)
 	base := s.offset if reverse else s.goal
-	s.origin, s.started = s.offset, now
-	s.goal = clamp(base - dy * f64(row), 0, f64(max(0, limit)))
+	goal := clamp(base - dy * f64(row), 0, f64(max(0, limit)))
+	// Further outward detents at an edge keep the original landing time.
+	if goal == s.goal {return}
+	s.origin, s.started, s.goal = s.offset, now, goal
 	span := s.goal - s.origin
 	s.duration = 106 + min(58.0, 16.0 * abs(span) / f64(max(1, row)))
 	s.tangent = span * 1.9

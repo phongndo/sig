@@ -13,6 +13,7 @@ SCROLL_CANCELLED :: 3
 // An intervening key, click or blur clears the owner in the event loop.
 Wheel_Gesture :: struct {
 	phase:    Wheel_Phase,
+	device:   u32,
 	owner:    uintptr, // identity only, never dereferenced across events
 	x, y:     int,
 	mod:      s.Keymod,
@@ -30,7 +31,9 @@ wheel_begin :: proc(
 	g := &c.wheel
 	switch phase {
 	case .Wheel:
-		g^ = {}
+		g^ = {
+			device = u32(ev.which),
+		}
 	case .Contact:
 		if ev.integer_y == SCROLL_CANCELLED {g^ = {}; return false}
 		if ev.integer_y == SCROLL_CHANGED && g.phase != .Contact {return false}

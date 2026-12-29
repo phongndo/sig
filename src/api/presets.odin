@@ -62,6 +62,7 @@ preset_import :: proc(
 	b: session.Batch,
 	obj: json.Object,
 	assets: files.Directory,
+	captured: []byte,
 ) -> (
 	created, problem: string,
 ) {
@@ -74,9 +75,13 @@ preset_import :: proc(
 	format, class: string
 	{
 		context.allocator = vm.arena_allocator(&payload)
-		path, _ := obj["path"].(string)
-		raw, err := files.read(path, model.MAX_PRESET_BYTES)
-		if err != "" {return "", strings.clone(err, caller)}
+		raw := captured
+		if len(raw) == 0 {
+			path, _ := obj["path"].(string)
+			err: string
+			raw, err = files.read(path, model.MAX_PRESET_BYTES)
+			if err != "" {return "", strings.clone(err, caller)}
+		}
 		kind, state, why := pluginstate.inspect(raw)
 		if why != "" {return "", strings.clone(why, caller)}
 		data, format, class = raw, kind, strings.clone(state.id, caller)
@@ -111,7 +116,8 @@ preset_import :: proc(
 		return "", ""
 	}
 	if publish_err := files.publish_leaf(assets, leaf, data); publish_err != "" {
-		return "", "cannot create preset asset without overwriting an existing file"
+		context.allocator = caller
+		return "", fmt.aprintf("cannot create preset asset (%s)", publish_err)
 	}
 	return leaf, ""
 }

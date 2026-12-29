@@ -290,6 +290,12 @@ lists_animating :: proc(e: ^Editor) -> bool {
 	if e.plugin.active {
 		b := &e.plugin
 		files, params := &b.files.viewport, &b.params.viewport
+		if b.bank.mode != .Closed {
+			return(
+				files.goal != files.offset ||
+				b.bank.mode == .Browse && b.bank.viewport.goal != b.bank.viewport.offset \
+			)
+		}
 		return files.goal != files.offset || params.goal != params.offset && plugin_ready(b)
 	}
 	if e.settings.active {
@@ -315,6 +321,7 @@ cancel_lists :: proc(e: ^Editor) {
 		&e.shortcuts.panel.viewport,
 		&e.plugin.files.viewport,
 		&e.plugin.params.viewport,
+		&e.plugin.bank.viewport,
 		&e.starter.viewport,
 	}
 	for v in views {

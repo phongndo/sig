@@ -49,8 +49,9 @@ Search commands with **Cmd/Ctrl+K**.
 - **Measure** the [saved mix](docs/loudness.md) with **Cmd/Ctrl+Shift+M**.
   Hover to check a passage, drag the curve to hear it or jump to its peak.
 - **Play** a trusted [CLAP or VST3 instrument](docs/plugins.md) live through
-  a selected mixer strip. Save the instrument state for a later session or
-  freeze the result to keep the sound with the project.
+  a selected mixer strip. Save [presets](docs/plugins.md#project-presets)
+  with the song, recall them with **Cmd/Ctrl+P** inside Plug-ins or freeze
+  the result to audio.
 
 `just studio` creates or reopens `Afterglow.sigproj` in this directory.
 Choose **New with these sounds** to start with this kit or **New project**

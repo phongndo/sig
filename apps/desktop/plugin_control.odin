@@ -30,6 +30,18 @@ Plugin_Cmd :: enum {
 	Preview,
 	Add,
 	Cancel,
+	PresetToggle,
+	PresetSearch,
+	PresetClear,
+	PresetSelect,
+	PresetCapture,
+	PresetEdit,
+	PresetDelete,
+	PresetRecall,
+	PresetBack,
+	PresetAccept,
+	PresetTrack,
+	PresetName,
 }
 
 PLUGIN_WIDTH :: 860
@@ -112,6 +124,7 @@ plugin_number_done :: proc(b: ^Plugin_Browser) -> bool {
 plugin_text :: proc(e: ^Editor, text: string) {
 	b := &e.plugin
 	if !b.active || b.job != nil || b.dragging || b.choosing {return}
+	if b.bank.mode != .Closed {preset_text(e, text); return}
 	if b.number.active {rename_input(&b.number, text); return}
 	if monitor_view(e).active {return}
 	if b.controls && text == " " && b.params.query.buf_len == 0 {return}
@@ -126,15 +139,21 @@ plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	if !b.active || b.choosing {return}
 	if event.key == s.K_ESCAPE && !event.repeat {
 		if b.job != nil {sync.atomic_store(&b.job.cancel, true); return}
+		if b.bank.mode != .Closed {preset_action(e, .PresetBack); return}
 		if b.number.active {b.number = {}; b.status = {}; return}
 		if monitor_view(e).active {monitor_stop(e); return}
 		plugin_close(e)
 		return
 	}
 	if b.job != nil {return}
-	if plugin_live_key(e, event) || b.dragging {return}
 	mod := event.mod & (s.KMOD_GUI | s.KMOD_CTRL) != {}
 	fine := event.mod & s.KMOD_SHIFT != {}
+	if mod && (event.key == s.K_P || event.key == s.K_S && fine) {
+		if !event.repeat {preset_action(e, .PresetToggle if event.key == s.K_P else .PresetCapture)}
+		return
+	}
+	if b.bank.mode != .Closed {preset_key(e, event); return}
+	if plugin_live_key(e, event) || b.dragging {return}
 	if b.number.active {
 		switch event.key {
 		case s.K_RETURN, s.K_KP_ENTER:
@@ -223,6 +242,11 @@ plugin_pointer_rows :: proc(c: ^Canvas, b: ^Plugin_Browser) -> List_Rows {
 	if !b.active || b.job != nil || b.choosing || b.number.active || b.dragging {return {}}
 	panel := plugin_panel(c)
 	controls := c.mx >= panel.x + PLUGIN_SPLIT
+	if b.bank.mode != .Closed {
+		if b.bank.mode != .Browse || b.bank.saving {return {}}
+		if controls {return preset_rows(panel, &b.bank)}
+		return plugin_rows(panel, b, false)
+	}
 	if controls && !plugin_ready(b) {return {}}
 	return plugin_rows(panel, b, controls)
 }
@@ -233,6 +257,10 @@ plugin_scroll :: proc(c: ^Canvas, e: ^Editor, dir: int, dy: f64 = 0) {
 
 plugin_motion :: proc(c: ^Canvas, e: ^Editor) {
 	b := &e.plugin
+	if b.bank.viewport.dragging {
+		rows_motion(c, preset_rows(plugin_panel(c), &b.bank))
+		return
+	}
 	if b.files.viewport.dragging || b.params.viewport.dragging {
 		rows_motion(c, plugin_rows(plugin_panel(c), b, b.params.viewport.dragging))
 		return
@@ -260,9 +288,29 @@ plugin_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool) {
 		}
 		return
 	}
+	if b.bank.saving {return}
+	if double && cmd == .PresetRecall {return}
+	if b.bank.mode != .Closed && cmd < .PresetToggle {
+		b.bank.confirm = false
+		if b.bank.mode != .Browse ||
+		   (cmd != .Select && cmd != .Search && cmd != .Clear && cmd != .Refresh) {return}
+	}
 	if cmd != .Live && !plugin_number_done(b) {return}
 	if right && cmd != .Slider && cmd != .Number && cmd != .Param {return}
 	switch cmd {
+	case .PresetToggle,
+	     .PresetSearch,
+	     .PresetClear,
+	     .PresetSelect,
+	     .PresetCapture,
+	     .PresetEdit,
+	     .PresetDelete,
+	     .PresetRecall,
+	     .PresetBack,
+	     .PresetAccept,
+	     .PresetTrack,
+	     .PresetName:
+		preset_action(e, cmd, a.delta)
 	case .Close, .Cancel, .UseEdits:
 	case .OpenEditor:
 		plugin_open_window(e)
@@ -284,7 +332,7 @@ plugin_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool) {
 		}
 	case .Select:
 		plugin_move(e, false, a.delta - b.files.row, false)
-		if double {
+		if double && b.bank.mode == .Closed {
 			if plugin_ready(b) {plugin_focus(e, true)} else {plugin_inspect(e)}
 		}
 	case .Open:

@@ -260,9 +260,29 @@ and [IBStream interface](https://steinbergmedia.github.io/vst3_doc/base/classSte
 
 ## Project presets
 
-Keep several sounds from one plug-in with a song. In a project directory
-with a track named by the ID `piano`, start with an existing `.sigstate`
-from the editor or `save-state`.
+Keep several sounds from one plug-in with a song. Select **Save preset**
+in Plug-ins or press **Cmd/Ctrl+Shift+S**. Name the sound, change its track
+with the arrows and press Enter. On a live instrument, **Stop & save**
+stops playback and captures that running instance. Immediate replay uses
+the captured settings. If the project lock is busy, press Enter when it
+clears to retry the same bytes. Esc cancels the form. A parameter-only
+save is marked in the confirmation.
+
+Open **Presets** with **Cmd/Ctrl+P**. Search by name, track, format,
+class or ID. Tab switches between files and presets. Enter on a file
+returns focus to the preset list. Check the displayed module path and
+class, then choose **Load preset** or press Enter on a preset. For a file
+that has yet to be inspected, confirm with **Trust & load**. The worker
+verifies the asset before starting a child. If a module has multiple
+classes, the saved class is used. Failure keeps the previous controls.
+
+F2 changes the name and track in a single undo step. Cycle past the
+first track for **Unassigned**. Delete opens a confirmation. Removing
+a preset leaves the state bytes available to undo. Browse, edit and
+remove work even when the original plug-in is missing.
+
+For the CLI, start with a `.sigstate` file from the editor or `save-state`.
+The example assumes the current project has a track with ID `piano`.
 
 ```sh
 sig preset import ../Keys.sigstate --id warm --name "Warm piano" --track piano

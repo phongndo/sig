@@ -137,7 +137,7 @@ monitor_toggle :: proc(e: ^Editor) {
 // Only a confirmed Save dialog can issue this request. Record resets as
 // well as edits, since the last change may still be queued in the child.
 @(private)
-monitor_save :: proc(e: ^Editor, name: [32]byte, path: string) -> string {
+monitor_save :: proc(e: ^Editor, name: [32]byte, path: string, project := false) -> string {
 	b, m := &e.plugin, &e.monitor
 	if !m.ready ||
 	   m.stopping ||
@@ -157,6 +157,7 @@ monitor_save :: proc(e: ^Editor, name: [32]byte, path: string) -> string {
 	}
 	save := new(Plugin_Job)
 	save.task = .Save
+	if project {save.capture = new_capture()}
 	alloc := vm.arena_allocator(&save.arena)
 	save.format = strings.clone(m.job.format, alloc)
 	save.id = strings.clone(m.job.id, alloc)
@@ -237,10 +238,20 @@ monitor_reap :: proc(e: ^Editor, shutdown: bool) {
 		b := &e.plugin
 		if b.job == save {
 			b.job = nil
+			if save.capture != nil &&
+			   (m.job.problem != "" ||
+					   save.reply.state_kind == "" ||
+					   sync.atomic_load(&save.cancel)) {
+				// Stop & save is one-way. Never retry against a dead child or
+				// substitute the previous page state for a failed live capture.
+				preset_back(b)
+			}
 			if m.job.problem != "" {
 				notice(&b.status, m.job.problem, m.job.problem != "Cancelled")
 			} else if save.reply.state_kind == "" {
 				notice(&b.status, "Instrument exited without saving state", true)
+			} else if save.capture != nil {
+				preset_store(e, save)
 			} else {
 				notice(
 					&b.status,

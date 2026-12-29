@@ -120,11 +120,13 @@ number :: proc(obj: json.Object, name: string, fallback: int) -> int {
 
 // Supplied by the host at process startup, never decoded from tool arguments.
 Grants :: struct {
-	allow_new:   bool,
-	import_dir:  string,
-	midi_dir:    string,
-	library_dir: string,
-	transport:   bool,
+	allow_new:    bool,
+	import_dir:   string,
+	midi_dir:     string,
+	library_dir:  string,
+	transport:    bool,
+	// Borrowed from the trusted desktop host for a single call.
+	preset_state: []byte,
 }
 
 parse_object :: proc(args: []byte) -> (json.Object, string) {
@@ -330,8 +332,9 @@ call_object :: proc(
 		why = arguments(obj, "path", "id", "expected_revision")
 	case "preset_import":
 		why = arguments(obj, "id", "path", "name", "track", "replace", "expected_revision")
-		if "id" not_in obj ||
-		   "path" not_in obj {return failure("invalid", "preset import requires an id and path")}
+		if "id" not_in obj || ("path" in obj) == (len(grants.preset_state) != 0) {
+			return failure("invalid", "preset import requires an id and one state source")
+		}
 		if replace, _ := obj["replace"].(bool); replace && "expected_revision" not_in obj {
 			return failure("invalid", "replacing a preset requires expected_revision")
 		}
@@ -554,7 +557,7 @@ mutate :: proc(
 		assets = files.directory_child(fd, "assets")
 		if assets ==
 		   files.INVALID {return failure("io", "missing or symlinked assets directory", r)}
-		asset, err = preset_import(s, b, obj, assets)
+		asset, err = preset_import(s, b, obj, assets, grants.preset_state)
 		if err == "" && !files.matches(assets, fmt.aprintf("%s/assets", root)) {
 			if asset != "" {files.remove_leaf(assets, asset)}
 			return failure("conflict", "project assets changed before preset import", r)

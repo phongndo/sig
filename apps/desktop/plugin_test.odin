@@ -18,16 +18,17 @@ import "vendor:sdl3/ttf"
 @(private)
 plugin_wait :: proc(t: ^testing.T, e: ^Editor, expect_error := false) -> bool {
 	start := time.tick_now()
-	for (e.plugin.worker != nil || e.monitor.stopping) &&
+	for (e.plugin.worker != nil || e.monitor.stopping || edit_busy(e)) &&
 	    time.tick_since(start) < 10 * time.Second {
 		plugin_poll(e)
 		monitor_update(e)
+		edit_poll(e)
 		time.sleep(time.Millisecond * 4)
 	}
 	b := &e.plugin
 	return testing.expect(
 		t,
-		b.worker == nil && !e.monitor.stopping && b.status.error == expect_error,
+		b.worker == nil && !edit_busy(e) && !e.monitor.stopping && b.status.error == expect_error,
 		string(b.status.hint[:b.status.hint_size]),
 	)
 }
@@ -151,6 +152,8 @@ plugin_desktop :: proc(t: ^testing.T) {
 		plugin_set(b, 0, 0.5)
 		if !plugin_test_state(t, &e, &c, dir, format) {return}
 		if !plugin_test_window(t, &e, &c, dir, format) {return}
+		if !plugin_test_bank(t, &e, &c, format, false) {return}
+		rev = e.current.revision
 		if path := os.get_env("SIG_PLUGIN_SNAPSHOT", context.temp_allocator);
 		   path != "" && format == "vst3" {
 			draw(&c, &e)
@@ -163,6 +166,8 @@ plugin_desktop :: proc(t: ^testing.T) {
 		if !plugin_wait(t, &e) || !testing.expect(t, b.page.reply.has_note_input) {return}
 		testing.expect(t, len(b.page.state) == 0 && b.page.reply.state_kind == "")
 		if !plugin_test_live(t, &e, &c, dir, format) {return}
+		if !plugin_test_bank(t, &e, &c, format, true) {return}
+		rev = e.current.revision
 		b.duration = 300
 		plugin_render(&e, .Preview)
 		if !plugin_wait(t, &e) {return}

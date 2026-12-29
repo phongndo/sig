@@ -35,6 +35,7 @@ Plugin_Input :: enum {
 }
 
 Plugin_Browser :: struct {
+	bank:                       Preset_Bank,
 	window_status:              Window_Status,
 	active, dragging, controls: bool,
 	dialog:                     Dialog_Kind,
@@ -183,7 +184,12 @@ plugin_close :: proc(e: ^Editor) {
 }
 
 @(private)
-plugin_inspect :: proc(e: ^Editor, id := "", state_path := "") {
+plugin_inspect :: proc(
+	e: ^Editor,
+	id := "",
+	state_path := "",
+	preset: ^model.Plugin_Preset = nil,
+) {
 	b := &e.plugin
 	item := plugin_item(b)
 	if item == nil || b.job != nil || !os.is_absolute_path(item.path) {return}
@@ -194,6 +200,17 @@ plugin_inspect :: proc(e: ^Editor, id := "", state_path := "") {
 	job.path = strings.clone(item.path, alloc)
 	job.id = strings.clone(id, alloc)
 	job.state_path = strings.clone(state_path, alloc)
+	if preset != nil {
+		job.root = strings.clone(e.root, alloc)
+		job.preset = {
+			id       = strings.clone(preset.id, alloc),
+			name     = strings.clone(preset.name, alloc),
+			class_id = job.id,
+			format   = job.format,
+			sha256   = strings.clone(preset.sha256, alloc),
+			bytes    = preset.bytes,
+		}
+	}
 	plugin_launch(e, job)
 }
 
@@ -475,6 +492,15 @@ plugin_poll :: proc(e: ^Editor) -> bool {
 		}
 		plugin_filter(b, false)
 	case .Inspect, .Window:
+		if job.preset.id != "" {
+			if !plugin_current(e) {
+				notice(&b.status, "Project changed. Reopen Plug-ins to recall a preset.", true)
+				plugin_release(job)
+				return true
+			}
+			b.bank = {}
+			notice(&b.status, fmt.tprintf("Recalled %s", job.preset.name))
+		}
 		if job.task == .Window {
 			job.state_path = "Edited sound · unsaved"
 			notice(
@@ -500,6 +526,11 @@ plugin_poll :: proc(e: ^Editor) -> bool {
 		b.controls = true
 		plugin_filter(b, true)
 	case .Save:
+		if job.capture != nil {
+			preset_store(e, job)
+			plugin_release(job)
+			return true
+		}
 		notice(
 			&b.status,
 			"Saved plug-in state" if job.reply.state_kind == "native" else "Saved writable parameters only",

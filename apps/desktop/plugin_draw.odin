@@ -141,6 +141,7 @@ plugin_param_draw :: proc(c: ^Canvas, b: ^Plugin_Browser, a: ^Action, panel: Box
 	if len(b.page.state) > 0 {
 		path := b.page.state_path
 		name := path[strings.last_index_any(path, "/\\") + 1:]
+		if b.page.preset.id != "" {name = b.page.preset.name}
 		kind := "State" if r.state_kind == "native" else "Parameters"
 		label(
 			c,
@@ -169,19 +170,14 @@ plugin_param_draw :: proc(c: ^Canvas, b: ^Plugin_Browser, a: ^Action, panel: Box
 	plugin_search(
 		c,
 		a,
-		{x + 16, y + 91, 216, 28},
+		{x + 16, y + 91, 186, 28},
 		list,
 		true,
 		b.controls && !b.number.active && !live,
 	)
-	label(
-		c,
-		{x + 235, y + 91, 82, 28},
-		fmt.tprintf("%d / %d", list.count, len(r.parameters)),
-		c.theme.soft,
-		.Caption,
-		true,
-	)
+	if action_button(c, {x + 207, y + 91, 116, 28}, .Plus, "Save preset") {
+		a^ = plugin_action(.PresetCapture)
+	}
 	if action_button(
 		c,
 		{x + 328, y + 91, 108, 28},
@@ -384,72 +380,104 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 	fill(c, panel, c.theme.strip)
 	fill(c, {x + PLUGIN_SPLIT + 1, y + 43, 582, 439}, c.theme.panel)
 	outline(c, panel, c.theme.keyline)
-	icon(c, {x + 11, y + 8, 26, 26}, .Gear, c.theme.accent)
-	label(c, {x + 45, y, 180, 42}, "Plug-ins", c.theme.fg, .Title)
 	fill(c, {x + 1, y + 42, 858, 1}, c.theme.rule)
 	fill(c, {x + PLUGIN_SPLIT, y + 43, 1, 440}, c.theme.rule)
 	fill(c, {x + 1, y + 482, 858, 1}, c.theme.rule)
-	count := fmt.tprintf("%d files", b.files.count) if b.files.count != 1 else "1 file"
-	if b.catalog != nil &&
-	   b.catalog.catalog.truncated {count = fmt.tprintf("%d files  ·  limited", b.files.count)}
-	label(c, {x + 140, y, 126, 42}, count, c.theme.soft, .Small, true)
+	opened := b.bank.mode != .Closed
+	plugin_list_draw(c, b, a, panel)
+	if opened && b.bank.mode != .Browse {
+		shade(c, {x + 1, y + 43, PLUGIN_SPLIT - 1, 438}, c.theme.line, 128)
+		a^ = {}
+	}
+	// Fixed-width tabs keep the targets still as either list is filtered.
+	for title, index in ([2]string{"Plug-ins", "Presets"}) {
+		tab := Box{x + 1 + index * 138, y + 1, 137, 41}
+		active := opened == (index == 1)
+		enabled := !active && e.current != nil && (!opened || b.bank.mode == .Browse)
+		if enabled && over(c, tab) {
+			fill(c, tab, c.theme.hover)
+			a^ = plugin_action(.PresetToggle)
+		}
+		if active {fill(c, {tab.x + 8, y + 41, tab.w - 16, 2}, c.theme.accent)}
+		ink := c.theme.fg if active else c.theme.dim if enabled else c.theme.soft
+		icon(
+			c,
+			{tab.x + 7, y + 8, 26, 26},
+			.Gear if index == 0 else .Folder,
+			c.theme.accent if active else ink,
+		)
+		label(c, {tab.x + 36, y, 60, 42}, title, ink, .Bold)
+		n :=
+			b.files.count if index == 0 else len(e.current.project.plugin_presets) if e.current != nil else 0
+		more := index == 0 && b.catalog != nil && b.catalog.catalog.truncated
+		text := fmt.tprintf("%d+", n) if more else fmt.tprint(n)
+		figures(c, {tab.x + 94, y, 30, 42}, text, c.theme.soft)
+	}
 	ready := plugin_ready(b)
 	live := monitor_view(e)
-	if ready && b.page.reply.has_note_input {
-		xx := x + PLUGIN_SPLIT + 16
-		label(c, {xx, y, 64, 42}, "Render", c.theme.soft, .Caption)
-		xx += 64
-		for name, i in ([4]string{"Sample", "Note", "Lane", "Pattern"}) {
-			mode := Plugin_Input(i)
-			if mode == .Sample && !b.page.reply.has_audio_input {continue}
-			rect := Box{xx, y + 7, 79, 28}
-			allowed := plugin_input_available(b, mode)
-			hot := allowed && over(c, rect)
-			selected := mode == b.input
-			if hot || selected {fill(c, rect, c.theme.focus if selected else c.theme.hover)}
-			if selected {fill(c, {xx, y + 34, rect.w, 1}, c.theme.accent)}
-			col := c.theme.accent if selected else c.theme.dim if allowed else c.theme.disabled
-			label(c, rect, name, col, .Bold, true)
-			if hot {a^ = plugin_action(.Input, i)}
-			xx += rect.w + 1
-		}
-		if live.active {
-			pitch, count := monitor_held(e)
-			label(c, {x + 718, y, 30, 42}, "Live", c.theme.accent, .Bold)
+	if opened {
+		draw_presets(c, e, a, panel)
+	} else {
+		if ready && b.page.reply.has_note_input {
+			xx := x + PLUGIN_SPLIT + 16
+			label(c, {xx, y, 64, 42}, "Render", c.theme.soft, .Caption)
+			xx += 64
+			for name, i in ([4]string{"Sample", "Note", "Lane", "Pattern"}) {
+				mode := Plugin_Input(i)
+				if mode == .Sample && !b.page.reply.has_audio_input {continue}
+				rect := Box{xx, y + 7, 79, 28}
+				allowed := plugin_input_available(b, mode)
+				hot := allowed && over(c, rect)
+				selected := mode == b.input
+				if hot || selected {fill(c, rect, c.theme.focus if selected else c.theme.hover)}
+				if selected {fill(c, {xx, y + 34, rect.w, 1}, c.theme.accent)}
+				col := c.theme.accent if selected else c.theme.dim if allowed else c.theme.disabled
+				label(c, rect, name, col, .Bold, true)
+				if hot {a^ = plugin_action(.Input, i)}
+				xx += rect.w + 1
+			}
+			if live.active {
+				pitch, count := monitor_held(e)
+				label(c, {x + 718, y, 30, 42}, "Live", c.theme.accent, .Bold)
+				label(
+					c,
+					{x + 750, y, 36, 42},
+					key_name(pitch) if pitch >= 0 else "—",
+					c.theme.fg,
+					.Bold,
+					true,
+				)
+				if count >
+				   1 {label(c, {x + 788, y, 32, 42}, fmt.tprintf("+%d", count - 1), c.theme.dim, .Small)}
+			}
+		} else {
 			label(
 				c,
-				{x + 750, y, 36, 42},
-				key_name(pitch) if pitch >= 0 else "—",
-				c.theme.fg,
-				.Bold,
-				true,
+				{x + PLUGIN_SPLIT + 16, y, 462, 42},
+				"Render to a new sample",
+				c.theme.dim,
+				.Caption,
 			)
-			if count >
-			   1 {label(c, {x + 788, y, 32, 42}, fmt.tprintf("+%d", count - 1), c.theme.dim, .Small)}
 		}
-	} else {
-		label(
-			c,
-			{x + PLUGIN_SPLIT + 16, y, 462, 42},
-			"Render to a new sample",
-			c.theme.dim,
-			.Caption,
-		)
+		if ready &&
+		   !live.active &&
+		   b.job == nil &&
+		   action_button(c, {x + 688, y + 7, 126, 28}, .Expand, "Open editor") {
+			a^ = plugin_action(.OpenEditor)
+		}
+		if ready {
+			plugin_param_draw(c, b, a, panel, live.active)
+			plugin_output_draw(c, e, a, panel)
+		} else {plugin_trust_draw(c, b, a, panel)}
 	}
-	if ready &&
-	   !live.active &&
-	   b.job == nil &&
-	   action_button(c, {x + 688, y + 7, 126, 28}, .Expand, "Open editor") {
-		a^ = plugin_action(.OpenEditor)
-	}
-	plugin_list_draw(c, b, a, panel)
-	if ready {
-		plugin_param_draw(c, b, a, panel, live.active)
-		plugin_output_draw(c, e, a, panel)
-	} else {plugin_trust_draw(c, b, a, panel)}
-	if b.job != nil {
+	if b.bank.saving {
+		a^ = {}
+		fill(c, {x + 1, y + 483, 858, 62}, c.theme.strip)
+		label(c, {x + 17, y + 496, 548, 36}, "Saving project…", c.theme.fg, .Bold)
+	} else if b.job != nil {
 		a^ = {}
 		shade(c, {x + 1, y + 43, 858, 502}, c.theme.line, 172)
+		if opened {fill(c, {x + 1, y + 483, 858, 62}, c.theme.strip)}
 		msg := "Rendering…"
 		if b.job.task == .Scan {msg = "Finding plug-ins…"}
 		if b.job.task == .Inspect {msg = "Opening plug-in…"}
@@ -479,6 +507,8 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 			.Stop,
 			cancel,
 		) {a^ = plugin_action(.Cancel)}
+	} else if opened {
+		// Presets own the footer while the browser is open.
 	} else if ready && b.page.reply.has_note_input {
 		plugin_live_draw(c, e, a, panel, live)
 	} else if b.status.hint_size > 0 {

@@ -22,7 +22,34 @@ Editor_Writes :: struct {
 	import_file: Deferred_File,
 }
 
+// The capture worker fills a private arena. The page and writer can then
+// share up to 8 MiB of immutable state. Only the UI changes the reference
+// count, before thread start and after join. Closing a page cannot end a save.
+Preset_Data :: struct {
+	owners: int,
+	arena:  vm.Arena,
+	bytes:  []byte,
+}
+
+@(private)
+new_capture :: proc() -> ^Preset_Data {
+	p := new(Preset_Data)
+	p.owners = 1
+	return p
+}
+
+@(private)
+free_capture :: proc(p: ^Preset_Data) {
+	if p == nil {return}
+	assert(p.owners > 0)
+	p.owners -= 1
+	if p.owners != 0 {return}
+	vm.arena_destroy(&p.arena)
+	free(p)
+}
+
 Edit_Job :: struct {
+	capture:            ^Preset_Data,
 	worker:             ^thread.Thread,
 	root, method, args: string,
 	base, result:       ^Snapshot,
@@ -74,7 +101,7 @@ write_snapshot :: proc(j: ^Edit_Job, grants: api.Grants = {}) {
 
 @(private)
 edit_worker :: proc(j: ^Edit_Job) {
-	write_snapshot(j)
+	write_snapshot(j, {preset_state = j.capture.bytes if j.capture != nil else nil})
 }
 
 // Specialized imports still need immediate results and their own grants.
@@ -105,6 +132,7 @@ edit_release :: proc(e: ^Editor, published: bool) {
 	sync.atomic_sub(&j.base.borrows, 1)
 	sync.atomic_sub(&j.result.borrows, 1)
 	delete(j.args)
+	free_capture(j.capture)
 	delete(j.listen.lanes)
 	free(j)
 	vm.arena_destroy(&w.feedback.arena)
@@ -113,9 +141,11 @@ edit_release :: proc(e: ^Editor, published: bool) {
 }
 
 @(private)
-submit_edit :: proc(e: ^Editor, method, args: string) -> bool {
+submit_edit :: proc(e: ^Editor, method, args: string, capture: ^Preset_Data = nil) -> bool {
 	w := &e.writes
-	if !w.enabled {return commit(e, method, args)}
+	if !w.enabled {
+		return commit(e, method, args, {preset_state = capture.bytes if capture != nil else nil})
+	}
 	if edit_busy(e) {
 		edit_refuse(e, "Edit not applied   ·   Wait for the pending save")
 		return false
@@ -125,6 +155,8 @@ submit_edit :: proc(e: ^Editor, method, args: string) -> bool {
 		return false
 	}
 	j := new(Edit_Job)
+	if capture != nil {capture.owners += 1}
+	j.capture = capture
 	j.root, j.method, j.args = e.root, method, strings.clone(args)
 	j.base, j.result = e.current, snapshot_slot(e)
 	sync.atomic_add(&j.base.borrows, 1)
@@ -232,6 +264,7 @@ edit_poll :: proc(e: ^Editor, closing := false) -> bool {
 		w.count = 0
 	}
 	edit_release(e, ok)
+	if e.plugin.bank.saving {preset_finished(e, ok)}
 	if ok {resume_edits(e)}
 	if !edit_busy(e) {
 		finish_file(e, ok && !e.error)

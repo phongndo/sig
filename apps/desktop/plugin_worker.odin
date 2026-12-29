@@ -3,6 +3,7 @@
 // response and scratch files, and is joined before any UI state changes.
 package main
 
+import "../../src/api"
 import "../../src/audio"
 import "../../src/files"
 import "../../src/model"
@@ -61,6 +62,8 @@ Plugin_Reply :: struct {
 }
 
 Plugin_Job :: struct {
+	capture:                              ^Preset_Data,
+	preset:                               model.Plugin_Preset,
 	arena:                                vm.Arena,
 	task:                                 Plugin_Task,
 	window_status:                        Window_Status,
@@ -90,6 +93,7 @@ Saved_Control :: struct {
 plugin_release :: proc(job: ^Plugin_Job) {
 	if job == nil {return}
 	if job.dir != "" {_ = os.remove_all(job.dir)}
+	free_capture(job.capture)
 	vm.arena_destroy(&job.preview.arena)
 	vm.arena_destroy(&job.arena)
 	free(job)
@@ -222,7 +226,11 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 	command := "inspect" if inspect else "save-state" if job.task == .Save else "bounce"
 	append(&args, job.cli, job.format, command, job.path, "--json")
 	if job.id != "" {append(&args, "--plugin-id", job.id)}
-	if job.task == .Inspect && job.state_path != "" {
+	if job.task == .Inspect && job.preset.id != "" {
+		data, why := api.read_preset(job.root, job.preset)
+		if why != "" {return why}
+		job.state, job.state_path = data, job.preset.name
+	} else if job.task == .Inspect && job.state_path != "" {
 		data, why := files.read(job.state_path, PLUGIN_STATE_LIMIT)
 		if why != "" {return why}
 		if len(data) == 0 {return "Empty plug-in state"}
@@ -318,6 +326,10 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 @(private)
 plugin_publish_state :: proc(job: ^Plugin_Job, staged: string) -> string {
 	if sync.atomic_load(&job.cancel) {return "Cancelled"}
+	// The plugin job can retire as soon as the controller starts a save.
+	// The page and project writer share this payload until both release it.
+	context.allocator =
+		vm.arena_allocator(&job.capture.arena) if job.capture != nil else context.allocator
 	data, why := files.read(staged, PLUGIN_STATE_LIMIT)
 	if why != "" {return "Cannot read staged plug-in state"}
 	state, problem := pluginstate.decode(job.format, job.id, data)
@@ -331,6 +343,12 @@ plugin_publish_state :: proc(job: ^Plugin_Job, staged: string) -> string {
 		for _, want in job.expected {
 			if want.required || !state.native {return "Missing saved instrument control"}
 		}
+	}
+	if job.capture != nil {
+		if sync.atomic_load(&job.cancel) {return "Cancelled"}
+		job.capture.bytes = data
+		job.reply.state_kind = "native" if state.native else "parameters"
+		return ""
 	}
 	writer, err := files.begin(job.state_path)
 	if err != "" {return err}

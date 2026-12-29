@@ -2,6 +2,7 @@ package main
 
 import "../../src/model"
 import "core:fmt"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import "core:unicode/utf8"
@@ -19,6 +20,12 @@ test_editor_commands :: proc() -> (e: Editor, p: model.Project) {
 			{id = "s1", name = "Bass.wav"},
 		},
 	}
+	// Slice literals borrow this procedure's stack. Reindex and shortcut
+	// dispatch use the project after return, throughout the test.
+	p.tracks = slice.clone(p.tracks, context.temp_allocator)
+	p.patterns = slice.clone(p.patterns, context.temp_allocator)
+	p.clips = slice.clone(p.clips, context.temp_allocator)
+	p.samples = slice.clone(p.samples, context.temp_allocator)
 	e = Editor {
 		device = true,
 		bars   = 8,

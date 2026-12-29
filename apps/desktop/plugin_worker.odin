@@ -7,6 +7,7 @@ import "../../src/audio"
 import "../../src/files"
 import "../../src/model"
 import "../../src/plugins"
+import "../../src/pluginstate"
 import "core:encoding/json"
 import "core:fmt"
 import "core:math"
@@ -18,7 +19,7 @@ import "core:time"
 import "core:unicode/utf8"
 
 PLUGIN_JSON_LIMIT :: 8 << 20
-PLUGIN_STATE_LIMIT :: (8 << 20) + 8192
+PLUGIN_STATE_LIMIT :: pluginstate.MAX_STATE_BYTES
 
 Plugin_Task :: enum {
 	Scan,
@@ -67,11 +68,17 @@ Plugin_Job :: struct {
 	score:                                []byte,
 	state_path:                           string,
 	state:                                []byte, // owned by the inspected page, borrowed by subsequent jobs
+	expected:                             map[u32]Saved_Control,
 	key, duration, revision:              int,
 	catalog:                              plugins.Catalog,
 	reply:                                Plugin_Reply,
 	preview:                              Preview,
 	err:                                  string,
+}
+
+Saved_Control :: struct {
+	value:    f64,
+	required: bool,
 }
 
 @(private)
@@ -273,16 +280,7 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 	}
 	if problem := plugin_validate(job); problem != "" {return problem}
 	if job.task == .Save {
-		bytes, read_err := files.read(job.output, PLUGIN_STATE_LIMIT)
-		if read_err != "" || len(bytes) < 32 || string(bytes[:8]) != "SIGINST1" {
-			return "Invalid plug-in state output"
-		}
-		writer, problem := files.begin(job.state_path)
-		if problem != "" {return problem}
-		defer files.discard(&writer)
-		if !files.write(&writer, bytes) {return "Cannot write plug-in state"}
-		if sync.atomic_load(&job.cancel) {return "Cancelled"}
-		return files.commit(&writer)
+		return plugin_publish_state(job, job.output)
 	}
 	if job.task == .Inspect {
 		_ = os.remove_all(job.dir)
@@ -300,6 +298,35 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 		if msg != "" {return strings.clone(msg, vm.arena_allocator(&job.arena))}
 		job.preview.plan = plan
 	}
+	return ""
+}
+
+// Only the editor knows the chosen destination. Validate the entire staged
+// envelope after a clean child exit, then atomically create a new file.
+@(private)
+plugin_publish_state :: proc(job: ^Plugin_Job, staged: string) -> string {
+	if sync.atomic_load(&job.cancel) {return "Cancelled"}
+	data, why := files.read(staged, PLUGIN_STATE_LIMIT)
+	if why != "" {return "Cannot read staged plug-in state"}
+	state, problem := pluginstate.decode(job.format, job.id, data)
+	if problem != "" {return problem}
+	if job.expected != nil {
+		for value in state.controls {
+			want, ok := job.expected[value.id]
+			if !ok || want.value != value.value {return "Unexpected saved instrument control"}
+			delete_key(&job.expected, value.id)
+		}
+		for _, want in job.expected {
+			if want.required || !state.native {return "Missing saved instrument control"}
+		}
+	}
+	writer, err := files.begin(job.state_path)
+	if err != "" {return err}
+	defer files.discard(&writer)
+	if !files.write(&writer, data) {return "Cannot write plug-in state"}
+	if sync.atomic_load(&job.cancel) {return "Cancelled"}
+	if why = files.commit(&writer); why != "" {return why}
+	job.reply.state_kind = "native" if state.native else "parameters"
 	return ""
 }
 

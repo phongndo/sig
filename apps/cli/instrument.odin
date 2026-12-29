@@ -9,27 +9,28 @@ import "core:sync"
 import "core:time"
 
 instrument_child :: proc(args: []string) -> int {
-	if len(args) != 4 && len(args) != 5 {return 2}
+	if len(args) != 5 && len(args) != 6 {return 2}
 	if (args[1] != "clap" && args[1] != "vst3") ||
 	   !os.is_absolute_path(args[2]) ||
 	   len(args[3]) == 0 ||
-	   len(args[3]) > 1024 {return 2}
-	state_path := args[4] if len(args) == 5 else ""
+	   len(args[3]) > 1024 ||
+	   !os.is_absolute_path(args[4]) {return 2}
+	state_path := args[5] if len(args) == 6 else ""
 	if state_path != "" && !os.is_absolute_path(state_path) {return 2}
 	region, ok := m.attach(args[0])
 	if !ok {return 2}
 	defer m.close(&region)
 	p := region.page
-	if why := stream_instrument(p, args[1], args[2], args[3], state_path); why != "" {
+	if why := stream_instrument(p, args[1], args[2], args[3], state_path, args[4]); why != "" {
 		m.fail(p, why)
 		return 1
 	}
-	sync.atomic_store(&p.phase, .Stopped)
+	sync.atomic_store(&p.phase, m.Phase.Captured if p.capture else m.Phase.Stopped)
 	return 0
 }
 
 @(private)
-stream_instrument :: proc(p: ^m.Page, format, path, id, state: string) -> string {
+stream_instrument :: proc(p: ^m.Page, format, path, id, state, staged: string) -> string {
 	if sync.atomic_load(&p.stop) {return ""}
 	inst, reason := host.open(format, path, id, state, live = true)
 	if reason != "" {return reason}
@@ -43,7 +44,12 @@ stream_instrument :: proc(p: ^m.Page, format, path, id, state: string) -> string
 	if inst.latency > m.RATE * 10 {return "Instrument delay exceeds ten seconds"}
 	sync.atomic_store(&p.latency, u32(max(inst.latency, 0)))
 	sync.atomic_store(&p.progress, 1)
-	return instrument_blocks(p, inst)
+	if why := instrument_blocks(p, inst); why != "" {return why}
+	if !p.capture {return ""}
+	count := p.final_count
+	if count < 0 || count > len(initial) {return "Invalid saved instrument controls"}
+	for v, i in p.final[:count] {initial[i] = {v.id, v.value}}
+	return host.save_live(inst, initial[:count], staged)
 }
 
 @(private)

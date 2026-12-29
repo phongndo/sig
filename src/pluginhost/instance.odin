@@ -11,7 +11,6 @@ import "core:math"
 import "core:strings"
 
 BLOCK_FRAMES :: 1024
-MAX_SETTINGS :: 512
 MAX_NOTES :: model.MAX_SCORE_NOTES
 MAX_MS :: 600_000
 

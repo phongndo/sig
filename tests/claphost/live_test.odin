@@ -3,9 +3,11 @@ package claphost_tests
 import c "../../src/claphost"
 import h "../../src/pluginhost"
 import v "../../src/vst3host"
+import "core:fmt"
 import "core:math"
 import "core:mem"
 import vm "core:mem/virtual"
+import "core:os"
 import "core:testing"
 
 // Exercise both native ABIs against the same clock and exact samples, with
@@ -164,6 +166,43 @@ effect :: proc(t: ^testing.T, kind, path, id: string, expect_nan := false) {
 	testing.expect_value(t, h.live_error_message(p.live_error), want)
 }
 
+// This CLAP effect exposes controls but no state extension. A final
+// queued edit must survive even when there is no native blob to reload.
+@(private)
+controls_only_save :: proc(t: ^testing.T, path: string) {
+	arena: vm.Arena
+	defer vm.arena_destroy(&arena)
+	context.allocator = vm.arena_allocator(&arena)
+	dir, err := os.mkdir_temp("", "sig-live-save-*", context.allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer os.remove_all(dir)
+	dest := fmt.aprintf("%s/test.sigstate", dir)
+	id := "dev.sig.test.separate"
+	dry, wet: [2][128]f32
+	dry[0][1] = 1
+	input := [2][]f32{dry[0][:], dry[1][:]}
+	output := [2][]f32{wet[0][:], wet[1][:]}
+	{
+		p, why := h.open("clap", path, id, live = true)
+		if !testing.expect_value(t, why, "") {return}
+		defer h.close(p)
+		if !testing.expect_value(t, h.prepare_live(p, 48000, 128, {{1, 0.5}}), "") {return}
+		testing.expect(t, block(p, output, 0, settings = {{1, 0.25}}, input = input))
+		testing.expect_value(t, wet[0][1], f32(0.25))
+		if !testing.expect_value(t, h.save_live(p, {{1, 0.75}}, dest), "") {return}
+		testing.expect_value(t, h.save_live(p, nil, dest), "No running instrument to save")
+		testing.expect(t, !block(p, output, 128, input = input))
+	}
+	q, why := h.open("clap", path, id, dest, live = true)
+	if !testing.expect_value(t, why, "") {return}
+	defer h.close(q)
+	testing.expect_value(t, q.info.state_kind, "parameters")
+	testing.expect_value(t, q.info.parameters[0].value, f64(0.75))
+	if !testing.expect_value(t, h.prepare_live(q, 48000, 128, nil), "") {return}
+	testing.expect(t, block(q, output, 0, input = input))
+	testing.expect_value(t, wet[0][1], f32(0.75))
+}
+
 @(test)
 live_native_blocks :: proc(t: ^testing.T) {
 	for kind in ([]string{"clap", "vst3"}) {
@@ -172,6 +211,7 @@ live_native_blocks :: proc(t: ^testing.T) {
 		defer release_fixture(&fh)
 		if kind == "clap" {
 			effect(t, kind, fh.path, "dev.sig.test.separate")
+			controls_only_save(t, fh.path)
 			instrument(t, kind, fh.path, "dev.sig.test.tone")
 			instrument(t, kind, fh.path, "dev.sig.test.midi")
 		} else {

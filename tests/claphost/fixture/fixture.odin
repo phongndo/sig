@@ -31,6 +31,7 @@ Fixture_Slot :: struct {
 	param_value:       f64,
 	held:              [256]f64,
 	callback_pending:  bool,
+	soft, refuse_save: bool,
 	note_velocity:     f64,
 	main_thread_calls: u32,
 	host:              ^claphost.Host,
@@ -453,6 +454,9 @@ apply_event :: proc "c" (
 		   hdr.size < size_of(claphost.Event_Note) {return}
 		ne := (^claphost.Event_Note)(hdr)
 		if ne.note_id < 0 || ne.note_id >= len(s.held) {return}
+		// Test-only latches remembered by the live instance, never by host controls.
+		if ne.key == 113 {s.soft = true}
+		if ne.key == 114 {s.refuse_save = true}
 		s.held[ne.note_id] = ne.velocity
 		s.note_velocity = 0
 		for level in s.held {s.note_velocity += level}
@@ -560,6 +564,7 @@ plugin_process :: proc "c" (
 			}
 		case .Tone_Instrument:
 			amp := f32(s.note_velocity * s.param_value)
+			if s.soft {amp *= 0.5}
 			out_l[frame] = amp
 			out_r[frame] = -0.5 * amp
 		case .None, .Fail_Init:
@@ -737,6 +742,8 @@ state_table := claphost.Plugin_State {
 	save = proc "c" (plugin: ^claphost.Plugin, stream: ^claphost.State_Output) -> bool {
 		s := slot_from_plugin(plugin)
 		tag := [4]byte{'C', 'L', 'P', '1'}
+		if s.refuse_save {return false}
+		if s.soft {tag[3] = '2'}
 		level := s.param_value
 		return(
 			s.initialized &&
@@ -752,9 +759,10 @@ state_table := claphost.Plugin_State {
 		if !s.initialized ||
 		   s.active ||
 		   stream.read(stream, &tag, 4) != 4 ||
-		   tag != ([4]byte{'C', 'L', 'P', '1'}) ||
+		   (tag != ([4]byte{'C', 'L', 'P', '1'}) && tag != ([4]byte{'C', 'L', 'P', '2'})) ||
 		   stream.read(stream, &extra, 16) != 8 ||
 		   stream.read(stream, &tag, 4) != 0 {return false}
+		s.soft = tag[3] == '2'
 		s.param_value = extra[0]
 		return s.param_value >= 0 && s.param_value <= 2
 	},

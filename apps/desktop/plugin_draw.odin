@@ -74,7 +74,7 @@ plugin_trust_draw :: proc(c: ^Canvas, b: ^Plugin_Browser, a: ^Action, panel: Box
 	x, y := panel.x + PLUGIN_SPLIT + 20, panel.y
 	item := plugin_item(b)
 	if item == nil {
-		if b.worker != nil {return}
+		if b.job != nil {return}
 		if b.catalog != nil && len(b.catalog.catalog.items) > 0 {
 			label(c, {x, y + 64, 530, 30}, "Try another name or format", c.theme.dim, .Title)
 			return
@@ -176,7 +176,7 @@ plugin_param_draw :: proc(c: ^Canvas, b: ^Plugin_Browser, a: ^Action, panel: Box
 	)
 	label(
 		c,
-		{x + 235, y + 91, 96, 28},
+		{x + 235, y + 91, 82, 28},
 		fmt.tprintf("%d / %d", list.count, len(r.parameters)),
 		c.theme.soft,
 		.Caption,
@@ -184,15 +184,15 @@ plugin_param_draw :: proc(c: ^Canvas, b: ^Plugin_Browser, a: ^Action, panel: Box
 	)
 	if action_button(
 		c,
-		{x + 345, y + 91, 108, 28},
+		{x + 328, y + 91, 108, 28},
 		.Folder,
 		"Load state",
 	) {a^ = plugin_action(.LoadState)}
 	if action_button(
 		c,
-		{x + 458, y + 91, 108, 28},
+		{x + 441, y + 91, 125, 28},
 		.Export,
-		"Save state",
+		"Stop & save" if live else "Save state",
 	) {a^ = plugin_action(.SaveState)}
 	if list.count == 0 {
 		label(
@@ -441,7 +441,7 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		plugin_param_draw(c, b, a, panel, live.active)
 		plugin_output_draw(c, e, a, panel)
 	} else {plugin_trust_draw(c, b, a, panel)}
-	if b.worker != nil {
+	if b.job != nil {
 		a^ = {}
 		shade(c, {x + 1, y + 43, 858, 502}, c.theme.line, 172)
 		msg := "Rendering…"

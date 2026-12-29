@@ -13,6 +13,7 @@ controller_id := v.uid(0xBA430104, 0x74724D0E, 0xA6ED3271, 0x9D412F71)
 nan_id := v.uid(0xBA430105, 0x74724D0E, 0xA6ED3271, 0x9D412F71)
 nonfinite, entered, initialized, editing, active, processing, tone, fail_init: bool
 gain, velocity: f32
+soft, refuse_save: bool
 held: [256]f32
 mode, max_frames: i32
 live_origin: i64
@@ -118,6 +119,7 @@ initialize :: proc "c" (self, host: rawptr) -> i32 {
 		if initialized {return 1}
 		initialized = true
 		gain = 0.5 if tone else 1
+		soft, refuse_save = false, false
 		velocity = 0
 		held = {}
 		frame = 0
@@ -311,9 +313,13 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 			if event.flags & 1 != u16(mode == v.REALTIME) {return 1}
 			id := event.data.on.id if event.kind == 0 else event.data.off.id
 			if id < 0 || id >= len(held) || event.kind > 1 {return 1}
+			// Test-only latches remembered by the live instance, never by host controls.
+			if event.kind == 0 && event.data.on.pitch == 113 {soft = true}
+			if event.kind == 0 && event.data.on.pitch == 114 {refuse_save = true}
 			held[id] = event.data.on.velocity if event.kind == 0 else 0
 			velocity = 0
 			for level in held {velocity += level}
+			if soft {velocity *= 0.5}
 		}
 		for at < data.frames {
 			out[0][at] = gain * velocity
@@ -335,7 +341,7 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 // Verify IBStream at the ABI boundary including reference counting,
 // random-access writes and a separate, rewound stream for the controller.
 save_component :: proc "c" (self: ^v.Component, stream: ^v.Stream) -> i32 {
-	if !initialized || active || processing {return 1}
+	if !initialized || active || processing || refuse_save {return 1}
 	table := (^v.Stream_VTable)(stream.table)
 	out: rawptr
 	if table.query(stream, &v.IID_STREAM, &out) != 0 ||
@@ -344,6 +350,7 @@ save_component :: proc "c" (self: ^v.Component, stream: ^v.Stream) -> i32 {
 	pos: i64
 	level := gain
 	tag := [4]byte{'V', 'S', 'T', '1'}
+	if soft {tag[3] = '2'}
 	if table.seek(stream, 4, 0, nil) != 0 ||
 	   table.write(stream, &level, 4, nil) != 0 ||
 	   table.tell(stream, &pos) != 0 ||
@@ -360,10 +367,11 @@ read_component :: proc "c" (stream: ^v.Stream) -> bool {
 	level: [2]f32
 	actual: i32
 	if table.read(stream, &tag, 4, nil) != 0 ||
-	   tag != ([4]byte{'V', 'S', 'T', '1'}) ||
+	   (tag != ([4]byte{'V', 'S', 'T', '1'}) && tag != ([4]byte{'V', 'S', 'T', '2'})) ||
 	   table.read(stream, &level, 8, &actual) != 0 ||
 	   actual != 4 ||
 	   !(level[0] >= 0 && level[0] <= 1) {return false}
+	soft = tag[3] == '2'
 	gain = level[0]
 	return true
 }

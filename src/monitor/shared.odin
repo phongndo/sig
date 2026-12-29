@@ -15,7 +15,7 @@ EVENTS :: 128
 
 // Version + layout size reject a stale CLI from another build.
 @(private)
-SIGNATURE :: u64(0x5349474d_00000001)
+SIGNATURE :: u64(0x5349474d_00000002)
 @(private)
 PREFIX :: "sig-p-"
 
@@ -34,6 +34,7 @@ Phase :: enum u32 {
 	Playing,
 	Failed,
 	Stopped,
+	Captured,
 }
 
 Page :: struct {
@@ -42,6 +43,12 @@ Page :: struct {
 	lead, tempo_milli:           int,
 	initial_count:               int,
 	initial:                     [MAX_PARAMS]Control,
+
+	// The editor publishes this one-shot request with the stop flag. The
+	// instrument reads it only after leaving the block loop. No user paths.
+	capture:                     bool,
+	final_count:                 int,
+	final:                       [MAX_PARAMS]Control,
 
 	// Published by the child and observed by the supervisor and UI.
 	phase:                       Phase,

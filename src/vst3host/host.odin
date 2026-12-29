@@ -329,6 +329,21 @@ normalized :: proc(v: f64) -> bool {
 	return !math.is_nan(v) && v >= 0 && v <= 1
 }
 
+// Leave the controller connected for an explicit live snapshot. A failed
+// deactivation still gets normal cleanup when the instance closes.
+deactivate :: proc(inst: ^Instance) -> bool {
+	if inst.processing {
+		status := inst.processor.v.set_processing(inst.processor, false)
+		if status != 0 && status != NOT_IMPLEMENTED {return false}
+		inst.processing = false
+	}
+	if inst.active {
+		if inst.component.v.set_active(inst.component, false) != 0 {return false}
+		inst.active = false
+	}
+	return true
+}
+
 close :: proc(inst: ^Instance) {
 	if inst == nil {return}
 	p, c, t := inst.processor, inst.component, inst.controller

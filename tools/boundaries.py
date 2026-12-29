@@ -16,10 +16,12 @@ allowed = {
     "src/workspace": {"src/wire"},
     "src/preferences": {"src/files", "src/wire", "src/workspace"},
     "src/plugins": {"src/preferences", "src/config"},
+    "src/pluginstate": set(),
     "src/pluginhost/module": set(),
     "src/claphost": {"src/files", "src/pluginhost/module"},
-    "src/vst3host": {"src/files", "src/pluginhost/module"},
+    "src/vst3host": {"src/files", "src/pluginhost/module", "src/pluginstate"},
     "src/pluginhost": {
+        "src/pluginstate",
         "src/audio",
         "src/model",
         "src/wire",
@@ -65,6 +67,7 @@ allowed = {
         "src/workspace",
     },
     "apps/desktop": {
+        "src/pluginstate",
         "src/monitor",
         "src/config",
         "src/blocks",

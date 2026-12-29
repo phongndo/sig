@@ -6,8 +6,9 @@ plays on machines without the plug-in.
 
 **Open only plug-ins you trust.** A plug-in runs native code with your
 permissions. Browsing, filtering, highlighting a file and opening a project
-never start that code. Opening a class, loading or saving state, previewing
-and rendering each start a fresh instance in the CLI process.
+never start that code. Opening a class, loading state, previewing, rendering
+and saving with monitoring off each start a fresh instance in the CLI
+process. **Play live** keeps one separate instance running until disarmed.
 A separate process can contain a crash
 but gives the plug-in no security restrictions. The local CLI can hang or
 crash if a plug-in misbehaves. These commands are unavailable through MCP.
@@ -64,18 +65,30 @@ mixer. If the error repeats, try the same class with its initial settings.
 
 ### Reuse a sound
 
-After adjusting the controls, choose **Save state** (Cmd/Ctrl S) and a new
-filename. The editor adds `.sigstate` if needed. Open the same plug-in and
-class and choose **Load state** (Cmd/Ctrl O) to recall it. The filename
-appears under the class name. A failed load keeps the previous controls.
-On success the editor keeps a private copy for subsequent renders, so an
-external change to the file cannot change your next take. Switching classes,
-rescanning or closing the panel discards this copy.
+Press Cmd/Ctrl S and choose a **new filename**. The editor adds
+`.sigstate` if needed and refuses to overwrite existing files.
 
-**Save state** stops live monitoring. It opens a fresh instance with the
-loaded snapshot and saves your control changes alongside its native state.
-Internal changes made only inside the running instrument, such as a
-randomized sound that has no published controls, may be lost.
+- While playing live, choose **Stop & save** to capture the running
+  instrument. Opening the dialog releases held notes. Cancel the dialog
+  to keep playing. Confirming stops monitoring and asks that instance for
+  its native state, including any hidden settings the plug-in saves.
+  Sig stores your latest control edits separately, even if the last
+  change hasn't reached the audio processor yet.
+- With monitoring off, **Save state** starts a fresh instance with the
+  loaded snapshot and your control edits. Stopping normally or changing
+  projects discards the live instance without capturing it.
+
+If the plug-in has no native state support, Sig saves writable controls
+only. A crash, a native save error, cancellation during capture or a
+30-second timeout leaves monitoring off and existing files untouched.
+
+To use the captured sound, choose **Load state** (Cmd/Ctrl O) in the same
+plug-in and class. Saving keeps the previously loaded snapshot selected.
+The loaded filename appears under the class name. A failed load keeps the
+previous controls. On success the editor keeps a private copy for live
+play and renders, so an external change to the file cannot change your
+next take. Switching classes, rescanning or closing the panel discards
+this copy.
 
 **Load only state files you trust.** The plug-in interprets its own bytes
 and may use external resources. Keep its libraries installed. Sig does
@@ -280,6 +293,7 @@ has changed, export a fresh score before trying again.
 - Run `python3 tests/pluginhost.py build/sig --desktop` in the development
   environment to build temporary test modules and exercise inspection,
   class selection, parameter changes, independent state snapshots,
+  live capture and reload of a hidden sound change in both formats,
   corrupt files, exact stereo and note output,
   publication failure, temporary preview, sample import, clip freeze,
   stale edits, portable reload and undo. The clip test checks every sample

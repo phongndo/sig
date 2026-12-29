@@ -37,6 +37,7 @@ Plugin_Browser :: struct {
 	active, dragging, controls: bool,
 	dialog:                     Dialog_Kind,
 	choosing:                   bool,
+	chosen_live:                [32]byte, // shared region identity while the chooser is open
 	catalog, page, job, staged: ^Plugin_Job,
 	worker:                     ^thread.Thread,
 	files, params:              Plugin_Filter,
@@ -131,7 +132,7 @@ plugin_launch :: proc(e: ^Editor, job: ^Plugin_Job) {
 @(private)
 plugin_scan :: proc(e: ^Editor) {
 	b := &e.plugin
-	if b.worker != nil {return}
+	if b.job != nil {return}
 	job := new(Plugin_Job)
 	job.task = .Scan
 	plugin_launch(e, job)
@@ -166,8 +167,9 @@ plugin_close :: proc(e: ^Editor) {
 	b := &e.plugin
 	if !b.active {return}
 	monitor_stop(e)
+	if b.job != nil {sync.atomic_store(&b.job.cancel, true)}
+	// A live save is owned by the instrument supervisor until monitor_reap.
 	if b.worker != nil {
-		sync.atomic_store(&b.job.cancel, true)
 		thread.join(b.worker)
 		thread.destroy(b.worker)
 		plugin_release(b.job)
@@ -183,7 +185,7 @@ plugin_close :: proc(e: ^Editor) {
 plugin_inspect :: proc(e: ^Editor, id := "", state_path := "") {
 	b := &e.plugin
 	item := plugin_item(b)
-	if item == nil || b.worker != nil || !os.is_absolute_path(item.path) {return}
+	if item == nil || b.job != nil || !os.is_absolute_path(item.path) {return}
 	job := new(Plugin_Job)
 	alloc := vm.arena_allocator(&job.arena)
 	job.task = .Inspect
@@ -267,21 +269,37 @@ plugin_configure :: proc(b: ^Plugin_Browser, task: Plugin_Task) -> ^Plugin_Job {
 
 @(private)
 plugin_choose_state :: proc(e: ^Editor, kind: Dialog_Kind) {
-	b := &e.plugin
-	if !plugin_ready(b) || b.worker != nil || b.choosing {return}
-	monitor_stop(e)
+	if !plugin_begin_choice(e, kind) {return}
 	if !show_dialog(e.window, kind) {
-		notice(&b.status, "Cannot open the file chooser", true)
-		return
+		e.plugin.choosing = false
+		notice(&e.plugin.status, "Cannot open the file chooser", true)
 	}
+}
+
+@(private)
+plugin_begin_choice :: proc(e: ^Editor, kind: Dialog_Kind) -> bool {
+	b := &e.plugin
+	if !plugin_ready(b) || b.job != nil || b.choosing {return false}
+	b.chosen_live = {}
+	if kind == .PluginSave && monitor_view(e).active {
+		if !e.monitor.ready {
+			notice(&b.status, "Wait for the instrument to start before saving", true)
+			return false
+		}
+		monitor_panic(e)
+		b.chosen_live = e.monitor.job.region.name
+	} else {monitor_stop(e)}
 	b.dialog, b.choosing = kind, true
+	return true
 }
 
 plugin_dialog :: proc(e: ^Editor, kind: Dialog_Kind, path: string) {
 	b := &e.plugin
 	if !b.active || !b.choosing || b.dialog != kind {return}
 	b.choosing = false
-	if path == "" || !plugin_ready(b) || b.worker != nil {return}
+	live := b.chosen_live
+	b.chosen_live = {}
+	if path == "" || !plugin_ready(b) || b.job != nil {return}
 	if !os.is_absolute_path(path) {
 		notice(&b.status, "Choose an absolute path for plug-in state", true)
 		return
@@ -290,21 +308,24 @@ plugin_dialog :: proc(e: ^Editor, kind: Dialog_Kind, path: string) {
 		plugin_inspect(e, b.page.reply.id, path)
 		return
 	}
+	destination := path
+	if !strings.has_suffix(strings.to_lower(path, context.temp_allocator), ".sigstate") {
+		destination = fmt.tprintf("%s.sigstate", path)
+	}
+	if live != {} {
+		if why := monitor_save(e, live, destination); why != "" {notice(&b.status, why, true)}
+		return
+	}
 	job := plugin_configure(b, .Save)
 	if job == nil {return}
-	alloc := vm.arena_allocator(&job.arena)
-	if strings.has_suffix(strings.to_lower(path, context.temp_allocator), ".sigstate") {
-		job.state_path = strings.clone(path, alloc)
-	} else {
-		job.state_path = strings.concatenate({path, ".sigstate"}, alloc)
-	}
+	job.state_path = strings.clone(destination, vm.arena_allocator(&job.arena))
 	plugin_launch(e, job)
 }
 
 @(private)
 plugin_render :: proc(e: ^Editor, task: Plugin_Task) {
 	b := &e.plugin
-	if !plugin_ready(b) || b.worker != nil || e.current == nil {return}
+	if !plugin_ready(b) || b.job != nil || e.current == nil {return}
 	if task == .Preview && !e.device {notice(&b.status, "No audio output available", true); return}
 	r := &b.page.reply
 	source := plugin_source(e)

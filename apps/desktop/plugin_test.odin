@@ -7,7 +7,9 @@ import bridge "../../src/monitor"
 import "../../src/preferences"
 import "../../src/workspace"
 import "core:fmt"
+import vm "core:mem/virtual"
 import "core:os"
+import "core:sync"
 import "core:testing"
 import "core:time"
 import s "vendor:sdl3"
@@ -492,7 +494,152 @@ plugin_test_live_recall :: proc(
 				   e.monitor.job == nil && b.page == page && e.current.revision == rev,
 			   ) {return false}
 	}
-	return true
+	return plugin_test_live_save(t, e, dir, format, reference)
+}
+
+// Key 113 latches a half-level switch that neither fixture exposes as a
+// parameter. Only the child that received the note can save this setting.
+@(private)
+plugin_test_live_save :: proc(
+	t: ^testing.T,
+	e: ^Editor,
+	dir, format: string,
+	reference: f32,
+) -> bool {
+	b := &e.plugin
+	rev, original := e.current.revision, b.page
+	name := fmt.aprintf("%s/Live %s", dir, format)
+	defer delete(name)
+	path := fmt.aprintf("%s.sigstate", name)
+	defer delete(path)
+	other := fmt.aprintf("%s/Failed %s.sigstate", dir, format)
+	defer delete(other)
+	plugin_live_toggle(e)
+	if _, ok := plugin_test_level(t, e, 0); !ok {return false}
+	if !testing.expect(t, plugin_begin_choice(e, .PluginSave)) {return false}
+	plugin_dialog(e, .PluginSave, "")
+	if !testing.expect(t, monitor_view(e).ready && b.job == nil) {return false}
+	// The chooser releases any held notes. Drain that panic before playing.
+	start := time.tick_now()
+	for sync.atomic_load(&e.monitor.job.region.page.panic) {
+		if !testing.expect(t, time.tick_since(start) < 2 * time.Second) {return false}
+		if _, ok := plugin_test_level(t, e, 0); !ok {return false}
+	}
+	if !testing.expect(t, monitor_key(e, s.K_Z, 113, true)) {return false}
+	if _, ok := plugin_test_level(t, e, reference * 0.375); !ok {return false}
+	plugin_set(b, 0, 0.125)
+	if _, ok := plugin_test_level(t, e, reference * 0.125); !ok {return false}
+	// A reset still waiting for the next UI tick must win over the last
+	// processed gain, even when it matches the original loaded preset.
+	plugin_set(b, 0, 0.375)
+	if !testing.expect(t, plugin_begin_choice(e, .PluginSave)) {return false}
+	plugin_dialog(e, .PluginSave, name)
+	testing.expect(
+		t,
+		!monitor_view(e).active && b.job != nil && !plugin_begin_choice(e, .PluginSave),
+	)
+	if !plugin_wait(t, e) || !testing.expect(t, b.page == original && b.job == nil) {return false}
+	testing.expect_value(
+		t,
+		string(b.status.hint[:b.status.hint_size]),
+		"Saved live instrument state",
+	)
+	data, err := files.read(path, PLUGIN_STATE_LIMIT)
+	if !testing.expect_value(t, err, "") {return false}
+	defer delete(data)
+	plugin_test_save_guard(t, dir, format, b.page.reply.id, path, other)
+	if !testing.expect(t, plugin_begin_choice(e, .PluginLoad)) {return false}
+	plugin_dialog(e, .PluginLoad, path)
+	if !plugin_wait(t, e) || !testing.expect(t, b.values[0] == 0.375) {return false}
+	plugin_live_toggle(e)
+	if _, ok := plugin_test_level(t, e, 0); !ok {return false}
+	plugin_key(e, {key = s.K_Z})
+	if _, ok := plugin_test_level(t, e, reference * 0.375); !ok {return false}
+	plugin_set(b, 0, 0.25)
+	if _, ok := plugin_test_level(t, e, reference * 0.25); !ok {return false}
+	if !testing.expect(t, plugin_begin_choice(e, .PluginSave)) {return false}
+	plugin_dialog(e, .PluginSave, path)
+	if !plugin_wait(t, e, true) {return false}
+	after, why := files.read(path, PLUGIN_STATE_LIMIT)
+	defer delete(after)
+	testing.expect(t, why == "" && string(after) == string(data))
+	page := b.page
+	// A failed native capture must not silently fall back to a fresh instance.
+	plugin_live_toggle(e)
+	if _, ok := plugin_test_level(t, e, 0); !ok {return false}
+	if !testing.expect(t, monitor_key(e, s.K_Q, 114, true)) {return false}
+	if _, ok := plugin_test_level(t, e, reference * 0.25); !ok {return false}
+	if !testing.expect(t, plugin_begin_choice(e, .PluginSave)) {return false}
+	plugin_dialog(e, .PluginSave, other)
+	if !plugin_wait(t, e, true) {return false}
+	want :=
+		"cannot capture CLAP state" if format == "clap" else "cannot capture VST3 component state"
+	testing.expect_value(t, string(b.status.hint[:b.status.hint_size]), want)
+	// A stale dialog completion must not start a replacement child.
+	plugin_live_toggle(e)
+	if _, ok := plugin_test_level(t, e, 0); !ok {return false}
+	if !testing.expect(t, plugin_begin_choice(e, .PluginSave)) {return false}
+	monitor_stop(e)
+	if !plugin_wait(t, e) {return false}
+	plugin_dialog(e, .PluginSave, other)
+	return testing.expect(
+		t,
+		b.job == nil &&
+		b.status.error &&
+		b.page == page &&
+		b.values[0] == 0.25 &&
+		e.current.revision == rev &&
+		!os.exists(other),
+	)
+}
+
+// Even valid bytes must not reach the destination when the child crashes
+// after staging, returns without acknowledging the request, or is cancelled.
+@(private)
+plugin_test_save_guard :: proc(t: ^testing.T, dir, format, id, staged, destination: string) {
+	arena: vm.Arena
+	defer vm.arena_destroy(&arena)
+	context.allocator = vm.arena_allocator(&arena)
+	page := bridge.Page {
+		phase = .Captured,
+	}
+	save := Plugin_Job {
+		task       = .Save,
+		format     = format,
+		id         = id,
+		state_path = destination,
+	}
+	job := Monitor_Job {
+		capture = &save,
+		region = {page = &page},
+	}
+	testing.expect_value(t, monitor_finish(&job, staged, "Child failed"), "Child failed")
+	page.phase = .Stopped
+	testing.expect_value(
+		t,
+		monitor_finish(&job, staged, ""),
+		"Instrument exited without saving state",
+	)
+	page.phase = .Captured
+	save.cancel = true
+	testing.expect_value(t, monitor_finish(&job, staged, ""), "Cancelled")
+	save.cancel = false
+	save.id = "another-class"
+	testing.expect_value(t, monitor_finish(&job, staged, ""), "state class ID mismatch")
+	save.id = id
+	bad := fmt.tprintf("%s/bad-%s.sigstate", dir, format)
+	testing.expect_value(t, monitor_finish(&job, bad, ""), "invalid plug-in state layout")
+	save.expected = make(map[u32]Saved_Control)
+	save.expected[10] = {0.125, true}
+	testing.expect_value(
+		t,
+		monitor_finish(&job, staged, ""),
+		"Unexpected saved instrument control",
+	)
+	save.expected[10] = {0.375, true}
+	save.expected[11] = {0.5, true}
+	testing.expect_value(t, monitor_finish(&job, staged, ""), "Missing saved instrument control")
+	testing.expect(t, !os.exists(destination))
 }
 
 // An idle Sig process with a pipe kept open models a module stuck in a
@@ -505,7 +652,7 @@ plugin_watchdog :: proc(t: ^testing.T, e: ^Editor) -> bool {
 	if !testing.expect(t, err == nil) {return false}
 	defer os.close(read)
 	defer os.close(write)
-	for at_shutdown in ([2]bool{true, false}) {
+	for want, i in ([4]string{"Instrument stopped", "Instrument stopped responding", "Saving live instrument state timed out", "Cancelled"}) {
 		region, ok := bridge.create(128, 120_000, nil)
 		if !testing.expect(t, ok) {return false}
 		job := Monitor_Job {
@@ -515,10 +662,13 @@ plugin_watchdog :: proc(t: ^testing.T, e: ^Editor) -> bool {
 		args := []string{cli, "mcp", "--project", e.root}
 		child, why := os.process_start({command = args, stdin = read})
 		if !testing.expect(t, why == nil) {return false}
-		job.region.page.stop = at_shutdown
+		save := Plugin_Job {
+			cancel = i == 3,
+		}
+		if i >= 2 {job.capture = &save}
+		job.region.page.stop = i != 1
 		job.region.page.progress = 1
-		result := monitor_supervise(&job, child)
-		want := "Instrument stopped" if at_shutdown else "Instrument stopped responding"
+		result := monitor_supervise(&job, child, 50 * time.Millisecond)
 		if !testing.expect_value(t, result, want) {return false}
 	}
 	return true

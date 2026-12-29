@@ -1,5 +1,6 @@
 package vst3host
 
+import "../pluginstate"
 import "base:intrinsics"
 
 MAX_LIVE_SETTINGS :: 64
@@ -16,10 +17,7 @@ reopen_requested :: proc(inst: ^Instance) -> bool {
 	)
 }
 
-Setting :: struct {
-	id:    u32,
-	value: f64,
-}
+Setting :: pluginstate.Setting
 
 @(private)
 select_buses :: proc(inst: ^Instance) -> string {

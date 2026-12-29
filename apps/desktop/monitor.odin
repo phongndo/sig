@@ -23,6 +23,7 @@ Monitor :: struct {
 	stopping, ready:    bool,
 	serial:             u64,
 	sent:               []f64,
+	touched:            []bool,
 	held:               [128]s.Keycode,
 	dropped, underruns: u32,
 	held_notes:         u32,
@@ -40,6 +41,7 @@ Monitor_Job :: struct {
 	state:            []byte,
 	problem:          string,
 	finished:         bool,
+	capture:          ^Plugin_Job, // published once by the UI, released after join
 	// The worker owns the armed slot until the Playing transition.
 	// Both slots keep a borrow until the supervisor and inputs have stopped.
 	base, armed:      ^Snapshot,
@@ -72,7 +74,7 @@ monitor_toggle :: proc(e: ^Editor) {
 		if m.stopping {notice(&b.status, "Previous instrument is closing", true)} else {monitor_stop(e)}
 		return
 	}
-	if !plugin_ready(b) || b.worker != nil || !b.page.reply.has_note_input {return}
+	if !plugin_ready(b) || b.job != nil || !b.page.reply.has_note_input {return}
 	if !e.device || e.current == nil || e.current.project == nil {
 		notice(&b.status, "Choose an audio output to play live", true)
 		return
@@ -118,6 +120,8 @@ monitor_toggle :: proc(e: ^Editor) {
 	job.id = strings.clone(b.page.reply.id, alloc)
 	job.state = slice.clone(b.page.state, alloc)
 	m.sent = slice.clone(b.values, alloc)
+	m.touched = make([]bool, len(b.values), alloc)
+	for param, i in b.page.reply.parameters {m.touched[i] = b.values[i] != param.value}
 	m.serial = b.parameter_serial
 	m.source = b.page
 	m.job = job
@@ -128,6 +132,46 @@ monitor_toggle :: proc(e: ^Editor) {
 		monitor_reap(e, false)
 		notice(&b.status, "Cannot start live instrument supervisor", true)
 	}
+}
+
+// Only a confirmed Save dialog can issue this request. Record resets as
+// well as edits, since the last change may still be queued in the child.
+@(private)
+monitor_save :: proc(e: ^Editor, name: [32]byte, path: string) -> string {
+	b, m := &e.plugin, &e.monitor
+	if !m.ready ||
+	   m.stopping ||
+	   m.job == nil ||
+	   m.job.region.name != name ||
+	   m.source != b.page ||
+	   e.current != m.job.base ||
+	   sync.atomic_load(&m.job.region.page.phase) != .Playing ||
+	   sync.atomic_load(&m.job.finished) {return "Live instrument is no longer available"}
+	p := m.job.region.page
+	n := 0
+	for param, i in b.page.reply.parameters {
+		if !param.writable || (!m.touched[i] && b.values[i] == param.value) {continue}
+		if n == len(p.final) {return "Cannot save more than 512 edited controls"}
+		p.final[n] = {param.id, b.values[i]}
+		n += 1
+	}
+	save := new(Plugin_Job)
+	save.task = .Save
+	alloc := vm.arena_allocator(&save.arena)
+	save.format = strings.clone(m.job.format, alloc)
+	save.id = strings.clone(m.job.id, alloc)
+	save.state_path = strings.clone(path, alloc)
+	save.expected = make(map[u32]Saved_Control, len(b.values), alloc)
+	for param, i in b.page.reply.parameters {
+		if param.writable {
+			save.expected[param.id] = {b.values[i], m.touched[i] || b.values[i] != param.value}
+		}
+	}
+	b.job, b.status, b.dragging = save, {}, false
+	p.final_count, p.capture = n, true
+	sync.atomic_store(&m.job.capture, save)
+	monitor_stop(e)
+	return ""
 }
 
 monitor_panic :: proc(e: ^Editor) {
@@ -174,7 +218,11 @@ monitor_stop :: proc(e: ^Editor) {
 monitor_reap :: proc(e: ^Editor, shutdown: bool) {
 	m := &e.monitor
 	if m.job == nil {return}
-	if shutdown {monitor_stop(e)}
+	if shutdown {
+		if save := sync.atomic_load(&m.job.capture);
+		   save != nil {sync.atomic_store(&save.cancel, true)}
+		monitor_stop(e)
+	}
 	if !m.stopping ||
 	   !bridge.quiescent(&e.rt.monitor) ||
 	   !bridge.quiescent(&m.job.armed.input) {return}
@@ -185,6 +233,23 @@ monitor_reap :: proc(e: ^Editor, shutdown: bool) {
 	}
 	sync.atomic_sub(&m.job.base.borrows, 1)
 	sync.atomic_sub(&m.job.armed.borrows, 1)
+	if save := sync.atomic_load(&m.job.capture); save != nil {
+		b := &e.plugin
+		if b.job == save {
+			b.job = nil
+			if m.job.problem != "" {
+				notice(&b.status, m.job.problem, m.job.problem != "Cancelled")
+			} else if save.reply.state_kind == "" {
+				notice(&b.status, "Instrument exited without saving state", true)
+			} else {
+				notice(
+					&b.status,
+					"Saved live instrument state" if save.reply.state_kind == "native" else "Saved writable parameters only",
+				)
+			}
+		}
+		plugin_release(save)
+	}
 	bridge.close(&m.job.region)
 	vm.arena_destroy(&m.job.arena)
 	free(m.job)
@@ -202,7 +267,7 @@ monitor_update :: proc(e: ^Editor) -> bool {
 			   e.current != m.job.base) {
 		monitor_stop(e)
 	}
-	if m.stopping {monitor_reap(e, false); return false}
+	if m.stopping {monitor_reap(e, false); return m.job == nil}
 	p := m.job.region.page
 	phase := sync.atomic_load(&p.phase)
 	if phase == .Failed || sync.atomic_load(&m.job.finished) {
@@ -233,6 +298,7 @@ monitor_update :: proc(e: ^Editor) -> bool {
 			if v == m.sent[i] {continue}
 			if !bridge.send_control(p, {b.page.reply.parameters[i].id, v}) {return true}
 			m.sent[i] = v
+			m.touched[i] = true
 		}
 		m.serial = b.parameter_serial
 	}
@@ -301,35 +367,56 @@ monitor_run :: proc(job: ^Monitor_Job) -> string {
 	if !os.is_absolute_path(cli) ||
 	   !os.is_file(cli) {return "Install the matching Sig CLI beside the editor"}
 	state_path := ""
-	dir := ""
-	defer if dir != "" {_ = os.remove_all(dir)}
+	dir, err := os.mkdir_temp("", "sig-instrument-*", context.allocator)
+	if err != nil {return "Cannot stage instrument state"}
+	defer os.remove_all(dir)
+	when ODIN_OS != .Windows {
+		if os.chmod(dir, {.Read_User, .Write_User, .Execute_User}) !=
+		   nil {return "Cannot secure instrument state"}
+	}
+	staged := fmt.aprintf("%s/capture.sigstate", dir)
 	if len(job.state) > 0 {
-		err: os.Error
-		dir, err = os.mkdir_temp("", "sig-instrument-*", context.allocator)
-		if err != nil {return "Cannot stage instrument state"}
-		when ODIN_OS != .Windows {
-			if os.chmod(dir, {.Read_User, .Write_User, .Execute_User}) !=
-			   nil {return "Cannot secure instrument state"}
-		}
 		state_path = fmt.aprintf("%s/input.sigstate", dir)
 		if why := files.publish(state_path, job.state); why != "" {return why}
 	}
-	args := [7]string {
+	args := [8]string {
 		cli,
 		"_instrument",
 		bridge.name(&job.region),
 		job.format,
 		job.path,
 		job.id,
+		staged,
 		state_path,
 	}
-	child, err := os.process_start({command = args[:6] if state_path == "" else args[:]})
-	if err != nil {return "Cannot start live instrument"}
-	return monitor_supervise(job, child)
+	child, start_err := os.process_start({command = args[:7] if state_path == "" else args[:]})
+	if start_err != nil {return "Cannot start live instrument"}
+	result := monitor_supervise(job, child)
+	return monitor_finish(job, staged, result)
 }
 
 @(private)
-monitor_supervise :: proc(job: ^Monitor_Job, child: os.Process) -> string {
+monitor_finish :: proc(job: ^Monitor_Job, staged, result: string) -> string {
+	p := job.region.page
+	save := sync.atomic_load(&job.capture)
+	if save == nil {return result}
+	if sync.atomic_load(&save.cancel) {return "Cancelled"}
+	phase := sync.atomic_load(&p.phase)
+	if phase == .Failed {
+		if detail := strings.trim_right(string(p.error[:]), "\x00"); detail != "" {return detail}
+		return "Instrument could not save its state"
+	}
+	if result != "" {return result}
+	if phase != .Captured {return "Instrument exited without saving state"}
+	return plugin_publish_state(save, staged)
+}
+
+@(private)
+monitor_supervise :: proc(
+	job: ^Monitor_Job,
+	child: os.Process,
+	save_timeout := 30 * time.Second,
+) -> string {
 	p := job.region.page
 	since := time.tick_now()
 	stopping, playing := false, false
@@ -348,7 +435,11 @@ monitor_supervise :: proc(job: ^Monitor_Job, child: os.Process) -> string {
 		}
 		sync.atomic_add(&p.heart, 1)
 		if stopping {
-			if time.tick_since(since) > 250 * time.Millisecond {why = "Instrument stopped"}
+			if save := sync.atomic_load(&job.capture); save != nil {
+				if sync.atomic_load(&save.cancel) {why = "Cancelled"}
+				if time.tick_since(since) >
+				   save_timeout {why = "Saving live instrument state timed out"}
+			} else if time.tick_since(since) > 250 * time.Millisecond {why = "Instrument stopped"}
 		} else {
 			if next := sync.atomic_load(&p.progress); next != progress {
 				if !playing {bridge.unlink(&job.region)}

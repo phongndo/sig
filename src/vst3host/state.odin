@@ -2,9 +2,10 @@
 // IBStream has the same FUnknown prefix as every other host interface.
 package vst3host
 
+import "../pluginstate"
 import "core:mem"
 
-MAX_NATIVE_BYTES :: 8 << 20
+MAX_NATIVE_BYTES :: pluginstate.MAX_NATIVE_BYTES
 
 IID_STREAM := uid(0xC3BF6EA2, 0x30994752, 0x9B6BF990, 0x1EE33E9B)
 
@@ -22,10 +23,7 @@ Stream :: struct {
 	writable, failed: bool,
 }
 
-Native_State :: struct {
-	component, controller: []byte,
-	has_controller:        bool,
-}
+Native_State :: pluginstate.Native_State
 
 @(private)
 stream_table := Stream_VTable {

@@ -6,6 +6,33 @@ import "core:math"
 
 MAX_LIVE_SETTINGS :: vst.MAX_LIVE_SETTINGS
 
+// A final, explicit save on the instrument's owning thread. Do not process
+// an extra block to apply edits. The snapshot queues them for sample zero.
+save_live :: proc(inst: ^Instance, edits: []Setting, output: string) -> string {
+	if inst == nil || !inst.live || inst.max_frames == 0 || inst.next_frame < 0 {
+		return "No running instrument to save"
+	}
+	inst.max_frames = 0
+	if p := inst.vst_instance; p != nil {
+		if vst.reopen_requested(p) {return live_error_message(.VST3_Restart)}
+		if !vst.deactivate(p) {return "Cannot deactivate VST3 instrument for saving"}
+		if vst.reopen_requested(p) {return live_error_message(.VST3_Restart)}
+	} else {
+		p := inst.clap_instance
+		if clap.requires_reopen(
+			clap.take_host_requests(p),
+		) {return live_error_message(.CLAP_Restart)}
+		if clap.stop_processing(p) != .None || clap.deactivate(p) != .None {
+			return "Cannot deactivate CLAP instrument for saving"
+		}
+		if clap.requires_reopen(
+			clap.take_host_requests(p),
+		) {return live_error_message(.CLAP_Restart)}
+	}
+	_, why := save_state(inst, edits, output)
+	return why
+}
+
 // The isolated worker owns the instance and reads this only after a failed
 // block. Avoid formatting, logging or touching shared memory in the host.
 Live_Error :: enum {

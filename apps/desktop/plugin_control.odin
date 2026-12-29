@@ -112,7 +112,7 @@ plugin_number_done :: proc(b: ^Plugin_Browser) -> bool {
 
 plugin_text :: proc(e: ^Editor, text: string) {
 	b := &e.plugin
-	if !b.active || b.worker != nil || b.dragging || b.choosing {return}
+	if !b.active || b.job != nil || b.dragging || b.choosing {return}
 	if b.number.active {rename_input(&b.number, text); return}
 	if monitor_view(e).active {return}
 	if b.controls && text == " " && b.params.query.buf_len == 0 {return}
@@ -126,13 +126,13 @@ plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	b := &e.plugin
 	if !b.active || b.choosing {return}
 	if event.key == s.K_ESCAPE && !event.repeat {
-		if b.worker != nil {sync.atomic_store(&b.job.cancel, true); return}
+		if b.job != nil {sync.atomic_store(&b.job.cancel, true); return}
 		if b.number.active {b.number = {}; b.status = {}; return}
 		if monitor_view(e).active {monitor_stop(e); return}
 		plugin_close(e)
 		return
 	}
-	if b.worker != nil {return}
+	if b.job != nil {return}
 	if plugin_live_key(e, event) || b.dragging {return}
 	mod := event.mod & (s.KMOD_GUI | s.KMOD_CTRL) != {}
 	fine := event.mod & s.KMOD_SHIFT != {}
@@ -220,7 +220,7 @@ plugin_rows :: proc(panel: Box, b: ^Plugin_Browser, controls: bool) -> List_Rows
 // Browsing either column must not move keyboard focus. Changing file focus
 // can stop a live instrument, and selection decides which controls are loaded.
 plugin_pointer_rows :: proc(c: ^Canvas, b: ^Plugin_Browser) -> List_Rows {
-	if !b.active || b.worker != nil || b.choosing || b.number.active || b.dragging {return {}}
+	if !b.active || b.job != nil || b.choosing || b.number.active || b.dragging {return {}}
 	panel := plugin_panel(c)
 	controls := c.mx >= panel.x + PLUGIN_SPLIT
 	if controls && !plugin_ready(b) {return {}}
@@ -253,7 +253,7 @@ plugin_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool) {
 	if a.op != .PluginAction || b.choosing {return}
 	cmd := Plugin_Cmd(a.row)
 	if cmd == .Close {plugin_close(e); return}
-	if b.worker != nil {
+	if b.job != nil {
 		if cmd == .Cancel {sync.atomic_store(&b.job.cancel, true)}
 		return
 	}

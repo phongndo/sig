@@ -867,6 +867,10 @@ panel_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool, mod:
 	if e.settings.active {settings_press(c, e, a, right); return}
 	if e.plugin.active {plugin_press(c, e, a, right, double); return}
 	if e.channel.track.n > 0 {channel_press(e, a, right); return}
+	if e.roll.menu != .Closed && (right || a.op != .RollMenu && a.op != .RollOption) {
+		e.roll.menu = .Closed
+		return
+	}
 	if e.signature.open {signature_press(e, a, right); return}
 	if e.midi.menu {if !right && a.op == .MidiDevice {midi_action(e, a)}; return}
 	if st.colors.active && !right {
@@ -1018,7 +1022,7 @@ set_pointer :: proc(c: ^Canvas, e: ^Editor, a: Action) {
 		cursor = .EW_RESIZE
 	case .Split:
 		cursor = .EW_RESIZE if ws.Axis(act.col) == .Horizontal else .NS_RESIZE
-	case .Fader, .NoteLevel, .Tempo, .Click, .Velocity, .MixDrag:
+	case .Fader, .NoteLevel, .ControlPoint, .Tempo, .Click, .Velocity, .MixDrag:
 		cursor = .NS_RESIZE
 	case .Move:
 		cursor = .EW_RESIZE if act.grip || act.seek == .Line else .MOVE

@@ -9,7 +9,7 @@ import "core:testing"
 import s "vendor:sdl3"
 import ttf "vendor:sdl3/ttf"
 
-@(private = "file")
+@(private)
 channel_fixture :: proc(t: ^testing.T, dir: string) -> string {
 	// Format zero, 480 PPQ, 3/4 at 100 BPM. Channel 16 has an actual
 	// note, pitch bend, pressure, modulation and a delayed pedal lift.

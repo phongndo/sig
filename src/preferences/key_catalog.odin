@@ -32,6 +32,7 @@ Key_Command :: enum u8 {
 	ViewRoll,
 	ViewMixer,
 	ViewExpandRoll,
+	ViewRollData,
 	ViewGhostNotes,
 	ViewWorkspaces,
 	ViewSettings,
@@ -248,6 +249,13 @@ key_info :: proc(id: Key_Command) -> Key_Info {
 			"Expand piano roll",
 			"large fullscreen",
 			{'E', {}},
+		},
+		.ViewRollData       = {
+			"view.roll_data",
+			"View",
+			"Choose piano roll lane",
+			"velocity expression controllers pitch bend pressure sustain pedal modulation",
+			{'V', {}},
 		},
 		.ViewGhostNotes     = {
 			"view.ghost_notes",

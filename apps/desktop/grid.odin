@@ -23,6 +23,7 @@ Step_Hit :: struct {
 
 // Selection is transient. Commands use entity IDs from the displayed revision.
 Grid :: struct {
+	epoch:                                u64,
 	page, clip_index, row, column, first: int,
 	clip:                                 ^model.Clip,
 	track:                                ^model.Track,
@@ -64,6 +65,7 @@ step_column :: proc(tick, length: int, bar := model.BAR) -> int {
 }
 
 reindex :: proc(g: ^Grid, p: ^model.Project) {
+	g.epoch += 1
 	bar := model.bar_ticks(p.meter)
 	if g.pattern != nil && g.meter != p.meter {
 		// A signature change moves bar lines, not the selected onset.

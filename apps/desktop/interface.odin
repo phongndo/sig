@@ -175,6 +175,7 @@ Operation :: enum {
 	Phrase,
 	Quantize,
 	NoteLevel,
+	ControlPoint,
 	Guides,
 	Sketch,
 	ResizeNote,
@@ -200,6 +201,7 @@ Action :: struct {
 	grip:            bool,
 }
 Drag :: struct {
+	control:                        Controller_Drag,
 	automation:                     Automation_Drag,
 	clip:                           Clip_Drag,
 	scrub:                          Scrub,

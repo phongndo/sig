@@ -63,6 +63,33 @@ time for a busy input queue or a large sample set. The next experiment
 should measure gesture-to-audio latency with 10,000 notes and deep history.
 Do not infer hardware playback performance from these results.
 
+## Controller lane rendering
+
+```sh
+odin test apps/desktop -o:speed -out:build/controller-bench \
+  -define:SIG_CONTROLLER_PROBE=true -define:SIG_FONT="$SIG_FONT" \
+  -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_TRACK_MEMORY=false \
+  -define:ODIN_TEST_NAMES=main.controller_lane_pixels
+```
+
+The M4 Max ran Odin dev-2026-12 on macOS with dummy SDL video,
+one test thread and the software renderer at 1,440 × 900. A synthetic
+3/4 piano roll holds one note and 4,096 pitch-bend events, stored in
+reverse order. The pointer sweeps across the controller lane. Each of
+the 360 samples after 20 warmups covers the full draw and renderer flush.
+This excludes index construction, disk writes, playback and presentation.
+
+| View | p50 ms | p95 ms | p99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: |
+| Velocity 1× | 0.385 | 0.417 | 0.441 | 0.451 |
+| Bend 1× | 0.706 | 0.745 | 0.773 | 0.800 |
+| Velocity 2× | 1.164 | 1.233 | 1.287 | 1.385 |
+| Bend 2× | 1.615 | 1.733 | 1.832 | 1.952 |
+
+The lane sorts on grid or controller changes. At dense zoom levels one
+screen column represents the extremes and final held value of multiple
+events. Hit testing still considers every individual event.
+
 ## Workspace drawing with a live mix
 
 Run the following in the pinned shell. The test generates a temporary

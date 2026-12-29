@@ -32,6 +32,10 @@ help :: proc(a: Action) -> string {
 		return(
 			"Snap this sound in this bar to sixteenths   ·   Cmd / Ctrl Shift U for half strength" \
 		)
+	case .ControlPoint:
+		return(
+			"Drag to edit   ·   Alt free time   ·   Shift fine value   ·   Double-click reset   ·   Right-click delete" \
+		)
 	case .NoteLevel:
 		return "Drag to edit this note’s velocity without moving its onset"
 	case .Sketch:
@@ -96,6 +100,10 @@ help :: proc(a: Action) -> string {
 	case .EraseNotes:
 		return "Delete the selection"
 	case .RollMenu:
+		if a.delta ==
+		   int(
+			   Roll_Menu.Data,
+		   ) {return "Velocity by sound   ·   Expression applies to the whole pattern"}
 		return "Choose timing for the piano roll"
 	case .Preview, .Key:
 		if a.grip {return "Drag across keys to play   ·   Keys mode captures a take"}
@@ -203,6 +211,7 @@ press :: proc(
 	   a.op != .Automation &&
 	   a.op != .Move &&
 	   a.op != .Toggle &&
+	   a.op != .ControlPoint &&
 	   a.op != .Pitch &&
 	   a.op != .ResizeNote &&
 	   a.op != .WaveLoop &&
@@ -243,6 +252,8 @@ press :: proc(
 		if begin_blank(c, e, &d, mod, double) {return}
 		begin_scrub(c, e, a)
 		return
+	case .ControlPoint:
+		if !controller_press(c, e, &d, mod, right, double) {return}
 	case .NoteLevel:
 		d.value = a.delta
 	case .Toggle, .Velocity:
@@ -332,6 +343,8 @@ motion :: proc(c: ^Canvas, e: ^Editor) {
 	#partial switch d.action.op {
 	case .Ruler:
 		d.value = min(ruler_tick(c, e, c.mx, d.col), d.row)
+	case .ControlPoint:
+		controller_move(c, e, d, l)
 	case .NoteLevel:
 		d.value = clamp((l.bottom - 11 - c.my) * 127 / max(1, l.bottom - l.velocity - 22), 1, 127)
 	case .Toggle, .Velocity:
@@ -426,6 +439,8 @@ release :: proc(e: ^Editor) {
 		automation_finish(e, d)
 	case .Move:
 		finish_clip(e, d)
+	case .ControlPoint:
+		controller_apply(e, &d, false)
 	case .NoteLevel:
 		if !active_roll(e) || d.row < 0 || d.row >= len(e.grid.pattern.notes) {return}
 		n := e.grid.pattern.notes[d.row]

@@ -278,6 +278,33 @@ Edits stop at the pattern boundary. A conflicting pitch and onset on the
 same sound blocks the move or paste. One gesture can edit up to 4,096
 notes. Clipboard values survive project changes for copying phrases.
 
+#### Velocity and MIDI controllers
+
+Open a pattern in Piano roll. Click **Velocity** below the keys, or press
+**V**, choose a lane with the arrows and press Enter. Keys mode uses V
+as a note. The lane menu shows how many events each control has. The
+small square in the selector means this pattern carries expression.
+
+Velocity belongs to a note on the selected sound. **Pitch bend**,
+**Modulation**, **Pressure** and **Sustain** apply across the pattern.
+The line shows the last value held until the next event. At the end of
+a placement the instrument returns to neutral. Linked clips share edits.
+
+- Click an empty spot to write a value on the Snap grid. At an occupied
+  tick the last value changes. Grab a handle to edit a particular event.
+- Drag horizontally to move in time while keeping the original value.
+  Drag vertically to keep imported timing. Hold Alt for free timing or
+  Shift to move one value per point of vertical travel.
+- Pitch bend shows signed displacement from center. Pedal clicks choose
+  Up or Down. Shift-drag a pedal point for intermediate CC64 values.
+- Double-click a point to set its neutral value. Right-click to delete.
+  Escape cancels a drag. Release commits a single undo step.
+
+See [instrument support](midi-expression.md) and
+[controller ordering and export](commands.md#edit-midi-expression).
+For a headless view set `SIG_SNAPSHOT_LANE` to `velocity`, `bend`, `mod`,
+`pressure` or `sustain` with `--snapshot image.png roll`.
+
 ### Playing and keeping takes
 
 Keys mode takes precedence over unmodified mapped shortcuts, including 2,

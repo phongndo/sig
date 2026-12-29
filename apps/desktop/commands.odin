@@ -210,6 +210,12 @@ command_item :: proc(
 			op = .Expand,
 		}
 		item.enabled = roll
+	case .ViewRollData:
+		item.action = {
+			op    = .RollMenu,
+			delta = int(Roll_Menu.Data),
+		}
+		item.enabled = roll
 	case .ViewGhostNotes:
 		item.action = {
 			op = .Guides,

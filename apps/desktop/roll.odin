@@ -16,6 +16,8 @@ Roll :: struct {
 	grid, size, last, zoom:              int,
 	cursor, pitch:                       int,
 	focused, expanded, center, has_last: bool,
+	data:                                Controller_View,
+	choice:                              int,
 	menu:                                Roll_Menu,
 }
 
@@ -24,6 +26,7 @@ Roll_Menu :: enum {
 	Grid,
 	Length,
 	Span,
+	Data,
 }
 Roll_Mode :: enum {
 	None,

@@ -63,8 +63,11 @@ detail :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		)
 		roll_ruler(c, e, l, a)
 		piano(c, e, l, a)
+		// Keep a controller on the exact endpoint visible and editable.
+		edge := roll_x(c, e, g.pattern.length)
+		if e.roll.data.lane != .Velocity {pattern_edge(c, l, edge)}
 		velocity(c, e, l, a)
-		pattern_edge(c, l, roll_x(c, e, g.pattern.length))
+		if e.roll.data.lane == .Velocity {pattern_edge(c, l, edge)}
 		return
 	}
 	label(c, {SIDE + 18, y + 48, 118, 30}, "SOUND", c.theme.soft, .Small)
@@ -294,8 +297,11 @@ velocity :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	col := sample_color(c, e.grid.row)
 	fill(c, {SIDE, y, c.w - SIDE, h}, c.theme.bg)
 	fill(c, {SIDE, y, c.w - SIDE, 1}, c.theme.rule)
-	label(c, {SIDE + 18, y + 8, 62, 23}, "Velocity", c.theme.fg, .Bold)
-	if e.view == .Steps {
+	if e.view == .Roll {
+		lane_button(c, e, l, a)
+		if e.roll.data.lane != .Velocity {controller_lane(c, e, l, a); return}
+	} else {
+		label(c, {SIDE + 18, y + 8, 62, 23}, "Velocity", c.theme.fg, .Bold)
 		j := e.grid.column
 		if a.op == .Toggle && a.row == e.grid.row && !e.drag.stroke.active {j = a.col}
 		v := step_view(e, e.grid.row, j)
@@ -309,7 +315,9 @@ velocity :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 			)
 		}
 	}
-	label(c, {SIDE + 18, y + 30, GUTTER - 24, 21}, sounding_name(e, e.grid.row), col, .Caption)
+	if h >= 50 ||
+	   e.view ==
+		   .Steps {label(c, {SIDE + 18, y + 30, GUTTER - 24, 21}, sounding_name(e, e.grid.row), col, .Caption)}
 	if h > 80 {
 		caption := "1  –  127"
 		if e.drag.action.op == .NoteLevel {caption = fmt.tprintf("Velocity   %d", e.drag.value)}

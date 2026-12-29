@@ -1,9 +1,12 @@
 package main
 
 import "core:fmt"
+import s "vendor:sdl3"
 
 roll_choice :: proc(e: ^Editor, kind: Roll_Menu, index: int) -> string {
 	switch kind {
+	case .Data:
+		return lane_info(Data_Lane(index)).title
 	case .Closed:
 		return ""
 	case .Length:
@@ -23,6 +26,8 @@ roll_choice :: proc(e: ^Editor, kind: Roll_Menu, index: int) -> string {
 
 roll_control :: proc(kind: Roll_Menu, y: int) -> Box {
 	switch kind {
+	case .Data:
+		return {SIDE + 12, y + 4, GUTTER - 24, 24}
 	case .Grid:
 		return {SIDE + 14, y + 4, 110, 26}
 	case .Length:
@@ -37,6 +42,8 @@ roll_control :: proc(kind: Roll_Menu, y: int) -> Box {
 
 roll_index :: proc(e: ^Editor, kind: Roll_Menu) -> int {
 	switch kind {
+	case .Data:
+		return int(e.roll.data.lane)
 	case .Grid:
 		return e.roll.grid
 	case .Length:
@@ -125,13 +132,43 @@ roll_toolbar :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	}
 }
 
+roll_option_count :: proc(kind: Roll_Menu) -> int {
+	counts := [Roll_Menu]int {
+		.Closed = 0,
+		.Grid   = 7,
+		.Length = 9,
+		.Span   = 3,
+		.Data   = len(Data_Lane),
+	}
+	return counts[kind]
+}
+
+roll_menu_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
+	count := roll_option_count(e.roll.menu)
+	if count == 0 {return}
+	switch event.key {
+	case s.K_UP:
+		e.roll.choice = max(0, e.roll.choice - 1)
+	case s.K_DOWN:
+		e.roll.choice = min(count - 1, e.roll.choice + 1)
+	case s.K_HOME:
+		e.roll.choice = 0
+	case s.K_END:
+		e.roll.choice = count - 1
+	case s.K_KP_ENTER, s.K_RETURN:
+		if !event.repeat {dispatch(e, {op = .RollOption, delta = e.roll.choice})}
+	}
+}
+
 roll_popup :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	kind := e.roll.menu
 	b := roll_control(kind, l.split + 48)
-	count := 7 if kind == .Grid else (9 if kind == .Length else 3)
+	count := roll_option_count(kind)
 	b.y += b.h + 3; b.w = max(128, b.w)
 	b.h = count * 26 + 8
-	b.y = clamp(b.y, HEADER, c.h - FOOT - b.h - 1)
+	if kind == .Data {b.y = l.velocity - b.h}
+	top := 2 if c.local else HEADER
+	b.y = clamp(b.y, top, max(top, c.h - (2 if c.local else FOOT) - b.h))
 	a^ = {
 		op    = .RollMenu,
 		delta = int(Roll_Menu.Closed),
@@ -140,6 +177,7 @@ roll_popup :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	fill(c, b, c.theme.focus)
 	for i in 0 ..< count {
 		row := Box{b.x + 4, b.y + 4 + i * 26, b.w - 8, 26}
+		if i == e.roll.choice {fill(c, {row.x, row.y + 3, 2, row.h - 6}, c.theme.accent)}
 		if over(c, row) {fill(c, row, c.theme.hover); a^ = {
 				op    = .RollOption,
 				delta = i,
@@ -149,6 +187,11 @@ roll_popup :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		   e.nav.piano.span >
 			   0 {active = e.nav.piano.span == f64((int(1) << uint(i)) * bar_ticks(e))}
 		if active {icon(c, {row.x, row.y, 24, row.h}, .Check, c.theme.accent)}
+		if kind == .Data && e.grid.pattern != nil {
+			n := e.roll.data.counts[Data_Lane(i)]
+			if n >
+			   0 {figures(c, {row.x + row.w - 42, row.y, 35, row.h}, fmt.tprint(n), c.theme.dim)}
+		}
 		label(
 			c,
 			{row.x + 27, row.y, row.w - 28, row.h},

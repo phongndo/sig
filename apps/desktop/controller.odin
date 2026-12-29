@@ -159,6 +159,7 @@ close_editor :: proc(e: ^Editor) {
 	delete(e.marks.patterns)
 	delete(e.marks.storage)
 	delete(e.roll.clipboard)
+	delete(e.roll.data.points)
 	for &slot in e.slots {
 		audio.release_assets(&slot.assets)
 		vm.arena_destroy(&slot.arena)
@@ -478,7 +479,7 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		clear_section(&e.rt)
 	case .RepeatArea:
 		repeat_range(e)
-	case .None, .Pitch, .Move, .NoteLevel, .ResizeNote, .WaveLoop:
+	case .None, .Pitch, .Move, .NoteLevel, .ControlPoint, .ResizeNote, .WaveLoop:
 	case .Expand:
 		e.roll.expanded = !e.roll.expanded
 		focus_pitch(e)
@@ -493,9 +494,12 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		set_wave_loop(e, 0, 0)
 	case .RollMenu:
 		e.roll.menu = Roll_Menu(a.delta)
+		e.roll.choice = roll_index(e, e.roll.menu)
 	case .RollOption:
 		switch e.roll.menu {
 		case .Closed:
+		case .Data:
+			e.roll.data.lane = Data_Lane(clamp(a.delta, 0, len(Data_Lane) - 1))
 		case .Grid:
 			e.roll.grid = clamp(a.delta, 0, 6)
 		case .Length:
@@ -981,13 +985,14 @@ key_event :: proc(e: ^Editor, event: s.KeyboardEvent) {
 		e.roll.menu = .Closed; cancel_drag(e); e.menu = false; notice(e, ""); return
 	}
 	if e.drag.action.op != .None && e.drag.action.op != .Key {return}
+	if e.roll.menu != .Closed {roll_menu_key(e, event); return}
 	if e.typing && event.mod & (s.KMOD_CTRL | s.KMOD_GUI | s.KMOD_ALT) == {} {
 		if key, ok := key_pitch(event.key, e.octave); ok {
 			if !event.repeat {play_typing(e, event.key, key)}
 			return
 		}
 	}
-	if e.drag.action.op == .Key || e.roll.menu != .Closed {return}
+	if e.drag.action.op == .Key {return}
 	if automation_key(e, event) {return}
 	if shortcut_key(e, event) {return}
 	if event.mod & (s.KMOD_CTRL | s.KMOD_GUI | s.KMOD_ALT) == {} && !event.repeat {

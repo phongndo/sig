@@ -133,6 +133,19 @@ run :: proc(
 				return 1
 			}
 		}
+		if lane := os.get_env("SIG_SNAPSHOT_LANE", context.temp_allocator); lane != "" {
+			found := false
+			for k in Data_Lane {
+				if lane == lane_info(k).kind || k == .Velocity && lane == "velocity" {
+					e.roll.data.lane, found = k, true
+					break
+				}
+			}
+			if !found ||
+			   !active_roll(
+					   &e,
+				   ) {fmt.eprintln("Choose a piano roll clip and a valid lane"); return 2}
+		}
 		if axis := os.get_env("SIG_SNAPSHOT_AUTOMATION", context.temp_allocator); axis != "" {
 			if !model.valid_automation_parameter(axis) || e.grid.track == nil {
 				fmt.eprintln("Choose gain_db or pan and a clip for automation")

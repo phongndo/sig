@@ -84,6 +84,19 @@ button or **Split audio at playhead** in the command palette. Sig selects
 the right half. Click its header to move the clip, or drag the playhead
 to make another cut.
 
+When you select a recording, the Sequencer dock opens **Waveform**.
+The two channels share a fixed vertical scale. The dimmed margins are
+audio you can restore. The source view draws the original samples under
+the fade curve. The arrangement previews the fades applied to those samples.
+
+- Scroll to pan. Pinch or hold **Cmd/Ctrl** and turn the wheel to zoom at
+  the pointer. Left and Right pan, Up and Down zoom. The ruler switches
+  from seconds to source frames as you zoom in.
+- Drag in the active waveform to seek in the song. Use the fit icon to
+  bring the cut back into view. Muted clips may show cached peaks in
+  32-frame groups until you unmute them.
+- Choose **Steps** or press **1** to keep the step grid for recordings
+  during this session. Click **Waveform** above the grid to switch back.
 - Drag either vertical grip at the side of the waveform to trim. Drag
   outward to restore audio from the project WAV. The header offset shows
   where the clip starts in that file.

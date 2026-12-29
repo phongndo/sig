@@ -8,6 +8,7 @@ detail :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	y := l.split
 	fill(c, {SIDE, 0, c.w - SIDE, TABS}, c.theme.bg)
 	if e.view == .Mixer {mixer(c, e, l, a); return}
+	if e.view == .Steps && wave_active(e) {wave_editor(c, e, a); return}
 	if g.pattern == nil || len(g.rows) == 0 {
 		first_notes(c, e, l, a)
 		return
@@ -70,7 +71,11 @@ detail :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		if e.roll.data.lane == .Velocity {pattern_edge(c, l, edge)}
 		return
 	}
-	label(c, {SIDE + 18, y + 48, 118, 30}, "SOUND", c.theme.soft, .Small)
+	if e.wave_steps && wave_eligible(e) {
+		wave_switch(c, {SIDE + 9, y + 50, 111, 26}, .Wave, a)
+	} else {
+		label(c, {SIDE + 18, y + 48, 118, 30}, "SOUND", c.theme.soft, .Small)
+	}
 	bar, beat := bar_ticks(e), beat_ticks(e) / STEP
 	first, columns := page_tick(g), page_steps(g)
 	active := e.tick - g.clip.tick - first

@@ -11,6 +11,7 @@ Seek_Source :: enum {
 	Steps,
 	Piano,
 	Loudness,
+	Waveform,
 }
 Scrub :: struct {
 	original, frame, offset: int,
@@ -65,6 +66,7 @@ begin_scrub :: proc(c: ^Canvas, e: ^Editor, a: Action) {
 
 scrub_to :: proc(c: ^Canvas, e: ^Editor) {
 	d := &e.drag
+	if d.action.seek == .Waveform {wave_seek(c, e); return}
 	tempo := e.current.project.tempo_milli
 	if d.action.seek == .Loudness {
 		j := e.measurement

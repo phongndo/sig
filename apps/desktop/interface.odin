@@ -18,6 +18,7 @@ Editor :: struct {
 	assets:                                      audio.Asset_Cache,
 	starter:                                     Starter,
 	nav:                                         Navigation,
+	wave_steps:                                  bool,
 	arranged_ticks:                              int,
 	recording_view:                              bool,
 	signature:                                   Signature_Edit,
@@ -196,6 +197,7 @@ Operation :: enum {
 	ToShot,
 	Hold,
 	WaveLoop,
+	WaveEditor,
 	ClearLoop,
 	Swap,
 	CompareSound,
@@ -472,6 +474,7 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	if c.pressed && e.drag.action.op == .None {
 		restore_time(e, .Arrangement)
 		restore_time(e, .Roll)
+		restore_time(e, .Sequencer)
 	} else {
 		follow_position(e)
 	}
@@ -492,6 +495,7 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	fill(c, {0, c.h - FOOT, c.w, FOOT}, c.theme.bg)
 	fill(c, {0, c.h - FOOT, c.w, 1}, c.theme.rule)
 	hint := help(a)
+	if a.op == .None && wave_visible(e) && !navigation_overlay(e) {hint = WAVE_HINT}
 	if trim_locked(e, a.audio_edge) ||
 	   a.op == .SplitAudio && pair_at(e, e.grid.clip_index) != nil {
 		hint = LOCKED_TAKE_HINT
@@ -519,6 +523,8 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	   (e.error ||
 			   a.op != .UseTake &&
 				   !a.take_header &&
+				   a.op != .WaveEditor &&
+				   !(a.op == .Seek && a.seek == .Waveform) &&
 				   a.op != .MidiChannel &&
 				   a.op != .ShowFreeze &&
 				   a.op != .FreezeBypass &&

@@ -10,6 +10,8 @@ import s "vendor:sdl3"
 
 help :: proc(a: Action) -> string {
 	#partial switch a.op {
+	case .WaveEditor:
+		return wave_help(a)
 	case .OpenLibrary, .BrowserAction:
 		return browser_help(a)
 	case .Listen:
@@ -129,6 +131,7 @@ help :: proc(a: Action) -> string {
 	case .Scroll:
 		return "Pan by half a view   ·   Shift wheel for finer movement"
 	case .Seek:
+		if a.seek == .Waveform {return WAVE_HINT}
 		if a.seek == .Piano {return "Drag to seek   ·   Pinch or Cmd / Ctrl wheel to zoom"}
 		if a.seek ==
 		   .Timeline {return "Drag to seek   ·   Shift drag to draw a clip   ·   Double click to add one bar"}
@@ -304,6 +307,8 @@ press :: proc(
 	case .Pitch, .ResizeNote:
 		begin_note(c, e, &d, right, mod)
 		return
+	case .WaveEditor:
+		wave_press(c, e, &d, mod); return
 	case .WaveLoop:
 		if right {set_wave_loop(e, 0, 0); return}
 		d.initial = a.delta
@@ -338,6 +343,7 @@ motion :: proc(c: ^Canvas, e: ^Editor) {
 	if d.action.op == .None {return}
 	if d.action.op == .Key {glide_key(c, e); return}
 	if d.action.op == .Seek {scrub_to(c, e); return}
+	if d.action.op == .WaveEditor {wave_motion(c, e); return}
 	dx, dy := c.mx - d.x, c.my - d.y
 	if d.stroke.active {
 		if !current_stroke(e, &d.stroke) {cancel_drag(e); return}
@@ -450,6 +456,8 @@ release :: proc(e: ^Editor) {
 		automation_finish(e, d)
 	case .Move:
 		finish_clip(e, d)
+	case .WaveEditor:
+		wave_finish(e, d)
 	case .ControlPoint:
 		controller_apply(e, &d, false)
 	case .NoteLevel:

@@ -34,6 +34,7 @@ sequencer_follow :: proc(e: ^Editor, r: List_Rows) {
 sequencer_dock_rows :: proc(e: ^Editor) -> List_Rows {
 	g := &e.space.geometry
 	if !g.visible[.Sequencer] {return {}}
+	if wave_active(e) {return {}}
 	b := g.panel_rects[.Sequencer]
 	return sequencer_rows(e, b.x, b.y, b.w, detail_layout(e, b.h, .Steps))
 }

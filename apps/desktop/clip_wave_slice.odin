@@ -4,6 +4,11 @@ import "../../src/model"
 import "core:fmt"
 import "core:math"
 
+// Match the player's rounded 32.32 resampling step, including long pre-roll.
+clip_source_step :: proc(rate: int) -> f64 {
+	return math.round(4294967296.0 * f64(rate) / RATE) / 4294967296.0
+}
+
 // Source position at the left edge and source frames per pixel. A split
 // keeps the original phase, even if its new clip tick rounds to a neighbour.
 @(private)
@@ -14,7 +19,7 @@ clip_source_axis :: proc(
 ) -> (
 	first, step: f64,
 ) {
-	ratio := math.round(4294967296.0 * f64(a.rate) / RATE) / 4294967296.0
+	ratio := clip_source_step(a.rate)
 	per_tick := f64(RATE) * 60000 / (f64(tempo) * model.PPQ)
 	origin := model.frame(a.origin_tick, tempo, RATE)
 	first = f64(a.origin_frame) + (view.first * per_tick - f64(origin)) * ratio
@@ -140,7 +145,7 @@ clip_wave_caption :: proc(c: ^Canvas, b: Box, name: string, a: model.Audio_Clip,
 	title := b
 	if a.rate > 0 && a.start_frame > 0 && b.w >= 124 {
 		title.w -= 85
-		ms := a.start_frame * 1000 / a.rate
+		ms := recording_ms(a.start_frame, a.rate)
 		buf: [24]byte
 		value := fmt.bprintf(buf[:], "+%02d:%02d.%03d", ms / 60000, ms / 1000 % 60, ms % 1000)
 		figures(c, {b.x + b.w - 78, b.y, 78, b.h}, value, col)

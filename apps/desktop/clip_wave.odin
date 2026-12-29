@@ -167,6 +167,16 @@ clip_columns :: proc(
 		start := f64(model.frame(tick, tempo, RATE)) * f64(w.rate) / RATE
 		first, step = view.first * per_tick - start, view.span * per_tick / f64(width)
 	}
+	return source_columns(w, first, step, lo, hi, a, samples)
+}
+
+source_columns :: proc(
+	w: ^Clip_Wave,
+	first, step: f64,
+	lo, hi: int,
+	a: model.Audio_Clip,
+	samples: [][2]f32,
+) -> Clip_Columns {
 	if lo < 0 || hi <= lo || hi > w.frames {return {}}
 	level := 0
 	stride := CLIP_BIN
@@ -310,6 +320,8 @@ clock_spacing :: proc(view: Time_Window, tempo, width: int) -> int {
 	return max(600_000, int(math.ceil(minimum / 600_000)) * 600_000)
 }
 
+recording_ms :: proc(frames, rate: int) -> int {return (frames * 1000 + rate / 2) / rate}
+
 recording_scale :: proc(
 	c: ^Canvas,
 	e: ^Editor,
@@ -339,8 +351,8 @@ recording_scale :: proc(
 	fill(c, {b.x, y, b.w, 22}, tint(c.theme.panel, col, 7))
 	buf: [32]byte
 	if sidebar {
-		duration := wave.frames * 1000 / wave.rate
-		if a.rate > 0 {duration = (a.end_frame - a.start_frame) * 1000 / a.rate}
+		duration := recording_ms(wave.frames, wave.rate)
+		if a.rate > 0 {duration = recording_ms(a.end_frame - a.start_frame, a.rate)}
 		label(c, {SIDE + 15, y, 60, 22}, "Duration", c.theme.dim, .Small)
 		figures(
 			c,

@@ -396,6 +396,7 @@ draw_tabs :: proc(c: ^Canvas, e: ^Editor, g: ^ws.Group_Rect, a: ^Action) {
 		p == .Inspector
 	if sidebar {fill(c, {r.x, r.y, r.w, TABS}, c.theme.bg)}
 	for panel, i in g.tabs[:g.tab_count] {
+		if panel == .Sequencer && wave_active(e) {names[panel], icons[panel] = "Waveform", .Sample}
 		b := panel_tab(g, i)
 		on, hot := panel == p, over(c, b)
 		fill(c, b, c.theme.focus if hot else c.theme.bg)
@@ -1011,6 +1012,8 @@ set_pointer :: proc(c: ^Canvas, e: ^Editor, a: Action) {
 	act := e.drag.action if e.drag.action.op != .None else a
 	cursor := s.SystemCursor.DEFAULT
 	#partial switch act.op {
+	case .WaveEditor:
+		cursor = .EW_RESIZE if Wave_Op(act.delta) == .Edge else .POINTER
 	case .Automation:
 		cursor = .POINTER
 		if Automation_Op(act.delta) == .Point {cursor = .MOVE if act.col >= 0 else .CROSSHAIR}

@@ -216,6 +216,11 @@ second. Other patterns keep their note previews. A source muted before
 loading can show a note until you first unmute it. Use R after replacing
 media on disk to rebuild the cached peaks.
 
+The lower [waveform editor](linear.md#desktop) follows the selected
+recording. Zoom in to inspect individual frames, restore a trimmed edge
+or shape a fade while the arrangement stays at song scale. Use **Steps**
+to keep the step grid open instead.
+
 ### Comp recorded takes
 
 1. Put recordings on separate tracks. Click the first recording, then

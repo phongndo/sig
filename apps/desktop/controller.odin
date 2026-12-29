@@ -105,6 +105,8 @@ refresh :: proc(e: ^Editor, force: bool, stop := false) -> bool {
 }
 
 present :: proc(e: ^Editor, slot: ^Snapshot, force: bool, armed: ^Snapshot = nil) {
+	if e.drag.action.op == .WaveEditor ||
+	   e.drag.action.op == .Seek && e.drag.action.seek == .Waveform {cancel_drag(e)}
 	if e.drag.action.op == .Key {cancel_drag(e)}
 	measurement_invalidate(e)
 	interrupted := e.swap.active
@@ -627,7 +629,10 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		open_commands(e)
 	case .RollAction:
 		run_roll_shortcut(e, a)
+	case .WaveEditor:
+		wave_action(e, Wave_Op(a.delta))
 	case .View:
+		if a.delta == int(View.Steps) && !a.grip {e.wave_steps = true}
 		reset_selection(e)
 		e.view = View(a.delta)
 		reveal_panel(e, view_panel(e.view))
@@ -1048,8 +1053,9 @@ key_event :: proc(e: ^Editor, event: s.KeyboardEvent) {
 			dispatch(
 				e,
 				{
-					op = .View,
+					op    = .View,
 					delta = (int(e.view) + (2 if event.mod & s.KMOD_SHIFT != {} else 1)) % 3,
+					grip  = true, // Cycle docks without explicitly requesting step editing.
 				},
 			)
 			return
@@ -1062,6 +1068,16 @@ key_event :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	if listen_key(e, event) {return}
 	if roll_key(e, event) {return}
 	action := keyboard(&e.grid, event)
+	if wave_visible(e) {
+		#partial switch action.op {
+		case .Toggle:
+			notice(e, "Choose Steps to edit the recording trigger"); return
+		case .Column:
+			wave_navigate(e, 0, 1, f64(action.delta) / 8); return
+		case .Row:
+			wave_action(e, .In if action.delta < 0 else .Out); return
+		}
+	}
 	if action.op == .Variation &&
 	   action.delta == int(Variation.Repeat) &&
 	   selection(&e.rt).last > 0 {action.op = .RepeatArea}

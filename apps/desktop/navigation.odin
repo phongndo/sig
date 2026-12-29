@@ -14,6 +14,8 @@ Time_Window :: struct {
 }
 
 Navigation :: struct {
+	wave:            Wave_View,
+	wave_horizontal: bool,
 	timeline, piano: Time_Window,
 	pending:         Time_Motion,
 	tracks, keys:    Row_Axis,
@@ -29,6 +31,7 @@ Navigation :: struct {
 // the original projections until draw consumes them. A zero span is a
 // real state (the editor still follows whole bars or pages).
 Time_Motion :: struct {
+	wave:                      Time_Window,
 	timeline, piano:           Time_Window,
 	start, bars, page, column: int,
 	changed:                   bit_set[ws.Panel],
@@ -38,7 +41,7 @@ Time_Motion :: struct {
 gesture_time :: proc(e: ^Editor, p: ws.Panel, anchor, scale, pan: f64) {
 	m := &e.nav.pending
 	if p not_in m.changed {
-		if p == .Arrangement {
+		if p == .Sequencer {m.wave = wave_window(e, selected_audio(e))} else if p == .Arrangement {
 			m.timeline, m.start, m.bars = e.nav.timeline, e.start, e.bars
 		} else {
 			m.piano, m.page, m.column = e.nav.piano, e.grid.page, e.grid.column
@@ -54,7 +57,7 @@ restore_time :: proc(e: ^Editor, p: ws.Panel) {
 	m := &e.nav.pending
 	if p not_in m.changed {return}
 	m.changed -= {p}
-	if p == .Arrangement {
+	if p == .Sequencer {e.nav.wave.window = m.wave} else if p == .Arrangement {
 		e.nav.timeline, e.start, e.bars = m.timeline, m.start, m.bars
 	} else {
 		e.nav.piano, e.grid.column = m.piano, m.column
@@ -285,12 +288,17 @@ navigation_target :: proc(c: ^Canvas, e: ^Editor) -> (ws.Panel, int, int, bool) 
 	r, p := group.rect, group.active
 	width := r.w - GUTTER - PAD
 	if width <= 0 || c.my < r.y + TABS {return {}, 0, 0, false}
+	if p == .Sequencer && wave_active(e) {
+		width = r.w - WAVE_LEFT - WAVE_RIGHT
+		return p, clamp(c.mx - r.x - WAVE_LEFT, 0, width), width, true
+	}
 	if p != .Arrangement && (p != .Roll || e.grid.pattern == nil) {return {}, 0, 0, false}
 	return p, clamp(c.mx - r.x - GUTTER, 0, width), width, true
 }
 
 @(private)
 navigate_time :: proc(e: ^Editor, p: ws.Panel, anchor, scale, pan: f64) {
+	if p == .Sequencer {wave_navigate(e, anchor, scale, pan); return}
 	if p == .Arrangement {
 		set_timeline(e, timeline_window(e), anchor, scale, pan)
 		e.nav.hold_follow = s.GetTicks() + 550
@@ -376,7 +384,14 @@ navigation_wheel :: proc(
 	}
 	n := &e.nav
 	owner := &n.tracks if p == .Arrangement else &n.keys
-	if !wheel_claim(g, uintptr(owner)) {return false}
+	id := uintptr(owner)
+	if p == .Sequencer {
+		if dx == 0 && dy == 0 {return}
+		// A diagonal fling must never reverse when its smaller axis overtakes.
+		if g.owner == 0 {n.wave_horizontal = abs(dx) > abs(dy)}
+		id = uintptr(&n.wave)
+	}
+	if !wheel_claim(g, id) {return false}
 	if mod & (s.KMOD_CTRL | s.KMOD_GUI) != {} {
 		if dy != 0 {gesture_time(e, p, f64(x) / f64(w), math.pow(2.0, clamp(dy, -24, 24) / 4), 0)}
 		return
@@ -388,6 +403,11 @@ navigation_wheel :: proc(
 		dy = 0
 	}
 	pan_step := 48.0 if phase == .Wheel else 10.0
+	if p == .Sequencer {
+		xdelta := dx if n.wave_horizontal || mod & s.KMOD_SHIFT != {} else -dy
+		if xdelta != 0 {gesture_time(e, p, 0, 1, pan_step * xdelta / f64(w))}
+		return
+	}
 	if dx != 0 {gesture_time(e, p, 0, 1, pan_step * dx / f64(w))}
 	wheel_rows(e, p, dy, now, phase != .Wheel, g.device, wheel_fine(g, now))
 	return

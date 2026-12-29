@@ -138,6 +138,32 @@ async def exercise(root):
         assert info["revision"] == 3 and info["automation"] == automated["automation"]
         assert info["audio_clips"][0]["fade_in"] == 100
 
+    # Only grant MIDI for this client. Add a muted note beside the audio and
+    # verify the published schema, the receipt and the resulting projection.
+    note = root / "take.mid"
+    note.write_bytes(
+        bytes.fromhex(
+            "4d546864 00000006 0000 0001 0060 4d54726b 0000000c 00903c5a 60803c00 00ff2f00"
+        )
+    )
+    granted = StdioServerParameters(
+        command=SIG, args=["mcp", "--project", str(project), "--midi-dir", str(root)]
+    )
+    async with Client(granted, read_timeout_seconds=10) as client:
+        midi = {t.name: t for t in (await client.list_tools()).tools}
+        assert midi.keys() == names | {"sig_midi_import"}
+        spec = midi["sig_midi_import"].input_schema
+        Draft202012Validator.check_schema(spec)
+        data = dict(path=note.name, sample="tap", tick=73, muted=True, expected_revision=3)
+        Draft202012Validator(spec).validate(data)
+        before = manifest.read_bytes()
+        draft = await client.call_tool("sig_midi_import", dict(data, dry_run=True))
+        assert not draft.is_error and manifest.read_bytes() == before
+        added = await client.call_tool("sig_midi_import", data)
+        assert added.structured_content["revision"] == 4
+        result = await client.call_tool("sig_query", dict(kind="clips", fields="tick,muted"))
+        assert dict(tick=73, muted=True) in result.structured_content["items"]
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="sig-sdk-") as tmp:

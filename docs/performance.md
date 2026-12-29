@@ -582,3 +582,56 @@ clamping. A separate 500-frame impulse project checks the case where the
 reported latency of 512 frames exceeds the signal length. The long stall
 is wall time. This test cannot tell whether the worker was descheduled
 or whether buffered playback would have run dry.
+
+### Isolated worker and output queue
+
+Build the optimized CLI with `just build`. Each line below launches an
+independent sweep. The last line explicitly opens the default playback
+device and sends silence. It requires Sig's pinned toolchain on macOS.
+Each JSON line reports one new worker. The test uses only the in-tree
+CLAP and VST3 fixtures.
+
+```sh
+python3 -B tests/listen_jitter.py build/sig --frames 512 --extra -3 --seconds 2 --repeats 1
+python3 -B tests/listen_jitter.py build/sig --busy --seconds 12 --repeats 3 --extra 0 2
+python3 -B tests/listen_jitter.py build/sig --device --busy --frames 64 128 256 512 1024 --seconds 12 --repeats 1
+```
+
+The first run deliberately leaves only 256 frames ready for each 512-frame
+request. Both formats reported all 374 measured underruns in total and
+95,744 missing frames. The other runs use a 7/8 project at 100 BPM with a
+301-frame test effect, a 192-frame master limiter, twelve parallel compressors
+and two convolution returns. Both wet and dry paths run in the isolated
+worker. Each pass warms up for at least one second before counting samples.
+
+On the M4 Max above, the simulated clock had the following results before
+track graph pruning. Each row combines three runs per format. The callback
+thread uses absolute deadlines and catches up after a scheduler stall.
+
+| Frames | Calls | Underruns | With 256 extra frames | Median control response, ms | With extra frames, ms |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 | 27,000 | 121 | 6 | 16.80 | 22.27 |
+| 256 | 13,500 | 26 | 6 | 20.71 | 26.03 |
+| 512 | 6,750 | 0 | 5 | 28.18 | 33.36 |
+
+Of the 147 misses at normal depth, 126 came less than three quarters of
+a nominal interval after the preceding consumption. The control figures
+are medians of per-run medians to the first changed sample on this virtual
+clock. Extra buffering cost about 5.3 ms and did not prevent all stalls.
+
+In the device sweep, the driver delivered 512 frames at 48 kHz. The
+consumer used the same block conversion and queue lead as the desktop.
+Across ten 12-second passes the worker delivered all 34,874 measured
+blocks, with zero warm-up underruns. The maximum consumer measurement was
+28.67 µs, including clearing scratch and reading the port. The marker
+changed 1,108 times. Median time from enqueue to the start of the first
+engine block containing the change ranged from 20.77 to 21.23 ms for
+64–512 frames and 21.31 to 41.27 ms for 1,024 frames. Device playback
+and acoustic latency are excluded.
+
+With `--device --cold-start`, the worker attaches before the device
+starts. The same sweep then had four warm-up underruns (one each at 256
+and 512 frames per format) and zero in the measured intervals. Normal
+Listen attaches to an already running output. Both cases use a silent
+test consumer. They exclude the full GUI and cannot establish drop-free
+playback on other machines.

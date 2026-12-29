@@ -49,6 +49,8 @@ check: test editor
     odin check benchmarks/spectrum -vet
     odin check benchmarks/recording -vet
     odin check benchmarks/listen -vet
+    odin check tests/listen_jitter -vet
+    odin check tests/listen_jitter -vet -define:SIG_LISTEN_DEVICE=true
     python3 tools/boundaries.py
 
 # Check the whole first-party tree in the pinned language tooling shell.

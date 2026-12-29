@@ -55,8 +55,10 @@ native Python checks for the directory lock, window and menus.
 
 The manual **Windows release smoke test** workflow downloads this repository's
 public asset for the specified release or prerelease tag (such as `v0.3.1`).
-It requires the expected ZIP SHA-256 as a separate input and checks it
-before extraction. It runs on a hosted Windows runner and publishes nothing.
+For an unpublished candidate provide the ZIP's asset ID as well. Provide
+the expected SHA-256 separately in either case. The workflow verifies the
+digest before extraction. Only the download step sees the repository
+token. The test runs on a hosted Windows runner and publishes nothing.
 
 ## Build locally with MSVC
 

@@ -4,27 +4,33 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Published release or prerelease tag (vX.Y.Z)
+        description: Release tag (vX.Y.Z)
         type: string
         required: true
       sha256:
         description: Expected SHA-256 of the Windows x64 ZIP
         type: string
         required: true
+      asset_id:
+        description: Candidate ZIP asset ID for testing a draft before publication
+        type: string
+        required: false
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
   smoke:
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
-      - name: Verify and test the public portable archive
+      - name: Fetch and verify the portable archive
         shell: pwsh
         env:
           TAG: ${{ inputs.tag }}
           EXPECTED_SHA256: ${{ inputs.sha256 }}
-          PYTHONUTF8: "1"
+          ASSET_ID: ${{ inputs.asset_id }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:TAG -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Expected vX.Y.Z' }
@@ -32,11 +38,28 @@ jobs:
 
           $repo = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
           $zip = "Sig-$($env:TAG.Substring(1))-windows-x64.zip"
-          Invoke-WebRequest -Uri "$repo/releases/download/$env:TAG/$zip" -OutFile $zip
+          if ($env:ASSET_ID) {
+            if ($env:ASSET_ID -cnotmatch '\A[1-9][0-9]{0,18}\z') { throw 'Invalid asset ID' }
+            $url = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/assets/$env:ASSET_ID"
+            $headers = @{Authorization="Bearer $env:GH_TOKEN"; Accept='application/octet-stream'}
+            Invoke-WebRequest -Uri $url -Headers $headers -OutFile $zip
+          } else {
+            Invoke-WebRequest -Uri "$repo/releases/download/$env:TAG/$zip" -OutFile $zip
+          }
           if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:EXPECTED_SHA256) {
             throw 'Release checksum mismatch'
           }
 
+          "SIG_ARCHIVE=$zip" >> $env:GITHUB_ENV
+
+      - name: Exercise the CLI and editor in a disposable profile
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
+          $zip = $env:SIG_ARCHIVE
           # Read only the verification scripts at the dispatched revision.
           git init -q
           if ($LASTEXITCODE) { throw 'git init failed' }

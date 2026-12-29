@@ -149,13 +149,15 @@ note_box :: proc(e: ^Editor, tick, key, duration: int) -> Box {
 	view := roll_window(e)
 	start, last := visible_ticks(view)
 	end := tick + (duration if duration > 0 else STEP)
-	if tick >= last || end <= start || key < e.base || key >= e.base + e.visible_keys {return {}}
-	h := b.h / e.visible_keys
+	if tick >= last || end <= start || e.visible_keys == 0 {return {}}
+	rows := key_window(e, b.y, b.h / e.visible_keys)
+	row := 127 - key
+	if row < rows.first || row >= rows.end {return {}}
 	x := b.x + max(0, time_x(view, tick, b.w))
 	right := b.x + min(b.w, time_x(view, end, b.w))
 	x = min(b.x + b.w - 3, x)
 	width := min(max(3, right - x - 2), b.x + b.w - x)
-	return {x, b.y + (e.base + e.visible_keys - 1 - key) * h + 1, width, h - 3}
+	return {x, row_y(rows, row) + 1, width, rows.step - 3}
 }
 
 hit_box :: proc(e: ^Editor, tick, key, duration: int, r: Box) -> bool {
@@ -224,8 +226,8 @@ paint_note :: proc(
 
 roll_grid :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	g := &e.grid
-	e.visible_keys = l.keys
-	area := Box{LEFT, l.pad_top, c.w - LEFT - PAD, l.keys * l.height}
+	rows := row_window(pitch_rows(e, l), l.pad_top, 128)
+	area := Box{LEFT, l.pad_top, c.w - LEFT - PAD, min(l.velocity - l.pad_top, 128 * l.height)}
 	e.roll.bounds = area
 	sample := e.current.project.samples[g.row]
 	color := sample_color(c, g.row)
@@ -243,7 +245,7 @@ roll_grid :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		   0 {line_col = c.theme.soft} else if tick % model.PPQ == 0 {line_col = c.theme.hover}
 		if x >= LEFT {fill(c, {x, area.y, 1, area.h}, line_col)}
 		if over_grid && c.mx >= x && c.mx < right && tick < g.pattern.length {
-			key := e.base + l.keys - 1 - (c.my - area.y) / l.height
+			key := 127 - row_at(rows, c.my)
 			a^ = {
 				op    = .Pitch,
 				row   = key,
@@ -253,17 +255,12 @@ roll_grid :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 			left := max(LEFT, x + 1)
 			fill(
 				c,
-				{
-					left,
-					l.pad_top + (e.base + l.keys - 1 - key) * l.height + 1,
-					right - left - 1,
-					l.height - 3,
-				},
+				{left, row_y(rows, 127 - key) + 1, right - left - 1, l.height - 3},
 				c.theme.hover,
 			)
 		}
 	}
-	if !e.hide_guides {guides(c, e, l, e.base)}
+	if !e.hide_guides {guides(c, e, l, rows)}
 	d := e.drag.roll
 	for n, i in g.pattern.notes {
 		if n.sample != sample.id {continue}

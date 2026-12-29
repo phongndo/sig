@@ -14,12 +14,13 @@ Time_Window :: struct {
 }
 
 Navigation :: struct {
-	timeline, piano:          Time_Window,
-	pinching:                 bool,
-	target, scrolling:        ws.Panel,
-	anchor, rows:             f64,
-	scroll_time, hold_follow: u64,
-	step_height:              int,
+	timeline, piano: Time_Window,
+	tracks, keys:    Row_Axis,
+	pinching:        bool,
+	target:          ws.Panel,
+	anchor:          f64,
+	hold_follow:     u64,
+	step_height:     int,
 }
 
 timeline_window :: proc(e: ^Editor) -> Time_Window {
@@ -186,8 +187,8 @@ follow_timeline :: proc(e: ^Editor, bar: int) {
 }
 
 navigation_cancel :: proc(e: ^Editor) {
+	stop_rows(e)
 	e.nav.pinching = false
-	e.nav.rows = 0
 }
 
 @(private)
@@ -261,7 +262,7 @@ navigation_wheel :: proc(
 	dx, dy := f64(event.x), f64(event.y)
 	if math.is_nan(dx) || math.is_nan(dy) || math.is_inf(dx) || math.is_inf(dy) {return}
 	now := s.GetTicks()
-	if !wheel_begin(c, e, event, phase, flags, now) {return}
+	if !wheel_begin(c, event, phase, flags, now) {return}
 	g := &c.wheel
 	mod := flags
 	mx, my := c.mx, c.my
@@ -279,17 +280,13 @@ navigation_wheel :: proc(
 	}
 	p, x, w, ok := navigation_target(c, e)
 	if !ok {
-		e.nav.rows = 0
 		if dy != 0 {panel_scroll(c, e, 1 if dy > 0 else -1, dy)}
 		return
 	}
 	n := &e.nav
 	owner := &n.timeline if p == .Arrangement else &n.piano
 	if !wheel_claim(g, uintptr(owner)) {return}
-	if now - n.scroll_time > 300 || n.scrolling != p {n.rows = 0}
-	n.scroll_time, n.scrolling = now, p
 	if mod & (s.KMOD_CTRL | s.KMOD_GUI) != {} {
-		n.rows = 0
 		if dy != 0 {navigate_time(e, p, f64(x) / f64(w), math.pow(2.0, clamp(dy, -24, 24) / 4), 0)}
 		return
 	}
@@ -297,29 +294,11 @@ navigation_wheel :: proc(
 	// preference. A horizontal wheel already remapped by Shift wins.
 	if mod & s.KMOD_SHIFT != {} {
 		if dx == 0 {dx = -dy}
-		dy, n.rows = 0, 0
+		dy = 0
 	}
 	pan_step := 48.0 if phase == .Wheel else 10.0
 	if dx != 0 {navigate_time(e, p, 0, 1, pan_step * dx / f64(w))}
-	if phase != .Wheel {
-		// A single key or track needs an intentional vertical movement.
-		dy *= 10.0 / (44.0 if p == .Arrangement else 18.0)
-	}
-	n.rows += clamp(dy, -128, 128)
-	rows := int(stable_tick(n.rows))
-	n.rows -= f64(rows)
-	if p == .Arrangement {
-		r := e.space.geometry.panel_rects[.Arrangement]
-		total := len(e.current.project.tracks)
-		visible := min(total, max(1, (r.h - (LANES - HEADER)) / 44))
-		limit := total - visible
-		e.first_track = clamp(e.first_track - rows, 0, limit)
-		if e.first_track == 0 && n.rows > 0 || e.first_track == limit && n.rows < 0 {n.rows = 0}
-	} else {
-		limit := 128 - max(1, e.visible_keys)
-		e.base = clamp(e.base + rows, 0, limit)
-		if e.base == 0 && n.rows < 0 || e.base == limit && n.rows > 0 {n.rows = 0}
-	}
+	wheel_rows(e, p, dy, now, phase != .Wheel)
 }
 
 navigation_pinch :: proc(c: ^Canvas, e: ^Editor, event: s.PinchFingerEvent) {

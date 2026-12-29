@@ -78,7 +78,7 @@ bench:
     odin run benchmarks -o:speed -out:build/sig-bench
     odin run benchmarks/effects -o:speed -out:build/sig-effects
     odin run benchmarks/spectrum -o:speed -out:build/sig-spectrum
-    odin test apps/desktop -out:build/frame-bench -o:speed -define:SIG_FRAME_BENCH=true -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_TRACK_MEMORY=false -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.software_canvas,main.workstation
+    odin test apps/desktop -out:build/frame-bench -o:speed -define:SIG_FRAME_BENCH=true -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_TRACK_MEMORY=false -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.software_canvas,main.workstation,main.navigation_clipped_rows
 
 # Measure cold and warm plan compilation for five- and ten-minute recordings.
 bench-recording:

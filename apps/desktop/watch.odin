@@ -25,6 +25,7 @@ Watch_State :: struct {
 	protocol:                                                 int,
 	project:                                                  string,
 	timeline, piano:                                          Time_Window,
+	track_frac, key_frac:                                     f64,
 	editor, focus, visible_keys, roll_zoom, column:           int,
 	expanded, maximized, once:                                bool,
 	section:                                                  Section,
@@ -52,6 +53,19 @@ watch_root :: proc(path: string) -> string {
 		return normalized
 	}
 	return path
+}
+
+// Persist row units, never device geometry, timestamps or an in-flight
+// animation. The first layout converts this anchor to its actual row size.
+watch_fraction :: proc(axis: ^Row_Axis, first: int) -> f64 {
+	if axis.step <= 0 || row_goal(axis) != first {return 0}
+	return stable_tick(axis.motion.goal / f64(axis.step)) - f64(first)
+}
+
+watch_rows :: proc(axis: ^Row_Axis, first: int, fraction: f64) {
+	if first < 0 || !(fraction >= 0 && fraction < 1) {return}
+	axis.step = 1
+	scroll_direct(&axis.motion, f64(first) + fraction, first + 1)
 }
 
 watch_read :: proc(e: ^Editor, dir: string) -> bool {
@@ -133,6 +147,10 @@ watch_read :: proc(e: ^Editor, dir: string) -> bool {
 	}
 	e.roll.center = false
 	e.base = clamp(v.base, 0, 127)
+	if v.protocol == 2 {
+		watch_rows(&e.nav.tracks, e.first_track, v.track_frac)
+		if e.visible_keys > 0 {watch_rows(&e.nav.keys, 128 - e.visible_keys - e.base, v.key_frac)}
+	}
 	if plan := e.current.plan; plan != nil {
 		limit := plan.frames if sync.atomic_load(&e.rt.once) else plan.length
 		if limit > 0 {transport_seek(&e.rt, clamp(v.frame, 0, limit - 1))}
@@ -204,6 +222,8 @@ watch_save :: proc(e: ^Editor, dir, protocol: string) -> bool {
 		base         = e.base,
 		page         = e.grid.page,
 		frame        = display_frame(e),
+		track_frac   = watch_fraction(&e.nav.tracks, e.first_track),
+		key_frac     = watch_fraction(&e.nav.keys, 128 - e.visible_keys - e.base),
 		timeline     = e.nav.timeline,
 		piano        = e.nav.piano,
 		editor       = int(e.view),

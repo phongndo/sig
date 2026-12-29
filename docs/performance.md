@@ -385,6 +385,25 @@ compilation measured 3.329 ms median with the validated revision retained,
 Seven trials per case followed one warmup. This small sample is useful for
 local comparison only.
 
+### Vertical scrolling, 29 December 2026
+
+`just bench` includes 360 timed frames after 20 warmups for each
+1440 × 900 view. The arrangement and piano roll share a synthetic project
+of 24 tracks, 192 clips and a 64-note pattern. The benchmark feeds a
+repeatable gesture and checks its travel. These times on the M4 Max
+include SDL software drawing and flushing. They exclude device sampling,
+audio, the compositor and physical display latency.
+
+| View | Scale | Median ms | p95 ms | p99 ms | Maximum ms |
+| --- | --- | --- | --- | --- | --- |
+| Arrangement | 1× | 0.892 | 0.950 | 0.997 | 1.082 |
+| Piano roll | 1× | 0.902 | 0.964 | 1.064 | 1.122 |
+| Arrangement | 2× | 1.889 | 1.986 | 2.054 | 2.218 |
+| Piano roll | 2× | 1.829 | 1.943 | 2.043 | 2.163 |
+
+The same run measured 1.277 ms median and 1.383 ms p99 for the command
+palette at 1×. Measure finger-to-display latency separately on hardware.
+
 ### Preview input and output checks
 
 On the same M4 Max, the 360-frame scrolling command list in `just bench`

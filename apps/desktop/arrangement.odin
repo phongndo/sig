@@ -30,7 +30,10 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	from_tick, to_tick := visible_ticks(view)
 	recording := recording_lane(e)
 	clock_height := 24 if recording && l.lane >= 128 else 0
-	e.first_track = clamp(e.first_track, 0, max(0, len(p.tracks) - l.track_count))
+	axis := track_rows(e, l)
+	advance_rows(c, e, axis)
+	rows := row_window(axis, LANES, len(p.tracks))
+	lanes := Box{SIDE, LANES, c.w - SIDE, l.split - LANES}
 	fill(c, {SIDE, HEADER, c.w - SIDE, 32}, c.theme.bg)
 	x := SIDE + max(132, c.tab_end + 4)
 	cut := display_section(e)
@@ -112,12 +115,11 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 				delta = 1,
 			}}
 	}
-	for row in 0 ..< l.track_count {
-		i := e.first_track + row
-		y := LANES + l.lane * row
+	saved := clip_rows(c, lanes, axis.limit > 0)
+	for i in rows.first ..< rows.end {
+		y := row_y(rows, i)
 		fill(c, {SIDE, y, GUTTER - 1, l.lane - 1}, c.theme.strip)
 		fill(c, {LEFT, y, c.w - LEFT, l.lane - 1}, c.theme.panel)
-		if i >= len(p.tracks) {continue}
 		t := p.tracks[i]
 		b := Box{SIDE, y, GUTTER - 1, l.lane - 1}
 		if over(c, b) {a^ = {
@@ -150,6 +152,7 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		for peak, k in e.channels[i] {meter(c, {SIDE + 77, y + 3 * header / 4 - 6 + k * 5, 36, 3}, peak)}
 		mix_switch(c, a, LEFT - 60, y + (header - 21) / 2, i, t)
 	}
+	restore_rows(c, saved)
 	first := clamp(timeline_x(c, e, cut.first), LEFT, c.w - PAD)
 	last := clamp(timeline_x(c, e, cut.last), LEFT, c.w - PAD)
 	if last > first {
@@ -201,13 +204,14 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 			delta = tick,
 		}
 	}
+	saved = clip_rows(c, lanes, axis.limit > 0)
 	for clip, i in p.clips {
 		pattern_index := model.index(p.patterns, clip.pattern)
 		pat := &p.patterns[pattern_index]
 		track := model.index(p.tracks, clip.track)
 		tick := clip.tick
 		selected := g.clip_index == i
-		if track < e.first_track || track >= e.first_track + l.track_count {continue}
+		if track < rows.first || track >= rows.end {continue}
 		source := clip_audio(e, clip, pattern_index)
 		origin, end: int
 		if source.rate > 0 {
@@ -227,7 +231,7 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		}
 		bx := clamp(origin + 1, LEFT, c.w - PAD - 2)
 		w := max(2, min(end, c.w - PAD) - bx - 1)
-		y := LANES + (track - e.first_track) * l.lane + 1
+		y := row_y(rows, track) + 1
 		b := Box{bx, y, w, l.lane - 3}
 		col := track_color(c, track)
 		if clip.muted ||
@@ -308,6 +312,7 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 			fill(c, {gx, gy, 2, h}, c.theme.accent if grip else c.theme.fg)
 		}
 	}
+	restore_rows(c, saved)
 	if len(p.tracks) == 0 {
 		if action_button(
 			c,
@@ -330,7 +335,7 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 			fill(c, {edge, LANES - 28, 1, 10}, c.theme.accent)
 		}
 	}
-	draw_clip_ghost(c, e, l, clock_height)
+	draw_clip_ghost(c, e, l, clock_height, rows)
 	head := timeline_head(c, e)
 	if head >= LEFT && head < c.w - PAD {
 		hot := !c.secondary && inside({head - 5, LANES - 28, 11, l.split - LANES + 28}, c.mx, c.my)
@@ -363,7 +368,7 @@ timeline_head :: proc(c: ^Canvas, e: ^Editor) -> int {
 
 // Leave the original clip and note projection intact. Only the destination
 // changes during a gesture, including an invalid resize across a held note.
-draw_clip_ghost :: proc(c: ^Canvas, e: ^Editor, l: Layout, clock_height: int) {
+draw_clip_ghost :: proc(c: ^Canvas, e: ^Editor, l: Layout, clock_height: int, rows: Row_Window) {
 	d := &e.drag
 	g := &d.clip
 	if g.mode == .None ||
@@ -372,22 +377,23 @@ draw_clip_ghost :: proc(c: ^Canvas, e: ^Editor, l: Layout, clock_height: int) {
 	   g.length == 0 ||
 	   g.revision != e.current.revision {return}
 	if !d.moved && g.mode != .Bar || d.moved && g.mode == .Bar {return}
-	row := d.row - e.first_track
-	if row < 0 || row >= l.track_count {return}
+	if d.row < rows.first || d.row >= rows.end {return}
 	start := timeline_x(c, e, d.value)
 	end := timeline_x(c, e, d.value + g.length)
 	if start >= c.w - PAD || end < LEFT {return}
 	x := clamp(start, LEFT, c.w - PAD - 2)
 	w := max(2, min(c.w - PAD, end) - x)
-	b := Box{x, LANES + row * l.lane + 1, w, l.lane - 3}
+	b := Box{x, row_y(rows, d.row) + 1, w, l.lane - 3}
 	col := c.theme.warn if g.length < g.minimum else c.theme.accent
-	shade(c, {b.x - c.ox, b.y - c.oy, b.w, b.h}, col, 64)
-	outline(c, b, col)
 	for edge in ([2]int{start, end - 1}) {
 		if edge >= LEFT && edge < c.w - PAD {
-			fill(c, {edge, LANES - 9, 1, b.y - LANES + 9}, tint(c.theme.bg, col, 60))
+			fill(c, {edge, LANES - 9, 1, max(0, b.y - LANES) + 9}, tint(c.theme.bg, col, 60))
 		}
 	}
+	saved := clip_rows(c, {SIDE, LANES, c.w - SIDE, l.split - LANES})
+	defer restore_rows(c, saved)
+	shade(c, {b.x - c.ox, b.y - c.oy, b.w, b.h}, col, 64)
+	outline(c, b, col)
 	if w > 40 {
 		fill(c, {x, b.y, w, 18}, col)
 		label(c, {x + 4, b.y, w - 8, 18}, clip_verb(g.mode), c.theme.ink, .Caption)

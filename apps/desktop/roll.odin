@@ -333,7 +333,7 @@ roll_mutation :: proc(e: ^Editor, d: Roll_Drag, remove := false, velocity := 0, 
 	}
 }
 
-show_cursor :: proc(e: ^Editor, tick, key: int) {
+show_cursor :: proc(e: ^Editor, tick, key: int, reveal_pitch := true) {
 	if !active_roll(e) {return}
 	r := &e.roll
 	g := &e.grid
@@ -351,9 +351,15 @@ show_cursor :: proc(e: ^Editor, tick, key: int) {
 			reindex(g, e.current.project)
 		}
 	}
-	visible := e.visible_keys if e.visible_keys > 0 else 13
-	if r.pitch < e.base ||
-	   r.pitch >= e.base + visible {e.base = clamp(r.pitch - visible / 2, 0, 128 - visible)}
+	if reveal_pitch {
+		visible := e.visible_keys if e.visible_keys > 0 else 13
+		if axis := &e.nav.keys; axis.span > 0 {
+			reveal_row(axis, 127 - r.pitch)
+			e.base = 128 - visible - row_goal(axis)
+		} else if r.pitch < e.base || r.pitch >= e.base + visible {
+			e.base = clamp(r.pitch - visible / 2, 0, 128 - visible)
+		}
+	}
 	g.column = r.cursor % model.BAR / STEP
 }
 

@@ -526,9 +526,7 @@ dispatch :: proc(e: ^Editor, a: Action) {
 				first, last := visible_ticks(timeline_window(e))
 				if g.clip.tick < first ||
 				   g.clip.tick >= last {timeline_to(e, g.clip.tick / model.BAR * model.BAR)}
-				idx := model.index(e.current.project.tracks, g.clip.track)
-				if idx < e.first_track ||
-				   idx >= e.first_track + 4 {e.first_track = max(0, idx - 3)}
+				reveal_track(e, model.index(e.current.project.tracks, g.clip.track))
 			}
 		}
 	case .FitTime:
@@ -548,12 +546,18 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		if e.space.focus == .Mixer && e.mix.wide {mix_focus(e, a.row)}
 		for clip, i in p.clips {if clip.track == p.tracks[a.row].id {select_clip(e, i); break}}
 	case .TrackPage:
-		e.first_track = max(0, e.first_track + a.delta)
+		if axis := &e.nav.tracks; axis.span > 0 {
+			step_rows(axis, a.delta)
+			e.first_track = row_goal(axis)
+		} else {e.first_track = max(0, e.first_track + a.delta)}
 	case .SamplePage:
 		e.first_sound = max(0, e.first_sound + a.delta)
 	case .Octave:
 		e.roll.center = false
-		e.base = clamp(e.base + a.delta, 0, 127)
+		if axis := &e.nav.keys; axis.span > 0 {
+			step_rows(axis, -a.delta)
+			e.base = 128 - e.visible_keys - row_goal(axis)
+		} else {e.base = clamp(e.base + a.delta, 0, 127)}
 	case .Play:
 		if !e.device {notice(e, "No audio output available", true); return}
 		if s.plan == nil {notice(e, s.problem, true); return}
@@ -598,6 +602,7 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		}
 	case .Clip:
 		select_clip(e, g.clip_index + a.delta)
+		if g.clip != nil {reveal_track(e, model.index(p.tracks, g.clip.track))}
 		if g.clip != nil && e.bars > 0 {
 			v := timeline_window(e)
 			first, last := visible_ticks(v)
@@ -757,6 +762,7 @@ select_clip :: proc(e: ^Editor, index: int) {
 }
 
 focus_pitch :: proc(e: ^Editor) {
+	e.nav.keys = {}
 	g := &e.grid
 	visible := e.visible_keys if e.visible_keys > 0 else 13
 	e.base = max(0, 60 - visible / 2)
@@ -845,6 +851,7 @@ end_rename :: proc(e: ^Editor, commit: bool) {
 }
 
 key_event :: proc(e: ^Editor, event: s.KeyboardEvent) {
+	stop_rows(e)
 	if e.starter.active {starter_key(e, event); return}
 	if e.settings.active {settings_key(e, event); return}
 	if e.plugin.active {plugin_key(e, event); return}

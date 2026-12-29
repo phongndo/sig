@@ -58,11 +58,9 @@ rows_motion :: proc(c: ^Canvas, r: List_Rows) -> bool {
 }
 
 Rows_Paint :: struct {
-	viewport:          s.Rect,
-	preserve, clipped: bool,
-	mx, my, ox, oy:    int,
-	first, end, y, w:  int,
-	bar:               Scroll_Bar,
+	clip:             Row_Clip,
+	first, end, y, w: int,
+	bar:              Scroll_Bar,
 }
 
 // Clip to a nested SDL viewport. Labels can still set independent clip
@@ -83,32 +81,57 @@ rows_begin :: proc(c: ^Canvas, r: List_Rows) -> Rows_Paint {
 		end   = min(r.count, (offset + view.h + r.step - 1) / r.step),
 		y     = view.y - offset % r.step,
 		w     = view.w,
-		mx    = c.mx,
-		my    = c.my,
-		ox    = c.ox,
-		oy    = c.oy,
 		bar   = rows_bar(r),
 	}
 	if d.bar.limit > 0 {d.w -= d.bar.track.w}
-	if r.v.dragging || !over(c, view) || over(c, d.bar.track) {c.mx, c.my = -1000, -1000}
-	if d.y == view.y && (d.end - d.first) * r.step <= view.h {return d}
+	d.clip = clip_rows(c, view, d.y != view.y || (d.end - d.first) * r.step > view.h)
+	if r.v.dragging || over(c, d.bar.track) {c.mx, c.my = -1000, -1000}
+	return d
+}
+
+Row_Clip :: struct {
+	viewport:          s.Rect,
+	preserve, clipped: bool,
+	mx, my, ox, oy:    int,
+}
+
+clip_rows :: proc(c: ^Canvas, view: Box, clip := true) -> Row_Clip {
+	d := Row_Clip {
+		mx = c.mx,
+		my = c.my,
+		ox = c.ox,
+		oy = c.oy,
+	}
+	if !over(c, view) {c.mx, c.my = -1000, -1000}
+	if !clip {return d}
 	d.clipped = true
 	d.preserve = s.RenderViewportSet(c.renderer)
 	s.GetRenderViewport(c.renderer, &d.viewport)
 	x, w := px_span(view.x - c.ox, view.w, c.scale)
 	y, h := px_span(view.y - c.oy, view.h, c.scale)
-	rect := s.Rect{d.viewport.x + i32(x), d.viewport.y + i32(y), i32(w), i32(h)}
+	// At fractional scales the parent can be a pixel narrower than
+	// its width rounded independently in panel coordinates.
+	rect := s.Rect {
+		d.viewport.x + i32(x),
+		d.viewport.y + i32(y),
+		max(0, min(i32(w), d.viewport.w - i32(x))),
+		max(0, min(i32(h), d.viewport.h - i32(y))),
+	}
 	s.SetRenderViewport(c.renderer, &rect)
 	c.ox, c.oy = view.x, view.y
 	return d
 }
 
-rows_end :: proc(c: ^Canvas, r: List_Rows, d: Rows_Paint) {
+restore_rows :: proc(c: ^Canvas, d: Row_Clip) {
 	c.mx, c.my, c.ox, c.oy = d.mx, d.my, d.ox, d.oy
 	if d.preserve {
 		vp := d.viewport
 		s.SetRenderViewport(c.renderer, &vp)
 	} else if d.clipped {s.SetRenderViewport(c.renderer, nil)}
+}
+
+rows_end :: proc(c: ^Canvas, r: List_Rows, d: Rows_Paint) {
+	restore_rows(c, d.clip)
 	draw_scroll_bar(c, d.bar, r.v.dragging)
 }
 
@@ -212,6 +235,12 @@ lists_animating :: proc(e: ^Editor) -> bool {
 		if e.settings.page == .Shortcuts {v = &e.shortcuts.panel.viewport}
 		return v.goal != v.offset
 	}
+	if e.space.geometry.visible[.Arrangement] &&
+	   e.nav.tracks.motion.goal != e.nav.tracks.motion.offset {return true}
+	if e.space.geometry.visible[.Roll] &&
+	   e.grid.pattern != nil &&
+	   len(e.grid.rows) > 0 &&
+	   e.nav.keys.motion.goal != e.nav.keys.motion.offset {return true}
 	v := browser_dock_rows(e).v
 	return v != nil && v.goal != v.offset
 }

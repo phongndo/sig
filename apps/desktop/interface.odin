@@ -195,35 +195,40 @@ Layout :: struct {
 	split, lane, track_count, pad_top, pad_height, velocity, bottom, keys, height: int,
 }
 
+arrangement_layout :: proc(e: ^Editor, height: int) -> Layout {
+	available := max(1, height - LANES)
+	total := len(e.current.project.tracks)
+	rows := clamp(total, 1, max(1, available / 44))
+	limit := 420 if recording_lane(e) else 86
+	// While scrolling, reveal another partial lane instead of stretching
+	// every lane whenever the panel crosses a whole-row boundary.
+	lane := 44 if total > rows else clamp(available / rows, 28, limit)
+	return {split = height, track_count = rows, lane = lane, bottom = height}
+}
+
+detail_layout :: proc(e: ^Editor, height: int, view: View) -> Layout {
+	top := TABS + 30
+	if view == .Roll {top += 34}
+	velocity := height - clamp((height - top) / 4, 42, 115)
+	pad := clamp((velocity - top - 4) / max(len(e.grid.rows), 1), 19, 38)
+	key_height := clamp((velocity - top) / 16, 13, 20)
+	return {
+		TABS - 48,
+		0,
+		0,
+		top,
+		pad,
+		velocity,
+		height,
+		clamp((velocity - top) / key_height, 1, 128),
+		key_height,
+	}
+}
+
 layout :: proc(c: ^Canvas, e: ^Editor) -> Layout {
 	if c.local {
-		if c.oy == HEADER {
-			available := max(1, c.h - LANES)
-			rows := clamp(len(e.current.project.tracks), 1, max(1, available / 44))
-			limit := 420 if recording_lane(e) else 86
-			return {
-				split = c.h,
-				track_count = rows,
-				lane = clamp(available / rows, 28, limit),
-				bottom = c.h,
-			}
-		}
-		top := TABS + 30
-		if e.view == .Roll {top += 34}
-		velocity := c.h - clamp((c.h - top) / 4, 42, 115)
-		pad := clamp((velocity - top - 4) / max(len(e.grid.rows), 1), 19, 38)
-		key_height := clamp((velocity - top) / 16, 13, 20)
-		return {
-			TABS - 48,
-			0,
-			0,
-			top,
-			pad,
-			velocity,
-			c.h,
-			clamp((velocity - top) / key_height, 1, 128),
-			key_height,
-		}
+		if c.oy == HEADER {return arrangement_layout(e, c.h)}
+		return detail_layout(e, c.h, e.view)
 	}
 	count := clamp(len(e.current.project.tracks), 3, clamp((c.h - 516) / 64, 4, 7))
 	if e.view == .Mixer {count = min(count, max(1, (c.w - SIDE - 184) / 130))}

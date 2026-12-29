@@ -36,9 +36,9 @@ begin_blank :: proc(c: ^Canvas, e: ^Editor, d: ^Drag, mod: s.Keymod, double: boo
 	if !double && mod & s.KMOD_SHIFT == {} {return false}
 	l := layout(c, e)
 	if c.my < LANES || c.my >= l.split || l.lane <= 0 || e.bars <= 0 {return false}
-	row := (c.my - LANES) / l.lane
-	track := e.first_track + row
-	if row >= l.track_count || track >= len(e.current.project.tracks) {return false}
+	rows := row_window(track_rows(e, l), LANES, len(e.current.project.tracks))
+	if rows.end == 0 || c.my >= row_y(rows, rows.end) {return false}
+	track := row_at(rows, c.my)
 	step := clip_step(e, mod)
 	tick := ruler_tick(c, e, c.mx, step)
 	d.clip = {
@@ -133,8 +133,8 @@ drag_clip :: proc(c: ^Canvas, e: ^Editor, l: Layout) {
 		g.length = clamp(d.initial + delta, min(d.initial, g.step), model.MAX_TICK - d.value)
 	case .Move, .Copy, .Link:
 		d.value = clamp(d.action.delta + delta, 0, model.MAX_TICK - g.length)
-		row := clamp((c.my - LANES) / max(1, l.lane), 0, max(0, l.track_count - 1))
-		d.row = min(e.first_track + row, len(e.current.project.tracks) - 1)
+		rows := row_window(track_rows(e, l), LANES, len(e.current.project.tracks))
+		if rows.end > 0 {d.row = row_at(rows, c.my)}
 	}
 }
 

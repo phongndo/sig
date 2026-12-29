@@ -132,7 +132,7 @@ choose_view :: proc(e: ^Editor, p: ws.Panel) {
 	e.space.focus = p
 	if view, ok := panel_view(p); ok {
 		e.space.view, e.view = view, view
-		if view == .Roll {limit_page(e); e.roll.center = true}
+		if view == .Roll {limit_page(e); if e.visible_keys == 0 {e.roll.center = true}}
 	}
 }
 

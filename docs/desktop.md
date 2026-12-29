@@ -89,7 +89,10 @@ Point at a beat before zooming. The beat stays under the pointer until
 the view reaches an edge. A pinch uses the pointer position at the start
 of the gesture on systems that supply SDL pinch events. Wheel zoom
 works with a mouse or trackpad. Fractional horizontal movement pans
-continuously. Vertical movement accumulates into whole tracks or keys.
+continuously. Scroll vertically between tracks or pitches. Both panels
+show partial rows as they cross the edge. A mouse wheel notch travels
+one row. Press to stop on the row you see. Keyboard navigation reveals the
+whole target row. Resizing the panel preserves the fraction in view.
 
 The command palette follows precise trackpad motion. On macOS, Sig enables
 [native momentum](https://wiki.libsdl.org/SDL3/SDL_HINT_MAC_SCROLL_MOMENTUM)
@@ -97,7 +100,8 @@ before video startup. Your gesture and its momentum stay in the original
 panel. A key, click or pinch cancels the glide. A click on a moving command
 uses its last displayed position. Precise scrolling over BPM leaves the
 tempo alone. Drag the BPM number to change it. In a list, each mouse wheel
-detent moves one row and carries forward the velocity from the previous detent. Drag the scrollbar or click
+detent moves one row and carries forward the velocity from the previous
+detent. Drag the scrollbar or click
 its rail for a longer jump. Page Up, Page Down, Home and End move the
 active selection. Scrolling alone never runs a command or loads a plug-in.
 Samples, library results, settings, plug-ins and templates use the same

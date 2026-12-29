@@ -22,7 +22,6 @@ Wheel_Gesture :: struct {
 
 wheel_begin :: proc(
 	c: ^Canvas,
-	e: ^Editor,
 	ev: s.MouseWheelEvent,
 	phase: Wheel_Phase,
 	mod: s.Keymod,
@@ -45,7 +44,6 @@ wheel_begin :: proc(
 				y     = int(ev.mouse_y),
 				mod   = mod,
 			}
-			e.nav.rows = 0
 		}
 		g.last = now
 	case .Momentum:

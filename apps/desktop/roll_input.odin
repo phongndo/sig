@@ -76,16 +76,13 @@ drag_note :: proc(c: ^Canvas, e: ^Editor, l: Layout) {
 	step := 1 if r.loose else snap_ticks(e)
 	dx, dy := c.mx - d.x, c.my - d.y
 	raw := time_delta(roll_window(e), dx, c.w - LEFT - PAD, 1)
-	pitch :=
-		clamp(e.base, 0, 128 - l.keys) +
-		l.keys -
-		1 -
-		clamp((c.my - l.pad_top) / l.height, 0, l.keys - 1)
+	rows := key_window(e, l.pad_top, l.height)
+	pitch := 127 - row_at(rows, c.my)
 	switch r.mode {
 	case .None:
 	case .Marquee:
 		x := clamp(c.mx, LEFT, c.w - PAD)
-		y := clamp(c.my, l.pad_top, l.pad_top + l.keys * l.height)
+		y := clamp(c.my, l.pad_top, max(l.pad_top, l.velocity - 1))
 		r.box = {min(x, d.x), min(y, d.y), abs(x - d.x) + 1, abs(y - d.y) + 1}
 	case .Write:
 		if abs(dx) > 2 {
@@ -135,7 +132,7 @@ finish_note :: proc(e: ^Editor, d: Drag) {
 	case .Write:
 		items := [1]Phrase_Note{{0, d.row, default_velocity(e), drag.duration}}
 		if paste_phrase(e, items[:], drag.anchor) {
-			show_cursor(e, drag.anchor, d.row)
+			show_cursor(e, drag.anchor, d.row, false)
 			remember_length(e, drag.duration)
 		}
 	case .Resize:
@@ -157,7 +154,8 @@ finish_note :: proc(e: ^Editor, d: Drag) {
 		if drag.dt == 0 && drag.dk == 0 {return}
 		revision := e.current.revision
 		roll_mutation(e, drag)
-		if e.current.revision != revision {show_cursor(e, n.tick + drag.dt, n.key + drag.dk)}
+		if e.current.revision !=
+		   revision {show_cursor(e, n.tick + drag.dt, n.key + drag.dk, false)}
 	}
 }
 

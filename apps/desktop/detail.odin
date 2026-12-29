@@ -327,23 +327,16 @@ piano :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 			op    = .Octave,
 			delta = 12,
 		}}
-	if e.roll.center || (e.visible_keys != l.keys && e.drag.action.op == .None) {
-		e.visible_keys = l.keys
-		focus_pitch(e)
-		if e.roll.focused &&
-		   e.roll.selection.count == 1 &&
-		   (e.roll.pitch < e.base || e.roll.pitch >= e.base + l.keys) {
-			e.base = clamp(e.roll.pitch - l.keys / 2, 0, 128 - l.keys)
-		}
-		e.roll.center = false
-	}
-	base := clamp(e.base, 0, 128 - l.keys)
-	e.base = base
+	axis := pitch_rows(e, l)
+	advance_rows(c, e, axis)
+	rows := row_window(axis, l.pad_top, 128)
+	saved := clip_rows(c, {SIDE, l.pad_top, c.w - SIDE, axis.span})
+	defer restore_rows(c, saved)
 	color := sample_color(c, g.row)
-	for i in 0 ..< l.keys {
-		key := base + l.keys - 1 - i
+	for row in rows.first ..< rows.end {
+		key := 127 - row
 		black := key % 12 in bit_set[0 ..= 11]{1, 3, 6, 8, 10}
-		y := l.pad_top + i * l.height
+		y := row_y(rows, row)
 		fill(
 			c,
 			{LEFT, y, c.w - LEFT - PAD, l.height - 1},
@@ -373,7 +366,7 @@ piano :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 
 // Reference notes use absolute arrangement time. Their hit boxes never
 // intercept clicks and the velocity lane stays exclusive to the active sound.
-guides :: proc(c: ^Canvas, e: ^Editor, l: Layout, base: int) {
+guides :: proc(c: ^Canvas, e: ^Editor, l: Layout, rows: Row_Window) {
 	p := e.current.project
 	g := &e.grid
 	view := roll_window(e)
@@ -390,12 +383,10 @@ guides :: proc(c: ^Canvas, e: ^Editor, l: Layout, base: int) {
 			if i == g.clip_index && note.sample == p.samples[g.row].id {continue}
 			at := clip.tick + note.tick
 			end := at + (note.duration if note.duration > 0 else STEP)
-			if end <= start ||
-			   at >= last ||
-			   note.key < base ||
-			   note.key >= base + l.keys {continue}
+			row := 127 - note.key
+			if end <= start || at >= last || row < rows.first || row >= rows.end {continue}
 			x := LEFT + max(0, time_x(view, at, c.w - LEFT - PAD))
-			y := l.pad_top + (base + l.keys - 1 - note.key) * l.height
+			y := row_y(rows, row)
 			right := LEFT + min(c.w - LEFT - PAD, time_x(view, end, c.w - LEFT - PAD))
 			if right > x + 2 {fill(c, {x + 1, y + l.height / 2 - 2, right - x - 2, 4}, col)}
 			count += 1

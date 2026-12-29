@@ -23,7 +23,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
           [--offset N] [--limit N]                     (default 64, max 512)
   watch [--after N] [--after-id HEX] [--limit N] [--timeout-ms MS]
                                  Report the current or next committed revisions
-  query tracks|patterns|clips|notes|expression|samples|routes|effects|automation|presets
+  query tracks|patterns|clips|notes|expression|samples|routes|effects|automation|presets|freezes
         [--fields LIST] [--search TEXT] [--parameter gain_db|pan]
         [--pattern ID] [--track ID] [--sample ID] [--start-tick N] [--end-tick N]
         [--min-key N] [--max-key N] [--min-velocity N] [--max-velocity N]
@@ -44,6 +44,9 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
                    --output OUT.wav [--lane MIDI_SOUND_ID] [--in-mix] [--rate HZ] [--set ID=VALUE,...]
             All three accept [--plugin-id ID] and one trusted state source
               --state FILE | --project DIR.sigproj --preset ID [--expected-revision N]
+            bounce PLUGIN --project DIR.sigproj --track ID --expected-revision N
+                   --lane MIDI_SOUND_ID --preset LINKED_ID --freeze
+  lane bypass|enable|thaw TRACK SOUND   Control an existing instrument print
   au list | inspect MFR SUB | bounce MFR SUB SRC.wav --output DST.wav [--set K=V,...]
   track add ID [--name TEXT]     Add a mixer track
   track rename ID NAME           Keep ID and change the label
@@ -201,6 +204,7 @@ run :: proc(args: []string) -> int {
 		     "adopt-tempo",
 		     "adopt-meter",
 		     "transport",
+		     "freeze",
 		     "in-mix",
 		     "whole-pattern",
 		     "linked":
@@ -327,6 +331,9 @@ run :: proc(args: []string) -> int {
 	if "lane" in options && (cmd != "clap" && cmd != "vst3" || "track" not_in options) {
 		return usage(machine, "--lane requires a CLAP or VST3 bounce with --track")
 	}
+	if "freeze" in options &&
+	   cmd != "clap" &&
+	   cmd != "vst3" {return usage(machine, "--freeze requires a CLAP or VST3 instrument bounce")}
 	if "in-mix" in options && (cmd != "clap" && cmd != "vst3" || "track" not_in options) {
 		return usage(machine, "--in-mix requires a CLAP or VST3 bounce with --track")
 	}
@@ -748,7 +755,7 @@ run :: proc(args: []string) -> int {
 		}
 		batch["commands"] = json.Array{options}
 		options, method = batch, "apply"
-	case "track", "pattern", "note", "clip", "sound", "expression":
+	case "track", "pattern", "note", "clip", "sound", "expression", "lane":
 		if n < 3 || "id" in options {return usage(machine, "expected an action and positional ID")}
 		batch := edit_batch(&options)
 		id := pos[2]
@@ -762,6 +769,17 @@ run :: proc(args: []string) -> int {
 				if "bars" not_in options {options["bars"] = i64(1)}
 			} else {
 				op = fmt.aprintf("%s.create", cmd)
+			}
+		case "lane.bypass", "lane.enable", "lane.thaw":
+			if len(options) != 1 ||
+			   n != 4 {return usage(machine, "use sig lane bypass|enable|thaw TRACK SOUND")}
+			options = json.Object {
+				"track"  = id,
+				"sample" = pos[3],
+			}
+			if sub != "thaw" {
+				op = "lane.bypass"
+				options["bypassed"] = sub == "bypass"
 			}
 		case "sound.preset", "sound.detach":
 			if len(options) != 1 ||
@@ -892,6 +910,10 @@ execute_options :: proc(root, method: string, options: json.Object, machine: boo
 
 execute :: proc(root, method: string, args: []byte, machine: bool) -> int {
 	data, ok := api.call(root, method, args, "cli")
+	return show_response(method, data, ok, machine)
+}
+
+show_response :: proc(method: string, data: []byte, ok, machine: bool) -> int {
 	if machine {fmt.println(string(data))}
 	if machine && ok {return 0}
 	response, err := json.parse(data, .JSON, true)
@@ -915,6 +937,14 @@ execute :: proc(root, method: string, args: []byte, machine: bool) -> int {
 		show_library(obj)
 	case "library_save", "library_add":
 		fmt.printf("Saved %q to the library · %v bytes\n", obj["path"].(string), obj["bytes"])
+	case "lane_freeze":
+		fmt.printf(
+			"Frozen %s/%s · %d frames at 48 kHz · revision %d\n",
+			obj["track"].(string),
+			obj["sample"].(string),
+			obj["frames"].(i64),
+			obj["revision"].(i64),
+		)
 	case "clip_score", "preset_export":
 		fmt.printf("Wrote %s · revision %d\n", obj["output"].(string), obj["revision"].(i64))
 	case "undo",
@@ -1151,6 +1181,16 @@ show_project :: proc(obj: json.Object, data: []byte) {
 	for p in overview.plugin_presets {
 		on := p.track if p.track != "" else "unassigned"
 		fmt.printf("  preset   %-18s %-5s %-18s %s\n", p.id, p.format, on, p.name)
+	}
+	for f in overview.freezes {
+		fmt.printf(
+			"  frozen   %s/%s · %s · %.2f s%s\n",
+			f.track,
+			f.sample,
+			f.state,
+			f64(f.frames) / api.LANE_RATE,
+			" · WAV missing or changed" if f.missing else "",
+		)
 	}
 	for id in overview.missing_presets {fmt.printf("  missing  preset %s\n", id)}
 	for id in overview.missing {fmt.printf("  missing  assets/%s.wav\n", id)}

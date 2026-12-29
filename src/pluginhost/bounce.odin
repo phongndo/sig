@@ -20,6 +20,8 @@ Request :: struct {
 	project:           ^model.Project,
 	root, track, lane: string,
 	in_mix:            bool,
+	// Request a private, readable, bounded pre-fader print for the session.
+	freeze:            bool,
 	revision:          int,
 	rate:              int,
 	settings:          []Setting,

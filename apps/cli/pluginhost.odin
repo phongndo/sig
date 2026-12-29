@@ -35,6 +35,21 @@ plugin_command :: proc(
 	preset, selected := options["preset"].(string)
 	track, printing := options["track"].(string)
 	lane, instrument := options["lane"].(string)
+	freeze := "freeze" in options
+	if freeze &&
+	   (!printing ||
+			   !instrument ||
+			   !selected ||
+			   "set" in options ||
+			   "output" in options ||
+			   "in-mix" in options ||
+			   "rate" in options ||
+			   "state" in options) {
+		return usage(
+			machine,
+			"--freeze uses --track, --lane and the linked --preset at 48 kHz, without overrides or an output path",
+		)
+	}
 	if instrument && lane == "" {return usage(machine, "expected --lane MIDI_SOUND_ID")}
 	if printing {
 		if inspect ||
@@ -58,6 +73,7 @@ plugin_command :: proc(
 	if selected && "state" in options {return usage(machine, "choose either --preset or --state")}
 	for key in options {
 		if (selected || printing) && key == "expected-revision" {continue}
+		if freeze && key == "freeze" {continue}
 		if selected && key == "preset" ||
 		   printing && (key == "track" || key == "lane" || key == "in-mix") {continue}
 		if key == "plugin-id" || key == "state" {continue}
@@ -121,7 +137,15 @@ plugin_command :: proc(
 		return 0
 	}
 	req.output, _ = options["output"].(string)
-	if req.output == "" {return usage(machine, "--output FILE is required")}
+	if freeze {
+		if _, why := api.lane_source(req.project, track, lane, preset); why != "" {
+			return plugin_failure(machine, why, "invalid", req.revision)
+		}
+		// Only the temporary writer in this project directory is used.
+		// Its placeholder leaf is never committed or opened by path.
+		req.output = fmt.aprintf("%s/print.wav", root)
+		req.rate, req.freeze = api.LANE_RATE, true
+	} else if req.output == "" {return usage(machine, "--output FILE is required")}
 	if save {
 		if len(args) != 2 {return usage(machine, "save-state accepts one trusted plug-in path")}
 	} else if len(args) == 3 {
@@ -195,6 +219,41 @@ plugin_command :: proc(
 	defer files.discard(&writer)
 	rep, err := host.stage_bounce(req, &writer)
 	if err != "" {return plugin_failure(machine, err, "audio", req.revision if printing else -1)}
+	if freeze {
+		if rep.sample_rate != api.LANE_RATE ||
+		   rep.tap != "pre-fader" ||
+		   rep.rendered_frames < 1 ||
+		   rep.rendered_frames > api.LANE_MAX_FRAMES {
+			return plugin_failure(
+				machine,
+				"freeze requires a 48 kHz print up to ten minutes",
+				"audio",
+				req.revision,
+			)
+		}
+		if rep.clipped_frames > 0 {
+			return plugin_failure(
+				machine,
+				fmt.aprintf("%d clipped frames. Reduce instrument gain.", rep.clipped_frames),
+				"audio",
+				req.revision,
+			)
+		}
+		r, stamp, ok := files.borrow_staged(&writer, 44 + rep.rendered_frames * 4)
+		if !ok {return plugin_failure(machine, "cannot inspect staged print", "io", req.revision)}
+		args := make(json.Object)
+		args["track"], args["sample"], args["preset"], args["expected_revision"] =
+			track, lane, preset, i64(req.revision)
+		result, success := api.call_object(
+			root,
+			"lane_freeze",
+			args,
+			"cli",
+			{take_stamp = &stamp, staged_lane = &r},
+			previous = &keep,
+		)
+		return show_response("lane_freeze", result, success, machine)
+	}
 	if code := publish_bounce(&writer, root, keep.manifest, machine); code != 0 {return code}
 	if machine {return plugin_json(rep)}
 	if instrument {

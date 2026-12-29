@@ -1,5 +1,6 @@
 """Exercise the installed CLI using only synthetic, locally compiled modules."""
 
+import hashlib
 import json
 import os
 import plistlib
@@ -17,8 +18,8 @@ from pathlib import Path
 sig = Path(sys.argv[1]).resolve()
 
 
-def run(*args, code=0):
-    proc = subprocess.run([sig, *args, "--json"], capture_output=True, timeout=15)
+def run(*args, code=0, env=None):
+    proc = subprocess.run([sig, *args, "--json"], capture_output=True, timeout=15, env=env)
     assert proc.returncode == code, (args, proc.returncode, proc.stdout, proc.stderr)
     value = json.loads(proc.stdout)
     assert value["ok"] == (code == 0), value
@@ -140,7 +141,7 @@ def initial_timing(root, kind, path, tone_id):
     assert read(out, 44001, 1455) == [(0, 0)] * 44 + [(8192, -4096)] * 1408 + [(0, 0)] * 3
 
 
-def stale_bounce(manifest, folder, args):
+def stale_bounce(manifest, folder, args, *, freeze=False):
     # Same length and same revision, but an external editor changed the
     # document after the snapshot. The writer must discard its staged file.
     before = manifest.read_bytes()
@@ -149,9 +150,16 @@ def stale_bounce(manifest, folder, args):
     wait = folder / "fixture-wait"
     wait.touch()
     log = folder / "fixture.log"
-    command = [sig, *args, folder / "stale.wav", "--rate", "44009", "--json"]
+    if freeze:
+        command = [sig, *args, "--json"]
+        env = dict(os.environ, SIG_TEST_FREEZE="wait")
+    else:
+        command = [sig, *args, folder / "stale.wav", "--rate", "44009", "--json"]
+        env = None
     with log.open("wb") as stderr:
-        child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=stderr, cwd=folder)
+        child = subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=stderr, cwd=folder, env=env
+        )
         try:
             deadline = time.monotonic() + 5
             while b"Track fixture ready" not in log.read_bytes():
@@ -256,6 +264,7 @@ def lane_print(root, kind, path, tone_id):
     assert info["mix_tail_frames"] == info["mix_latency_frames"] == 0
     assert info["rendered_frames"] == info["input_frames"] == 750
     assert read(mixed, 48000, 750) == [(min(x // 2, 32767), -x // 4) for x in raw] + [(0, 0)] * 450
+    lane_freeze(folder, kind, path, tone_id)
     quiet = folder / "override.wav"
     run(*cmd, *pin, *preset, "--set", "10=0.125", "--output", quiet)
     assert read(quiet, 48000, 300)[50] == (4096, -2048)
@@ -314,6 +323,295 @@ def lane_print(root, kind, path, tone_id):
     rev = edit(dict(op="clip.move", id="clip", track="src", tick=1152000))
     result = run(*missing, "--expected-revision", str(rev), "--output", bad, code=1)
     assert "10 minutes" in result["error"]["message"] and not bad.exists()
+
+
+def lane_freeze(folder, kind, path, tone_id):
+    # Keep the ordinary lane bounce fixture untouched. This branch uses the
+    # same expressive part at a level low enough to stay exact through PCM16.
+    work = folder / "Freeze"
+    work.mkdir()
+    project = work / "Song.sigproj"
+    shutil.copytree(folder / project.name, project)
+    env = dict(os.environ, SIG_CONFIG_HOME=str(work / "config"), SIG_TEST_FREEZE="delay")
+    manifest = project / "project.json"
+    p = ["--project", project]
+    lane = ["--track", "src", "--lane", "lane"]
+
+    def call(*args, code=0):
+        return run(*p, *args, env=env, code=code)
+
+    def edit(*commands):
+        batch = work / "edit.json"
+        batch.write_text(json.dumps(dict(version=1, commands=commands)))
+        return call("apply", batch)["revision"]
+
+    def pin(rev):
+        return ["--expected-revision", str(rev)]
+
+    synth = work / "Soft.sigstate"
+    run(kind, "save-state", path, "--plugin-id", tone_id, "--set", "10=0.0625", "--output", synth)
+    rev = call("preset", "import", synth, "--id", "soft")["revision"]
+    cmd = [kind, "bounce", path, *lane]
+    print_lane = [*cmd, "--preset", "soft"]
+    commit = [*print_lane, "--freeze"]
+    call(*commit, *pin(rev), code=2)  # not linked yet
+    rev = edit(
+        dict(op="clip.remove", id="mute"),
+        dict(op="sound.create", id="other", name="Other", kind="midi"),
+        dict(op="sound.preset", sample="lane", preset="soft"),
+        dict(
+            op="expression.update",
+            pattern="part",
+            id="e6",
+            kind="bend",
+            tick=6,
+            value=2048,
+            phase="before",
+        ),
+        dict(op="effect.insert", track="src", id="guard", kind="limiter", asset=""),
+        dict(op="parameter.set", effect="guard", name="lookahead_ms", value=2),
+    )
+    before = manifest.read_bytes()
+    files = set(project.rglob("*"))
+    rejected = work / "unexpected.wav"
+    call(*commit, code=2)
+    call(*commit, *pin(rev - 1), code=3)
+    call(*cmd, "--freeze", *pin(rev), code=2)
+    call(*cmd, "--freeze", "--preset", "quarter", *pin(rev), code=2)
+    for flags in [
+        ("--set", "10=0.5"),
+        ("--state", synth),
+        ("--rate", "48000"),
+        ("--output", rejected),
+        ("--in-mix",),
+        ("--dry-run",),
+    ]:
+        call(*commit, *pin(rev), *flags, code=2)
+    wrong_class = run(kind, "inspect", path)["id"]
+    call(*commit, *pin(rev), "--plugin-id", wrong_class, code=1)
+    stale_bounce(manifest, work, [*p, *commit, *pin(rev)], freeze=True)
+    assert manifest.read_bytes() == before and set(project.rglob("*")) == files
+    assert not rejected.exists()
+
+    # A three-frame tail follows a 300-frame note sequence. Neither the
+    # 512-frame plug-in delay nor the 96-frame strip lookahead may move it.
+    dry, mix = work / "dry.wav", work / "mix.wav"
+    dry_info = call(*print_lane, *pin(rev), "--output", dry)
+    assert dry_info["latency_frames"] == 512 and dry_info["tail_frames"] == 3
+    # On channel 16 each bend replaces Level. The last chord has two voices.
+    raw = [0] * 50 + [2048] * 75 + [16384] * 25 + [0] * 50 + [8192] * 100
+    assert read(dry, 48000, 303) == [(x, -x // 2) for x in raw] + [(0, 0)] * 3
+    mix_info = call(*print_lane, *pin(rev), "--in-mix", "--output", mix)
+    assert mix_info["mix_latency_frames"] == 96
+    assert read(mix, 48000, 303) == [(x // 2, -x // 4) for x in raw] + [(0, 0)] * 3
+    receipt = call(*commit, *pin(rev))
+    assert receipt["commands"] == 1 and receipt["revision"] == rev + 1
+    assert (receipt["track"], receipt["sample"], receipt["frames"]) == ("src", "lane", 303)
+    digest = hashlib.sha256(dry.read_bytes()).hexdigest()
+    assert receipt["wav_sha256"] == digest
+    asset = project / "assets" / f"{digest}.freeze.wav"
+    assert set(project.rglob("*")) == files | {asset} and asset.read_bytes() == dry.read_bytes()
+    rev = receipt["revision"]
+    frozen_mcp(project, work, mix, rev)
+    after = manifest.read_bytes()
+    doc = json.loads(after)
+    assert doc["undo"][-1]["project"] == json.loads(before)["project"]
+    original = dict(doc["project"])
+    (frozen,) = original.pop("freezes")
+    assert dict(original, freezes=[]) == doc["undo"][-1]["project"]
+    assert frozen["source_sha256"] == receipt["source_sha256"] and frozen["wav_sha256"] == digest
+
+    def status(state, current=True):
+        row = dict(
+            track="src",
+            sample="lane",
+            state=state,
+            frames=303,
+            bypassed=state == "bypassed",
+            current=current,
+        )
+        assert call("query", "freezes", "--track", "src", "--sample", "lane")["items"] == [row]
+        assert call("inspect")["freezes"] == [dict(row, missing=False)]
+
+    status("ready")
+    assert call("query", "freezes", "--fields", "wav_sha256,source_sha256")["items"] == [
+        dict(wav_sha256=digest, source_sha256=receipt["source_sha256"])
+    ]
+    assert call("query", "freezes", "--sample", "other")["items"] == []
+    stems = work / "feeds"
+    call("export", "stems", "--tap", "pre-master", "--output", stems)
+    assert (stems / "src.wav").read_bytes() == mix.read_bytes()
+    rendered = work / "frozen.wav"
+    call("render", "--output", rendered)
+    assert rendered.read_bytes() == mix.read_bytes()
+    # A new in-mix preview must replace the freeze, never double it.
+    rerun = work / "again.wav"
+    call(*print_lane, *pin(rev), "--in-mix", "--output", rerun)
+    assert rerun.read_bytes() == mix.read_bytes()
+    assert call("analyze", "peaks", "--mute-lanes", "src/lane")["peak"] == 0
+    for verb in ("bypass", "thaw"):
+        assert call("lane", verb, "src", "lane", *pin(rev), "--dry-run")["dry_run"]
+    assert manifest.read_bytes() == after
+
+    # Use an independent template copy for both portability and damage
+    # tests. A bad file with the right length and name must not be adopted.
+    copy = work / "Recalled.sigproj"
+    call("template", "save", "Frozen", *pin(rev))
+    run("template", "new", "Frozen", copy, env=env)
+    other = ["--project", copy]
+    portable = work / "portable.wav"
+    run(*other, "render", "--output", portable, env=env)
+    assert portable.read_bytes() == mix.read_bytes()
+    broken = copy / "assets" / asset.name
+    corrupt = bytearray(broken.read_bytes())
+    corrupt[-1] ^= 1
+    broken.write_bytes(corrupt)
+    run(*other, "render", "--output", rejected, env=env, code=1)
+    run(*other, *commit, *pin(0), env=env, code=2)
+    assert broken.read_bytes() == corrupt and asset.read_bytes() == dry.read_bytes()
+    assert (
+        not rejected.exists() and json.loads((copy / "project.json").read_bytes())["revision"] == 0
+    )
+    broken.unlink()
+    assert run(*other, "inspect", env=env)["freezes"][0]["missing"]
+
+    def control(verb, rev, code=0):
+        return call("lane", verb, "src", "lane", *pin(rev), code=code)["revision"]
+
+    def silent():
+        return call("analyze", "peaks")["peak"] == 0
+
+    rev = control("bypass", rev)
+    status("bypassed")
+    assert silent()
+    rev = control("enable", rev)
+    status("ready")
+    assert not silent()
+    rev = control("thaw", rev)
+    assert not call("query", "freezes")["items"] and silent() and asset.is_file()
+    rev = call("undo", *pin(rev))["revision"]
+    status("ready")
+    rev = call("redo", *pin(rev))["revision"]
+    assert not call("query", "freezes")["items"] and silent()
+    call("undo", *pin(rev))
+
+    # Mixer edits are post-print. A change to note placement invalidates
+    # the source even when the linked preset and project tempo are stable.
+    edit(dict(op="mixer.mute", track="src", value=True))
+    status("ready")
+    assert silent()
+    edit(
+        dict(op="mixer.mute", track="src", value=False),
+        dict(op="mixer.set", track="src", gain_db=0, pan=0),
+    )
+    status("ready")
+    assert call("analyze", "peaks")["peak"] == 0.5
+    rev = edit(dict(op="clip.move", id="clip", track="src", tick=3))
+    status("stale", False)
+    for args in [("render",), ("export", "stems")]:
+        result = call(*args, "--output", rejected, code=1)
+        assert "stale" in result["error"]["message"] and not rejected.exists()
+    rev = control("bypass", rev)
+    status("bypassed", False)
+    assert silent()
+    control("enable", rev, code=2)
+    assert call("inspect")["revision"] == rev
+    latest = call(*commit, *pin(rev))
+    assert latest["source_sha256"] != receipt["source_sha256"] and latest["wav_sha256"] != digest
+    assert latest["frames"] == 328 and asset.read_bytes() == dry.read_bytes()
+    assert not silent()
+
+    # A master limiter cannot undo a clipped pre-fader conversion.
+    # The linked synth maps the wheel to 16,383/16,384 on each note.
+    rev = edit(
+        dict(
+            op="expression.update",
+            pattern="part",
+            id="e6",
+            kind="bend",
+            tick=6,
+            value=16383,
+            phase="before",
+        )
+    )
+    before = manifest.read_bytes()
+    files = set(project.rglob("*"))
+    refused = call(*commit, *pin(rev), code=1)
+    assert "clipped" in refused["error"]["message"]
+    assert before == manifest.read_bytes() and set(project.rglob("*")) == files
+
+
+def frozen_mcp(project, work, mix, rev):
+    """Take the verified project to a host with no preset or module."""
+    from query import mcp, mcp_raw
+
+    target = work / "Portable.sigproj"
+    shutil.copytree(project, target, ignore=shutil.ignore_patterns("*.sigstate"))
+    manifest = target / "project.json"
+    before = manifest.read_bytes()
+    docs = mcp(target, "schema")["commands"]
+    assert docs["lane.bypass"] == {"track": "string", "sample": "string", "bypassed": "boolean"}
+    assert "lane.thaw" in docs and "lane.freeze" not in docs
+    assert not any(t["name"] == "sig_lane_freeze" for t in mcp_raw(target, "tools/list")["tools"])
+    assert mcp(target, "inspect")["missing_presets"]
+    fields = "track,sample,state,current,source_sha256,wav_sha256"
+    q = mcp(target, "query", kind="freezes", fields=fields, sample="lane", track="src")
+    assert q == run(
+        "--project",
+        target,
+        "query",
+        "freezes",
+        "--fields",
+        fields,
+        "--sample",
+        "lane",
+        "--track",
+        "src",
+    )
+    assert q["total"] == 1 and q["items"][0]["state"] == "ready"
+    mcp(target, "render", output="agent.wav", rate=48000)
+    assert (target / "renders" / "agent.wav").read_bytes() == mix.read_bytes()
+
+    def apply(*commands, ok=True, dry=False):
+        return mcp(
+            target,
+            "apply",
+            ok=ok,
+            version=1,
+            expected_revision=rev,
+            dry_run=dry,
+            commands=list(commands),
+        )
+
+    lane = dict(track="src", sample="lane")
+    bypass = dict(op="lane.bypass", bypassed=True, **lane)
+    thaw = dict(op="lane.thaw", **lane)
+    apply(dict(op="lane.freeze", path="agent.wav", **lane), ok=False)
+    apply(bypass, dict(op="lane.thaw", track="missing", sample="lane"), ok=False)
+    assert apply(thaw, dry=True)["dry_run"] and manifest.read_bytes() == before
+    rev = apply(bypass)["revision"]
+    assert run("--project", target, "analyze", "peaks")["peak"] == 0
+    printed = target / "assets" / (q["items"][0]["wav_sha256"] + ".freeze.wav")
+    trusted = printed.read_bytes()
+    disabled = manifest.read_bytes()
+    printed.write_bytes(trusted[:-1] + bytes([trusted[-1] ^ 1]))
+    apply(dict(op="lane.bypass", bypassed=False, **lane), ok=False)
+    assert manifest.read_bytes() == disabled
+    printed.write_bytes(trusted)
+    rev = run("--project", target, "lane", "enable", "src", "lane")["revision"]
+    assert mcp(target, "query", kind="freezes")["items"][0]["state"] == "ready"
+    rev = apply(dict(op="clip.mute", id="clip", value=True))["revision"]
+    assert mcp(target, "query", kind="freezes")["items"][0]["state"] == "muted"
+    assert run("--project", target, "analyze", "peaks")["peak"] == 0
+    rev = apply(dict(op="clip.mute", id="clip", value=False))["revision"]
+    assert mcp(target, "query", kind="freezes")["items"][0]["current"]
+    rev = apply(dict(op="clip.remove", id="clip"))["revision"]
+    assert not mcp(target, "inspect")["freezes"]
+    rev = mcp(target, "history", action="undo", expected_revision=rev)["revision"]
+    assert mcp(target, "query", kind="freezes")["items"][0]["current"]
+    rev = apply(thaw)["revision"]
+    assert mcp(target, "diff", undo=1)["items"][0]["kind"] == "freeze"
+    assert not mcp(target, "inspect")["freezes"]
 
 
 def track_print(root, kind, path, tone_id):

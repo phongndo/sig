@@ -17,10 +17,25 @@ timing_setup :: proc "contextless" (t: ^Timing, rate: f64) {
 	t^ = {
 		rate = int(rate),
 	}
+	wait := t.rate == 44009
+	// Freezing always uses 48 kHz. Let a single synthetic CLI process
+	// opt into the same timing probes without changing its actual rate.
+	if t.rate == 48000 {
+		context = runtime.default_context()
+		if probe, ok := os.lookup_env("SIG_TEST_FREEZE", context.allocator); ok {
+			defer delete(probe)
+			switch probe {
+			case "delay":
+				t.latency, t.tail = 512, 3
+			case "wait":
+				wait = true
+			}
+		}
+	}
 	if t.rate == 44002 {t.latency, t.tail = 512, 3}
 	// Test-only rendezvous in setup, before any audio processing. Give
 	// the CLI test a bounded opportunity to replace the manifest on disk.
-	if t.rate == 44009 {
+	if wait {
 		context = runtime.default_context()
 		fmt.eprintln("Track fixture ready")
 		for _ in 0 ..< 500 {

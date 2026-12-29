@@ -294,8 +294,35 @@ are `id,name,track,format,class_id`. Request `sha256,bytes` for content
 identity. Filter by track ID or search by name, ID, class or format.
 The metadata edits accept dry runs, revision checks and undo as part of
 a batch. `preset.assign` tags a preset with a track for browsing. It is
-independent of the `sound.preset` link on a MIDI sound. Neither operation
-loads plug-in code or changes a render.
+independent of the `sound.preset` link on a MIDI sound. Changing that link
+can make a frozen lane stale. Neither operation loads plug-in code.
+
+## Freeze an instrument
+
+Choose a trusted local instrument and the exact saved preset linked to
+the MIDI-only sound. Replace `12` with the revision from `sig inspect`.
+Use `vst3` in place of `clap` for a VST3 instrument.
+
+```sh
+sig --project Song.sigproj clap bounce ./Keys.clap --track lead --lane score \
+  --preset warm --expected-revision 12 --freeze
+sig --project Song.sigproj query freezes --track lead --sample score --json
+sig --project Song.sigproj lane bypass lead score
+sig --project Song.sigproj lane enable lead score
+sig --project Song.sigproj lane thaw lead score
+```
+
+`--freeze` commits a verified pre-fader WAV as one undoable edit. Use it
+without parameter overrides, state files, rate, output or in-mix options.
+[Freeze rules](frozen-audio.md) cover source edits, missing media, limits
+and how the print plays back. `--output` without `--freeze` is a separate
+[export](print-lane.md).
+
+For a batch, use `{"op":"lane.bypass","track":"lead","sample":"score","bypassed":true}`.
+Use `false` to enable it. `{"op":"lane.thaw","track":"lead","sample":"score"}`
+removes only the print. Query `freezes` for the track, sound, state,
+length in frames, bypass and source validity. Request `wav_sha256` and
+`source_sha256` explicitly when comparing print identities.
 
 ## Automate a fader
 

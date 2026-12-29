@@ -19,6 +19,11 @@ one trusted `--state FILE.sigstate` or `--preset ID`, then optionally
 override controls with `--set ID=VALUE,...`. Opening a project never starts
 a print. There is no MCP tool to execute the module.
 
+To hear the instrument on ordinary playback and pass the project to
+another musician, [freeze the lane](commands.md#freeze-an-instrument)
+with its linked preset. A freeze stores a single verified print in the
+project and keeps the notes editable.
+
 ## Choose what to hear
 
 - **Lane alone** is the default. The file starts at project frame zero and

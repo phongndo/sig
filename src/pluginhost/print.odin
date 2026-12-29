@@ -2,6 +2,7 @@ package pluginhost
 
 import "../audio"
 import "../files"
+import "../model"
 
 // Use the same real-time processor mode, 128-frame packets and scheduled
 // transport as Rehearse. Pull as fast as possible, without a device or ring.
@@ -13,6 +14,9 @@ stage_lane :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
 		return {}, "choose a MIDI lane, WAV, score or note source"
 	}
 	rate := req.rate if req.rate != 0 else 48000
+	if req.freeze && (rate != model.FREEZE_RATE || req.in_mix || len(req.settings) > 0) {
+		return {}, "freeze requires an unmodified 48 kHz pre-fader print"
+	}
 	s, why := plan_rehearsal(
 		req.project,
 		req.root,
@@ -27,6 +31,9 @@ stage_lane :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
 	defer close(inst)
 	if err := prepare_listener(s, inst, 128, req.settings, 1000); err != "" {return {}, err}
 	if s.frames <= 0 {return {}, "empty MIDI print"}
+	if req.freeze &&
+	   s.frames >
+		   model.MAX_FREEZE_FRAMES {return {}, "instrument print exceeds the freeze duration limit"}
 	if s.frames > ((1 << 32) - 44) / 4 {return {}, "MIDI print exceeds 4 GiB WAV limit"}
 	report := s.timing
 	report.ok, report.format, report.id = true, req.format, inst.info.id
@@ -37,7 +44,7 @@ stage_lane :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
 		report.in_mix = true
 		report.mix_latency_frames, report.mix_tail_frames = s.mix.latency, s.mix.tail
 	}
-	writer^, why = files.begin(req.output)
+	writer^, why = files.begin(req.output, readable = req.freeze)
 	if why != "" {return {}, why}
 	header := audio.header(rate, 2, s.frames)
 	if !files.write(writer, header[:]) {return {}, "cannot write WAV header"}

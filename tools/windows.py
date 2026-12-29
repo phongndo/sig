@@ -35,7 +35,9 @@ SUITES = (
 )
 # System imports used by the Windows 10/11 x64 release. Check the DLLs as
 # well as the executables so a vendor runtime cannot add a silent prerequisite.
+SYNC_DLL = "api-ms-win-core-synch-l1-2-0.dll"
 SYSTEM_DLLS = {
+    SYNC_DLL,
     "advapi32.dll",
     "bcrypt.dll",
     "dwmapi.dll",
@@ -151,6 +153,8 @@ def check_cross_runtime(folder, pair=True, portable=False):
             if key == "Name:":
                 dll = value.lower()
                 imported.add(dll)
+            elif dll == SYNC_DLL and value not in {"WakeByAddressSingle", "WakeByAddressAll"}:
+                raise SystemExit(f"Unexpected Windows synchronization import in {name}: {value}")
             elif dll in exports and value not in exports[dll]:
                 raise SystemExit(f"{name} needs {value}, missing in {dll}")
         if portable:
@@ -184,6 +188,18 @@ def cross_marker(stage):
     return marker
 
 
+def sync_import(stage):
+    # Odin core:sync links Synchronization.lib for the editor and test runner.
+    definition = stage / "sync.def"
+    definition.write_text(
+        f"LIBRARY {SYNC_DLL}\nEXPORTS\n WakeByAddressSingle\n WakeByAddressAll\n",
+        encoding="ascii",
+    )
+    lib = stage / "sync.lib"
+    run("llvm-dlltool", "-m", "i386:x86-64", "-d", definition, "-l", lib)
+    return lib
+
+
 def link_files(zig):
     """Build the standalone NTFS tests for the native release runner."""
     OUTPUT.mkdir(parents=True, exist_ok=True)
@@ -203,19 +219,11 @@ def link_files(zig):
             f"-path-prefix-map:{vendor_root().parent}=odin",
             f"-out:{obj}",
         )
-        # The testing runner needs the Windows synchronization API set.
-        definition = stage / "sync.def"
-        definition.write_text(
-            "LIBRARY api-ms-win-core-synch-l1-2-0.dll\nEXPORTS\n WakeByAddressSingle\n WakeByAddressAll\n",
-            encoding="ascii",
-        )
-        lib = stage / "sync.lib"
-        run("llvm-dlltool", "-m", "i386:x86-64", "-d", definition, "-l", lib)
         run(
             zig,
             "build-exe",
             *GNU_FLAGS,
-            lib,
+            sync_import(stage),
             "-municode",
             "--subsystem",
             "console",
@@ -313,6 +321,7 @@ def cross_link(zig, pair, portable=None, resource=None):
                 # Odin's shipped static .libs require the Microsoft CRT.
                 # Rebuild the same Windows backends using MinGW instead.
                 extra = [
+                    sync_import(stage),
                     "-ldwmapi",
                     "-luuid",
                     "-lwinmm",

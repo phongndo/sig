@@ -12,6 +12,7 @@ import "vendor:sdl3/ttf"
 
 // Run alone from the pinned shell on macOS with a display attached.
 // odin test apps/desktop -out:build/metal-scroll -o:speed -define:SIG_METAL_BENCH=true -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_TRACK_MEMORY=false -define:ODIN_TEST_NAMES=main.metal_scroll
+// SIG_METAL_EDITS=1 just bench-metal isolates pending saves during continuous redraw.
 // Measure private SDL packets from enqueue to RenderPresent return in a
 // hidden Metal window. Excludes digitizer, AppKit and screen scanout.
 when #config(SIG_METAL_BENCH, false) {
@@ -77,6 +78,30 @@ measure_metal :: proc(t: ^testing.T) {
 	event := s.RegisterEvents(3)
 	if !testing.expect(t, event != 0) {return}
 	period := i64(1e9 / f64(mode.refresh_rate))
+	if os.get_env("SIG_METAL_EDITS", context.temp_allocator) == "1" {
+		e.writes.enabled = true
+		// Simulate near-refresh trackpad input. Change the initial phase
+		// so an edit is not always queued at the same display boundary.
+		refresh := int(mode.refresh_rate + 0.5)
+		if !testing.expect(t, refresh >= 30 && refresh <= 360) {return}
+		offsets := [3]int{0, -1, 1}
+		for phase in 0 ..< 9 {
+			rate := refresh + offsets[phase % 3]
+			benchmark_scroll_stream(
+				t,
+				c,
+				e,
+				event,
+				period,
+				rate,
+				true,
+				true,
+				delay = i64(phase) * period / 9,
+				editing = true,
+			)
+		}
+		return
+	}
 	for continuous in ([2]bool{false, true}) {
 		// Sweep through every phase of a display cycle in one second.
 		refresh := int(mode.refresh_rate + 0.5)
@@ -195,6 +220,7 @@ benchmark_scroll_stream :: proc(
 	delay := i64(0),
 	kind := Scroll_Trace.Sweep,
 	legacy := false,
+	editing := false,
 ) {
 	scratch: vm.Arena
 	defer vm.arena_destroy(&scratch)
@@ -242,6 +268,8 @@ benchmark_scroll_stream :: proc(
 	updates, bundled, held := 0, 0, 0
 	rejected, tail_frames := 0, 0
 	warm :: 10
+	commits, initial := 0, e.current.revision
+	busy_frames, busy_repeats := 0, 0
 	for frames < len(interval) && packets < total && i64(s.GetTicksNS()) - first < 5_000_000_000 {
 		free_all(context.temp_allocator)
 		start := i64(s.GetTicksNS())
@@ -249,10 +277,25 @@ benchmark_scroll_stream :: proc(
 		budget := pace_wait(pace, start)
 		if budget > 0 && (continuous || pace.gather) {budgeted += 1}
 		wait := budget if continuous else i32(16)
+		busy := edit_busy(e)
+		if busy {wait = min(wait, 1)}
 		elapsed: i64
 		if wait > 0 {elapsed = -i64(s.GetTicksNS())}
 		ok := s.WaitEventTimeout(&ev, wait)
 		if wait > 0 {elapsed += i64(s.GetTicksNS())}
+		if editing {
+			_ = edit_poll(e)
+			// Sixteen evenly spaced edits through the ordinary writer,
+			// compiler and snapshot handoff on this temporary project.
+			if commits < 16 && packets >= 4 + commits * (total - 8) / 16 && !edit_busy(e) {
+				if edit(e, encode(struct {
+						op, track:    string,
+						gain_db, pan: f64,
+					}{"mixer.set", e.current.project.tracks[0].id, -3 - f64(commits % 2), 0})) {
+					commits += 1
+				}
+			}
+		}
 		scrolling, redraw, other := false, continuous, false
 		oldest, latest, key: i64
 		count := 0
@@ -275,7 +318,7 @@ benchmark_scroll_stream :: proc(
 					count += 1
 				} else {rejected += 1}
 				// Reproduce the old redraw policy without changing motion.
-				input = .Precise if accepted || legacy else .Discarded
+				input = .Precise if accepted || legacy && kind == .Grab else .Discarded
 			} else {
 				other = true
 				if u32(ev.type) == event + 2 {
@@ -310,6 +353,7 @@ benchmark_scroll_stream :: proc(
 			last_age = end - latest
 		}
 		if frames >= warm {
+			if busy {busy_frames += 1; if count == 0 {busy_repeats += 1}}
 			if count == 0 {repeats += 1} else {
 				bundled += count - 1
 				oldest_age[updates] = end - oldest
@@ -322,6 +366,13 @@ benchmark_scroll_stream :: proc(
 		draw_time[frames], present_time[frames] = ready - begin, end - ready
 		last = end
 		frames += 1
+	}
+	if editing {
+		testing.expect(
+			t,
+			wait_edits(e) && commits == 16 && e.current.revision == initial + 16 && !e.error,
+		)
+		fmt.printfln("edit pending %d repeats %d", busy_frames, busy_repeats)
 	}
 	if !testing.expect(t, frames > warm && packets == total) {return}
 	if kind == .Grab {

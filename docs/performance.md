@@ -635,6 +635,17 @@ Pacing reduced packet age at submission in these trials. Frame throughput
 also fell by up to 2.73 fps. The result depends on event phase, display
 and system load. Check both measures on visible windows before tuning.
 
+Run `SIG_METAL_EDITS=1 just bench-metal` for nine sweeps near the display
+frequency, each with sixteen edits sent to the normal writer. The test
+checks the revision after every sweep. It also counts frames that began
+with a pending edit and received no scroll packet after warmup. On the
+same M4 Max, seven of 266 pending frames repeated, across 2,160 packets
+at 119, 120 and 121 Hz. Total repeats also numbered seven. A separate
+paired experiment over 6,227 measured frames per policy found that
+waiting longer during writes reduced repeats in pending frames from
+16/568 to 10/605 but increased overall repeats from 16 to 26. Sig keeps
+the shorter wait. These counts depend on event phase and system load.
+
 ### Preview input and output checks
 
 Use `just bench-recording` for the separate

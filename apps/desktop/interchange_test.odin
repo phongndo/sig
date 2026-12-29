@@ -10,6 +10,27 @@ import "core:testing"
 import s "vendor:sdl3"
 
 @(test)
+drop_guide_meter :: proc(t: ^testing.T) {
+	e: Editor
+	e.grid.meter = {7, 8}
+	e.nav.timeline = {130, 3360}
+	g := &e.space.geometry
+	g.visible[.Arrangement] = true
+	g.panel_rects[.Arrangement] = {30, 120, GUTTER + 840 + PAD, 320}
+	x, y := 30 + GUTTER, 120 + TABS
+	testing.expect_value(t, file_target(&e, x, y, true).tick, 480)
+	testing.expect_value(t, file_target(&e, x + 150, y, true).tick, 960)
+	testing.expect_value(t, file_target(&e, x + 839, y, true).tick, 3360)
+	e.settings.current.clip_snap = {'b', 'a', 'r', 0}
+	testing.expect_value(t, file_target(&e, x, y, true).tick, 3360)
+	e.settings.current.clip_snap = {'o', 'f', 'f', 0}
+	free := file_target(&e, x + 10, y, true)
+	testing.expect(t, free.valid && !free.snapped && free.tick == 170)
+	g.visible[.Arrangement] = false
+	testing.expect(t, !file_target(&e, x, y, true).valid)
+}
+
+@(test)
 desktop_midi_interchange :: proc(t: ^testing.T) {
 	dir, err := os.mkdir_temp("", "sig-midi-ui-*", context.allocator)
 	if !testing.expect(t, err == nil) {return}
@@ -121,6 +142,21 @@ desktop_midi_interchange :: proc(t: ^testing.T) {
 	)
 	dispatch(&e, {op = .Undo})
 	testing.expect(t, len(e.current.project.tracks) == tracks)
+
+	// The preview and the edit use the same grid, with one independent
+	// Undo. Moving over the toolbar or the area after the ruler cancels it.
+	set_timeline(&e, view)
+	testing.expect(t, !file_target(&e, x, panel.y, true).valid)
+	testing.expect(t, !file_target(&e, panel.x + panel.w - PAD, y, true).valid)
+	testing.expect_value(t, file_target(&e, x, y, false).tick, at)
+	cue := file_target(&e, x, y, true)
+	beat := beat_ticks(&e)
+	testing.expect(t, cue.valid && cue.snapped && cue.tick != at)
+	testing.expect_value(t, cue.tick, ((at + beat / 2) / beat) * beat)
+	if !testing.expect(t, drop_on_timeline(&e, upper_midi, x, y, true) && !e.error) {return}
+	testing.expect_value(t, e.grid.clip.tick, cue.tick)
+	dispatch(&e, {op = .Undo})
+	testing.expect_value(t, len(e.current.project.tracks), tracks)
 
 	// Delay the import behind a write. Later panning must not move it.
 	e.writes.enabled = true

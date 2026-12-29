@@ -62,6 +62,13 @@ Pointer_Event :: struct {
 	using _: intrinsics.objc_object,
 }
 
+// During an external drag AppKit can handle modifier keys without
+// delivering the matching keyboard events to our SDL window.
+drop_shift_held :: proc() -> bool {
+	SHIFT :: 1 << 17
+	return intrinsics.objc_send(uint, Pointer_Event, "modifierFlags") & SHIFT != 0
+}
+
 @(private = "file")
 NSPoint :: struct {
 	x, y: f64,

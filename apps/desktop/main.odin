@@ -234,6 +234,7 @@ run :: proc(
 			case .QUIT, .WINDOW_CLOSE_REQUESTED:
 				return 0
 			case .WINDOW_FOCUS_LOST:
+				e.file_target = {}
 				c.wheel = {}
 				monitor_panic(&e)
 				navigation_cancel(&e)
@@ -273,12 +274,25 @@ run :: proc(
 				key_event(&e, event.key)
 			case .TEXT_INPUT:
 				if e.starter.active {starter_text(&e.starter, string(event.text.text))} else if e.settings.active {settings_text(&e, string(event.text.text))} else if e.plugin.active {plugin_text(&e, string(event.text.text))} else if e.space.colors.active {color_text(&e.space.colors, string(event.text.text))} else if e.space.naming {workspace_name(&e.space, string(event.text.text))} else if e.browser.searching {browser_text(&e, string(event.text.text))} else if e.palette.active {if !e.palette.binding {palette_input(&e.palette, string(event.text.text))}} else if e.rename.active {rename_input(&e.rename, string(event.text.text))}
-			case .DROP_FILE:
+			case .DROP_BEGIN, .DROP_COMPLETE, .WINDOW_MOUSE_LEAVE:
+				e.file_target = {}
+			case .DROP_POSITION, .DROP_FILE:
+				e.file_target = {}
 				if e.starter.active ||
 				   e.settings.active ||
 				   e.space.colors.active ||
 				   e.signature.open ||
 				   e.midi.menu {break}
+				when ODIN_OS == .Darwin {
+					snap := drop_shift_held()
+				} else {
+					snap := s.GetModState() & s.KMOD_SHIFT != {}
+				}
+				x, y := int(event.drop.x), int(event.drop.y)
+				if event.type == .DROP_POSITION {
+					if !record_busy(&e) {e.file_target = file_target(&e, x, y, snap)}
+					break
+				}
 				plugin_close(&e)
 				dismiss_layouts(&e)
 				close_commands(&e)
@@ -289,7 +303,7 @@ run :: proc(
 				if strings.has_suffix(
 					strings.trim_suffix(path, "/"),
 					".sigproj",
-				) {switch_project(&e, path, false)} else if !drop_on_timeline(&e, path, int(event.drop.x), int(event.drop.y)) {
+				) {switch_project(&e, path, false)} else if !drop_on_timeline(&e, path, x, y, snap) {
 					if drop_recording(
 						path,
 					) {starter_open(&e, .Recording, path)} else {drop(&e, path)}

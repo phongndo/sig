@@ -369,6 +369,30 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		fill(c, {head, LANES - 18, 1, l.split - LANES + 18}, c.theme.playhead)
 		tri(c, head - 5, LANES - 21, head + 6, LANES - 21, head, LANES - 13, c.theme.playhead)
 	}
+	if e.file_target.valid {draw_file_guide(c, e, l)}
+}
+
+draw_file_guide :: proc(c: ^Canvas, e: ^Editor, l: Layout) {
+	if c.w <= LEFT + PAD {return}
+	at := e.file_target.tick
+	x := clamp(timeline_x(c, e, at), LEFT, c.w - PAD - 1)
+	y := LANES - 28
+	// The time belongs to the ruler. Keep it clear of the pointer and
+	// reserve the same width even when the bar or beat gains a digit.
+	fill(c, {SIDE, y, GUTTER - 1, 28}, c.theme.focus)
+	label(
+		c,
+		{SIDE + 11, y, 45, 28},
+		"Snap" if e.file_target.snapped else "Place",
+		c.theme.fg,
+		.Bold,
+	)
+	bar, beat := bar_ticks(e), beat_ticks(e)
+	stamp := fmt.tprintf("%03d.%02d.%04d", 1 + at / bar, 1 + at % bar / beat, at % beat)
+	figures(c, {SIDE + 55, y, GUTTER - 66, 28}, stamp, c.theme.fg, .Body)
+
+	fill(c, {x, y + 8, 1, l.bottom - y - 8}, c.theme.fg)
+	tri(c, x - 5, y + 2, x + 6, y + 2, x, y + 10, c.theme.fg)
 }
 
 timeline_head :: proc(c: ^Canvas, e: ^Editor) -> int {

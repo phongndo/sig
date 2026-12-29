@@ -8,8 +8,15 @@ channels.
 ## Add a track
 
 Drop a WAV, FLAC or MP3 on the Arrangement timeline, or place the playhead
-and press **Cmd/Ctrl+Alt+I**. To record a new performance directly into
-the arrangement, use [Record](inputs.md).
+and press **Cmd/Ctrl+Alt+I**. While dragging, the guide marks the insertion
+time and the ruler shows bar, beat and tick within the beat. The timeline
+stops following playback while the guide is visible. Release to place the
+file at that tick, or hold **Shift** before releasing to align to the
+nearest visible grid line. Choose Bar, Beat, Step or Off in **Settings →
+Editing → Clip snap**. MIDI drops use the same guide and keep leading rests.
+
+To record a new performance directly into the arrangement, use
+[Record](inputs.md).
 
 Read the current revision with `inspect`. For example, to add a vocal on
 the second bar of a project at revision 3, run

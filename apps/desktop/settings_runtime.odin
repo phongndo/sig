@@ -69,6 +69,7 @@ clip_grid :: proc(e: ^Editor) -> int {
 // Transport follow never moves editor selection or steals focus.
 follow_position :: proc(e: ^Editor) {
 	st := &e.settings
+	if e.file_target.valid {return}
 	if !st.current.follow_playhead || !transport_running(&e.rt) {st.initialized = false; return}
 	bar := e.tick / bar_ticks(e)
 	if !st.initialized || bar != st.last_bar {

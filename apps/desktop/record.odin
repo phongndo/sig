@@ -5,6 +5,7 @@ import "../../src/audio"
 import "../../src/model"
 import "core:encoding/json"
 import "core:fmt"
+import "core:math"
 import vm "core:mem/virtual"
 import "core:os"
 import "core:strings"
@@ -261,25 +262,50 @@ import_audio :: proc(e: ^Editor, path: string, tick: int) {
 	placement_start(e, path, tick = tick)
 }
 
-// A file over the time axis creates its own lane. Elsewhere keep the
-// existing instrument drop and New from recording workflows.
-drop_on_timeline :: proc(e: ^Editor, path: string, x, y: int) -> bool {
+File_Target :: struct {
+	valid, snapped: bool,
+	tick:           int,
+}
+
+// Both the insertion guide and the final edit resolve the coordinates
+// from SDL's DropEvent, independent of the last internal mouse motion.
+file_target :: proc(e: ^Editor, x, y: int, snap: bool) -> File_Target {
 	g := &e.space.geometry
-	if !g.visible[.Arrangement] {return false}
+	if !g.visible[.Arrangement] {return {}}
 	b := g.panel_rects[.Arrangement]
 	width := b.w - GUTTER - PAD
 	if width <= 0 ||
 	   x < b.x + GUTTER ||
 	   x >= b.x + b.w - PAD ||
 	   y < b.y + TABS ||
-	   y >= b.y + b.h {return false}
+	   y >= b.y + b.h {return {}}
+	view := timeline_window(e)
+	raw := time_at(view, x - b.x - GUTTER, width)
+	if step := clip_grid(e); snap && step > 1 {
+		// Do not cue an off-screen beat at a window edge. A boundary
+		// exactly on the right edge is the next visible bar's downbeat.
+		first := int(math.ceil(view.first / f64(step)))
+		last := min(int(view.first + view.span), model.MAX_TICK) / step
+		if first <= last {
+			line := clamp(int(raw / f64(step) + 0.5), first, last)
+			return {true, true, line * step}
+		}
+	}
+	return {true, false, clamp(int(raw + 0.5), 0, model.MAX_TICK)}
+}
+
+// A file over the time axis creates its own lane. Elsewhere keep the
+// existing instrument drop and New from recording workflows.
+drop_on_timeline :: proc(e: ^Editor, path: string, x, y: int, snap := false) -> bool {
+	target := file_target(e, x, y, snap)
+	if !target.valid {return false}
 	lower := strings.to_lower(path, context.temp_allocator)
 	is_score := midi_path(lower)
 	if !is_score &&
 	   !strings.has_suffix(lower, ".wav") &&
 	   !strings.has_suffix(lower, ".mp3") &&
 	   !strings.has_suffix(lower, ".flac") {return false}
-	tick := int(time_at(timeline_window(e), x - b.x - GUTTER, width) + 0.5)
+	tick := target.tick
 	if is_score {import_score(e, path, tick)} else {import_audio(e, path, tick)}
 	return true
 }

@@ -55,7 +55,7 @@ Plugin_Reply :: struct {
 	state_kind:                          string,
 	output, clip, sample:                string,
 	revision:                            int,
-	track, lane, tap:                    string,
+	track, lane, tap, media_sha256:      string,
 	in_mix:                              Maybe(bool),
 	mix_latency_frames, mix_tail_frames: Maybe(int),
 	sample_rate, input_frames:           int,
@@ -82,6 +82,8 @@ Plugin_Job :: struct {
 	root, source_id, filename, output:    string,
 	track, saved:                         string,
 	place_lane, freeze_lane:              bool,
+	source_print:                         bool,
+	parameter_serial:                     u64,
 	printed_stamp:                        files.Reader_Stamp,
 	in_mix:                               bool,
 	base:                                 ^Snapshot,
@@ -208,11 +210,28 @@ plugin_validate :: proc(job: ^Plugin_Job) -> string {
 		} else if r.in_mix != nil || r.mix_latency_frames != nil || r.mix_tail_frames != nil {
 			return "Unexpected full mix response"
 		}
+		tap := "pre-fader" if job.lane != "" else "post-fader"
+		if job.source_print {
+			if job.task != .Print ||
+			   job.in_mix ||
+			   job.track == "" ||
+			   job.lane != "" ||
+			   r.clip != "" ||
+			   r.sample != "" ||
+			   r.whole_pattern ||
+			   job.place_lane ||
+			   job.freeze_lane ||
+			   job.settings != "" ||
+			   !model.valid_preset_sha256(r.media_sha256) {return "Invalid source print"}
+			if r.clipped_frames >
+			   0 {return "Source print clipped. Reduce plug-in gain and save a new preset."}
+			tap = "pre-insert"
+		}
 		if job.track != "" &&
 		   (r.track != job.track ||
 				   r.lane != job.lane ||
 				   r.revision != job.revision ||
-				   r.tap != ("pre-fader" if job.lane != "" else "post-fader") ||
+				   r.tap != tap ||
 				   r.sample_rate != RATE ||
 				   r.input_frames <= 0 ||
 				   r.input_frames > audio.MAX_STEM_SECONDS * RATE ||
@@ -225,6 +244,7 @@ plugin_validate :: proc(job: ^Plugin_Job) -> string {
 				   r.rendered_frames > audio.MAX_STEM_SECONDS * RATE ||
 				   r.clipped_frames < 0 ||
 				   r.clipped_frames > r.rendered_frames) {
+			if job.source_print {return "Unexpected source print response"}
 			return(
 				"Unexpected MIDI lane render" if job.lane != "" else "Unexpected post-fader track render" \
 			)
@@ -301,7 +321,8 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 	if job.track != "" {
 		if !plugin_same_project(job) {return "Project changed. Reopen Plug-ins."}
 		if job.task == .Print && job.output != "" {
-			if job.freeze_lane {return "Freeze requires a fresh print"}
+			if job.freeze_lane ||
+			   job.source_print {return "Reversible prints require a fresh render"}
 			if problem := plugin_validate(job); problem != "" {return problem}
 			return plugin_print(job)
 		}
@@ -329,22 +350,24 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 	command := "inspect" if inspect else "save-state" if job.task == .Save else "bounce"
 	append(&args, job.cli, job.format, command, job.path, "--json")
 	if job.id != "" {append(&args, "--plugin-id", job.id)}
-	if job.freeze_lane {
+	if job.freeze_lane || job.source_print {
 		// A recalled page borrows the same state through the worker join.
 		// Prove those exact bytes still belong to the linked preset before
-		// running any third-party code. Frozen renders have no overrides.
+		// running any third-party code. Reversible prints have no overrides.
 		if job.task != .Print ||
-		   !job.place_lane ||
+		   job.freeze_lane && job.source_print ||
+		   job.place_lane != job.freeze_lane ||
 		   job.in_mix ||
-		   job.lane == "" ||
+		   job.track == "" ||
+		   (job.lane != "") != job.freeze_lane ||
 		   job.preset.id == "" ||
 		   job.id != job.preset.class_id ||
 		   job.format != job.preset.format ||
 		   job.settings != "" ||
-		   job.output != "" {return "Invalid freeze source"}
+		   job.output != "" {return "Invalid preset print source"}
 		data, why := api.read_preset(job.root, job.preset)
 		if why != "" {return why}
-		if string(data) != string(job.state) {return "Recall the linked preset before freezing."}
+		if string(data) != string(job.state) {return "Recall the saved preset before printing."}
 	} else if job.task == .Inspect && job.preset.id != "" {
 		data, why := api.read_preset(job.root, job.preset)
 		if why != "" {return why}
@@ -356,7 +379,9 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 		job.state = data
 	}
 	input := ""
-	if len(job.state) > 0 {
+	if job.source_print {
+		append(&args, "--pre-insert", "--preset", job.preset.id)
+	} else if len(job.state) > 0 {
 		input = fmt.aprintf("%s/input.sigstate", dir)
 		if why := files.publish(input, job.state); why != "" {return why}
 	}
@@ -429,6 +454,7 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 	if job.track != "" {
 		// Both timing values are required even when the processor reports zero.
 		job.reply.revision, job.reply.latency_frames, job.reply.tail_frames = -1, -1, -1
+		if job.source_print {job.reply.clipped_frames = -1}
 	}
 	if why != "" || json.unmarshal(raw, &job.reply, .JSON) != nil {
 		if status != "" {return status}

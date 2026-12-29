@@ -83,7 +83,8 @@ Search commands with **Cmd/Ctrl+K**.
 - **Process a track or bus** with **Cmd/Ctrl+Alt+P** from Mixer. Open a
   trusted effect, choose [Track → In mix](docs/track-print.md) and press
   **Cmd/Ctrl+L** to listen. Adjust parameters, compare with **Cmd/Ctrl+B**
-  and print the result to a new WAV.
+  and print the result to a new WAV. To keep an effect before a track's
+  inserts and sends, use [Print source](docs/desktop-print.md).
 
 `just studio` creates or reopens `Afterglow.sigproj` in this directory.
 Choose **New with these sounds** to start with this kit or **New project**

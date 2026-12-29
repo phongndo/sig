@@ -399,7 +399,7 @@ plugin_dialog :: proc(e: ^Editor, kind: Dialog_Kind, path: string) {
 }
 
 @(private)
-plugin_render :: proc(e: ^Editor, task: Plugin_Task) {
+plugin_render :: proc(e: ^Editor, task: Plugin_Task, source_print := false) {
 	b := &e.plugin
 	if !plugin_ready(b) || b.job != nil || e.current == nil {return}
 	if task == .Preview && !e.device {notice(&b.status, "No audio output available", true); return}
@@ -409,6 +409,10 @@ plugin_render :: proc(e: ^Editor, task: Plugin_Task) {
 		notice(&b.status, "Project changed. Reopen Plug-ins to use the new revision.", true)
 		return
 	}
+	if source_print {
+		if task != .Print || !plugin_number_done(b) {return}
+		if why := source_problem(e); why != "" {notice(&b.status, why, true); return}
+	}
 	if b.input == .Song {
 		if task == .Preview {plugin_listen_toggle(e)} else {
 			plugin_song_print(e, .Mix if task == .Print else .Place)
@@ -416,7 +420,7 @@ plugin_render :: proc(e: ^Editor, task: Plugin_Task) {
 		return
 	}
 	if task == .Print && b.input != .Track {return}
-	if b.input == .Track {
+	if b.input == .Track && !source_print {
 		if why := plugin_track_problem(e, task); why != "" {
 			notice(&b.status, why, !b.in_mix || task != .Add)
 			return
@@ -437,6 +441,11 @@ plugin_render :: proc(e: ^Editor, task: Plugin_Task) {
 		#partial switch b.input {
 		case .Track:
 			job.track = strings.clone(listen_id(&b.track))
+			if source_print {
+				job.source_print, job.parameter_serial, job.preset =
+					true, b.parameter_serial, b.page.preset
+				if job.settings != "" {job.err = PRINT_CHANGED}
+			}
 			job.in_mix = b.in_mix
 			job.inode, job.modified = b.inode, b.modified
 			track := e.current.project.tracks[model.index(e.current.project.tracks, job.track)]
@@ -470,6 +479,7 @@ plugin_render :: proc(e: ^Editor, task: Plugin_Task) {
 	// Reuse the exact auditioned take, including any randomized synthesis.
 	if prior := b.staged;
 	   prior != nil &&
+	   !source_print &&
 	   (task == .Add || task == .Print) &&
 	   prior.root == job.root &&
 	   prior.revision == job.revision &&
@@ -645,6 +655,11 @@ plugin_poll :: proc(e: ^Editor) -> bool {
 		)
 		plugin_release(job)
 	case .Print:
+		if job.source_print {
+			attach_source(e, job)
+			plugin_release(job)
+			return true
+		}
 		if job.place_lane {
 			plugin_song_place(e, job)
 			plugin_release(job)

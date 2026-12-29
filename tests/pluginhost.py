@@ -1474,7 +1474,7 @@ def desktop(root, clap, vst, child):
             *flags,
             "-define:SIG_PLUGIN_TEST=true",
             f"-define:SIG_TEST_WINDOW_CHILD={child}",
-            "-define:ODIN_TEST_NAMES=main.plugin_desktop",
+            "-define:ODIN_TEST_NAMES=main.plugin_desktop,main.plugin_source_print",
             f"-out:{root}/desktop-tests{exe}",
         ],
         check=True,

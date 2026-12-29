@@ -69,15 +69,17 @@ mix_channel_view :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, a: 
 	row := clamp((b.h - 54) / 6, 23, 35)
 	right := b.x + b.w
 	enabled := ch.count < model.MAX_TRACK_EFFECTS && len(p.effects) < model.MAX_EFFECTS
-	mix_section(c, {b.x, b.y, b.w, 24}, "INSERTS")
-	label(
+	mix_section(
 		c,
-		{right - 110, b.y, 104, 24},
-		"PRE-FADER" if ch.row >= 0 else "POST-MIX",
-		c.theme.soft,
-		.Small,
-		true,
+		{b.x, b.y, b.w, 24},
+		"INSERTS   ·   PRE-FADER" if ch.row >= 0 && b.w >= 288 else "INSERTS",
 	)
+	if ch.row >= 0 {
+		w := min(154, b.w - 64)
+		source_summary(c, e, {right - w, b.y, w, 23}, ch, a)
+	} else {
+		label(c, {right - 110, b.y, 104, 24}, "POST-MIX", c.theme.soft, .Small, true)
+	}
 	y := b.y + 24
 	for i in 0 ..< model.MAX_TRACK_EFFECTS {
 		box := Box{b.x, y, b.w, row - 1}
@@ -207,6 +209,7 @@ mix_inspector :: proc(c: ^Canvas, e: ^Editor, panel: Box, ch: ^Mixer_Channel, a:
 	if m.page == .Effect && index < 0 || ch.row < 0 && (m.page == .Output || m.page == .Send) {
 		mix_page(m, .Channel)
 	}
+	if m.page == .Source && ch.row < 0 {mix_page(m, .Channel)}
 	if m.page == .Loudness && ch.row >= 0 {mix_page(m, .Channel)}
 	if m.page == .Channel {
 		mix_channel_view(c, e, b, ch, a)
@@ -217,6 +220,7 @@ mix_inspector :: proc(c: ^Canvas, e: ^Editor, panel: Box, ch: ^Mixer_Channel, a:
 		a^ = mix_button(.Page, int(back))
 	}
 	body := Box{b.x, b.y + 34, b.w, b.h - 34}
+	if m.page == .Source {source_panel(c, e, b, body, ch, a); return}
 	if m.page == .Loudness {measurement_panel(c, e, b, body, a); return}
 	p := e.current.project
 	title: string

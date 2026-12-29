@@ -370,6 +370,10 @@ effects. Use the manufacturer and subtype from the registry listing.
 
 ### Print a track or bus through an effect
 
+To keep a reversible effect at the start of a mixer channel, use
+[Print source](desktop-print.md) or [`--print-effect`](commands.md#print-a-channel-effect).
+For a separate file with the mixer already applied, use the steps below.
+
 Choose a saved mixer row by ID and name a trusted stereo effect. Use the
 revision reported by `inspect`. This command renders a new WAV without
 editing, soloing or replacing any part of the project.

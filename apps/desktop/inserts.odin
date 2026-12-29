@@ -23,6 +23,7 @@ mix_id :: proc(id: string) -> Mixer_Id {
 Mixer_Page :: enum {
 	Channel,
 	Loudness,
+	Source,
 	Effect,
 	Add,
 	Impulse,
@@ -50,6 +51,7 @@ Mixer_State :: struct {
 Mix_Op :: enum {
 	Inspect,
 	Measure,
+	Source,
 	Close,
 	Page,
 	Bank,
@@ -316,6 +318,8 @@ mix_action :: proc(e: ^Editor, a: Action) {
 	switch Mix_Op(a.delta) {
 	case .Inspect:
 		mix_focus(e, a.row)
+	case .Source:
+		if ch.row >= 0 && ch.row == a.col {source_action(e, &ch, Source_Action(a.row))}
 	case .Measure:
 		measurement_action(e, Measure_Action(a.row))
 	case .Close:
@@ -400,6 +404,8 @@ mixer_help :: proc(a: Action) -> string {
 		return(
 			"Drag up or right to increase    ·    Release to apply    ·    Right click to reset" \
 		)
+	case .Source:
+		return source_help(Source_Action(a.row))
 	case .Measure:
 		return measurement_help(Measure_Action(a.row))
 	case .Inspect:
@@ -457,6 +463,20 @@ mixer_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 		return true
 	}
 	switch m.page {
+	case .Source:
+		command: Source_Action
+		switch k {
+		case s.K_B:
+			command = .Bypass
+		case s.K_DELETE, s.K_BACKSPACE:
+			command = .Remove
+		case s.K_RETURN, s.K_KP_ENTER:
+			command = .Plugins
+		case:
+			return false
+		}
+		if !event.repeat && ch.row >= 0 {source_action(e, &ch, command)}
+		return true
 	case .Loudness:
 		if confirm {
 			if !event.repeat && can_measure(e) {
@@ -490,6 +510,7 @@ mixer_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 			return true
 		}
 	case .Channel:
+		if k == s.K_P && ch.row >= 0 {if !event.repeat {mix_page(m, .Source)}; return true}
 		if horizontal {
 			row := ch.row if ch.row >= 0 else len(p.tracks)
 			if ch.row >= 0 && m.bank.step > 0 {

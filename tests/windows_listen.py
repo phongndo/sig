@@ -32,6 +32,7 @@ def main():
             SIG_SAMPLE_LIBRARY=str(root / "Samples"),
             SIG_TEST_SONG="1",
             SIG_TEST_FROZEN="1",
+            SIG_TEST_PRINT="1",
             SDL_AUDIODRIVER="dummy",
             SDL_VIDEODRIVER="dummy",
             SDL_RENDER_DRIVER="software",
@@ -66,6 +67,7 @@ def main():
         )
         windows.check_listen(stage, True)
         windows.check_frozen(stage, pluginhost.sig, invoke)
+        windows.check_channel_print(stage)
         if manifest.read_bytes() != before:
             raise SystemExit("Listen changed the project")
 

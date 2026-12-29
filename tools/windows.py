@@ -27,6 +27,7 @@ LISTEN_TEST = Path("listen-test.exe")
 # Use the same names for the local rehearsal. Keep the SDL tests serial.
 DESKTOP_CASES = (
     "listen_release",
+    "plugin_source_print",
     "palette_batched_first_flick",
     "palette_cross_axis_burst",
     "navigation_cross_axis_burst",
@@ -627,6 +628,12 @@ def check_frozen(stage, cli, invoke):
     print("CLAP/VST3 desktop freeze, reprint, thaw, undo and CLI equivalence passed")
 
 
+def check_channel_print(stage):
+    check_snapshot(stage / "clap-source-print.png", 1060, 680)
+    check_snapshot(stage / "vst3-source-print.png", 2880, 1800)
+    print("CLAP/VST3 reversible pre-insert prints and mixer checks passed")
+
+
 def check_listen(stage, song):
     # Require both images so a filtered-out Odin test cannot look successful.
     check_snapshot(stage / "clap-listen.png", 1060, 680)
@@ -646,6 +653,7 @@ def smoke_listen(root, launcher, cli, env, fixtures, invoke, version):
     release = tuple(map(int, version.split(".")))
     song = release >= (0, 9, 0)
     frozen = release >= (0, 10, 0)
+    channel_print = release >= (0, 11, 0)
     manifest = listen_project(stage, cli, invoke)
     before = manifest.read_bytes()
     plugins = "Z:" + str(stage).replace("/", "\\") if launcher else str(stage)
@@ -657,6 +665,7 @@ def smoke_listen(root, launcher, cli, env, fixtures, invoke, version):
             SIG_PLUGIN_DIR=plugins,
             SIG_TEST_SONG="1" if song else "0",
             SIG_TEST_FROZEN="1" if frozen else "0",
+            SIG_TEST_PRINT="1" if channel_print else "0",
         ),
         timeout=120,
         check=True,
@@ -664,6 +673,8 @@ def smoke_listen(root, launcher, cli, env, fixtures, invoke, version):
     check_listen(stage, song)
     if frozen:
         check_frozen(stage, cli, invoke)
+    if channel_print:
+        check_channel_print(stage)
     if manifest.read_bytes() != before:
         raise SystemExit("Listen changed the project")
     print("Hidden desktop CLAP/VST3 Track, In mix, Listen, Bypass and Stop passed")

@@ -240,6 +240,12 @@ mixer_inspect :: proc(c: ^Canvas, e: ^Editor, row: int, b: Box, selected: bool, 
 	hot := over(c, b)
 	fill(c, b, c.theme.armed if selected else (c.theme.hover if hot else c.theme.focus))
 	label(c, b, "FX", c.theme.accent if active || selected else c.theme.dim, .Small, true)
+	if row >= 0 && len(p.prints) > 0 {
+		if i := model.print_index(p, id); i >= 0 {
+			_, ink, _ := source_state(c, e, row, i)
+			fill(c, {b.x + 2, b.y + b.h - 2, b.w - 4, 2}, ink)
+		}
+	}
 	if hot {a^ = mix_button(.Inspect, row)}
 }
 

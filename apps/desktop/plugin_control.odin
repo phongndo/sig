@@ -28,6 +28,7 @@ Plugin_Cmd :: enum {
 	Print,
 	Stem,
 	FreezeLane,
+	SourcePrint,
 	Key,
 	Duration,
 	Live,
@@ -275,8 +276,9 @@ plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 			plugin_set(b, i, b.page.reply.parameters[i].default_value)
 		}
 	case s.K_F:
-		if mod && fine && event.mod & s.KMOD_ALT == {} && !event.repeat && b.input == .Song {
-			plugin_song_print(e, .Freeze)
+		if mod && fine && event.mod & s.KMOD_ALT == {} && !event.repeat {
+			if b.input ==
+			   .Song {plugin_song_print(e, .Freeze)} else if b.input == .Track {plugin_render(e, .Print, true)}
 		}
 	case s.K_R:
 		if mod && !event.repeat {plugin_scan(e)}
@@ -425,6 +427,8 @@ plugin_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool) {
 		plugin_cycle_track(e, a.delta)
 	case .FreezeLane:
 		plugin_song_print(e, .Freeze)
+	case .SourcePrint:
+		plugin_render(e, .Print, true)
 	case .Stem:
 		plugin_song_print(e, .Stem)
 	case .Print:

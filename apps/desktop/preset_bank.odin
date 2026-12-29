@@ -377,7 +377,11 @@ preset_action :: proc(e: ^Editor, cmd: Plugin_Cmd, delta := 0) {
 		v := preset_selected(e)
 		if v == nil {return}
 		if cmd == .PresetDelete && model.preset_in_use(e.current.project, v.id) {
-			notice(&b.status, "Unlink this preset from its MIDI sounds first", true)
+			notice(
+				&b.status,
+				"Unlink MIDI sounds and remove source prints using this preset first",
+				true,
+			)
 			return
 		}
 		bank.selected, bank.track = mix_id(v.id), mix_id(v.track)

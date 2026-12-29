@@ -82,7 +82,14 @@ plugin_live_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 }
 
 @(private)
-plugin_live_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live: Monitor_View) {
+plugin_live_draw :: proc(
+	c: ^Canvas,
+	e: ^Editor,
+	a: ^Action,
+	panel: Box,
+	live: Monitor_View,
+	buttons_only := false,
+) {
 	b := &e.plugin
 	x, y := panel.x, panel.y + 499
 	button := Box{x + 16, y, 143, 32}
@@ -128,6 +135,7 @@ plugin_live_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live: M
 		)
 	}
 
+	if buttons_only {return}
 	x += PLUGIN_SPLIT + 16
 	top := Box{x, y - 3, 288, 19}
 	bottom := Box{x, y + 16, 288, 19}

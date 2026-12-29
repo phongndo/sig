@@ -136,6 +136,7 @@ plugin_track_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live: 
 	}
 	detail := "Through Master  ·  48 kHz" if b.in_mix else "Post-fader  ·  48 kHz"
 	if sample_problem != "" {detail = sample_problem}
+	if !b.in_mix && !live.active && over(c, source_box(panel)) {detail = "Pre-insert  ·  48 kHz"}
 	fitted_label(
 		c,
 		{x + 138, y + 459, 155, 20},
@@ -189,6 +190,6 @@ plugin_track_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live: 
 		.Plus,
 		"Add sample",
 		sample_problem == "",
-		true,
+		source_problem(e) != "",
 	)
 }

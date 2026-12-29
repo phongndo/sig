@@ -14,7 +14,7 @@ import "core:testing"
 // The split is inside both the worker block and the device packet.
 @(test)
 instrument_count_split :: proc(t: ^testing.T) {
-	for mode in 0 ..< 3 {
+	for mode in 0 ..< 4 {
 		backing := mode != 0
 		arena: vm.Arena
 		defer vm.arena_destroy(&arena)
@@ -33,6 +33,11 @@ instrument_count_split :: proc(t: ^testing.T) {
 			p.tempo_milli = 120000
 			p.tempo_points = []model.Tempo_Point{{480, 60000, 0}}
 			if !testing.expect(t, model.index_tempos(model.clock(&p))) {return}
+		}
+		if mode == 3 {
+			p.tempo_milli = 120000
+			p.meter_points = []model.Meter_Point{{960, 3, 8, 0}, {2400, 5, 4, 0}}
+			if !testing.expect(t, model.index_meters(model.meter_map(&p))) {return}
 		}
 		if backing {
 			p.patterns = []model.Pattern {
@@ -65,6 +70,14 @@ instrument_count_split :: proc(t: ^testing.T) {
 			) {return}
 			start = 60000 // Tick 1440, 1.25 seconds into this 7/8 pickup.
 		}
+		if mode == 3 {
+			// Map mismatch alone must also reject the instrument clock.
+			if !testing.expect(
+				t,
+				instrument_capture_begin(&c, root, rt, slot) != "" && c.job == nil,
+			) {return}
+			start = 96017
+		}
 		transport_seek(rt, start)
 		clock, issue := record_prepare(e)
 		if !testing.expect(
@@ -75,6 +88,11 @@ instrument_count_split :: proc(t: ^testing.T) {
 		if mode == 2 {
 			// 5280 ticks before zero + 480 at 120 BPM + 960 at 60 BPM.
 			testing.expect_value(t, clock.lead.waiting.left, u64(192000))
+		}
+		if mode == 3 {
+			// Tick 3840 is offset 1440 in 5/4. The 7/8 pickup ends
+			// at tick 960, so use its last beat at 480, plus 17 frames.
+			testing.expect_value(t, clock.lead.waiting.left, u64(84000))
 		}
 		if !testing.expect_value(
 			   t,

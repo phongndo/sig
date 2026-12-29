@@ -45,11 +45,16 @@ outside it. The footer shows the current bar and beat. **Stop** or a second
 press of **Record** during the count cancels without adding a file or edit.
 Recording while already playing always starts immediately.
 
-The count follows the tempo map for the one or two bars immediately
-before the start. If that extends before tick zero, Sig uses the starting
-tempo for the extra time. For a pickup between beats, the lead starts at
-the same position in the earlier bar. The lead runs straight through,
-even when the take starts at a loop boundary.
+Sig counts the actual preceding bars, following changes in tempo and
+time signature. A shortened bar counts as one bar. Before tick zero Sig
+extends the starting tempo and meter backwards. The lead runs straight
+through, even when the take starts at a loop boundary.
+
+For a pickup, Sig counts back one or two bars and uses the same number
+of ticks into that bar. If the offset falls outside the shorter bar, the
+count starts on its last beat. For example, recording from beat three of
+a 4/4 bar after 3/8 starts a one-bar count on the third eighth note.
+Sig preserves the fraction of a tick when you park between ticks.
 
 The first input packet starts the countdown. Sig counts frames on both
 48 kHz streams, using the project's tempo and time signature. The driver
@@ -57,8 +62,8 @@ can deliver the downbeat in the middle of a packet. Sig splits that packet,
 drops the lead from the saved WAV and starts any backing at the parked
 position. An empty arrangement still gets the count. The count requires
 a connected audio output. Changing the transport during the count can
-cancel the start. Sig cancels if the backing is late or its tempo map no
-longer matches the count.
+cancel the start. Sig cancels if the backing is late or its tempo or
+meter no longer matches the count.
 
 Separate device clocks, driver buffers and acoustics can shift the
 recorded performance. Check a loopback take before relying on placement
@@ -71,6 +76,11 @@ and released. A held note can span a tempo change. With playback stopped,
 the first note starts at tick zero and elapsed time follows the project's
 tempo map from there. Save the take before editing the map. If the map
 changed, restore it before keeping the take or play a new one.
+
+Changing time signatures leaves the performance ticks intact. **Keep take**
+uses the bar boundaries in effect when you save. It counts back from the
+bar of the last attack. A shortened bar counts as one bar. A note held
+past the end of the selected one, two or four bars ends at that boundary.
 
 A [recorded plug-in instrument](plugins.md#record-an-instrument) also saves
 a separate MIDI performance when note data is available. That file uses

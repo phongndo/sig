@@ -7,15 +7,19 @@ import "core:testing"
 import ma "vendor:miniaudio"
 import s "vendor:sdl3"
 
-@(private = "file")
+@(private)
 capture_plan :: proc(t: ^testing.T, p: ^model.Project) -> audio.Plan {
 	c := model.clock(p)
 	testing.expect(t, model.index_tempos(c))
+	grid := model.meter_map(p)
+	testing.expect(t, model.index_meters(grid))
 	return {
 		rate = RATE,
 		tempo_milli = c.base_milli,
 		tempo_points = c.points,
 		tempo_id = audio.tempo_id(c),
+		meter_id = audio.meter_id(grid),
+		meter_points = grid.points,
 		length = 192000,
 		frames = 192000,
 		beat_ticks = model.beat_ticks(p.meter),

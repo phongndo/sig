@@ -38,6 +38,9 @@ instrument_capture_begin :: proc(
 	// instrument graph even if it still has the same starting BPM.
 	if plan.tempo_id !=
 	   rt.click.map_id {return "Tempo changed before recording. Reopen the instrument."}
+	if plan.meter_id != rt.click.meter_id {
+		return "Meter changed before recording. Reopen the instrument."
+	}
 	clock := Capture_Clock {
 		lead   = lead,
 		anchor = &rt.click.anchor,

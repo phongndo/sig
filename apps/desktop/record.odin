@@ -92,15 +92,20 @@ record_clock :: proc(e: ^Editor) -> Capture_Clock {
 // anchor. The callback rechecks the anchor after announcing a read. Keep
 // this copy available even for a take parked without a playable plan.
 @(private)
-record_timeline :: proc(c: ^Click, timeline: model.Clock) -> bool {
-	if len(c.points) == 0 && len(timeline.points) == 0 {return true}
+record_timeline :: proc(c: ^Click, timeline: model.Clock, grid: model.Meter_Map) -> bool {
+	if len(c.points) + len(timeline.points) + len(c.meters) + len(grid.points) == 0 {return true}
 	if sync.atomic_load(&c.anchor.word) & 0x7ffff != 0 ||
 	   sync.atomic_load(&c.reading) {return false}
 	if len(c.points) != len(timeline.points) {
 		delete(c.points)
 		c.points = slice.clone(timeline.points)
 	} else {copy(c.points, timeline.points)}
+	if len(c.meters) != len(grid.points) {
+		delete(c.meters)
+		c.meters = slice.clone(grid.points)
+	} else {copy(c.meters, grid.points)}
 	c.map_id = audio.tempo_id(timeline)
+	c.meter_id = audio.meter_id(grid)
 	return true
 }
 
@@ -110,6 +115,7 @@ record_prepare :: proc(e: ^Editor) -> (clock: Capture_Clock, why: string) {
 	if !record_timeline(
 		&e.rt.click,
 		model.clock(e.current.project),
+		model.meter_map(e.current.project),
 	) {return {}, "Wait for the previous take to finish"}
 	bars := e.settings.current.recording_count_in_bars
 	if bars == 0 || transport_running(&e.rt) {return}
@@ -393,7 +399,9 @@ record_close :: proc(e: ^Editor) {
 	// The output device has joined before close_editor.
 	delete(e.rt.click.points)
 	e.rt.click.points = nil
-	e.rt.click.map_id = 0
+	delete(e.rt.click.meters)
+	e.rt.click.meters = nil
+	e.rt.click.map_id, e.rt.click.meter_id = 0, 0
 }
 
 // Reserve fixed positions so transients never shift the readout.
@@ -413,21 +421,21 @@ record_footer :: proc(c: ^Canvas, e: ^Editor) {
 	}
 	if s := sync.atomic_load(&e.rt.click.count.state); s.phase == .Counting {
 		clock := r.input.job.clock
-		pulses := clock.meter.numerator
-		ticks := model.bar_ticks(clock.meter)
 		phase := sync.atomic_load(&e.rt.click.count.pickup)
 		since := int(clock.lead.waiting.left) - int(s.left)
 		timeline := model.Clock{clock.tempo, e.rt.click.points}
 		tick := click_tick(since + phase, timeline, RATE)
-		pos := tick - click_tick(phase, timeline, RATE)
-		beat := tick %% ticks / model.beat_ticks(clock.meter)
+		measure := click_bar({clock.meter, e.rt.click.meters}, tick)
+		pulses := 1 + (measure.end - 1 - measure.start) / measure.beat_ticks
+		beat := (tick - measure.start) / measure.beat_ticks
+		number := 2 if s.bars == 2 && since >= e.rt.click.count.second else 1
 		ink := c.theme.accent
 		icon(c, {6, y, 24, FOOT}, .Clock, ink)
 		label(c, {33, y, 98, FOOT}, "Count-in", ink, .Bold)
 		figures(
 			c,
 			{132, y, 38, FOOT},
-			fmt.tprintf("%d/%d", clamp(pos / ticks + 1, 1, int(s.bars)), int(s.bars)),
+			fmt.tprintf("%d/%d", number, int(s.bars)),
 			c.theme.dim,
 			.Body,
 		)

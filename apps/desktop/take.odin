@@ -401,18 +401,23 @@ take_batch :: proc(
 	if t.count == 0 {return "", 0, "Play notes with Keys or a MIDI controller first"}
 	if t.tempo != p.tempo_milli ||
 	   !slice.equal(t.points, p.tempo_points) {return "", 0, "Tempo changed since this take"}
-	bar := model.bar_ticks(p.meter)
-	start := max(0, t.last / bar + 1 - bars) * bar
-	extent := t.last / bar + 1 - start / bar
-	max_extent := max(extent, min(bars, (model.MAX_TICK - start) / bar))
+	// Hits are timed in absolute ticks. Apply the meter in force at Keep,
+	// counting partial bars and limiting held tails to the selected window.
+	grid := model.meter_map(p)
+	if t.last >= model.MAX_TICK {return "", 0, "Take starts outside the timeline"}
+	last := model.bar_at(grid, t.last)
+	first := model.bar_number(grid, max(1, last.number + 1 - bars))
+	start := first.start
+	through := t.last
 	for i in 0 ..< t.count {
 		h := &t.notes[(t.head - t.count + len(t.notes) + i) % len(t.notes)]
-		if h.tick < start || h.duration <= 0 {continue}
-		last_occupied := h.tick + h.duration - 1
-		needed := last_occupied / bar + 1 - start / bar
-		extent = min(max_extent, max(extent, needed))
+		if h.tick >= start {through = max(through, h.tick + h.duration - 1)}
 	}
-	pattern_length := extent * bar
+	end := model.bar_at(grid, min(through, model.MAX_TICK - 1))
+	extent := min(bars, end.number - first.number + 1)
+	tail := model.bar_number(grid, first.number + extent - 1)
+	pattern_length := min(tail.end, model.MAX_TICK) - start
+	resize := pattern_length != extent * model.bar_ticks(p.meter)
 	// Keys and WAVs need different trims. Give each moving pitch wheel
 	// its own aligned Keys lane so it cannot retune any other part.
 	plan, why := take_wheels(t, p, start, pattern_length, notes_only)
@@ -427,13 +432,14 @@ take_batch :: proc(
 		group := max(int(h.source != .Wave), plan.groups[i])
 		if patterns[group] == "" {
 			if kept > 0 {strings.write_byte(&b, ',')}
-			setup += 4 + int(plan.channels[group] != 0)
+			setup += 4 + int(plan.channels[group] != 0) + int(resize)
 			patterns[group] = take_lane(
 				&b,
 				p,
 				revision,
 				start,
 				extent,
+				pattern_length if resize else 0,
 				group,
 				plan.channels[group],
 			)
@@ -515,7 +521,7 @@ take_batch :: proc(
 take_lane :: proc(
 	b: ^strings.Builder,
 	p: ^model.Project,
-	revision, start, bars: int,
+	revision, start, bars, resize_to: int,
 	group, channel: int,
 ) -> string {
 	instrument := group != 0
@@ -534,10 +540,19 @@ take_lane :: proc(
 			}{"mixer.set", lane, 0 if instrument else -10, 0}), encode(struct {
 				op, id, name: string,
 				bars:         int,
-			}{"pattern.create", pat, title, bars}), encode(struct {
-				op, id, pattern, track: string,
-				tick:                   int,
-			}{"clip.insert", clip, pat, lane, start}), sep = ","))
+			}{"pattern.create", pat, title, bars}), sep = ","))
+	if resize_to > 0 {
+		strings.write_byte(b, ',')
+		strings.write_string(b, encode(struct {
+				op, id: string,
+				length: int,
+			}{"pattern.resize", pat, resize_to}))
+	}
+	strings.write_byte(b, ',')
+	strings.write_string(b, encode(struct {
+			op, id, pattern, track: string,
+			tick:                   int,
+		}{"clip.insert", clip, pat, lane, start}))
 	if channel != 0 {
 		strings.write_byte(b, ',')
 		strings.write_string(b, encode(struct {

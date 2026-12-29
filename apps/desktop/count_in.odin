@@ -30,6 +30,7 @@ Count_In :: struct {
 	gain:   u32,
 	pickup: int, // first click-grid frame, signed when the lead precedes zero
 	total:  int,
+	second: int, // UI boundary between two pickups, in frames from the first
 }
 
 Count_Request :: struct {
@@ -53,16 +54,28 @@ count_begin :: proc(
 	if tick < 0 || tick >= model.MAX_TICK {return {}}
 	total := model.frame(bars * bar, tempo, RATE)
 	pickup := frame - model.frame(tick - tick % bar, tempo, RATE)
-	if len(timeline.points) > 0 {
-		// The same fractional tick one or two bars earlier. Pre-roll
-		// before song zero uses the base tempo, without playing a loop.
-		first := tick - bars * bar
-		begin := click_frame(first, timeline, RATE)
+	second := model.frame(bar, tempo, RATE)
+	if len(timeline.points) > 0 || len(rt.click.meters) > 0 {
+		grid := model.Meter_Map{meter, rt.click.meters}
+		measure := click_bar(grid, tick)
+		offset := tick - measure.start
 		origin := model.frame(tick, timeline, RATE)
 		width := model.frame(tick + 1, timeline, RATE) - origin
-		prior_width := click_frame(first + 1, timeline, RATE) - begin
-		offset := min(prior_width - 1, ((frame - origin) * prior_width + width / 2) / width)
-		pickup = begin + offset
+		// Walk real bars, including a short bar cut off by a change.
+		// Always use the punch's original offset, even after a clamp.
+		for i in 0 ..< bars {
+			measure = click_bar(grid, measure.start - 1)
+			first := measure.start + offset
+			if first >= measure.end {
+				first = measure.end - 1 - (measure.end - 1 - measure.start) % measure.beat_ticks
+			}
+			begin := click_frame(first, timeline, RATE)
+			prior_width := click_frame(first + 1, timeline, RATE) - begin
+			fraction := ((frame - origin) * prior_width + width / 2) / width
+			pickup = begin + min(prior_width - 1, fraction)
+			if i == 0 {second = pickup}
+		}
+		second -= pickup
 		total = frame - pickup
 	}
 	if total < 1 || total >= 1 << 24 {return {}}
@@ -76,6 +89,7 @@ count_begin :: proc(
 		generation      = (sync.atomic_load(&c.state).generation + 1) & 0x3ffff,
 		transport_epoch = (word & CTRL_EPOCH_MASK) >> CTRL_EPOCH_SHIFT,
 	}
+	c.second = second
 	sync.atomic_store(&c.gain, transmute(u32)gain)
 	sync.atomic_store(&c.pickup, pickup)
 	sync.atomic_store(&c.total, total)
@@ -127,6 +141,7 @@ count_aligned :: proc "contextless" (rt: ^Playback, tempo, beat, bar: int) -> bo
 	   frame >= p.length ||
 	   p.tempo_milli != tempo ||
 	   p.tempo_id != rt.click.map_id ||
+	   p.meter_id != rt.click.meter_id ||
 	   w.end > w.start && (frame < w.start || frame >= w.end) {return false}
 	if p.beat_ticks == 0 && p.bar_ticks == 0 {return beat == model.PPQ && bar == model.BAR}
 	return p.beat_ticks == beat && p.bar_ticks == bar
@@ -167,6 +182,7 @@ device_output :: proc "contextless" (rt: ^Playback, out: [][2]f32) {
 			gain,
 			beat,
 			bar,
+			rt.click.meters,
 		)
 		next.left -= u64(n)
 		if next.left == 0 {next.phase = .Starting}

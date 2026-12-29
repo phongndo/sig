@@ -34,7 +34,8 @@ help :: proc(a: Action) -> string {
 		)
 	case .ControlPoint:
 		return(
-			"Drag to edit   ·   Alt free time   ·   Shift fine value   ·   Double-click reset   ·   Right-click delete" \
+			PRIMARY +
+			"click exact edit   ·   Alt free time   ·   Shift fine value   ·   Double-click reset   ·   Right-click delete" \
 		)
 	case .NoteLevel:
 		return "Drag to edit this note’s velocity without moving its onset"

@@ -14,7 +14,7 @@ Channel_Choice :: struct {
 }
 
 picker_open :: proc(e: ^Editor) -> bool {
-	return e.channel.track.n > 0 || e.signature.open || e.midi.menu
+	return e.roll.form.active || e.channel.track.n > 0 || e.signature.open || e.midi.menu
 }
 
 channel_blocked :: proc(e: ^Editor) -> string {
@@ -103,15 +103,7 @@ channel_press :: proc(e: ^Editor, a: Action, right: bool) {
 channel_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	p := &e.channel
 	if event.mod & (s.KMOD_CTRL | s.KMOD_GUI | s.KMOD_ALT) != {} {return}
-	digit := -1
-	switch event.key {
-	case s.K_0 ..= s.K_9:
-		digit = int(event.key - s.K_0)
-	case s.K_KP_0:
-		digit = 0
-	case s.K_KP_1 ..= s.K_KP_9:
-		digit = int(event.key - s.K_KP_1) + 1
-	}
+	digit := keyboard_digit(event.key)
 	if digit >= 0 {
 		if event.repeat {return}
 		v := digit

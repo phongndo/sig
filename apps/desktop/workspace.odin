@@ -866,6 +866,7 @@ panel_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool, mod:
 	}
 	if e.settings.active {settings_press(c, e, a, right); return}
 	if e.plugin.active {plugin_press(c, e, a, right, double); return}
+	if e.roll.form.active {point_editor_press(e, a, right); return}
 	if e.channel.track.n > 0 {channel_press(e, a, right); return}
 	if e.roll.menu != .Closed && (right || a.op != .RollMenu && a.op != .RollOption) {
 		e.roll.menu = .Closed

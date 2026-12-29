@@ -181,6 +181,7 @@ controller_press :: proc(
 	}
 	d.initial = d.value
 	d.action.col = d.col
+	if mod & (s.KMOD_CTRL | s.KMOD_GUI) != {} {point_editor_open(e, d); return false}
 	return true
 }
 
@@ -202,7 +203,8 @@ controller_apply :: proc(e: ^Editor, d: ^Drag, remove: bool) {
 		return
 	}
 	p := e.grid.pattern
-	op, id, phase := "expression.insert", "", "attack"
+	phases := [3]string{"before", "attack", "after"}
+	op, id, phase := "expression.insert", "", phases[d.control.phase / 2]
 	if d.row >= 0 {
 		old := p.expression[d.row]
 		if remove {
@@ -211,8 +213,8 @@ controller_apply :: proc(e: ^Editor, d: ^Drag, remove: bool) {
 				}{"expression.remove", p.id, old.id}))
 			return
 		}
-		if old.tick == d.col && old.value == d.value {return}
-		op, id, phase = "expression.update", old.id, old.phase
+		if old.tick == d.col && old.value == d.value && old.phase == phase {return}
+		op, id = "expression.update", old.id
 	} else {
 		if remove {return}
 		id = fresh_id(p.expression, "cc", e.current.revision)

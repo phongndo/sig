@@ -262,6 +262,7 @@ run :: proc(
 				e.menu = false
 				e.signature = {}
 				e.channel = {}
+				e.roll.form = {}
 				close_commands(&e)
 				end_typing(&e)
 				cancel_drag(&e)

@@ -16,6 +16,7 @@ Roll :: struct {
 	grid, size, last, zoom:              int,
 	cursor, pitch:                       int,
 	focused, expanded, center, has_last: bool,
+	form:                                Controller_Form,
 	data:                                Controller_View,
 	choice:                              int,
 	menu:                                Roll_Menu,

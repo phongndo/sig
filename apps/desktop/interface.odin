@@ -176,6 +176,7 @@ Operation :: enum {
 	Quantize,
 	NoteLevel,
 	ControlPoint,
+	PointEditor,
 	Guides,
 	Sketch,
 	ResizeNote,
@@ -449,7 +450,9 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	a: Action
 	if e.space.colors.loaded {c.theme = e.space.colors.current}
 	mx, my := c.mx, c.my
-	if e.starter.active || e.channel.track.n > 0 {c.mx, c.my = -10000, -10000}
+	if e.starter.active ||
+	   e.channel.track.n > 0 ||
+	   e.roll.form.active {c.mx, c.my = -10000, -10000}
 	if e.settings.active {c.theme = e.settings.theme; c.mx, c.my = -10000, -10000}
 	p := e.current.project
 	e.frame = display_frame(e)
@@ -486,7 +489,8 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	if e.typing &&
 	   a.op ==
 		   .None {hint = "Z  S  X  D  C  V  G  B • play     Q • next octave     K • exit Keys     Keep take • add a track"}
-	if e.hint_size > 0 && (e.error || a.op != .MidiChannel && !(a.op == .Plugin && a.grip)) {
+	if e.hint_size > 0 &&
+	   (e.error || a.op != .MidiChannel && a.op != .ControlPoint && !(a.op == .Plugin && a.grip)) {
 		hint = string(e.hint[:e.hint_size])
 		if e.error {col = c.theme.warn}
 	}
@@ -554,6 +558,7 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 		true,
 	)
 	if e.channel.track.n > 0 {c.mx, c.my = mx, my; channel_draw(c, e, &a)}
+	if e.roll.form.active {c.mx, c.my = mx, my; point_editor_draw(c, e, &a)}
 	if e.settings.active {c.mx, c.my = mx, my; draw_settings(c, e, &a)}
 	if e.starter.active {c.mx, c.my = mx, my; starter_draw(c, e, &a)}
 	return a

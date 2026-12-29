@@ -479,7 +479,7 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		clear_section(&e.rt)
 	case .RepeatArea:
 		repeat_range(e)
-	case .None, .Pitch, .Move, .NoteLevel, .ControlPoint, .ResizeNote, .WaveLoop:
+	case .None, .Pitch, .Move, .NoteLevel, .ControlPoint, .PointEditor, .ResizeNote, .WaveLoop:
 	case .Expand:
 		e.roll.expanded = !e.roll.expanded
 		focus_pitch(e)
@@ -957,6 +957,7 @@ key_event :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	if e.starter.active {starter_key(e, event); return}
 	if e.settings.active {settings_key(e, event); return}
 	if e.plugin.active {plugin_key(e, event); return}
+	if e.roll.form.active {point_editor_key(e, event); return}
 	if e.channel.track.n > 0 {channel_key(e, event); return}
 	if e.signature.open {signature_key(e, event); return}
 	if midi_key(e, event) {return}

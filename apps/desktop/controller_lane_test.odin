@@ -181,6 +181,20 @@ controller_lane_pixels :: proc(t: ^testing.T) {
 				pixel_matches(image, i32(c.mx * scale), i32(c.my * scale), c.theme.fg),
 			)
 		}
+		panel_press(c, e, hit, false, false, TEST_PRIMARY)
+		if !testing.expect(t, picker_open(e) && e.roll.form.position == 0) {return}
+		box := point_form_box(c)
+		c.mx, c.my = box.x + 26, box.y + 64
+		field := draw(c, e)
+		if !testing.expect(
+			t,
+			field.op == .PointEditor && field.row == int(Point_Field.Tick),
+		) {return}
+		panel_press(c, e, field, false, false, {})
+		testing.expect(t, e.roll.form.field == .Tick)
+		key_event(e, {key = s.K_ESCAPE})
+		testing.expect(t, !picker_open(e) && e.current.revision == 1)
+		c.mx, c.my = origin + time_x(roll_window(e), 42, w), r.y + controller_y(l, .Pedal, 127)
 		panel_press(c, e, hit, false, false, {})
 		c.mx += 2
 		c.my = r.y + controller_y(l, .Pedal, 0)
@@ -234,4 +248,59 @@ controller_ties :: proc(t: ^testing.T) {
 			testing.expect_value(t, controller_value(l, .Bend, controller_y(l, .Bend, v)), v)
 		}
 	}
+}
+
+@(test)
+point_editor_keyboard :: proc(t: ^testing.T) {
+	dir, err := os.mkdir_temp("", "sig-points-*", context.allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer delete(dir)
+	defer os.remove_all(dir)
+	e := new(Editor)
+	defer free(e)
+	if !init_composer(t, e, dir) {return}
+	defer close_editor(e)
+	import_score(e, channel_fixture(t, dir), expression = true)
+	if !testing.expect(t, !e.error && active_roll(e)) {return}
+	key_event(e, {key = s.K_V})
+	key_event(e, {key = s.K_END})
+	key_event(e, {key = s.K_RETURN, mod = s.KMOD_SHIFT})
+	f := &e.roll.form
+	if !testing.expect(
+		t,
+		f.active && f.field == .Amount && f.tick == 42 && f.value == 127,
+	) {return}
+	key_event(e, {key = s.K_RIGHTBRACKET})
+	testing.expect(t, f.tick == 314 && f.value == 0 && f.row == 4)
+	key_event(e, {key = s.K_LEFTBRACKET})
+	for key in ([3]s.Keycode{s.K_KP_1, s.K_KP_2, s.K_KP_8}) {key_event(e, {key = key})}
+	key_event(e, {key = s.K_RETURN})
+	key_event(e, {key = s.K_RIGHTBRACKET})
+	testing.expect(t, f.active && f.tick == 42 && f.value == 128 && e.current.revision == 1)
+	key_event(e, {key = s.K_BACKSPACE})
+	key_event(e, {key = s.K_3})
+	key_event(e, {key = s.K_TAB})
+	key_event(e, {key = s.K_3})
+	key_event(e, {key = s.K_TAB})
+	key_event(e, {key = s.K_3})
+	key_event(e, {key = s.K_7})
+	key_event(e, {key = s.K_KP_ENTER})
+	if !testing.expect(t, !f.active && !e.error && e.current.revision == 2) {return}
+	p := e.grid.pattern.expression[3]
+	testing.expect(t, p.value == 123 && p.tick == 37 && p.phase == "after" && p.kind == "sustain")
+	dispatch(e, {op = .Undo})
+	testing.expect(t, e.current.revision == 3 && e.grid.pattern.expression[3].tick == 42)
+	e.roll.data.lane = .Bend
+	point_editor_at_cursor(e)
+	// Changing the event phase alone must commit. Keyboard auto-repeat
+	// cannot insert a second event after the dialog closes.
+	point_action(e, .Phase, 2)
+	key_event(e, {key = s.K_RETURN, repeat = true})
+	testing.expect(t, e.current.revision == 3 && f.active)
+	key_event(e, {key = s.K_RETURN})
+	testing.expect(t, e.current.revision == 4 && e.grid.pattern.expression[1].phase == "after")
+	point_editor_at_cursor(e)
+	dispatch(e, {op = .Undo})
+	point_action(e, .Delete)
+	testing.expect(t, e.error && e.current.revision == 5 && len(e.grid.pattern.expression) == 5)
 }

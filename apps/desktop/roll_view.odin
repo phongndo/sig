@@ -156,7 +156,11 @@ roll_menu_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	case s.K_END:
 		e.roll.choice = count - 1
 	case s.K_KP_ENTER, s.K_RETURN:
-		if !event.repeat {dispatch(e, {op = .RollOption, delta = e.roll.choice})}
+		if !event.repeat {
+			form := e.roll.menu == .Data && event.mod & s.KMOD_SHIFT != {}
+			dispatch(e, {op = .RollOption, delta = e.roll.choice})
+			if form {point_editor_at_cursor(e)}
+		}
 	}
 }
 

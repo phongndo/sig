@@ -300,6 +300,15 @@ a placement the instrument returns to neutral. Linked clips share edits.
 - Double-click a point to set its neutral value. Right-click to delete.
   Escape cancels a drag. Release commits a single undo step.
 
+**Exact event editing.** Cmd/Ctrl-click a point or empty lane, or choose
+a controller with V and press Shift+Enter. Shift+Enter finds the nearest
+event to the playhead in view, using the view start when playback is
+elsewhere. In an empty lane it starts a new neutral event. Tab between
+MIDI value, message order and tick. Enter digits or use the arrow keys.
+Pitch bend uses raw MIDI values here, with 8192 at center. Use brackets
+to move through unchanged events, including any at the same tick.
+Enter applies and Esc cancels.
+
 See [instrument support](midi-expression.md) and
 [controller ordering and export](commands.md#edit-midi-expression).
 For a headless view set `SIG_SNAPSHOT_LANE` to `velocity`, `bend`, `mod`,

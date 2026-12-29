@@ -245,17 +245,19 @@ stems :: proc(
 
 	for track, ti in p.tracks {
 		isolated := Plan {
-			rate        = plan.rate,
-			tempo_milli = plan.tempo_milli,
-			beat_ticks  = plan.beat_ticks,
-			bar_ticks   = plan.bar_ticks,
-			frames      = plan.frames,
-			length      = plan.length,
-			tracks      = plan.tracks,
-			balances    = plan.balances,
-			routing     = plan.routing,
-			inserts     = plan.inserts,
-			latency     = plan.latency,
+			rate         = plan.rate,
+			tempo_milli  = plan.tempo_milli,
+			tempo_points = plan.tempo_points,
+			tempo_id     = plan.tempo_id,
+			beat_ticks   = plan.beat_ticks,
+			bar_ticks    = plan.bar_ticks,
+			frames       = plan.frames,
+			length       = plan.length,
+			tracks       = plan.tracks,
+			balances     = plan.balances,
+			routing      = plan.routing,
+			inserts      = plan.inserts,
+			latency      = plan.latency,
 		}
 		if track_counts[ti] > 0 {
 			cursor := 0

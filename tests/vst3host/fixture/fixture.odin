@@ -318,13 +318,30 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 	clock_fields :: 1 << 17 | 1 << 9 | 1 << 10 | 1 << 11 | 1 << 13
 	if clock.flags & clock_fields != clock_fields {return 1}
 	playing := clock.flags & 2 != 0
+	mapped := clock.numerator == 11 && rate == 48000
 	delayed := armed && fixture.listening(&timing, clock.tempo)
 	scheduled :=
 		armed &&
 		clock.numerator == 5 &&
 		clock.denominator == 8 &&
 		(clock.tempo == 100 || clock.tempo == 120)
-	if armed {
+	if mapped {
+		if clock.denominator != 8 ||
+		   armed && clock.continuous_frame != frame ||
+		   !fixture.tempo_map(
+				   frame,
+				   clock.project_frame,
+				   int(data.frames),
+				   clock.tempo,
+				   clock.beat,
+				   clock.bar,
+				   clock.cycle_start,
+				   clock.cycle_end,
+				   playing,
+				   clock.flags & 4 != 0,
+			   ) {return 1}
+		scheduled = armed && clock.flags & 4 == 0
+	} else if armed {
 		if clock.continuous_frame != frame {return 1}
 		if scheduled {
 			if clock.denominator != 8 ||
@@ -388,7 +405,9 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 	} else {
 		beat += f64(frame) * clock.tempo / (60 * rate)
 	}
-	if armed {
+	if mapped {
+		beat = clock.beat
+	} else if armed {
 		beat = f64(clock.project_frame) * clock.tempo / (60 * rate)
 	} else if clock.project_frame != origin + frame ||
 	   abs(clock.beat - beat) > 1e-9 ||

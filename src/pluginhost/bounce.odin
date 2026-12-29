@@ -108,8 +108,12 @@ sort_events :: proc(events: []Event) -> string {
 
 @(private)
 track_position :: proc(project: ^model.Project, rate: int) -> Position {
+	// A listener can outlive the source document.
+	timeline := model.clock(project)
+	if len(timeline.points) > 0 {timeline.points = slice.clone(timeline.points)}
 	return {
 		tempo_milli = project.tempo_milli,
+		timeline = timeline,
 		tempo = f64(project.tempo_milli) / 1000,
 		meter = project.meter,
 		rate = f64(rate),
@@ -270,7 +274,12 @@ stage_bounce :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
 	// Only schedule padding and write the header once that block returns.
 	total := frames
 	for pos := 0; pos < total; {
-		n := min(BLOCK_FRAMES, total - pos)
+		n := tempo_span(
+			origin.timeline,
+			int(origin.frame) + pos,
+			src.rate,
+			min(BLOCK_FRAMES, total - pos),
+		)
 		// Cut before the entire group containing the first excess event.
 		// The preflight above guarantees forward progress even on a chord.
 		if len(events) > MAX_BLOCK_EVENTS {

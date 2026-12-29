@@ -29,14 +29,16 @@ read_score :: proc(
 		   nil {
 		return {}, nil, 0, "malformed clip score"
 	}
+	tempo := model.Clock{score.tempo_milli, score.tempo_points}
+	if !model.index_tempos(tempo) {return {}, nil, 0, "invalid score tempo map"}
 	if why = model.validate_score(&score); why != "" {return {}, nil, 0, why}
-	first := model.frame(score.start_tick, score.tempo_milli, rate)
-	frames = model.frame(score.start_tick + score.length, score.tempo_milli, rate) - first
+	first := model.frame(score.start_tick, tempo, rate)
+	frames = model.frame(score.start_tick + score.length, tempo, rate) - first
 	events = make([]Event, 2 * len(score.notes))
 	for n, i in score.notes {
 		start := score.start_tick + n.tick
-		on := model.frame(start, score.tempo_milli, rate) - first
-		off := model.frame(start + n.duration, score.tempo_milli, rate) - first
+		on := model.frame(start, tempo, rate) - first
+		off := model.frame(start + n.duration, tempo, rate) - first
 		events[2 * i] = {
 			offset   = on,
 			note_id  = i,
@@ -61,17 +63,20 @@ Position :: struct {
 	tempo, beat, rate:       f64,
 	meter:                   model.Meter,
 	start_tick, tempo_milli: int,
+	timeline:                model.Clock,
 }
 
 @(private)
 score_position :: proc(score: ^model.Clip_Score, rate: int) -> Position {
 	if score.version == 0 {return {tempo = 120, rate = f64(rate)}}
+	tempo := model.Clock{score.tempo_milli, score.tempo_points}
 	return {
 		tempo = f64(score.tempo_milli) / 1000,
 		meter = score.meter,
 		start_tick = score.start_tick,
 		tempo_milli = score.tempo_milli,
-		frame = i64(model.frame(score.start_tick, score.tempo_milli, rate)),
+		timeline = tempo,
+		frame = i64(model.frame(score.start_tick, tempo, rate)),
 		beat = f64(score.start_tick) / model.PPQ,
 		rate = f64(rate),
 	}
@@ -86,7 +91,9 @@ at_frame :: proc(origin: Position, offset: int) -> Position {
 	pos.frame += i64(offset)
 	pos.continuous = pos.frame
 	pos.meter = model.resolved_meter(origin.meter)
-	if origin.tempo_milli == 0 {
+	if len(origin.timeline.points) > 0 {
+		pos.beat, pos.tempo = mapped_time(origin.timeline, int(pos.frame), int(pos.rate))
+	} else if origin.tempo_milli == 0 {
 		pos.beat += f64(offset) * pos.tempo / (60 * pos.rate)
 	} else {
 		// Sum the fractional start and the elapsed quarters before
@@ -130,6 +137,10 @@ clap_transport :: proc(pos: Position) -> clap.Event_Transport {
 
 @(private)
 beat_at :: proc(pos: Position, frame: int) -> f64 {
+	if len(pos.timeline.points) > 0 {
+		beat, _ := mapped_time(pos.timeline, frame, int(pos.rate))
+		return beat
+	}
 	// The project tempo is integral in milli-BPM. Form one ratio so
 	// exact bar lines survive fractional tempos such as 66.1 BPM.
 	return f64(frame) * math.round(pos.tempo * 1000) / (60000 * pos.rate)

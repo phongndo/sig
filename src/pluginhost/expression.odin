@@ -86,7 +86,7 @@ controller_points :: proc(
 			if !model.valid_expression(e) ||
 			   e.tick > pat.length {return nil, "Invalid MIDI expression"}
 			points[used] = {
-				model.frame(clip.start + e.tick, p.tempo_milli, rate),
+				model.frame(clip.start + e.tick, model.clock(p), rate),
 				model.expression_order(e.phase),
 				used,
 				expression_message(e.kind, e.value, channel),
@@ -102,8 +102,8 @@ controller_points :: proc(
 		// Sort each placement before merging with releases (1) and attacks (3).
 		// At a boundary any releases belong to the old clip, any attacks to the
 		// next. Finish the old gestures, reset and only then start the next.
-		start := model.frame(clip.start, p.tempo_milli, rate)
-		end := model.frame(clip.end, p.tempo_milli, rate)
+		start := model.frame(clip.start, model.clock(p), rate)
+		end := model.frame(clip.end, model.clock(p), rate)
 		for &e in run {
 			if e.frame == start && e.order == 0 || e.frame == end && e.order == 4 {e.order = 2}
 		}

@@ -173,9 +173,14 @@ process_instrument :: proc(
 	frame: int,
 	tempo: f64,
 	song: Song_Time,
+	timeline: Song_Clock = {},
 ) -> string {
 	clock := song
-	if !process_live_at(inst, input, output, events, settings, frame, {tempo = tempo}, &clock) {
+	origin := Position {
+		tempo    = tempo,
+		timeline = timeline,
+	}
+	if !process_live_at(inst, input, output, events, settings, frame, origin, &clock) {
 		return "Invalid instrument" if inst == nil else live_error_message(inst.live_error)
 	}
 	if p := inst.vst_instance; p != nil && vst.reopen_requested(p) {
@@ -192,7 +197,7 @@ process_instrument :: proc(
 		if delay > inst.rate * 10 {return "Instrument delay exceeds ten seconds"}
 		if !vst.restart_latency(p) {return live_error_message(.VST3_Restart)}
 		inst.next_frame = 0
-		if !process_live_at(inst, input, output, nil, nil, 0, {tempo = tempo}, &clock) {
+		if !process_live_at(inst, input, output, nil, nil, 0, origin, &clock) {
 			return live_error_message(inst.live_error)
 		}
 		if !vst.confirm_latency(p, delay, tail) {return live_error_message(.VST3_Restart)}
@@ -231,13 +236,19 @@ process_live_at :: proc(
 	}
 	origin := clock
 	origin.rate = f64(inst.rate)
-	pos := at_frame(origin, frame)
+	if song != nil &&
+	   (!valid_song_time(song^) || song.cycle[1] != 0 && song.frame + n > song.cycle[1]) {
+		return reject_live(inst, .Bad_Block)
+	}
+	offset := frame
+	if song != nil && len(origin.timeline.points) > 0 {
+		offset = song.frame
+	}
+	pos := at_frame(origin, offset)
 	if song != nil {
-		if !valid_song_time(song^) || song.cycle[1] != 0 && song.frame + n > song.cycle[1] {
-			return reject_live(inst, .Bad_Block)
-		}
+		pos.continuous = i64(frame)
 		pos.frame = i64(song.frame)
-		pos.beat = beat_at(pos, song.frame)
+		if len(origin.timeline.points) == 0 {pos.beat = beat_at(pos, song.frame)}
 		pos.meter = {song.meter[0], song.meter[1]}
 		pos.paused = !song.playing
 		pos.cycle = song.cycle

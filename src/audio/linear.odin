@@ -48,15 +48,15 @@ compile_blends :: proc(
 	windows := make([]Blend_Window, 2 * len(p.blends))
 	by_id = make(map[string]^Blend_Window, len(windows), temp)
 	for b, i in p.blends {
-		left := model.frame(b.start_tick, p.tempo_milli, rate)
-		right := model.frame(b.end_tick, p.tempo_milli, rate)
+		left := model.frame(b.start_tick, model.clock(p), rate)
+		right := model.frame(b.end_tick, model.clock(p), rate)
 		ramp := (rate * b.milliseconds + 500) / 1000
 		ids := [2]string{b.from, b.to}
 		starts: [2]int
 		for id, side in ids {
 			a, _ := model.audio_clip(p, id)
 			step := u64(4294967296.0 * f64(a.rate) / f64(rate) + 0.5)
-			origin := model.frame(a.origin_tick, p.tempo_milli, rate)
+			origin := model.frame(a.origin_tick, model.clock(p), rate)
 			start, end := source_span(a, origin, step)
 			starts[side] = start
 			left, right = max(left, start), min(right, end)
@@ -74,7 +74,7 @@ compile_blends :: proc(
 }
 
 @(private)
-clip_event :: proc(ev: ^Event, a: model.Audio_Clip, tempo, rate: int) {
+clip_event :: proc(ev: ^Event, a: model.Audio_Clip, tempo: model.Clock, rate: int) {
 	origin := model.frame(a.origin_tick, tempo, rate)
 	ev.start, ev.end = source_span(a, origin, ev.step)
 	first := ev.start - origin

@@ -2,6 +2,63 @@ package audio
 
 import "../model"
 
+Tempo_Point :: model.Tempo_Point
+
+// Borrow only from a retained plan. Clock reads never visit the editor's document.
+clock :: #force_inline proc "contextless" (plan: ^Plan) -> model.Clock {
+	return {plan.tempo_milli, plan.tempo_points}
+}
+
+// Local queue tag for retrospective MIDI capture, never a file identity
+// or permission. Compute once on the control thread. Hash musical values,
+// excluding the derived fixed-point prefix and any address or padding.
+tempo_id :: proc(c: model.Clock) -> u64 {
+	if len(c.points) == 0 {return 0}
+	add :: proc(h: u64, value: int) -> u64 {
+		v := h
+		for i in 0 ..< 4 {v = (v ~ u64(u8(value >> u32(8 * i)))) * 1099511628211}
+		return v
+	}
+	id := add(14695981039346656037, c.base_milli)
+	for point in c.points {id = add(add(id, point.tick), point.tempo_milli)}
+	return max(id, 1)
+}
+
+// A plan switch preserves the musical tick and the position within its
+// rounded frame interval. This keeps an unrelated edit sample-exact, even
+// if it changes the tempo later in the song. The caller owns wrapping and EOF.
+retime_frame :: proc "contextless" (old, next: ^Plan, frame: int) -> int {
+	if old == nil ||
+	   next == nil ||
+	   old.tempo_milli <= 0 ||
+	   next.tempo_milli <= 0 ||
+	   frame <= 0 {return frame}
+	if len(old.tempo_points) == 0 && len(next.tempo_points) == 0 {
+		// Preserve the original constant-tempo handoff, including half-frame ties.
+		if old.rate == next.rate {
+			return int(
+				(i128(frame) * i128(old.tempo_milli) + i128(next.tempo_milli) / 2) /
+				i128(next.tempo_milli),
+			)
+		}
+	}
+	a, b := clock(old), clock(next)
+	tick := model.tick_at_frame(frame, a, old.rate)
+	if tick < 0 {return frame}
+	from, to := model.frame(tick, a, old.rate), model.frame(tick, b, next.rate)
+	if to < 0 {return frame}
+	if frame == from {return to}
+	if tick == model.MAX_TICK {
+		// One-shot and insert tails can run past the last legal tick.
+		n := i128(model.tempo_at(a, tick)) * i128(next.rate)
+		d := i128(model.tempo_at(b, tick)) * i128(old.rate)
+		return to + int((i128(frame - from) * n + d / 2) / d)
+	}
+	width := model.frame(tick + 1, a, old.rate) - from
+	other := model.frame(tick + 1, b, next.rate) - to
+	return to + ((frame - from) * other + width / 2) / width
+}
+
 // Half-open absolute playback frame range [start, end).
 Region :: struct {
 	start, end: int,
@@ -15,8 +72,8 @@ region :: proc "contextless" (plan: ^Plan, start_tick, end_tick: int) -> (Region
 	if start_tick < 0 || end_tick <= start_tick || end_tick > model.MAX_TICK {
 		return {}, "invalid region tick bounds"
 	}
-	start := model.frame(start_tick, plan.tempo_milli, plan.rate)
-	end := model.frame(end_tick, plan.tempo_milli, plan.rate)
+	start := model.frame(start_tick, clock(plan), plan.rate)
+	end := model.frame(end_tick, clock(plan), plan.rate)
 	if start < 0 || end < 0 {
 		return {}, "invalid plan tempo or sample rate"
 	}

@@ -63,7 +63,7 @@ lane_events :: proc(
 		if pi < 0 {return nil, "Unknown MIDI pattern"}
 		if len(lane[pi]) == 0 {continue}
 		pat := &p.patterns[pi]
-		length^ = max(length^, model.frame(clip.tick + pat.length, p.tempo_milli, rate))
+		length^ = max(length^, model.frame(clip.tick + pat.length, model.clock(p), rate))
 		if len(pat.expression) != 0 {
 			if len(lane[pi]) != len(pat.notes) {return nil, "Use one sound per expressive pattern"}
 			gestures += len(pat.expression)
@@ -83,8 +83,8 @@ lane_events :: proc(
 			start := clip.tick + note.tick
 			duration := note.duration
 			if duration == 0 {duration = min(model.PPQ / 4, p.patterns[pi].length - note.tick)}
-			on := model.frame(start, p.tempo_milli, rate)
-			off := model.frame(start + duration, p.tempo_milli, rate)
+			on := model.frame(start, model.clock(p), rate)
+			off := model.frame(start + duration, model.clock(p), rate)
 			if on < 0 ||
 			   off <= on ||
 			   note.key < 0 ||
@@ -132,6 +132,7 @@ plan_rehearsal :: proc(
 	string,
 ) {
 	if project == nil {return nil, "Missing project"}
+	if !model.valid_clock(model.clock(project)) {return nil, "Invalid project tempo map"}
 	if expected, ok := expected_meter.?; ok {
 		meter := model.resolved_meter(project.meter)
 		if meter.numerator != expected[0] ||

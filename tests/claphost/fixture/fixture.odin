@@ -558,7 +558,23 @@ plugin_process :: proc "c" (
 	if probe && proc_data.transport == nil {return .Error}
 	if clock := proc_data.transport; clock != nil {
 		if clock.flags & 15 != 15 || clock.header.type != claphost.EVENT_TRANSPORT {return .Error}
-		if s.kind == .Tone_Instrument &&
+		if clock.tsig_num == 11 && s.sample_rate == 48000 {
+			factor :: 1 << 31
+			if clock.tsig_denom != 8 ||
+			   clock.bar_start != i64(clock.bar_number) * 11 * (factor / 2) ||
+			   !fixture.tempo_map(
+					   proc_data.steady_time,
+					   i64(f64(clock.song_pos_seconds) / factor * 48000 + 0.5),
+					   int(proc_data.frames_count),
+					   clock.tempo,
+					   f64(clock.song_pos_beats) / factor,
+					   f64(clock.bar_start) / factor,
+					   f64(clock.loop_start_beats) / factor,
+					   f64(clock.loop_end_beats) / factor,
+					   clock.flags & 16 != 0,
+					   clock.flags & 64 != 0,
+				   ) {return .Error}
+		} else if s.kind == .Tone_Instrument &&
 		   s.max_frames == 128 &&
 		   (s.sample_rate == 48000 || clock.tsig_num == 5) {
 			if clock.tsig_num == 5 {

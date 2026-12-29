@@ -30,7 +30,7 @@ compile_automation :: proc(p: ^model.Project, rate: int) -> []Fader_Curves {
 		gain := lane.parameter == "gain_db"
 		points := make([]Fader_Point, len(lane.points))
 		for point, i in lane.points {
-			frame := model.frame(point.tick, p.tempo_milli, rate)
+			frame := model.frame(point.tick, model.clock(p), rate)
 			amplitude := math.pow(10.0, point.value / 20) if gain else point.value
 			points[i] = {frame, point.value, 0, amplitude}
 			// Even at 400 BPM and 8 kHz, adjacent ticks are at least

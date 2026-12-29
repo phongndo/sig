@@ -11,6 +11,7 @@ RATE :: 48000
 BLOCK :: 128
 CAPACITY :: 8192
 MAX_BURST :: CAPACITY / 2
+MAX_TEMPOS :: 4096
 MAX_PARAMS :: 512
 MAX_CHANGES :: 64
 MAX_VOICES :: 64
@@ -18,7 +19,7 @@ EVENTS :: 128
 
 // Version + layout size reject a stale CLI from another build.
 @(private)
-SIGNATURE :: u64(0x5349474d_00000008)
+SIGNATURE :: u64(0x5349474d_00000009)
 @(private)
 PREFIX :: "sig-p-"
 
@@ -58,6 +59,7 @@ Page :: struct {
 	size:                        int,
 	lead, tempo_milli:           int,
 	meter:                       [2]int,
+	tempo_count:                 int,
 	anchor:                      Anchor,
 	initial_count:               int,
 	initial:                     [MAX_PARAMS]Control,
@@ -88,7 +90,14 @@ Page :: struct {
 
 	// Child -> callback stereo ring. Counters wrap modulo 2^32. Only
 	// producer and consumer may write their own counter.
-	samples:                     [CAPACITY][2]f32,
+	// During startup the unpublished ring carries tick/milli-BPM pairs.
+	// The worker copies these once before loading the native module.
+	// PCM owns the storage thereafter. Only written samples ever become
+	// readable via write, even during initial priming.
+	using ring:                  struct #raw_union {
+		tempos:  [MAX_TEMPOS][2]u32,
+		samples: [CAPACITY][2]f32,
+	},
 	played:                      [CAPACITY / BLOCK]Played_Block,
 	write, read:                 u32,
 	underruns, dropped:          u32,
@@ -125,11 +134,16 @@ create :: proc(
 	initial: []Control,
 	audition := false,
 	meter := [2]int{4, 4},
+	tempos: [][2]u32 = nil,
 ) -> (
 	m: Mapping,
 	ok: bool,
 ) {
-	if len(initial) > MAX_PARAMS || tempo < 20_000 || tempo > 400_000 {return}
+	if audition && len(tempos) != 0 ||
+	   len(tempos) > MAX_TEMPOS ||
+	   len(initial) > MAX_PARAMS ||
+	   tempo < 20_000 ||
+	   tempo > 400_000 {return}
 	raw: [12]byte
 	crypto.rand_bytes(raw[:])
 	digits := "0123456789abcdef"
@@ -145,6 +159,7 @@ create :: proc(
 	p^ = {}
 	p.size = size_of(Page)
 	p.tempo_milli = tempo
+	p.tempo_count = copy(p.tempos[:], tempos)
 	p.meter = meter
 	p.audition = audition
 	p.wet = 1000
@@ -171,6 +186,9 @@ attach :: proc(token: string, audition := false) -> (m: Mapping, ok: bool) {
 	   p.initial_count > MAX_PARAMS ||
 	   p.lead < BLOCK ||
 	   p.lead > CAPACITY - BLOCK ||
+	   p.tempo_count < 0 ||
+	   p.tempo_count > MAX_TEMPOS ||
+	   (audition || sync.atomic_load(&p.window) != .None) && p.tempo_count != 0 ||
 	   p.tempo_milli < 20_000 ||
 	   p.tempo_milli > 400_000 {
 		close(&m)

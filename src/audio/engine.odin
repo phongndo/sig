@@ -28,6 +28,8 @@ Event :: struct {
 // chronological order. Only leased PCM may outlive the plan arena.
 Plan :: struct {
 	prints:                                    [METER_TRACKS]Print_Status,
+	tempo_points:                              []Tempo_Point,
+	tempo_id:                                  u64,
 	beat_ticks, bar_ticks:                     int,
 	rate, tempo_milli, frames, length, voices: int,
 	lanes:                                     [MAX_VOICES][]Event,

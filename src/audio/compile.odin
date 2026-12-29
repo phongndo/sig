@@ -110,7 +110,8 @@ compile_plan :: proc(
 	if feed != nil && (input < 0 || input >= len(p.tracks)) {return nil, "invalid return track"}
 	if !model.valid_meter(model.resolved_meter(p.meter)) {return nil, "invalid time signature"}
 	if len(p.samples) > model.MAX_ITEMS {return nil, "too many samples"}
-	if model.frame(0, p.tempo_milli, rate) < 0 {
+	tempo := model.clock(p)
+	if !model.valid_clock(tempo) || model.frame(0, tempo, rate) < 0 {
 		return nil, "invalid tempo or sample rate"
 	}
 	scratch: vm.Arena
@@ -225,7 +226,7 @@ compile_plan :: proc(
 			why: string
 			notes, why = pedal_notes(notes, pattern.expression, pattern.length, samples, temp)
 			if why != "" {return nil, why}
-			if len(notes) > 0 {bends = compile_bends(&pattern, p.tempo_milli, rate, temp)}
+			if len(notes) > 0 {bends = compile_bends(&pattern, tempo, rate, temp)}
 		}
 		patterns[pattern.id] = {&pattern, notes, bends}
 	}
@@ -263,17 +264,17 @@ compile_plan :: proc(
 		if a, ok := model.audio_clip(p, clip.id); ok {
 			edits += 1
 			if samples[a.sample].kind != "" ||
-			   !model.valid_audio_clip(a, clip, pattern.original^, p.tempo_milli) {
+			   !model.valid_audio_clip(a, clip, pattern.original^, tempo) {
 				return nil, "invalid audio clip"
 			}
 			step := u64(4294967296.0 * f64(a.rate) / f64(rate) + 0.5)
-			origin := model.frame(a.origin_tick, p.tempo_milli, rate)
+			origin := model.frame(a.origin_tick, tempo, rate)
 			length = max(length, origin + source_boundary(a, step, a.end_frame))
 			// The old tick grid can round slightly past the resampled
 			// last frame. Preserve that original length on a pure split.
 			if a.origin_frame == 0 && a.end_frame == a.frames {
-				ticks := model.tick_at_frame(a.frames, p.tempo_milli, a.rate)
-				length = max(length, model.frame(a.origin_tick + ticks, p.tempo_milli, rate))
+				ticks := model.recording_ticks(a.origin_tick, a.frames, tempo, a.rate)
+				length = max(length, model.frame(a.origin_tick + ticks, tempo, rate))
 			}
 		} else {
 			if clip.tick < 0 ||
@@ -281,7 +282,7 @@ compile_plan :: proc(
 			   clip.tick > model.MAX_TICK - pattern.length {
 				return nil, "invalid clip bounds"
 			}
-			length = max(length, model.frame(clip.tick + pattern.length, p.tempo_milli, rate))
+			length = max(length, model.frame(clip.tick + pattern.length, tempo, rate))
 		}
 		track_index := model.index(p.tracks, clip.track)
 		if clip.muted || !dry[track_index] {continue}
@@ -308,7 +309,7 @@ compile_plan :: proc(
 	recording :=
 		len(p.audio_clips) > 0 &&
 		len(p.audio_clips) == len(p.clips) &&
-		length >= model.frame(8 * model.BAR, p.tempo_milli, rate)
+		length >= model.frame(8 * model.BAR, tempo, rate)
 	index := 0
 	keys: ^Keys_Bank
 	for clip in p.clips {
@@ -341,21 +342,17 @@ compile_plan :: proc(
 			   note.tick != 0 ||
 			   note.key != 60 {continue}
 			start_tick := clip.tick + note.tick
-			start := model.frame(start_tick, p.tempo_milli, rate)
+			start := model.frame(start_tick, tempo, rate)
 			vel := f32(note.velocity) / 127
 			ev_gain := [2]f32{vel, vel} if routed else bal * vel
 			if slot.kind == model.SOUND_KEYS {
 				if keys == nil {keys = keys_bank(rate)}
-				end := model.frame(
-					clip.tick + keys_release(note, pattern.length),
-					p.tempo_milli,
-					rate,
-				)
+				end := model.frame(clip.tick + keys_release(note, pattern.length), tempo, rate)
 				events[index] = keys_event(keys, note.key, start, end, ev_gain, vel, track_index)
 				if pattern.bends != nil {
 					if bend == nil {
 						if len(p.clips) > model.MAX_CLIPS {return nil, "too many clips"}
-						bend = place_bends(pattern.bends, clip.tick, p.tempo_milli, rate)
+						bend = place_bends(pattern.bends, clip.tick, tempo, rate)
 					}
 					bend_note(&events[index], bend)
 				}
@@ -386,11 +383,7 @@ compile_plan :: proc(
 			   note.duration == 0 &&
 			   pattern.length >= 8 * model.BAR {
 				recording =
-					model.tick_at_frame(
-						len(slot.data.frames) - 1,
-						p.tempo_milli,
-						slot.data.rate,
-					) ==
+					model.tick_at_frame(len(slot.data.frames) - 1, tempo, slot.data.rate) ==
 					pattern.length
 			}
 			if !enabled {continue}
@@ -401,12 +394,12 @@ compile_plan :: proc(
 				if a.rate != slot.data.rate || a.frames != len(slot.data.frames) - 1 {
 					return nil, "recording rate or frame count changed"
 				}
-				clip_event(&ev, a, p.tempo_milli, rate)
+				clip_event(&ev, a, tempo, rate)
 				if len(blends) > 0 {ev.window.blend = blends[clip.id]}
 				// A sub-frame interval can be empty when downsampling.
 				if ev.start == ev.end {continue}
 			} else if note.duration > 0 {
-				gate_end := model.frame(start_tick + note.duration, p.tempo_milli, rate)
+				gate_end := model.frame(start_tick + note.duration, tempo, rate)
 				if gate_end < start {
 					return nil, "invalid note duration"
 				}
@@ -514,6 +507,10 @@ compile_plan :: proc(
 		plan.routing = rt
 	}
 	plan.rate, plan.tempo_milli = rate, p.tempo_milli
+	if len(tempo.points) > 0 {
+		plan.tempo_points = slice.clone(tempo.points)
+		plan.tempo_id = tempo_id(tempo)
+	}
 	plan.beat_ticks, plan.bar_ticks = model.beat_ticks(p.meter), model.bar_ticks(p.meter)
 	plan.length, plan.frames = length, length
 	lanes := make([]int, len(events), temp)
@@ -521,11 +518,13 @@ compile_plan :: proc(
 		if plan.routing == nil ||
 		   !plan.routing.live_enabled {return nil, "Source track is muted or excluded from this mix"}
 		source_tap^ = Plan {
-			rate        = rate,
-			tempo_milli = p.tempo_milli,
-			tracks      = plan.tracks,
-			beat_ticks  = plan.beat_ticks,
-			bar_ticks   = plan.bar_ticks,
+			rate         = rate,
+			tempo_milli  = p.tempo_milli,
+			tempo_points = plan.tempo_points,
+			tempo_id     = plan.tempo_id,
+			tracks       = plan.tracks,
+			beat_ticks   = plan.beat_ticks,
+			bar_ticks    = plan.bar_ticks,
 		}
 		// Routed events already have unity track gain. Schedule the
 		// original voices in isolation, retaining exactly the lane order

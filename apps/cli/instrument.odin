@@ -32,7 +32,16 @@ instrument_child :: proc(args: []string) -> int {
 @(private)
 stream_instrument :: proc(p: ^m.Page, format, path, id, state, staged: string) -> string {
 	if sync.atomic_load(&p.stop) {return ""}
-	if !host.valid_song_time({meter = p.meter}) {return "Invalid instrument meter"}
+	meter, n_points := p.meter, p.tempo_count
+	if !host.valid_song_time({meter = meter}) {return "Invalid instrument meter"}
+	if sync.atomic_load(&p.phase) != .Opening ||
+	   sync.atomic_load(&p.window) != .None ||
+	   sync.atomic_load(&p.read) != 0 ||
+	   sync.atomic_load(&p.write) != 0 ||
+	   n_points < 0 ||
+	   n_points > len(p.tempos) {return "Invalid instrument tempo map"}
+	timeline, valid := host.instrument_clock(p.tempo_milli, p.tempos[:n_points])
+	if !valid {return "Invalid instrument tempo map"}
 	inst, reason := host.open(format, path, id, state, live = true)
 	if reason != "" {return reason}
 	defer host.close(inst)
@@ -44,7 +53,7 @@ stream_instrument :: proc(p: ^m.Page, format, path, id, state, staged: string) -
 	if why := host.prepare_live(inst, m.RATE, m.BLOCK, initial[:n]); why != "" {return why}
 	if inst.latency > m.RATE * 10 {return "Instrument delay exceeds ten seconds"}
 	sync.atomic_store(&p.progress, 1)
-	if why := instrument_blocks(p, inst); why != "" {return why}
+	if why := instrument_blocks(p, inst, meter, timeline); why != "" {return why}
 	if !p.capture {return ""}
 	count := p.final_count
 	if count < 0 || count > len(initial) {return "Invalid saved instrument controls"}
@@ -53,7 +62,12 @@ stream_instrument :: proc(p: ^m.Page, format, path, id, state, staged: string) -
 }
 
 @(private)
-instrument_blocks :: proc(p: ^m.Page, inst: ^host.Instance) -> string {
+instrument_blocks :: proc(
+	p: ^m.Page,
+	inst: ^host.Instance,
+	meter: [2]int,
+	timeline: host.Song_Clock,
+) -> string {
 	keys: m.Keys
 	notes: [m.MAX_NOTES]m.Note
 	events: [m.MAX_LIVE_EVENTS]host.Event
@@ -66,7 +80,6 @@ instrument_blocks :: proc(p: ^m.Page, inst: ^host.Instance) -> string {
 	input: [2][]f32
 	if inst.info.has_audio_input {input = {silence[0][:], silence[1][:]}}
 	output := [2][]f32{samples[0][:], samples[1][:]}
-	tempo := f64(p.tempo_milli) / 1000
 	frame := 0
 	head: u32
 	keys_at_head: m.Played_Keys
@@ -120,8 +133,8 @@ instrument_blocks :: proc(p: ^m.Page, inst: ^host.Instance) -> string {
 			packet,
 			changes[:n],
 			frame,
-			tempo,
-			p.meter,
+			timeline,
+			meter,
 			motion,
 		); why != "" {return why}
 		if frame == 0 {sync.atomic_store(&p.latency, u32(inst.latency))}
@@ -149,7 +162,7 @@ instrument_spans :: proc(
 	packet: []host.Event,
 	changes: []host.Setting,
 	frame: int,
-	tempo: f64,
+	timeline: host.Song_Clock,
 	meter: [2]int,
 	motion: m.Motion,
 ) -> string {
@@ -157,7 +170,9 @@ instrument_spans :: proc(
 	first := 0
 	for at := 0; at < m.BLOCK; {
 		n := m.BLOCK - at
-		if s.playing {n = min(n, s.end - s.frame)}
+		if s.playing {
+			n = host.tempo_span(timeline, s.frame, m.RATE, min(n, s.end - s.frame))
+		}
 		if n <= 0 {return "Invalid live transport position"}
 		last := first
 		for last < len(packet) && packet[last].offset < at + n {
@@ -181,8 +196,9 @@ instrument_spans :: proc(
 			packet[first:last],
 			controls,
 			frame + at,
-			tempo,
+			f64(timeline.base_milli) / 1000,
 			song,
+			timeline,
 		); why != "" {return why}
 		at += n
 		first = last

@@ -22,8 +22,12 @@ Performance :: struct {
 	moved:                                      bool,
 	sample:                                     [64]byte,
 	size, key, channel, velocity, frame, clock: int,
-	playing, dropped:                           bool,
+	playing, dropped, mapped:                   bool,
 	tempo_milli:                                int,
+	// Capture the tick in the sounding clock. The document may change
+	// before the UI drains this queue. No snapshot is retained.
+	tick:                                       int,
+	tempo_id:                                   u64,
 }
 
 @(private = "file")
@@ -102,6 +106,7 @@ Controller :: struct {
 	capture_gap:    bool,
 	next_order:     u64,
 	tempo_milli:    int,
+	timeline:       ^Plan, // borrowed only during controller_mix
 	clock:          int, // audio frame counter, published to UI at each block end
 }
 
@@ -289,10 +294,13 @@ controller_mix :: proc "contextless" (
 	tempo_milli := 0,
 	window := Region{},
 	limit := 0,
+	plan: ^Plan = nil,
 ) -> bool {
 	if p == nil {return false}
 	clock := sync.atomic_load(&p.clock)
 	p.tempo_milli = tempo_milli
+	p.timeline = plan
+	defer p.timeline = nil
 	pos := Controller_Position{frame, limit, playing, window}
 	start, running := controller_position(pos, 0)
 	at := 0
@@ -504,6 +512,10 @@ controller_push_perf :: proc "contextless" (p: ^Controller, ev: Performance) {
 	slot^ = ev
 	if gap {slot.dropped = true}
 	slot.tempo_milli = p.tempo_milli
+	if plan := p.timeline; plan != nil && len(plan.tempo_points) > 0 {
+		slot.mapped, slot.tempo_id = true, plan.tempo_id
+		slot.tick = model.tick_at_frame(ev.frame, clock(plan), plan.rate)
+	}
 	if w - r == CONTROLLER_CAPTURE_CAP - 1 {
 		slot.key, slot.channel, slot.velocity, slot.dropped, slot.moved = -1, -1, 0, true, false
 	}

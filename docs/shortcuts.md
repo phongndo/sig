@@ -64,6 +64,7 @@ commands by name or bind them in Settings.
 | New from recording | Mod+Shift+O | `file.reference` |
 | New with these sounds | Unassigned | `file.sketch` |
 | Open project | Mod+O | `file.open` |
+| Open recent | Mod+Alt+O | `file.open_recent` |
 | Add electric keys | Unassigned | `sounds.add_keys` |
 | Add MIDI-only lane | Unassigned | `sounds.add_midi` |
 | Import WAV | Mod+I | `file.import_wav` |

@@ -129,10 +129,10 @@ relaunch :: proc(t: ^testing.T) {
 	if !testing.expect(t, err == nil) {return}
 	defer delete(home)
 	defer os.remove_all(home)
-	first := default_project(home)
+	first := default_project(home, true)
 	defer delete(first)
 	if !testing.expect(t, first != "") {return}
-	second := default_project(home)
+	second := default_project(home, true)
 	defer delete(second)
 	testing.expect(t, first == second)
 	e: Editor

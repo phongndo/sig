@@ -733,6 +733,7 @@ the editor for the actual connected device.
 | `show_guides` | true | true or false |
 | `new_velocity` | 108 | Integer from 1 to 127 |
 | `clip_snap` | beat | bar, beat, step or off |
+| `on_launch` | resume | [Last project, sketchpad or demo](desktop.md#launch-and-recent-projects) via `resume`, `sketchpad` or `example` |
 | `sample_library` | Music/Sig/Samples in the home folder | Absolute directory path |
 | `plugin_folder` | Standard plug-in folders only | Additional absolute directory path |
 

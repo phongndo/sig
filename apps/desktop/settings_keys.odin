@@ -27,7 +27,7 @@ SETTINGS_FIELDS := [Settings_Page][6]Settings_Field {
 	.Shortcuts  = {},
 	.Appearance = {{.Theme, 0}, {.Custom, 0}, {.Reset, 0}, {}, {}, {}},
 	.Workspace  = {{.Layout, 0}, {.Manage, 0}, {.Reset, 0}, {}, {}, {}},
-	.Locations  = {{.Folder, 0}, {.Folder, 1}, {.Reset, 0}, {}, {}, {}},
+	.Locations  = {{.Folder, 0}, {.Folder, 1}, {.Launch, 0}, {.Reset, 0}, {}, {}},
 }
 
 settings_terms :: proc(field: Settings_Field) -> string {
@@ -56,6 +56,8 @@ settings_terms :: proc(field: Settings_Field) -> string {
 		return "refresh rescan devices"
 	case .Panic:
 		return "release panic all notes off stuck"
+	case .Launch:
+		return "on launch startup last resume recent project sketchpad example demo"
 	case .Snap:
 		return "timeline arrangement clip snapping grid quantization"
 	case .Velocity:
@@ -146,6 +148,10 @@ settings_choice :: proc(e: ^Editor, cmd: Settings_Cmd) -> (int, int) {
 	case .Frames:
 		for value, i in AUDIO_PERIODS {
 			if value == d.buffer_frames {return i, len(AUDIO_PERIODS)}
+		}
+	case .Launch:
+		for value, i in LAUNCH_NAMES {
+			if value == pref.get(d, "on_launch") {return i, len(LAUNCH_NAMES)}
 		}
 	case .Snap:
 		for value, i in SNAP_NAMES {

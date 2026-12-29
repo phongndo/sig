@@ -135,6 +135,7 @@ Operation :: enum {
 	RollAction,
 	New,
 	Templates,
+	Recent,
 	SaveTemplate,
 	Reference,
 	StarterAction,

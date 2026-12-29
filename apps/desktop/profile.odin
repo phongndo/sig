@@ -133,7 +133,14 @@ bind_profile :: proc(c: ^Canvas, e: ^Editor, g: ^Profile_Generation) {
 
 // Explicit previews ignore user storage, and never persist UI state. When
 // an installed file fails at startup leave the editor usable with defaults.
-open_profile :: proc(c: ^Canvas, e: ^Editor, hidden: bool, preview: string, home: string) -> bool {
+// Resolve settings once so the launch path and the editor see the same
+// Lua generation and user overrides. Bind it only after opening the window.
+initial_profile :: proc(
+	e: ^Editor,
+	hidden: bool,
+	preview: string,
+	home: string,
+) -> ^Profile_Generation {
 	l := &e.space.loader
 	l.hidden = hidden
 	l.preview = preview != ""
@@ -145,7 +152,7 @@ open_profile :: proc(c: ^Canvas, e: ^Editor, hidden: bool, preview: string, home
 	if g.error != "" {
 		notice(e, fmt.tprintf("Configuration  ·  %s", g.error), true)
 		release_profile(g)
-		if l.preview {return false}
+		if l.preview {return nil}
 		g = new(Profile_Generation)
 		{
 			context.allocator = vm.arena_allocator(&g.memory)
@@ -154,6 +161,12 @@ open_profile :: proc(c: ^Canvas, e: ^Editor, hidden: bool, preview: string, home
 			g.theme, g.keys, g.settings = g.profile.theme, g.profile.keys, g.profile.settings
 		}
 	}
+	return g
+}
+
+open_profile :: proc(c: ^Canvas, e: ^Editor, hidden: bool, preview: string, home: string) -> bool {
+	g := initial_profile(e, hidden, preview, home)
+	if g == nil {return false}
 	bind_profile(c, e, g)
 	return true
 }

@@ -57,6 +57,7 @@ Settings_Cmd :: enum {
 	Guides,
 	Follow,
 	Snap,
+	Launch,
 	Folder,
 	DefaultPath,
 	Theme,
@@ -64,6 +65,8 @@ Settings_Cmd :: enum {
 	Layout,
 	Manage,
 }
+@(private, rodata)
+LAUNCH_NAMES := [3]string{"resume", "sketchpad", "example"}
 @(private, rodata)
 SNAP_NAMES := [4]string{"bar", "beat", "step", "off"}
 OUTPUT_ROWS :: 4
@@ -268,6 +271,7 @@ settings_defaults :: proc(e: ^Editor) {
 	case .Workspace:
 		st.workspace = .Studio; st.layout_changed = true
 	case .Locations:
+		st.draft.on_launch = d.on_launch
 		if !st.locations[0].override {st.draft.sample_library = {}}
 		if !st.locations[1].override {st.draft.plugin_folder = {}}
 	case .Shortcuts:
@@ -394,6 +398,9 @@ settings_action :: proc(e: ^Editor, a: Action) {
 		d.follow_playhead = !d.follow_playhead
 	case .Snap:
 		settings_change(e, "clip_snap", SNAP_NAMES[a.delta])
+	case .Launch:
+		if a.delta >= 0 &&
+		   a.delta < len(LAUNCH_NAMES) {settings_change(e, "on_launch", LAUNCH_NAMES[a.delta])}
 	case .Folder:
 		if !show_dialog(e.window, .LibraryDir if a.delta == 0 else .PluginDir) {
 			settings_report(st, "Unable to open the folder picker.", true)

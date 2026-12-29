@@ -39,6 +39,8 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
     path = cfg / "settings.json"
     assert Path(first["path"]) == path and not cfg.exists()
     default = first["settings"]
+    run("settings", "set", "on_launch", "unknown", code=2)
+    assert not path.exists()
     assert default == dict(
         version=1,
         audio_output="",
@@ -49,6 +51,7 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
         preview_gain_db=-6,
         new_velocity=108,
         clip_snap="beat",
+        on_launch="resume",
         show_guides=True,
         follow_playhead=False,
         sample_library="",
@@ -69,7 +72,11 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
     # Older v1 readers reject unknown fields, even when set to zero.
     stored = json.loads(path.read_bytes())
     assert "recording_count_in_bars" not in stored and "recording_offset_frames" not in stored
-    assert dict(stored, recording_count_in_bars=0, recording_offset_frames=0) == default
+    assert "on_launch" not in stored
+    assert (
+        dict(stored, recording_count_in_bars=0, recording_offset_frames=0, on_launch="resume")
+        == default
+    )
 
     run("settings", "set", "sample_library", samples, "plugin_folder", plugs)
     assert not samples.exists() and not plugs.exists()
@@ -82,6 +89,8 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
     run(
         "settings",
         "set",
+        "on_launch",
+        "sketchpad",
         "midi_input",
         "Keys 🎹",
         "show_guides",
@@ -101,6 +110,7 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
     assert saved["sources"] == dict(sample_library="user", plugin_folder="user")
     assert saved["settings"] == dict(
         default,
+        on_launch="sketchpad",
         sample_library=str(samples),
         plugin_folder=str(plugs),
         audio_output="@offline",

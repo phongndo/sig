@@ -9,6 +9,7 @@ Key_Command :: enum u8 {
 	FileReference,
 	FileSketch,
 	FileOpen,
+	FileRecent,
 	FileImportWav,
 	FileImportAudio,
 	FileImportMidi,
@@ -132,6 +133,13 @@ key_info :: proc(id: Key_Command) -> Key_Info {
 			"Open project",
 			"load folder",
 			{'O', {.Primary}},
+		},
+		.FileRecent         = {
+			"file.open_recent",
+			"File",
+			"Open recent…",
+			"project last session resume song history",
+			{'O', {.Primary, .Alt}},
 		},
 		.FileImportWav      = {
 			"file.import_wav",

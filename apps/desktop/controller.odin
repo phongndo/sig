@@ -539,6 +539,8 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		keep_take(e)
 	case .Guides:
 		e.hide_guides = !e.hide_guides
+	case .Recent:
+		if recent_available(e) {starter_open(e, .Recent)}
 	case .Templates:
 		starter_open(e, .Browse)
 	case .SaveTemplate:
@@ -854,13 +856,14 @@ preview :: proc(e: ^Editor, key: int) {
 
 // Only transfer ownership once the new manifest is valid. An active export
 // holds the previous path until the worker joins.
-switch_project :: proc(e: ^Editor, path: string, create: bool) {
-	if edit_busy(e) {edit_refuse(e, "Finish saving edits before changing projects"); return}
+switch_project :: proc(e: ^Editor, path: string, create: bool) -> bool {
+	if edit_busy(e) {edit_refuse(e, "Finish saving edits before changing projects"); return false}
 	if record_busy(
 		e,
-	) {notice(e, "Finish the current recording or audio import before changing projects", true); return}
+	) {notice(e, "Finish the current recording or audio import before changing projects", true); return false}
 	plugin_close(e)
-	if e.job.worker != nil {notice(e, "Finish exporting before changing projects", true); return}
+	if e.job.worker !=
+	   nil {notice(e, "Finish exporting before changing projects", true); return false}
 	root := strings.trim_suffix(path, "/")
 	if create {
 		if !strings.has_suffix(root, ".sigproj") {root = fmt.tprintf("%s.sigproj", root)}
@@ -869,10 +872,10 @@ switch_project :: proc(e: ^Editor, path: string, create: bool) {
 			if !request(e, "sketch", encode(struct {
 					destination, name: string,
 					expected_revision: int,
-				}{root, strings.trim_suffix(name, ".sigproj"), e.current.revision})) {return}
+				}{root, strings.trim_suffix(name, ".sigproj"), e.current.revision})) {return false}
 		} else if !send(root, &e.report, "new", encode(struct {
 				name: string,
-			}{strings.trim_suffix(name, ".sigproj")})) {return}
+			}{strings.trim_suffix(name, ".sigproj")})) {return false}
 	}
 	end_typing(e)
 	old_root, old_manifest := e.root, e.manifest
@@ -881,7 +884,7 @@ switch_project :: proc(e: ^Editor, path: string, create: bool) {
 	if !refresh(e, true, true) {
 		delete(e.root); delete(e.manifest)
 		e.root, e.manifest = old_root, old_manifest
-		return
+		return false
 	}
 	midi_reset(e)
 	if e.settings.loaded {e.hide_guides = !e.settings.current.show_guides}
@@ -899,10 +902,13 @@ switch_project :: proc(e: ^Editor, path: string, create: bool) {
 	e.grid.row = 0
 	select_clip(e, 0)
 	initial_timeline(e)
+	remember_project(e)
 	settings_reconnect(e)
 	if e.window !=
 	   nil {s.SetWindowTitle(e.window, fmt.ctprintf("Sig  —  %s", e.current.project.name))}
+	return true
 }
+
 end_rename :: proc(e: ^Editor, commit: bool) {
 	if !e.rename.active {return}
 	if commit {

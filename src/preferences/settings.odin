@@ -23,6 +23,7 @@ Settings :: struct {
 	follow_playhead, show_guides:   bool,
 	new_velocity:                   int,
 	clip_snap:                      [4]byte,
+	on_launch:                      [9]byte,
 	sample_library, plugin_folder:  Setting_Path,
 }
 Setting_Change :: struct {
@@ -40,6 +41,7 @@ SETTING_KEYS :: [?]string {
 	"show_guides",
 	"new_velocity",
 	"clip_snap",
+	"on_launch",
 	"sample_library",
 	"plugin_folder",
 }
@@ -54,6 +56,7 @@ settings_default :: proc() -> Settings {
 		show_guides = true,
 		new_velocity = 108,
 		clip_snap = {'b', 'e', 'a', 't'},
+		on_launch = {'r', 'e', 's', 'u', 'm', 'e', 0, 0, 0},
 	}
 }
 
@@ -64,6 +67,8 @@ text_field :: proc(s: ^Settings, key: string) -> []byte {
 		return s.audio_output[:]
 	case "midi_input":
 		return s.midi_input[:]
+	case "on_launch":
+		return s.on_launch[:]
 	case "clip_snap":
 		return s.clip_snap[:]
 	case "sample_library":
@@ -106,7 +111,11 @@ setting_text :: proc(s: ^Settings, key, value: string) -> string {
 	for c in value {if c < 32 || c == 127 {return "control characters are not allowed"}}
 	text := value
 	when ODIN_OS == .Windows {win_buf: [512]byte}
-	if key == "clip_snap" {
+	if key == "on_launch" {
+		if text != "resume" &&
+		   text != "sketchpad" &&
+		   text != "example" {return "on_launch must be resume, sketchpad or example"}
+	} else if key == "clip_snap" {
 		if text != "bar" &&
 		   text != "beat" &&
 		   text != "step" &&
@@ -350,6 +359,7 @@ patch_settings_at :: proc(
 	// unknown keys, so keep the profile portable when recording is at
 	// defaults. CLI output and Lua exports still include explicit zeros.
 	obj := settings_object(&s)
+	if get(&s, "on_launch") == "resume" {delete_key(&obj, "on_launch")}
 	if s.recording_count_in_bars == 0 {delete_key(&obj, "recording_count_in_bars")}
 	if s.recording_offset_frames == 0 {delete_key(&obj, "recording_offset_frames")}
 	data, issue := json.marshal(obj, {sort_maps_by_key = true})

@@ -3,9 +3,25 @@
 Run `just studio` from the development shell. The first run creates
 `Afterglow.sigproj` in this checkout, with eight synthesized sounds, four
 tracks and an eight-bar arrangement. Later runs reopen it. On macOS use
-`just app` and open `build/Sig.app` in Finder. Launching without a path
-creates or reopens a separate example under `~/Music/Sig/Afterglow.sigproj`.
-The project name opens the file menu. Choose a project **folder** to open.
+`just app` and open `build/Sig.app` in Finder. From the project name
+menu, choose a project **folder** to open.
+
+## Launch and recent projects
+
+The packaged editor and `sig-editor` without a path resume your last
+interactive project, stopped. On first use or if that project is
+unavailable, Sig opens `Music/Sig/Sketchpad.sigproj` in your home folder.
+This is a normal autosaved project. **Cmd/Ctrl+N** makes another one.
+**Settings → Locations → On launch** can instead always open Sketchpad
+or the separate Afterglow demo. An explicit path takes priority.
+
+Use **Cmd/Ctrl+Alt+O** (Option on Mac) for **Open recent**. Search by
+name or folder, then press Enter or double-click. To forget the selected
+path, choose **Remove from list** or press Cmd/Ctrl+Backspace. The project
+stays on disk. The list holds up to 12 paths in `recent.json` next to
+the settings file. It never becomes part of a project or an exported Lua
+profile. Opening the list leaves the referenced drives alone. Snapshots,
+development live reloads and explicit Lua previews keep the list unchanged.
 
 ## Write from the first note
 

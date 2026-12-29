@@ -31,20 +31,27 @@ run :: proc(
 	alternative := "",
 	preview := "",
 	loudness := false,
+	user_home := "",
 ) -> int {
 	e := Editor {
-		root      = root,
 		view      = view,
 		bars      = 8,
 		base      = 54,
 		octave    = 4,
 		take_size = 1,
-		manifest  = fmt.aprintf("%s/project.json", root),
 	}
-	manifest := e.manifest
-	defer delete(manifest)
 	defer close_editor(&e)
-	if !refresh(&e, true) {
+	home := pref.settings_dir()
+	defer delete(home)
+	hidden := snapshot != ""
+	g := initial_profile(&e, hidden, preview, home)
+	defer {if g != nil {release_profile(g)}}
+	if g == nil {fmt.eprintln(string(e.hint[:e.hint_size])); return 1}
+	started_project := launch_project(&e, root, user_home, pref.get(&g.settings, "on_launch"))
+	// The explicit command-line path is borrowed. Switches own new paths.
+	manifest, borrowed := e.manifest, !e.owned_root
+	defer {if borrowed {delete(manifest)}}
+	if !started_project {
 		fmt.eprintln(string(e.hint[:e.hint_size]))
 		return 1
 	}
@@ -56,7 +63,6 @@ run :: proc(
 	}
 	if compose {e.roll.expanded = true; e.roll.zoom = 2}
 	select_clip(&e, index)
-	hidden := snapshot != ""
 	if hidden {
 		s.SetHintWithPriority(s.HINT_VIDEO_DRIVER, "dummy", .OVERRIDE)
 		s.SetHintWithPriority(s.HINT_RENDER_DRIVER, "software", .OVERRIDE)
@@ -72,15 +78,8 @@ run :: proc(
 		&c,
 		hidden,
 	) {fmt.eprintln("Cannot open editor or font.", s.GetError()); return 1}
-	home := pref.settings_dir()
-	defer delete(home)
-	if !open_profile(
-		&c,
-		&e,
-		hidden,
-		preview,
-		home,
-	) {fmt.eprintln(string(e.hint[:e.hint_size])); return 1}
+	bind_profile(&c, &e, g)
+	g = nil
 	initial_timeline(&e)
 	if hidden &&
 	   (view != .Steps || compose) {reveal_panel(&e, view_panel(view)); e.roll.expanded = compose}
@@ -168,6 +167,7 @@ run :: proc(
 	c.unified = unified_chrome(&c)
 	e.window = c.window
 	e.writes.enabled = true
+	remember_project(&e)
 	when WATCH_BUILD {watch_restore(&e)}
 	midi_init(&e)
 	remote: Remote
@@ -441,24 +441,6 @@ drop_keys :: proc() -> (snap, layer: bool) {
 	}
 }
 
-default_project :: proc(home: string) -> string {
-	if home == "" {return ""}
-	folder := fmt.tprintf("%s/Music/Sig", home)
-	if err := os.mkdir_all(folder); err != nil && err != .Exist {return ""}
-	if info, err := os.stat(folder, context.temp_allocator);
-	   err != nil || info.type != .Directory {return ""}
-	root := fmt.aprintf("%s/Afterglow.sigproj", folder)
-	if !os.exists(root) {
-		report: Report
-		if !send(root, &report, "studio", `{"name":"Afterglow"}`) {
-			fmt.eprintln(string(report.hint[:report.hint_size]))
-			delete(root)
-			return ""
-		}
-	}
-	return root
-}
-
 main :: proc() {
 	usage :: "Usage   sig-editor [PROJECT.sigproj [--config FILE.lua] [--snapshot FILE.png [steps|roll|compose|mixer|loudness [CLIP_ID [TICK [SWAP_SAMPLE_ID]]]]]]\n        sig-editor PROJECT.sigproj --probe native|64|128|256|512|1024"
 	args := os.args
@@ -493,12 +475,7 @@ main :: proc() {
 			if profile := os.get_env("USERPROFILE", context.temp_allocator);
 			   profile != "" {home = profile}
 		}
-		root := default_project(home)
-		if root ==
-		   "" {fmt.eprintln("Cannot initialize the Music/Sig project directory"); os.exit(1)}
-		code := run(root, "", .Steps, "")
-		delete(root)
-		os.exit(code)
+		os.exit(run("", "", .Steps, "", user_home = home))
 	}
 	if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {fmt.println(usage); return}
 	if len(args) == 2 {os.exit(run(args[1], "", .Steps, "", preview = preview))}

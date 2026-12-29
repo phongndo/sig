@@ -1,12 +1,14 @@
 package main
 
+import pref "../../src/preferences"
 import "core:fmt"
 import "core:os"
+import "core:strings"
 import "core:unicode/utf8"
 
 starter_bounds :: proc(c: ^Canvas, st: ^Starter) -> Box {
 	w, h := 574, 274
-	if st.mode == .Browse {h = 470}
+	if st.mode == .Browse || st.mode == .Recent {h = 470}
 	if st.mode == .Recording {h = 214}
 	return {(c.w - w) / 2, (c.h - h) / 2, w, h}
 }
@@ -25,7 +27,7 @@ starter_field :: proc(c: ^Canvas, st: ^Starter, b: Box, a: ^Action) {
 	t := c.theme
 	fill(c, b, t.bg)
 	fill(c, {b.x, b.y + b.h - 1, b.w, 1}, t.accent)
-	search := st.mode == .Browse
+	search := st.mode == .Browse || st.mode == .Recent
 	x := b.x + 10
 	if search {
 		icon(c, {b.x + 4, b.y, 28, b.h}, .Search, t.soft)
@@ -34,7 +36,12 @@ starter_field :: proc(c: ^Canvas, st: ^Starter, b: Box, a: ^Action) {
 	text := rename_text(&st.entry)
 	width := b.x + b.w - 38 - x
 	if text == "" {
-		label(c, {x, b.y, width, b.h}, "Filter templates" if search else "Template name", t.soft)
+		label(
+			c,
+			{x + 6, b.y, width - 6, b.h},
+			"Search projects and folders" if st.mode == .Recent else ("Filter templates" if search else "Template name"),
+			t.soft,
+		)
 	} else {
 		if tool(c, {b.x + b.w - 31, b.y + 3, 28, b.h - 6}, .Close, false) {starter_hit(a, .Clear)}
 	}
@@ -81,15 +88,33 @@ starter_list :: proc(c: ^Canvas, b: Box, st: ^Starter, a: ^Action) {
 	t := c.theme
 	x, y := b.x + 16, b.y + 94
 	names := [4]string{"Tempo", "Tracks", "Sounds", "Effects"}
-	label(c, {x + 10, y, 208, 26}, "Template", t.soft, .Small)
-	for name, i in names {label(c, {x + 242 + 72 * i, y, 72, 26}, name, t.soft, .Small, true)}
+	recent := st.mode == .Recent
+	label(c, {x + 10, y, 208, 26}, "Project" if recent else "Template", t.soft, .Small)
+	if recent {
+		label(c, {x + 242, y, b.w - 286, 26}, "Folder", t.soft, .Small)
+	} else {
+		for name, i in names {label(c, {x + 242 + 72 * i, y, 72, 26}, name, t.soft, .Small, true)}
+	}
 	y += 26
 	fill(c, {x, y - 1, b.w - 32, 1}, t.rule)
 	if st.job != nil && st.job.task == .Catalog {
-		label(c, {x, y, b.w - 32, STARTER_ROWS * 32}, "Reading templates…", t.dim, .Body, true)
+		label(
+			c,
+			{x, y, b.w - 32, STARTER_ROWS * 32},
+			"Reading recent projects…" if recent else "Reading templates…",
+			t.dim,
+			.Body,
+			true,
+		)
 		return
 	}
 	if st.count == 0 {
+		if recent {
+			empty := st.catalog == nil || st.catalog.recent.count == 0
+			message := "No recent projects" if empty else "No projects match this search"
+			label(c, {x, y, b.w - 32, STARTER_ROWS * 32}, message, t.dim, .Body, true)
+			return
+		}
 		empty := st.catalog == nil || len(st.catalog.items) == 0
 		message := "No templates match this search"
 		if empty {message = "Save a template from the current project to start your collection."}
@@ -99,7 +124,6 @@ starter_list :: proc(c: ^Canvas, b: Box, st: ^Starter, a: ^Action) {
 	r := starter_rows(st, b)
 	d := rows_begin(c, r)
 	for row in d.first ..< d.end {
-		item := &st.catalog.items[st.matches[row]]
 		line := Box{x, d.y + (row - d.first) * 32, d.w, 32}
 		active := st.row == row
 		if over(c, line) {
@@ -107,6 +131,27 @@ starter_list :: proc(c: ^Canvas, b: Box, st: ^Starter, a: ^Action) {
 			fill(c, line, t.hover)
 		} else if active {fill(c, line, t.focus)}
 		if active {fill(c, {x, line.y + 4, 2, 24}, t.accent)}
+		if recent {
+			path := pref.recent_path(st.catalog.recent, st.matches[row])
+			folder, project := os.split_path(path)
+			title := strings.trim_suffix(project, ".sigproj")
+			fitted_label(
+				c,
+				{x + 10, line.y, 216, line.h},
+				title,
+				t.fg if active else t.dim,
+				.Bold if active else .Body,
+			)
+			fitted_label(
+				c,
+				{x + 242, line.y, line.w - 254, line.h},
+				short_setting_path(folder),
+				t.dim,
+				.Caption,
+			)
+			continue
+		}
+		item := &st.catalog.items[st.matches[row]]
 		label(
 			c,
 			{x + 10, line.y, 227, line.h},
@@ -166,6 +211,7 @@ starter_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 	outline(c, b, t.keyline)
 	titles := [Starter_Mode]string {
 		.Browse    = "New from template",
+		.Recent    = "Open recent",
 		.Save      = "Save template",
 		.Recording = "New from recording",
 	}
@@ -180,6 +226,11 @@ starter_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 	caption := ""
 	warning := false
 	switch st.mode {
+	case .Recent:
+		starter_list(c, b, st, a)
+		if st.count > 0 && st.job == nil {
+			caption = pref.recent_path(st.catalog.recent, st.matches[st.row])
+		}
 	case .Browse:
 		starter_list(c, b, st, a)
 		if st.count > 0 {
@@ -213,7 +264,7 @@ starter_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 	if st.job != nil && st.job.task != .Catalog {
 		caption = "Saving template…" if st.job.task == .Capture else "Creating project…"
 	}
-	label(
+	fitted_label(
 		c,
 		{b.x + 16, bottom - 84, b.w - 32, 26},
 		caption,
@@ -221,7 +272,14 @@ starter_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		.Caption,
 	)
 	fill(c, {b.x + 1, bottom - 51, b.w - 2, 1}, t.rule)
-	if st.mode != .Recording {
+	if st.mode == .Recent {
+		alt := Box{b.x + 12, bottom - 41, 150, 30}
+		hot := over(c, alt) && starter_ready(st)
+		if hot {starter_hit(a, .Forget)}
+		ink := t.accent if hot else (t.dim if starter_ready(st) else t.disabled)
+		icon(c, {alt.x, alt.y, 24, alt.h}, .Close, ink)
+		label(c, {alt.x + 28, alt.y, alt.w - 28, alt.h}, "Remove from list", ink)
+	} else if st.mode != .Recording {
 		browse := st.mode == .Browse
 		alt := Box{b.x + 12, bottom - 41, 169, 30}
 		hot := over(c, alt)
@@ -248,7 +306,7 @@ starter_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		a,
 		{b.x + b.w - 150, bottom - 41, 134, 30},
 		.Submit,
-		"Save template" if st.mode == .Save else "Create project…",
+		"Open project" if st.mode == .Recent else ("Save template" if st.mode == .Save else "Create project…"),
 		starter_ready(st),
 		true,
 	)

@@ -49,8 +49,9 @@ to the first command. Only use the test archive you built with `link-fixtures`
 below. The download for musicians leaves these test binaries out.
 
 The second test starts the visible editor with no arguments, a temporary
-profile and audio output set to `@offline`. It checks first launch, the
-named pipe, project writer lock, CLI edits, MCP history, native Undo and
+profile and audio output set to `@offline`. The native pass opens a blank
+Sketchpad, creates electric keys from the menu and checks Open recent.
+It then launches the demo. The remaining checks cover the named pipe, project writer lock, CLI edits, MCP history, native Undo and
 Redo, palette scrolling, keyboard navigation, a fader automation edit and
 recall from a separately saved template. The Wine version runs with
 `xvfb-run -a python3 tests/windows_desktop.py ZIP --wine wine` and skips the

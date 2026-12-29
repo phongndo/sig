@@ -21,8 +21,12 @@ experimental. Back up important projects before opening them.
 
 ## Play a session
 
-The packaged editor opens an example when launched without a project.
-From a source checkout with [Nix](docs/development.md), run
+On first launch the editor opens a blank **Sketchpad**. Press **K** to
+play the built-in keyboard or drop a MIDI file on the timeline. Sig
+remembers the last project you opened. Use **Cmd/Ctrl+Alt+O** to search
+recent projects. Change this startup behavior in **Settings → Locations**.
+
+To explore the demo from a source checkout with [Nix](docs/development.md), run
 
 ```sh
 nix develop

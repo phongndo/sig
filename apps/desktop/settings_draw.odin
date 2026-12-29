@@ -725,7 +725,7 @@ short_setting_path :: proc(path: string) -> string {
 settings_locations :: proc(c: ^Canvas, e: ^Editor, b: Box, a: ^Action) {
 	x, w := b.x, b.w
 	for i in 0 ..< 2 {
-		y := b.y + 185 * i
+		y := b.y + 158 * i
 		key := "sample_library" if i == 0 else "plugin_folder"
 		value := pref.get(&e.settings.draft, key)
 		override := "SIG_SAMPLE_LIBRARY" if i == 0 else "SIG_PLUGIN_DIR"
@@ -793,8 +793,38 @@ settings_locations :: proc(c: ^Canvas, e: ^Editor, b: Box, a: ^Action) {
 				.Small,
 			)
 		}
-		fill(c, {x, y + 157, w, 1}, c.theme.rule)
+		fill(c, {x, y + 146, w, 1}, c.theme.rule)
 	}
-	label(c, {x, b.y + 356, w, 24}, "Settings file", c.theme.dim, .Small)
-	label(c, {x, b.y + 383, w, 27}, short_setting_path(e.settings.path), c.theme.fg)
+	y := b.y + 320
+	label(c, {x, y, 162, 29}, "On launch", c.theme.fg, .Bold)
+	chosen, _ := settings_choice(e, .Launch)
+	settings_segments(
+		c,
+		e,
+		{x + 164, y, w - 164, 29},
+		a,
+		.Launch,
+		[]string{"Last project", "Sketchpad", "Demo"},
+		chosen,
+	)
+	caption := [3]string {
+		"Resume the last project. Open Sketchpad if it is unavailable.",
+		"Reopen your personal Sketchpad in Music/Sig.",
+		"Reopen the Afterglow example in Music/Sig.",
+	}
+	fitted_label(
+		c,
+		{x, y + 34, w, 22},
+		caption[clamp(chosen, 0, len(caption) - 1)],
+		c.theme.dim,
+		.Small,
+	)
+	label(c, {x, y + 70, 112, 24}, "Settings file", c.theme.dim, .Small)
+	fitted_label(
+		c,
+		{x + 114, y + 70, w - 114, 24},
+		short_setting_path(e.settings.path),
+		c.theme.fg,
+		.Small,
+	)
 }

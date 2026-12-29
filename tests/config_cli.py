@@ -54,6 +54,10 @@ def exercise(root):
     assert schema["settings"]["show_guides"] and schema["limits"]["custom_panels"] == 8
     assert schema["settings"]["recording_count_in_bars"] == 0
     assert schema["constraints"]["recording_count_in_bars"] == [0, 1, 2]
+    assert schema["settings"]["on_launch"] == "resume"
+    assert schema["constraints"]["on_launch"] == ["resume", "sketchpad", "example"]
+    launch = 'return sig.config {settings={on_launch="sketchpad"}}'
+    assert config("check", "-", source=launch)["settings"]["on_launch"] == "sketchpad"
     count_in = "return sig.config {settings={recording_count_in_bars=2}}"
     assert config("check", "-", source=count_in)["settings"]["recording_count_in_bars"] == 2
     example = config("example")

@@ -80,6 +80,7 @@ schema :: proc() -> json.Object {
 			},
 			"preview_gain_db" = json.Array{i64(-60), i64(0)},
 			"new_velocity" = json.Array{i64(1), i64(127)},
+			"on_launch" = json.Array{"resume", "sketchpad", "example"},
 			"clip_snap" = json.Array{"bar", "beat", "step", "off"},
 			"sample_library" = "absolute directory or empty",
 			"plugin_folder" = "absolute directory or empty",

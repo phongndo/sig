@@ -35,7 +35,7 @@ def check_lock(project, apply):
     print("Windows directory writer lock passed")
 
 
-def exercise_window(process, commands, check):
+def exercise_window(process, commands, check, project_name="Afterglow"):
     """Address only this editor's HWND, without moving the cursor or taking focus."""
     from ctypes import wintypes as w
 
@@ -53,13 +53,20 @@ def exercise_window(process, commands, check):
         if owner.value == process.pid and user.IsWindowVisible(hwnd):
             text = ctypes.create_unicode_buffer(256)
             user.GetWindowTextW(hwnd, text, len(text))
-            if "Afterglow" in text.value:
+            if project_name in text.value:
                 if user.GetMenu(hwnd):
                     seen.append(hwnd)
         return True
 
-    if not user.EnumWindows(visit, 0) or len(seen) != 1:
-        raise SystemExit("Expected one visible Afterglow editor with a native menu")
+    # The pipe can answer before the first menu is installed.
+    deadline = time.monotonic() + 10
+    while process.poll() is None and time.monotonic() < deadline:
+        seen.clear()
+        if user.EnumWindows(visit, 0) and len(seen) == 1:
+            break
+        time.sleep(0.025)
+    else:
+        raise SystemExit(f"Expected one visible {project_name} editor with a native menu")
     # menubar_windows.odin maps WM_COMMAND to a base plus Key_Command ordinal.
     # 'keys list' enumerates the same catalog as the packaged GUI.
     ids = [entry["id"] for entry in commands]
@@ -94,6 +101,18 @@ def exercise_window(process, commands, check):
         raise SystemExit(
             f"Menu timeout: {name} {enabled=} {checked=} {flags=} exit={process.poll()}"
         )
+
+    if project_name == "Sketchpad":
+        wait_menu("sounds.add_keys")
+        post(0x0111, 0x4000 + ids.index("sounds.add_keys"))
+        check(1, 120000)
+        wait_menu("file.open_recent")
+        post(0x0111, 0x4000 + ids.index("file.open_recent"))
+        wait_menu("file.open_recent", enabled=False)
+        key(0x1B)
+        wait_menu("file.open_recent")
+        post(0x0010)
+        return
 
     for offset, (name, tempo) in enumerate((("edit.undo", 121000), ("edit.redo", 137000)), 1):
         post(0x0111, 0x4000 + ids.index(name))  # WM_COMMAND
@@ -216,24 +235,55 @@ def exercise(folder, root, env, wine):
             .stdout.decode()
             .strip()
         )
+
+    def status(revision=None):
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise SystemExit(f"Editor exited early: {process.returncode}")
+            reply = invoke(*prefix, "transport", "status", required=False)
+            if reply["ok"] and (revision is None or reply["revision"] == revision):
+                if reply["state"]["device"] != "offline" or reply["state"]["playing"]:
+                    raise SystemExit("Expected stopped, offline transport")
+                return reply["revision"]
+            time.sleep(0.25)
+        raise SystemExit(f"Editor did not answer named pipe at revision {revision}: {reply}")
+
+    if not wine:
+        # A pristine packaged launch should work for a musician with no media.
+        prefix = ("--project", profile + r"\Music\Sig\Sketchpad.sigproj")
+        process = subprocess.Popen(editor, cwd=root, env=env, stdin=subprocess.DEVNULL)
+        try:
+            status(0)
+            initial = invoke(*prefix, "inspect")
+            if initial["tracks"] or initial["samples"] or initial["clips"]:
+                raise SystemExit("Expected an empty sketchpad")
+
+            def check_first(revision, tempo):
+                status(revision)
+                current = invoke(*prefix, "inspect")
+                if (
+                    current["tempo_milli"] != tempo
+                    or len(current["tracks"]) != 1
+                    or len(current["samples"]) != 1
+                    or current["samples"][0]["kind"] != "keys-v1"
+                ):
+                    raise SystemExit("The blank project failed to create its keyboard")
+
+            exercise_window(process, invoke("keys", "list")["items"], check_first, "Sketchpad")
+            if process.wait(timeout=15) != 0:
+                raise SystemExit("The blank editor failed to exit")
+            print("First launch, native keys and recent project chooser passed")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=10)
+
+    invoke("settings", "set", "on_launch", "example")
     project = profile + r"\Music\Sig\Afterglow.sigproj"
     prefix = ("--project", project)
     process = subprocess.Popen(editor, cwd=root, env=env, stdin=subprocess.DEVNULL)
     try:
-
-        def status(revision=None):
-            deadline = time.monotonic() + 30
-            while time.monotonic() < deadline:
-                if process.poll() is not None:
-                    raise SystemExit(f"Editor exited early: {process.returncode}")
-                reply = invoke(*prefix, "transport", "status", required=False)
-                if reply["ok"] and (revision is None or reply["revision"] == revision):
-                    if reply["state"]["device"] != "offline" or reply["state"]["playing"]:
-                        raise SystemExit("Expected stopped, offline transport")
-                    return reply["revision"]
-                time.sleep(0.25)
-            raise SystemExit(f"Editor did not answer named pipe at revision {revision}: {reply}")
-
         revision = status()
         batch = json.dumps(
             {
@@ -263,7 +313,7 @@ def exercise(folder, root, env, wine):
             or invoke(*prefix, "inspect")["tempo_milli"] != 121000
         ):
             raise SystemExit("CLI edit or stale-revision guard failed")
-        print("First launch, offline named pipe, CLI edit and revision conflict passed")
+        print("Example launch, offline named pipe, CLI edit and revision conflict passed")
         mcp_edits([*cli, "mcp", *prefix], options, revision + 1)
         status(revision + 4)
         if wine:

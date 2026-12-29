@@ -92,6 +92,11 @@ command_item :: proc(
 		item.action = {
 			op = .Open,
 		}
+	case .FileRecent:
+		item.action = {
+			op = .Recent,
+		}
+		item.enabled = recent_available(e) && e.job.worker == nil && !edit_busy(e)
 	case .FileImportWav:
 		item.action = {
 			op = .Import,
@@ -458,7 +463,7 @@ command_item :: proc(
 	}
 	if record_busy(e) {
 		#partial switch item.action.op {
-		case .New, .Templates, .Reference, .Sketch, .Open, .Swap, .AddKeys, .AddMidi:
+		case .New, .Templates, .Reference, .Sketch, .Recent, .Open, .Swap, .AddKeys, .AddMidi:
 			item.enabled = false
 		}
 	}

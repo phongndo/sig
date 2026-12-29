@@ -162,6 +162,7 @@ See [the document contract](project-format.md) for ranges and units.
 | clip.insert | id, track, pattern, tick, optional muted |
 | clip.move | id, track, tick |
 | clip.retrack | id, track |
+| clip.comp | id (winner), ids (array of 2–32 clip IDs including the winner), start_tick, end_tick |
 | clip.mute | id, value (boolean) |
 | clip.assign | id, pattern |
 | arrangement.repeat | start_tick, end_tick, copies (1–64) |
@@ -511,6 +512,31 @@ if that ID already exists. Pass `--pattern ID` to request an exact unused
 ID for creation, independent duplication or a resize that detaches a clip.
 These operations are each a single undo step. Use `--dry-run` to validate
 and `--expected-revision N` to guard against intervening edits.
+
+## Comp recorded takes
+
+Choose one recording for a passage while keeping the other takes available.
+Use clip IDs from `sig inspect --json`. Each take must be a recording on a
+different track and cover the entire interval. Include the winner in
+`--ids`. The end tick is exclusive.
+
+```sh
+sig clip comp take-b --ids take-a,take-b --start-tick 960 --end-tick 1920 --dry-run
+sig clip comp take-b --ids take-a,take-b --start-tick 960 --end-tick 1920 --expected-revision 7
+```
+
+Replace 7 with the revision you inspected. Sig cuts each take at the
+corresponding source frames, keeping the original WAV and any fade ramps
+intact. Cuts are hard and add no crossfade. Sig rounds each boundary
+at the recording's own sample rate. With different rates the cuts can
+land on slightly different output frames, so audition both edges.
+
+In the selected passage,
+`take-b` is unmuted and `take-a` is muted. Those middle pieces keep their
+IDs, so you can choose `take-a` over the same interval without making
+more cuts. The surrounding pieces get fresh IDs and retain their previous
+mute settings. Other clips and mixer settings stay unchanged. One Undo
+restores the whole edit.
 
 ## Build a section
 

@@ -287,6 +287,27 @@ track at the start of bar nine, then extends the copy to two bars.
 ]}
 ```
 
+### Audition a comp
+
+Use `sig_inspect` to find recorded clip IDs on different tracks. Each take
+must cover the whole passage. Include the winner in `ids` (2–32 unique
+clips). To preview a choice, send `sig_render` the following arguments,
+substituting the current revision and a fresh output name.
+
+```json
+{"output":"try-b.wav","edits":{"version":1,"expected_revision":7,"commands":[
+  {"op":"clip.comp","id":"take-b","ids":["take-a","take-b"],"start_tick":960,"end_tick":1920}
+]}}
+```
+
+Listen across the hard cuts, especially if the recordings have different
+sample rates. To keep the choice, send the same `edits`
+object as the arguments to `sig_apply`. Only the winner is unmuted among
+these clips in `[960,1920)`. The middle pieces retain their IDs, so a
+later batch can switch the winner without splitting again. Query the
+clips after committing to find the new IDs outside the range. The
+source WAVs, existing fades and mixer settings stay intact.
+
 Malformed requests and unknown tools produce JSON-RPC errors. Domain
 failures return `isError: true` with the API error. On conflict, inspect
 again and reconsider the edit. After a lost response, check the project

@@ -100,6 +100,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   clip resize ID --length N [--pattern ID]
   clip insert ID --track ID --pattern ID --tick N
   clip move ID --track ID --tick N
+  clip comp WINNER --ids ID,ID,... --start-tick N --end-tick N
   clip retrack ID --track ID    Keep exact timing, including sub-tick placement
   clip assign ID --pattern ID    Keep the clip's position and identity
   clip mute ID on|off            Silence one instance of a pattern
@@ -808,6 +809,19 @@ run :: proc(args: []string) -> int {
 		case "clip.duplicate":
 			if n != 4 {return usage(machine, "use sig clip duplicate SOURCE ID")}
 			options["source"], options["id"] = id, pos[3]
+		case "clip.comp":
+			if n != 3 || "start_tick" not_in options || "end_tick" not_in options {
+				return usage(
+					machine,
+					"use sig clip comp WINNER --ids ID,ID,... --start-tick N --end-tick N",
+				)
+			}
+			if !edit_ids(&options, 2, 32) {
+				return usage(
+					machine,
+					"expected --ids with 2..32 comma-separated clip IDs including the winner",
+				)
+			}
 		case "clip.mute":
 			if n != 4 ||
 			   (pos[3] != "on" &&
@@ -841,14 +855,8 @@ run :: proc(args: []string) -> int {
 			if (pos[3] == "legato" || pos[3] == "reverse") && "amount" not_in options {
 				options["amount"] = i64(0)
 			}
-			if op == "note.transform" {
-				raw, ok := options["ids"].(string)
-				if !ok ||
-				   strings.count(raw, ",") >=
-					   4096 {return usage(machine, "expected --ids with 1..4096 comma-separated note IDs")}
-				ids: json.Array
-				for entry in strings.split(raw, ",") {append(&ids, entry)}
-				options["ids"] = ids
+			if op == "note.transform" && !edit_ids(&options, 1, 4096) {
+				return usage(machine, "expected --ids with 1..4096 comma-separated note IDs")
 			}
 		case "expression.insert", "expression.update", "expression.remove":
 			if n != 4 ||
@@ -886,6 +894,18 @@ parse_meter :: proc(value: string) -> (int, int, bool) {
 		if second {d = d * 10 + int(ch - '0')} else {n = n * 10 + int(ch - '0')}
 	}
 	return n, d, second && d > 0
+}
+
+// Count before splitting. The session checks identity and uniqueness.
+edit_ids :: proc(opts: ^json.Object, minimum, maximum: int) -> bool {
+	raw, ok := opts^["ids"].(string)
+	if !ok {return false}
+	count := strings.count(raw, ",") + 1
+	if count < minimum || count > maximum {return false}
+	ids := make(json.Array, 0, count)
+	for entry in strings.split(raw, ",") {append(&ids, entry)}
+	opts^["ids"] = ids
+	return true
 }
 
 // Move transaction flags out of the individual command before strict decoding.

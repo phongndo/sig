@@ -2,6 +2,8 @@
 clip mute/assign, pattern rename/resize, undo/redo, and ranged render/analyze."""
 
 import json
+import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -253,9 +255,170 @@ def audio_joins(root):
     ]
 
 
+def comp_takes(root):
+    topic = cli("clip", "comp", "--help")
+    assert cli("help", "clip.comp") == topic
+    assert any("clip comp " in s and "--ids " in s for s in topic["examples"])
+    assert topic["operations"]["clip.comp"] == {
+        "id": "string",
+        "ids": "string[]",
+        "start_tick": "integer",
+        "end_tick": "integer",
+    }
+    project, peer = root / "Comp.sigproj", root / "Peer.sigproj"
+    local = ("--project", project)
+    manifest = project / "project.json"
+    cli("new", project)
+    # 'take-1' is unrelated backing and also reserves the first generated ID.
+    for revision, (name, rate, size, start, value) in enumerate(
+        (
+            ("a", RATE, 48017, -17, 4096),
+            ("b", 44100, 33075, 0, -8192),
+            ("take-1", RATE, RATE, 0, 1024),
+        )
+    ):
+        path = root / f"{name}.wav"
+        with wave.open(str(path), "wb") as out:
+            out.setparams((2, 2, rate, size, "NONE", ""))
+            out.writeframes(struct.pack("<hh", value, -value) * size)
+        cli(
+            *local,
+            "audio",
+            "import",
+            path,
+            "--id",
+            name,
+            "--start-frame",
+            start,
+            "--expected-revision",
+            revision,
+        )
+    # The first cut lands inside A's attack. B should be silent outside the comp.
+    rev = mcp(
+        project,
+        "apply",
+        version=1,
+        commands=[
+            dict(op="clip.fade", id="a", fade_in=10000, fade_out=0),
+            dict(op="clip.mute", id="b", value=True),
+        ],
+    )["revision"]
+    before = manifest.read_bytes()
+    shutil.copytree(project, peer)
+    original = root / "dry.wav"
+    cli(*local, "render", "--output", original)
+    dry = wav_pcm(original, RATE)
+    op = dict(op="clip.comp", id="b", ids=["a", "b"], start_tick=216, end_tick=600)
+    batch = dict(version=1, expected_revision=rev, commands=[op])
+    flags = ("--ids", "a,b", "--start-tick", 216, "--end-tick", 600)
+    args = (*local, "clip", "comp", "b")
+    for invalid in (
+        (),
+        flags[:-2],
+        (*flags, "--track", "a"),
+        (*flags, "extra"),
+        (*flags, "--ids", "a,b"),
+        ("--ids", "a,,b", *flags[2:]),
+        ("--ids", ",".join(["a"] * 33), *flags[2:]),
+    ):
+        cli(*args, *invalid, exit_code=2)
+    cli(*args, *flags, "--expected-revision", rev - 1, exit_code=3)
+    assert cli(*args, *flags, "--expected-revision", rev, "--dry-run")["dry_run"]
+    assert mcp(project, "apply", **batch, dry_run=True)["dry_run"]
+    for invalid in (
+        dict(ids=["b"]),
+        dict(ids=["b", "b"]),
+        dict(ids=["b"] + [f"extra-{i}" for i in range(32)]),
+        dict(ids=["b", "missing"]),
+        dict(ids=["a", "take-1"]),
+        dict(ids="a,b"),
+        dict(ids=["a", 2]),
+        dict(start_tick=-1),
+        dict(start_tick=600),
+        dict(end_tick=1),
+        dict(end_tick=1441),  # B ends at tick 1440.
+    ):
+        apply_mcp(project, {**op, **invalid}, ok=False)
+    # Run against the draft as it stands at each step of the batch.
+    mcp(
+        project,
+        "apply",
+        ok=False,
+        version=1,
+        commands=[dict(op="clip.retrack", id="b", track="a"), op],
+    )
+    mcp(
+        project,
+        "apply",
+        ok=False,
+        version=1,
+        commands=[op, dict(op="clip.mute", id="missing", value=True)],
+    )
+    # An ordinary pattern clip has no recorded source interval.
+    pattern = dict(op="clip.create", id="notes", track="a", tick=0, length=1920)
+    mcp(project, "apply", ok=False, version=1, commands=[pattern, {**op, "ids": ["notes", "b"]}])
+    offline = project / "assets/b.wav"
+    offline.rename(root / "offline.wav")
+    apply_mcp(project, op, ok=False)
+    (root / "offline.wav").rename(offline)
+
+    # 120 BPM gives 25 output frames per tick. The chosen cuts round down
+    # at 44.1 kHz and resume on the same output frames as the 48 kHz cuts.
+    expected = dry[: 5400 * 4] + struct.pack("<hh", -7168, 7168) * 9600 + dry[15000 * 4 :]
+    proposal = mcp(project, "render", output="proposal.wav", edits=batch)
+    assert proposal["audition"] and proposal["revision"] == rev
+    assert wav_pcm(project / "renders/proposal.wav", RATE) == expected
+    # Tick 1 rounds to frame 25 on A but frame 23 on B (output frame
+    # 26). Exactly one frame of backing remains between the hard cuts.
+    early = {**batch, "commands": [{**op, "start_tick": 1, "end_tick": 216}]}
+    mcp(project, "render", output="early.wav", edits=early)
+    edge = struct.pack("<hh", 1024, -1024) + struct.pack("<hh", -7168, 7168) * (5400 - 26)
+    assert wav_pcm(project / "renders/early.wav", RATE) == dry[: 25 * 4] + edge + dry[5400 * 4 :]
+    assert manifest.read_bytes() == before
+
+    saved = cli(*args, *flags, "--expected-revision", rev)
+    assert saved["revision"] == rev + 1 and saved["commands"] == 1
+    assert saved["origin"] == "cli" and not saved["dry_run"]
+    assert mcp(peer, "apply", **batch) == {**saved, "origin": "mcp"}
+    picked = manifest.read_bytes()
+    result = json.loads(picked)["project"]
+    assert result == json.loads((peer / "project.json").read_bytes())["project"]
+    pieces = {a["id"]: a for a in result["audio_clips"]}
+    assert {c["id"]: c["muted"] for c in result["clips"]} == {
+        "take-1": False,
+        "a": True,
+        "b": False,
+        "take-2": False,
+        "take-3": False,
+        "take-4": True,
+        "take-5": True,
+    }
+    assert [(pieces[k]["start_frame"], pieces[k]["end_frame"]) for k in ("a", "b")] == [
+        (5417, 15017),
+        (4961, 13781),
+    ]
+    mcp(project, "render", output="chosen.wav")
+    assert wav_pcm(project / "renders/chosen.wav", RATE) == expected
+    assert mcp(project, "apply", **batch, ok=False)["error"]["code"] == "conflict"
+    assert manifest.read_bytes() == picked
+    cli(*local, "undo")
+    assert json.loads(manifest.read_bytes())["project"] == json.loads(before)["project"]
+    mcp(project, "history", action="redo")
+    assert json.loads(manifest.read_bytes())["project"] == result
+    apply_mcp(project, op)
+    assert json.loads(manifest.read_bytes())["project"] == result
+    cli(*local, "clip", "comp", "a", *flags)
+    assert cli(*local, "inspect")["clip_count"] == 7
+    mcp(project, "render", output="restored.wav")
+    assert wav_pcm(project / "renders/restored.wav", RATE) == dry
+    for asset in (project / "assets").glob("*.wav"):
+        assert asset.read_bytes() == (root / asset.name).read_bytes()
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="sig-arrange-") as tmp:
         root = Path(tmp)
+        comp_takes(root)
         linear_clips(root)
         audio_joins(root)
         time_signatures(root)

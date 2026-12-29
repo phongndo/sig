@@ -96,6 +96,11 @@ publish_track_print :: proc(job: ^Plugin_Job) -> (saved, why: string) {
 	   !files.matches(dir, fmt.tprintf("%s/renders", root)) ||
 	   !same_file(manifest, job.inode, job.modified) {return "", changed}
 	if sync.atomic_load(&job.cancel) {return "", "Cancelled"}
-	if problem := files.commit(&dest); problem != "" {return "", problem}
+	if job.place_lane {
+		// Only the file we just published may be placed automatically.
+		stamp, problem := files.commit_stamped(&dest, leaf, src.size)
+		if problem != "" {return "", problem}
+		job.printed_stamp = stamp
+	} else if problem := files.commit(&dest); problem != "" {return "", problem}
 	return fmt.aprintf("renders/%s", leaf), ""
 }

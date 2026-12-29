@@ -144,5 +144,65 @@ plugin_test_song :: proc(t: ^testing.T, c: ^Canvas, dir, format: string) -> bool
 	) {return false}
 	// Changing source must stop the pass without arming a live instrument.
 	plugin_key(e, {key = s.K_2, mod = TEST_PRIMARY})
-	return testing.expect(t, b.input == .Note && !b.in_mix && !monitor_view(e).active)
+	if !testing.expect(t, b.input == .Note && !b.in_mix && !monitor_view(e).active) ||
+	   !plugin_wait(t, e) {return false}
+
+	// No audio device is needed for either kind of print. A full mix or
+	// stem export must never modify the arrangement.
+	e.device = false
+	plugin_key(e, {key = s.K_7, mod = TEST_PRIMARY})
+	if shot := os.get_env("SIG_STEM_SNAPSHOT", context.temp_allocator);
+	   shot != "" && format == "vst3" {
+		c.mx, c.my = 0, 0
+		draw(c, e)
+		testing.expect(t, screenshot(c, shot))
+	}
+	c.mx, c.my = panel.x + PLUGIN_SPLIT + 305, panel.y + 457
+	if !testing.expect(t, draw(c, e) == plugin_action(.Stem)) {return false}
+	plugin_press(c, e, draw(c, e), false, false)
+	if !testing.expect(
+		   t,
+		   b.job != nil && b.job.lane == "part" && !b.job.in_mix && !b.job.place_lane,
+	   ) ||
+	   !plugin_wait(t, e) {return false}
+	plugin_key(e, {key = s.K_RETURN, mod = TEST_PRIMARY | s.KMOD_SHIFT})
+	if !testing.expect(t, b.job != nil && b.job.in_mix && !b.job.place_lane) ||
+	   !plugin_wait(t, e) {return false}
+	if !testing.expect(
+		t,
+		e.current.revision == before && len(e.current.project.audio_clips) == 0,
+	) {return false}
+
+	// Add the dry instrument on its own track. It should pass through
+	// that track's inserts once and stay in sync from frame zero.
+	e.settings.current.recording_offset_frames = 789
+	plugin_key(e, {key = s.K_RETURN, mod = TEST_PRIMARY})
+	if !testing.expect(t, b.job != nil && !b.job.in_mix && b.job.place_lane) ||
+	   !plugin_wait(t, e) {return false}
+	if !testing.expect(
+		t,
+		!b.active && e.recorder.job != nil && wait_placement(e),
+		string(e.hint[:e.hint_size]),
+	) {return false}
+	p := e.current.project
+	if !testing.expect(
+		t,
+		e.current.revision == before + 1 &&
+		len(p.audio_clips) == 1 &&
+		len(p.clips) == 3 &&
+		p.clips[2].track == "lead" &&
+		p.clips[2].tick == 0 &&
+		p.audio_clips[0].start_frame == 0 &&
+		p.clips[0].id == "first" &&
+		!p.clips[0].muted,
+		string(e.hint[:e.hint_size]),
+	) {return false}
+	dispatch(e, {op = .Undo})
+	if !plugin_wait(t, e) {return false}
+	return testing.expect(
+		t,
+		len(e.current.project.audio_clips) == 0 &&
+		len(e.current.project.clips) == 2 &&
+		e.current.project.patterns[0].notes[0].sample == "part",
+	)
 }

@@ -394,7 +394,7 @@ plugin_render :: proc(e: ^Editor, task: Plugin_Task) {
 	}
 	if b.input == .Song {
 		if task == .Preview {plugin_listen_toggle(e)} else {
-			notice(&b.status, "Select Lane to freeze a clip or use Listen to hear the song.")
+			plugin_song_print(e, .Mix if task == .Print else .Place)
 		}
 		return
 	}
@@ -621,6 +621,11 @@ plugin_poll :: proc(e: ^Editor) -> bool {
 		)
 		plugin_release(job)
 	case .Print:
+		if job.place_lane {
+			plugin_song_place(e, job)
+			plugin_release(job)
+			return true
+		}
 		if n := job.reply.clipped_frames; n > 0 {
 			notice(&b.status, fmt.tprintf("%d clipped  ·  %s", n, job.saved), true)
 		} else {

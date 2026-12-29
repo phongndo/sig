@@ -530,7 +530,11 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		if b.job.task == .Scan {msg = "Finding plug-ins…"}
 		if b.job.task == .Inspect {msg = "Opening plug-in…"}
 		if b.job.task == .Save {msg = "Saving state…"}
-		if b.job.task == .Print {msg = "Printing post-fader WAV…"}
+		if b.job.task == .Print {
+			msg = "Printing post-fader WAV…"
+			if b.job.lane !=
+			   "" {msg = "Rendering instrument to track…" if b.job.place_lane else "Printing instrument WAV…"}
+		}
 		if b.job.in_mix {msg = "Printing mix WAV…" if b.job.task == .Print else "Rendering mix preview…"}
 		cancel := "Cancel"
 		if b.job.task == .Window {

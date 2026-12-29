@@ -225,6 +225,30 @@ and requires an active path to Master. The current limits are 10 minutes,
 muted track or empty lane cannot play this way. See
 [the track guide](track-print.md) for effect listening.
 
+### Turn a MIDI lane into audio
+
+Stop listening, then choose an action in **Song**. All three start a new
+render through the current plug-in with the controls shown. Instruments
+with random variation can sound different from the listening pass.
+
+| Action | Shortcut | Result |
+| --- | --- | --- |
+| Add audio | Cmd/Ctrl Enter | Print the stem and layer it on the selected clip's track at bar 1 |
+| Stem | Cmd/Ctrl Alt Enter | Export the instrument before track inserts, fader, pan or sends |
+| Mix | Cmd/Ctrl Shift Enter | Export the full arrangement, including the instrument and mixer effects |
+
+Each WAV gets its own filename under `renders/`. Exporting a stem or mix
+leaves the project revision alone. **Add audio** keeps the silent MIDI
+lane and makes one undoable audio edit. The track's effects run once.
+Mute or undo an earlier print before layering another take unless you
+want to hear both. The editor checks the file identity, project revision
+and destination before placement. If the render clips, reduce the gain
+in the instrument before trying again. No recording offset is applied.
+
+The same [CLI printing options](print-lane.md) work without an audio device.
+See [controller support](midi-expression.md#rehearse-recorded-expression)
+for sustain, pressure, modulation and pitch bend.
+
 ### Freeze an instrument part
 
 Select an arrangement clip and a sound before opening Plug-ins. Choose an
@@ -262,7 +286,7 @@ the project tempo later.
 | Cmd/Ctrl 5, 6, 7 | Track solo, track in mix or MIDI lane in song |
 | Cmd/Ctrl L | Start or stop listening in mix or song mode, otherwise play an instrument live |
 | Cmd/Ctrl B | While listening, mute the scheduled instrument or bypass the track effect |
-| Cmd/Ctrl Enter | Add a new sample or freeze the selected clip |
+| Cmd/Ctrl Enter | Add a sample, freeze the selected clip or add audio from Song |
 | Cmd/Ctrl R | Rescan the catalog and discard current controls |
 | Esc | Cancel the active edit or job, otherwise close |
 

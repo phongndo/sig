@@ -146,7 +146,7 @@ placement_worker :: proc(j: ^Placement) {
 		strings.clone(encode(args)),
 		&j.receipt,
 		&j.base.validated,
-		{take_stamp = &j.stamp if j.from_device else nil},
+		{take_stamp = &j.stamp if j.from_device || j.stamp != {} else nil},
 	) {return}
 	s.validated = j.receipt.validated
 	compile_snapshot(j.root, s, j.receipt.state, &j.listen)
@@ -159,8 +159,9 @@ placement_worker :: proc(j: ^Placement) {
 @(private)
 placement_notice :: proc(e: ^Editor, why, path: string) {
 	if path == "" {notice(e, why, true); return}
-	_, leaf := os.split_path(path)
-	notice(e, fmt.tprintf("Saved in recordings/%s   ·   %s", leaf, why), true)
+	parent, leaf := os.split_path(path)
+	_, folder := os.split_path(strings.trim_right(parent, "/\\"))
+	notice(e, fmt.tprintf("Saved in %s/%s   ·   %s", folder, leaf, why), true)
 }
 
 // The worker exclusively owns the result arena up to join. No mutable
@@ -178,9 +179,9 @@ placement_start :: proc(
 	j := new(Placement)
 	j.root, j.path = e.root, strings.clone(path)
 	j.base, j.tick, j.from_device = r.base, tick, from_device
-	j.track = r.track
+	j.track, j.stamp = r.track, stamp
 	if from_device {
-		j.start_frame, j.stamp = start_frame, stamp
+		j.start_frame = start_frame
 		j.tick = model.tick_at_frame(max(0, start_frame), r.base.project.tempo_milli, RATE)
 	}
 	j.result = snapshot_slot(e)
@@ -198,7 +199,11 @@ placement_start :: proc(
 	r.job = j
 	j.worker = thread.create_and_start_with_poly_data(j, placement_worker)
 	if j.worker == nil {
-		placement_notice(e, "Cannot start audio import", path if from_device else "")
+		placement_notice(
+			e,
+			"Cannot start audio import",
+			path if from_device || stamp != {} else "",
+		)
 		placement_release(e, false)
 	}
 }
@@ -230,7 +235,11 @@ placement_finish :: proc(e: ^Editor, closing: bool) -> bool {
 	defer {placement_release(e, published)}
 	if closing {return false}
 	if s := &j.status; s.error {
-		placement_notice(e, string(s.hint[:s.hint_size]), j.path if j.from_device else "")
+		placement_notice(
+			e,
+			string(s.hint[:s.hint_size]),
+			j.path if j.from_device || j.stamp != {} else "",
+		)
 		if e.recorder.instrument && e.plugin.active {e.plugin.status = e.report}
 		return true
 	}

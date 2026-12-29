@@ -54,7 +54,7 @@ Plugin_Reply :: struct {
 	state_kind:                          string,
 	output, clip, sample:                string,
 	revision:                            int,
-	track, tap:                          string,
+	track, lane, tap:                    string,
 	in_mix:                              Maybe(bool),
 	mix_latency_frames, mix_tail_frames: Maybe(int),
 	sample_rate, input_frames:           int,
@@ -80,6 +80,8 @@ Plugin_Job :: struct {
 	cli, dir, path, format, id, settings: string,
 	root, source_id, filename, output:    string,
 	track, saved:                         string,
+	place_lane:                           bool,
+	printed_stamp:                        files.Reader_Stamp,
 	in_mix:                               bool,
 	base:                                 ^Snapshot,
 	inode:                                u128,
@@ -207,8 +209,9 @@ plugin_validate :: proc(job: ^Plugin_Job) -> string {
 		}
 		if job.track != "" &&
 		   (r.track != job.track ||
+				   r.lane != job.lane ||
 				   r.revision != job.revision ||
-				   r.tap != "post-fader" ||
+				   r.tap != ("pre-fader" if job.lane != "" else "post-fader") ||
 				   r.sample_rate != RATE ||
 				   r.input_frames <= 0 ||
 				   r.input_frames > audio.MAX_STEM_SECONDS * RATE ||
@@ -221,7 +224,9 @@ plugin_validate :: proc(job: ^Plugin_Job) -> string {
 				   r.rendered_frames > audio.MAX_STEM_SECONDS * RATE ||
 				   r.clipped_frames < 0 ||
 				   r.clipped_frames > r.rendered_frames) {
-			return "Unexpected post-fader track render"
+			return(
+				"Unexpected MIDI lane render" if job.lane != "" else "Unexpected post-fader track render" \
+			)
 		}
 		if job.clip != "" &&
 		   (r.clip != job.clip ||
@@ -343,6 +348,7 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 		if job.track != "" {
 			timeout = 600 * time.Second
 			if job.in_mix {append(&args, "--in-mix")}
+			if job.lane != "" {append(&args, "--lane", job.lane)}
 			append(
 				&args,
 				"--project",

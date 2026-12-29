@@ -44,6 +44,11 @@ Search commands with **Cmd/Ctrl+K**.
   keyboard. [Electric keys](docs/native-keys.md) are built in. Draw a note
   or click a step to create the first part, or drop in a MIDI file to
   inherit its starting tempo and meter.
+- **Play a MIDI part through a plug-in.** Select a MIDI-only sound and clip.
+  Open a trusted CLAP or VST3 instrument, then choose
+  [Song](docs/plugins.md#listen-to-a-midi-lane-in-the-song). **Cmd/Ctrl+L**
+  listens with the backing tracks. Stop and choose **Add audio** to keep
+  the take on the timeline with the original notes intact.
 - **Record** with **Cmd/Ctrl+R**. Right-click the record icon to [choose
   an input](docs/inputs.md). Select the meter next to BPM and set a one-
   or two-bar count-in under Recording. **Cmd/Ctrl+Shift+C** toggles the

@@ -26,6 +26,7 @@ Plugin_Cmd :: enum {
 	Track,
 	Scope,
 	Print,
+	Stem,
 	Key,
 	Duration,
 	Live,
@@ -181,6 +182,7 @@ plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 		     s.K_4,
 		     s.K_5,
 		     s.K_6,
+		     s.K_7,
 		     s.K_RETURN,
 		     s.K_KP_ENTER:
 			if mod {return}
@@ -248,7 +250,12 @@ plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	case s.K_RETURN, s.K_KP_ENTER:
 		if event.repeat {return}
 		if mod && plugin_ready(b) {
-			plugin_render(e, .Print if fine && b.input == .Track else .Add)
+			if b.input == .Song && event.mod & s.KMOD_ALT != {} {
+				plugin_song_print(e, .Stem)
+			} else {plugin_render(
+					e,
+					.Print if fine && (b.input == .Track || b.input == .Song) else .Add,
+				)}
 		} else if b.controls {
 			plugin_select(b, true, list.row)
 			plugin_number(e)
@@ -409,6 +416,8 @@ plugin_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool) {
 		plugin_input(e, .Track, a.delta == 1)
 	case .Track:
 		plugin_cycle_track(e, a.delta)
+	case .Stem:
+		plugin_song_print(e, .Stem)
 	case .Print:
 		plugin_render(e, .Print)
 	case .Key:

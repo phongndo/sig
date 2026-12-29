@@ -300,7 +300,15 @@ mixer_master :: proc(
 	frame_box(c, {mx, y, mw, h}, c.theme.panel, c.theme.rule)
 	fill(c, {mx, y, 1, h}, c.theme.keyline)
 	fill(c, {mx, y, mw, 2}, c.theme.accent)
-	label(c, {mx + 9, y + 4, 65, 28}, "MASTER", c.theme.fg, .Bold)
+	master := Box{mx + 4, y + 4, 66, 28}
+	if over(c, master) {fill(c, master, c.theme.focus); a^ = measure_button(.Inspect)}
+	label(
+		c,
+		{mx + 9, y + 4, 65, 28},
+		"MASTER",
+		c.theme.accent if selected && e.mix.page == .Loudness else c.theme.fg,
+		.Bold,
+	)
 	monitoring := e.listen.bus.n != 0 || len(e.listen.lanes) > 0
 	if mixer_switch(
 		c,
@@ -309,7 +317,7 @@ mixer_master :: proc(
 		monitoring,
 		c.theme.warn,
 	) {a^ = listen_button(.Clear)}
-	mixer_inspect(c, e, -1, {mx + mw - 42, y + 6, 32, 22}, selected, a)
+	mixer_inspect(c, e, -1, {mx + mw - 42, y + 6, 32, 22}, selected && e.mix.page != .Loudness, a)
 	fill(c, {mx + 1, y + 34, mw - 2, 1}, c.theme.line)
 
 	peak_l := e.meters.x
@@ -319,7 +327,13 @@ mixer_master :: proc(
 
 	// Digital peak readout box (aligned with channel M/S row).
 	peak_box := Box{mx + 12, y + 40, mw - 24, 22}
-	frame_box(c, peak_box, c.theme.bg, c.theme.warn if clipped else c.theme.rule)
+	if over(c, peak_box) {a^ = measure_button(.Inspect)}
+	frame_box(
+		c,
+		peak_box,
+		c.theme.focus if over(c, peak_box) else c.theme.bg,
+		c.theme.warn if clipped else c.theme.rule,
+	)
 	level_readout(
 		c,
 		peak_box,

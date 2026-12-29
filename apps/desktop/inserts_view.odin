@@ -138,7 +138,13 @@ mix_channel_view :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, a: 
 	m.count, m.rows = 0, 0
 	if ch.row < 0 {
 		mix_section(c, {b.x, y + 4, b.w, 24}, "OUTPUT")
-		label(c, {b.x + 6, y + 29, b.w - 12, row}, "Stereo master", c.theme.dim)
+		label(c, {b.x + 6, y + 29, b.w - 156, row}, "Stereo master", c.theme.dim)
+		if action_button(
+			c,
+			{right - 145, y + 29, 145, row},
+			.Mix,
+			"Loudness",
+		) {a^ = measure_button(.Inspect)}
 		return
 	}
 	// Destination and send controls stay pinned as inserts are added.
@@ -208,6 +214,7 @@ mix_inspector :: proc(c: ^Canvas, e: ^Editor, panel: Box, ch: ^Mixer_Channel, a:
 	if m.page == .Effect && index < 0 || ch.row < 0 && (m.page == .Output || m.page == .Send) {
 		mix_page(m, .Channel)
 	}
+	if m.page == .Loudness && ch.row >= 0 {mix_page(m, .Channel)}
 	if m.page == .Channel {
 		mix_channel_view(c, e, b, ch, a)
 		return
@@ -217,6 +224,7 @@ mix_inspector :: proc(c: ^Canvas, e: ^Editor, panel: Box, ch: ^Mixer_Channel, a:
 		a^ = mix_button(.Page, int(back))
 	}
 	body := Box{b.x, b.y + 34, b.w, b.h - 34}
+	if m.page == .Loudness {measurement_panel(c, e, b, body, a); return}
 	p := e.current.project
 	title: string
 	#partial switch m.page {

@@ -7,19 +7,22 @@ a device. Protect the real-time path and measure release builds.
 ## Working today
 
 - [CLI and MCP](agent-protocol.md) share typed transactions, revision
-  checks, preview renders, measurements and undo. The portable
+  checks, preview renders, [loudness](loudness.md), paged history,
+  musical diffs and undo. The portable
   [project format](project-format.md) has finite resource limits.
 - [Desktop](desktop.md) has arrangement clips, steps, a piano roll, MIDI
   input, capture, library, keyboard shortcuts and configurable workspaces.
   [Lua](configuration.md) composes native panels. Live transport uses local
   IPC. Headless writers commit to disk under a project lock.
 - [Record](inputs.md) mono or stereo to disk, import [audio tracks](linear.md),
-  split by source frame and trim or fade the edges without changing the WAV.
+  count in with the project meter, adjust placement by sample frames
+  and split, trim or fade the edges without changing the WAV.
   [Templates](templates.md) can capture a whole song or its starting setup.
   Mixing includes [buses and parallel levels](audio-effects.md), native
-  compression, convolution and limiting. Third-party [plug-ins](plugins.md)
+  compression, convolution, limiting and delay compensation on parallel
+  paths. Third-party [plug-ins](plugins.md)
   can render in separate processes. One CLAP or VST3 instrument can play
-  through a mixer track and be frozen into the project.
+  through a mixer track, save its settings and freeze into the project.
 
 See the [platform matrix](development.md#verification-matrix) and
 [measurements](performance.md). The editor and plug-in paths remain
@@ -34,21 +37,21 @@ Professional device reliability needs sustained tests on real systems.
    tails. Compare with offline blocks. Instrument allocation and lock
    attempts. Start with 48 kHz and validate a second live rate before
    exposing rate selection.
-2. **Native platforms.** Run the [Windows suite](windows.md) on real
-   x64 Windows, including NTFS, named pipes, visible menus and devices.
+2. **Native platforms.** Keep [Windows hosted checks](windows.md) green and
+   exercise consumer Windows 10 and 11 with real controllers and devices.
    Check Linux display scaling, input and MIDI hotplug. Measure visible
    frame delivery and pointer latency on Apple silicon.
 3. **Interactive editing.** Move file work and compilation off the UI
    thread. Keep pending work bounded, preserve order and reject stale
    edits. Measure click to publication on the 10k fixture at history
    depths 0, 8 and 16. Keep draft rollback, undo and audio results exact.
-4. **Linear audio and composition.** Support count-in and latency
-   alignment for overdubs. Add meter and tempo changes. Preserve musical
+4. **Linear audio and composition.** Validate physical overdub placement
+   with count-in. Add changes of meter and tempo within a song. Preserve musical
    positions for notes and source frames for recordings, including splits
    across tempo changes, save, reload and undo. Test automation and
    different workflows with musicians.
-5. **Live processors.** Measure latency and tails on parallel paths, add
-   compensation and test bypass alignment. Require isolated scan and
+5. **Live processors.** Extend delay compensation to plug-ins with
+   variable latency and test bypass alignment, including long tails. Require isolated scan and
    recovery after missing or failed plug-ins, plus state recall and MIDI
    timing, before exposing live third-party inserts. Test each format
    separately. Keep the scalar reference and document numerical budgets.
@@ -56,8 +59,8 @@ Professional device reliability needs sustained tests on real systems.
    progress and cancellation. A slow or disconnected client must never
    stall playback. Prove safe reconnect and conflict handling across
    desktop, CLI and MCP operations.
-7. **Experimentation.** Build named snapshots, musical diffs, branches and
-   selective merges. Verify independent edits, A/B playback and portable
+7. **Experimentation.** Extend musical diffs to named snapshots, branches
+   and selective merges. Verify independent edits, A/B playback and portable
    recovery on projects containing shared samples.
 
 Long-range workloads include 100k and 1M notes, deep and wide graphs and

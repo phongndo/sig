@@ -85,6 +85,7 @@ refresh :: proc(e: ^Editor, force: bool, stop := false) -> bool {
 }
 
 present :: proc(e: ^Editor, slot: ^Snapshot, force: bool) {
+	measurement_invalidate(e)
 	interrupted := e.swap.active
 	if interrupted {end_swap(e, false)}
 	// Follow entity identity when another client removes an earlier clip.
@@ -125,6 +126,7 @@ present :: proc(e: ^Editor, slot: ^Snapshot, force: bool) {
 
 close_editor :: proc(e: ^Editor) {
 	// Must follow device_uninit, which joins the consumer.
+	measurement_close(e)
 	stop_primer(&e.rt)
 	record_close(e)
 	capture_picker_close(&e.settings.capture)

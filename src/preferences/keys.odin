@@ -27,7 +27,7 @@ key_defaults :: proc() -> (keys: Keymap) {
 // already have assigned one of them. In that case leave the new action in the
 // menu without a key. Explicit duplicates still fail normal validation.
 key_keep_assignments :: proc(keys: ^Keymap, explicit: [Key_Command]bool) {
-	for cmd in ([]Key_Command{.FileTemplate, .FileSaveTemplate, .FileReference, .ViewFitSong, .ViewFitSelection, .ClipSplit, .FileImportAudio, .TransportRecord, .TransportClick}) {
+	for cmd in ([]Key_Command{.FileTemplate, .FileSaveTemplate, .FileReference, .ViewFitSong, .ViewFitSelection, .ClipSplit, .FileImportAudio, .TransportRecord, .TransportClick, .MeasureMix}) {
 		if explicit[cmd] {continue}
 		for other in Key_Command {
 			if explicit[other] && keys[other] == keys[cmd] {

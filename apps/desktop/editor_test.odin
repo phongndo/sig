@@ -238,6 +238,7 @@ software_canvas :: proc(t: ^testing.T) {
 	signature_hit_targets(t, &c)
 	verify_starter(t, &c, &e)
 	verify_mixer_outputs(t, &c)
+	verify_measurement(t, &c)
 	verify_blocks(t, &c)
 	verify_navigation(t, &c)
 	verify_clip_wave(t, &c)

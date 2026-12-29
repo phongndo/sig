@@ -371,6 +371,10 @@ command_item :: proc(
 			op = .ClearArea,
 		}
 		item.enabled = area
+	case .MeasureMix, .MeasureLoop:
+		loop := id == .MeasureLoop
+		item.action = measure_button(.Loop if loop else .Mix)
+		item.enabled = can_measure(e) && (!loop || area)
 	case .SoundsCompare:
 		item.action = {
 			op = .Swap,

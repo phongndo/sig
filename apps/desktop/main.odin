@@ -29,6 +29,7 @@ run :: proc(
 	compose := false,
 	alternative := "",
 	preview := "",
+	loudness := false,
 ) -> int {
 	e := Editor {
 		root      = root,
@@ -120,6 +121,17 @@ run :: proc(
 			for pos := start;
 			    pos < frame;
 			    pos += len(buf) {process(&e.rt, buf[:min(frame - pos, len(buf))])}
+		}
+		if loudness {
+			if !can_measure(
+				&e,
+			) {fmt.eprintln("Choose a playable mix without a sample swap"); return 2}
+			measurement_action(&e, .Mix)
+			measurement_poll(&e, true)
+			if e.measurement == nil || e.measurement.status.error {
+				fmt.eprintln(string(e.hint[:e.hint_size]))
+				return 1
+			}
 		}
 		if search := os.get_env("SIG_SNAPSHOT_SEARCH", context.temp_allocator); search != "" {
 			palette_open(&e.palette)
@@ -305,6 +317,7 @@ run :: proc(
 		finish_export(&e, false)
 		remote_sync(&remote, &e)
 		redraw = browser_tick(&e) || redraw
+		redraw = measurement_poll(&e) || redraw
 		redraw = audio_poll(&e) || redraw
 		redraw = record_poll(&e, now) || redraw
 		redraw = capture_picker_poll(&e.settings.capture) || redraw
@@ -375,7 +388,7 @@ default_project :: proc(home: string) -> string {
 }
 
 main :: proc() {
-	usage :: "Usage   sig-editor [PROJECT.sigproj [--config FILE.lua] [--snapshot FILE.png [steps|roll|compose|mixer [CLIP_ID [TICK [SWAP_SAMPLE_ID]]]]]]\n        sig-editor PROJECT.sigproj --probe 64|128|256"
+	usage :: "Usage   sig-editor [PROJECT.sigproj [--config FILE.lua] [--snapshot FILE.png [steps|roll|compose|mixer|loudness [CLIP_ID [TICK [SWAP_SAMPLE_ID]]]]]]\n        sig-editor PROJECT.sigproj --probe 64|128|256"
 	args := os.args
 	preview := ""
 	if len(args) >= 4 && args[len(args) - 2] == "--config" {
@@ -420,7 +433,7 @@ main :: proc() {
 			switch args[4] {
 			case "roll", "compose":
 				view = .Roll
-			case "mixer":
+			case "mixer", "loudness":
 				view = .Mixer
 			case "steps":
 			case:
@@ -443,6 +456,7 @@ main :: proc() {
 				len(args) >= 5 && args[4] == "compose",
 				args[7] if len(args) == 8 else "",
 				preview,
+				len(args) >= 5 && args[4] == "loudness",
 			),
 		)
 	}

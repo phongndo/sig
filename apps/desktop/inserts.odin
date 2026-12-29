@@ -22,6 +22,7 @@ mix_id :: proc(id: string) -> Mixer_Id {
 @(private)
 Mixer_Page :: enum {
 	Channel,
+	Loudness,
 	Effect,
 	Add,
 	Impulse,
@@ -44,6 +45,7 @@ Mixer_State :: struct {
 @(private)
 Mix_Op :: enum {
 	Inspect,
+	Measure,
 	Close,
 	Page,
 	Bank,
@@ -297,6 +299,8 @@ mix_action :: proc(e: ^Editor, a: Action) {
 	switch Mix_Op(a.delta) {
 	case .Inspect:
 		mix_focus(e, a.row)
+	case .Measure:
+		measurement_action(e, Measure_Action(a.row))
 	case .Close:
 		m.open = false
 		m.page = .Channel
@@ -388,6 +392,8 @@ mixer_help :: proc(a: Action) -> string {
 		return(
 			"Drag up or right to increase    ·    Release to apply    ·    Right click to reset" \
 		)
+	case .Measure:
+		return measurement_help(Measure_Action(a.row))
 	case .Inspect:
 		return "Inspect channel    ·    I  Insert    ·    O  Output    ·    D  Send"
 	case .Power:
@@ -430,6 +436,10 @@ mixer_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 	horizontal := k == s.K_LEFT || k == s.K_RIGHT
 	confirm := k == s.K_RETURN || k == s.K_KP_ENTER
 	if k == s.K_ESCAPE {
+		if m.page == .Loudness && measuring(e) {
+			measurement_invalidate(e)
+			return true
+		}
 		if m.page != .Channel {
 			mix_page(m, .Add if m.page == .Impulse else .Channel)
 		} else if m.open {
@@ -438,6 +448,15 @@ mixer_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 		return true
 	}
 	switch m.page {
+	case .Loudness:
+		if confirm {
+			if !event.repeat && can_measure(e) {
+				job := e.measurement
+				loop := job != nil && job.cut.last > 0 && selection(&e.rt).last > 0
+				measurement_action(e, .Loop if loop else .Mix)
+			}
+			return true
+		}
 	case .Effect:
 		index := mix_stage(e, &ch)
 		if index < 0 {mix_page(m, .Channel); return false}

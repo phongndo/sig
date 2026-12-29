@@ -6,6 +6,11 @@ it. To change the shortcut instead, press **Command-Enter** or
 **Ctrl-Enter** on the highlighted command. Try this with **Keep last take**
 and press **F6** when Sig starts listening.
 
+Press **Command-Shift-M** or **Ctrl-Shift-M** to
+[measure the mix](loudness.md#listen-to-a-reading-in-the-editor)
+(`analysis.mix`). Bind **Measure loop loudness** (`analysis.loop`)
+separately for comparisons of selected passages.
+
 ## Edit in Settings
 
 Open Settings with **Command-comma** or **Ctrl-comma** and choose

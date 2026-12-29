@@ -232,6 +232,10 @@ See [outputs and buses](audio-effects.md#outputs-and-buses) for routing,
 level limits and keyboard controls. The same transaction is available
 from [the command API](commands.md#route-a-track-to-multiple-outputs).
 
+Click **Master** in the mixer or press **Cmd/Ctrl-Shift-M** to
+[measure loudness](loudness.md#listen-to-a-reading-in-the-editor).
+Scrub the curve to listen or use **Go to peak** to find a transient.
+
 ## Ownership and concurrency
 
 The UI thread handles SDL input, gestures, and rendering. It submits a
@@ -263,8 +267,10 @@ and its matching level. After a full window of digital silence the
 callback skips further copies until sound resumes. Use offline analysis
 for signal measurements.
 
-- The UI builds immutable plans in twelve arena slots. Live instrument setup
+- The UI builds immutable plans in thirteen arena slots. Live instrument setup
   and recording placement may each borrow a base and a destination.
+  A loudness scan borrows one base. Only cancellation and the measured
+  frame count cross threads while the scan is running.
   A sequentially consistent atomic exchange publishes one pending pointer. Superseding
   an unconsumed plan retires it on the producer. Every commit persists.
 - When presenting a plan, the UI copies stereo peaks into a cache shared
@@ -321,6 +327,7 @@ build/sig-editor Afterglow.sigproj --snapshot build/steps.png
 build/sig-editor Afterglow.sigproj --snapshot build/keys.png roll air-0
 build/sig-editor Afterglow.sigproj --snapshot build/four-bars.png compose air-0
 build/sig-editor Afterglow.sigproj --snapshot build/mixer.png mixer main-0 6290
+build/sig-editor Afterglow.sigproj --snapshot build/levels.png loudness main-0 6290
 ```
 
 Optional arguments select a clip ID, absolute playback tick and a replacement

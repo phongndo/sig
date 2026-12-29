@@ -17,6 +17,7 @@ Editor :: struct {
 	recording_view:                              bool,
 	signature:                                   Signature_Edit,
 	recorder:                                    Recorder,
+	measurement:                                 ^Measurement,
 	settings:                                    Settings_State,
 	shortcuts:                                   Shortcuts,
 	outputs:                                     Audio_Devices,
@@ -41,7 +42,8 @@ Editor :: struct {
 	inode:                                       u128,
 	// Two additional reservations cover the punch-in source and placement
 	// worker while a live instrument retires and playback crossfades.
-	slots:                                       [12]Snapshot,
+	// A mix measurement can retain one more revision through cancellation.
+	slots:                                       [13]Snapshot,
 	swap:                                        Compare,
 	sound_rows:                                  int,
 	current:                                     ^Snapshot,

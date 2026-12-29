@@ -28,6 +28,28 @@ inherit earlier audio through preroll. The meter starts fresh at the
 selected frame and receives only the selected samples. A silent section
 of a song can be measured. An empty arrangement is a render error.
 
+## Listen to a reading in the editor
+
+Press **Command-Shift-M** on macOS or **Ctrl-Shift-M** on Windows and
+Linux. You can also click the Master label or peak readout in the mixer
+and choose **Mix** or **Loop**. Both actions are searchable in the
+command palette. The inspector measures the saved 48 kHz mix on a
+background worker. Playback can continue. Temporary solos, audition
+sounds and live inputs stay out of the reading.
+
+- **Go to peak** parks at the reconstructed peak's source frame. The
+  footer shows the channel and absolute project time. If a peak falls
+  in a tail beyond the playable arrangement, Sig parks at its end and
+  keeps the measured time visible.
+- Hover over the graph to read momentary LUFS and project time. Each
+  window is centered on the time axis. A dense column includes its
+  highest and lowest readings. Drag to seek, even during playback.
+  Escape during a drag restores the prior position and loop.
+- **Enter** measures again in the focused inspector. **Esc** or the
+  close icon cancels a running scan. Editing or reloading the project
+  invalidates the report. Changing just the selection leaves a measured
+  loop available as **Previous loop**. Click **Loop** to replace it.
+
 ## Read the result
 
 The response keeps the fields from `analyze peaks`, including linear

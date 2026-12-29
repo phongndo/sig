@@ -10,6 +10,7 @@ Seek_Source :: enum {
 	Line,
 	Steps,
 	Piano,
+	Loudness,
 }
 Scrub :: struct {
 	original, frame, offset: int,
@@ -65,6 +66,13 @@ begin_scrub :: proc(c: ^Canvas, e: ^Editor, a: Action) {
 scrub_to :: proc(c: ^Canvas, e: ^Editor) {
 	d := &e.drag
 	tempo := e.current.project.tempo_milli
+	if d.action.seek == .Loudness {
+		j := e.measurement
+		if j == nil || j.worker != nil || j.status.error || j.stats.frames <= 0 {return}
+		local := measure_frame(c.mx, d.action.col, d.action.row, j.stats.frames)
+		scrub_frame(e, j.start + local)
+		return
+	}
 	width := max(1, c.w - LEFT - PAD)
 	local := clamp(c.mx - d.scrub.offset - LEFT, 0, width)
 	view := timeline_window(e)
@@ -92,10 +100,16 @@ scrub_to :: proc(c: ^Canvas, e: ^Editor) {
 		)
 	}
 	if d.action.seek == .Line && c.mx == d.x {target = d.scrub.original}
-	target = clamp(target, 0, last_seek_frame(e))
+	scrub_frame(e, target)
+}
+
+@(private)
+scrub_frame :: proc(e: ^Editor, target_frame: int) {
+	d := &e.drag
+	target := clamp(target_frame, 0, last_seek_frame(e))
 	if d.scrub.frame == target {return}
 	d.scrub.frame = target
-	d.value = frame_to_tick(target, tempo)
+	d.value = frame_to_tick(target, e.current.project.tempo_milli)
 	set_scrub_loop(e, d.scrub.loop, target)
 	transport_seek(&e.rt, target)
 }
@@ -112,11 +126,13 @@ set_scrub_loop :: proc(e: ^Editor, original: u64, frame: int) {
 
 finish_scrub :: proc(e: ^Editor, cancel: bool) {
 	s := e.drag.scrub
+	from_graph := e.drag.action.seek == .Loudness
 	e.drag = {}
 	if cancel {
 		sync.atomic_store(&e.rt.loop_ticks, s.loop)
 		transport_seek(&e.rt, s.original)
-	} else if transport_running(&e.rt) && s.frame >= 0 {
-		transport_seek(&e.rt, s.frame)
+	} else if s.frame >= 0 {
+		if transport_running(&e.rt) {transport_seek(&e.rt, s.frame)}
+		if from_graph {reveal_measure_position(e, s.frame)}
 	}
 }

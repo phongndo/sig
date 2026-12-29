@@ -397,6 +397,11 @@
         "path": {"type": "string"},
         "sample": {"type": "string"},
         "tick": {"type": "integer", "minimum": 0},
+        "muted": {
+          "type": "boolean",
+          "description": "Mute all imported clips to keep editable notes alongside an audio take without doubling playback.",
+          "default": false
+        },
         "adopt_tempo": {"type": "boolean"},
         "adopt_meter": {"type": "boolean"},
         "dry_run": {"type": "boolean"},

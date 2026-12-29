@@ -33,8 +33,10 @@ sig mcp --project New.sigproj --allow-new --import-dir ./incoming
 
 - `--midi-dir` exposes `sig_midi_import` for plain .mid basenames in a
   separate host-selected directory. Provide `path` and a project `sample`
-  ID. Optional fields include `tick`, `adopt_tempo`, `adopt_meter`, `request_id`,
-  `expected_revision` and `dry_run`.
+  ID. Set `muted` to `true` to import editable notes alongside an audio
+  take without doubling playback. Only the new clips are muted. The
+  default is `false`. Other options include `tick`, `adopt_tempo`,
+  `adopt_meter`, `request_id`, `expected_revision` and `dry_run`.
 - `--library-dir DIR` grants `sig_library_list` and `sig_library_use` for a
   dedicated sample tree. Use copies a sound into the project. The library
   stays read-only.

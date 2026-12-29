@@ -39,6 +39,7 @@ arrange_midi :: proc(
 	p := &s.project
 	if model.index(p.samples, sample) <
 	   0 {return nil, nil, "select a project sample for the imported notes"}
+	muted, _ := options["muted"].(bool)
 	adopt_tempo, _ := options["adopt_tempo"].(bool)
 	adopt_meter, _ := options["adopt_meter"].(bool)
 	size := int(adopt_tempo) + int(adopt_meter) + 3 * len(song.tracks)
@@ -78,7 +79,7 @@ arrange_midi :: proc(
 			&commands,
 			session.Track_Create{id, name},
 			session.Pattern_Create{id, name, bars},
-			session.Clip_Insert{id, id, id, at, nil},
+			session.Clip_Insert{id, id, id, at, muted},
 		)
 		for note, i in lane.notes {
 			append(

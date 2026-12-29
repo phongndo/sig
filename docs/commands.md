@@ -542,6 +542,7 @@ accepts the same `tap` values. Stem export is unavailable over MCP.
 ```sh
 sig midi import idea.mid --sample keys --tick 3840 --dry-run
 sig midi import idea.mid --sample keys --tick 3840
+sig midi import take.mid --sample keys --muted
 sig midi export --output score.mid --one-shot-ticks 240
 ```
 
@@ -551,6 +552,10 @@ is tick zero. Imports keep project tempo and meter by default. Use
 `--adopt-tempo` or `--adopt-meter` independently to change them across
 the whole project. A missing MIDI signature means 4/4. Undo reverses
 the complete transaction.
+
+Use `--muted` to keep an editable MIDI performance alongside its
+audio take without doubling playback. This mutes only the new clips.
+Play a part with `sig clip mute ID off`. MIDI export includes muted clips.
 
 Sig reads format 0 and 1 files in PPQ time with a single signature and
 constant tempo. It rounds absolute events to 960 PPQ, incorporates sustain pedal

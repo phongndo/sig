@@ -72,7 +72,9 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     command = (*load, "--tick", 960)
     manifest = local / "project.json"
     original = manifest.read_bytes()
-    check = cli(*command, "--dry-run")
+    cli(*command, "--muted=false", exit_code=2)
+    cli(*source, "midi", "export", "--muted", "--output", root / "unwanted.mid", exit_code=2)
+    check = cli(*command, "--muted", "--dry-run")
     assert check["dry_run"] and check["tracks"] == 1 and check["notes"] == 2
     assert check["source_tempo_milli"] == 100000 and check["source_meter"] == seven
     # The trailing rest takes the score to 3840 ticks. This fits one
@@ -130,7 +132,7 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
         mcp_call(1, "tools/list"),
         *(mcp_tool(i + 2, "midi_import", **dict(opts, path=leaf)) for i, leaf in enumerate(bad)),
         mcp_tool(6, "midi_import", dry_run=True, **opts),
-        mcp_tool(7, "midi_import", **opts),
+        mcp_tool(7, "midi_import", muted=False, **opts),
         mcp_tool(8, "midi_import", **opts),
         mcp_tool(9, "midi_export", output="../escape.mid"),
         mcp_tool(10, "midi_export", output="take.mid", one_shot_ticks=480, expected_revision=3),
@@ -140,6 +142,7 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     tools = {tool["name"]: tool for tool in replies[0]["result"]["tools"]}
     options = tools["sig_midi_import"]["inputSchema"]["properties"]
     assert options["adopt_meter"]["type"] == "boolean"
+    assert options["muted"]["type"] == "boolean" and options["muted"]["default"] is False
     for reply in replies[1:5]:
         mcp_content(reply, ok=False)
     preview = mcp_content(replies[5])
@@ -156,6 +159,7 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
         assert info["tempo_milli"] == 100000 and info["meter"] == seven
         assert info["patterns"][0]["length"] == 6720
         assert info["clip_count"] == 1 and info["clips"][0]["tick"] == 960
+        assert not info["clips"][0]["muted"]
         assert info["tracks"][0]["name"] == "Piano"
         notes = cli("--project", project, "inspect", "--pattern", info["patterns"][0]["id"])[
             "notes"
@@ -165,6 +169,43 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
             (960, 960, 64, 88),
         ]
         assert cli("--project", project, "analyze", "peaks")["rms"] > 0
+
+    # Keep a WAV and its editable notes without doubling the performance.
+    target = ("--project", server)
+    baseline, quiet, doubled = (root / f"{label}.wav" for label in ("before", "quiet", "double"))
+    take = root / "take.wav"
+    cli(*target, "render", "--output", take)
+    original_clip = cli(*target, "inspect")["clips"][0]
+    played = cli(*target, "inspect", "--pattern", original_clip["pattern"])["notes"]
+    rev = cli(*target, "undo")["revision"]
+    imported = cli(*target, "audio", "import", take, "--expected-revision", rev)
+    assert cli(*target, "render", "--output", baseline)["rms"] > 0
+    opts = dict(path=score.name, sample="tone", tick=960, expected_revision=imported["revision"])
+    before = (server / "project.json").read_bytes()
+    *bad, preview = mcp_exchange(
+        server,
+        *(mcp_tool(i, "midi_import", muted=v, **opts) for i, v in enumerate((None, 1, "true"))),
+        mcp_tool(3, "midi_import", muted=True, dry_run=True, **opts),
+        grants=("--midi-dir", root),
+    )
+    for reply in bad:
+        assert mcp_content(reply, ok=False)["error"]["message"] == "invalid muted"
+    assert mcp_content(preview)["dry_run"] and (server / "project.json").read_bytes() == before
+    (saved,) = mcp_exchange(
+        server, mcp_tool(4, "midi_import", muted=True, **opts), grants=("--midi-dir", root)
+    )
+    assert mcp_content(saved)["revision"] == imported["revision"] + 1
+    draft = cli(*target, "inspect")
+    assert [c["muted"] for c in draft["clips"]] == [False, True]
+    assert not draft["tracks"][-1]["muted"]
+    clip = draft["clips"][-1]
+    assert cli(*target, "inspect", "--pattern", clip["pattern"])["notes"] == played
+    cli(*target, "render", "--output", quiet)
+    assert quiet.read_bytes() == baseline.read_bytes()
+    cli(*target, "clip", "mute", clip["id"], "off")
+    cli(*target, "render", "--output", doubled)
+    assert doubled.read_bytes() != baseline.read_bytes()
+
     out = root / "saved.mid"
     cli(*source, "midi", "export", "--output", out, "--one-shot-ticks", 480)
     exported = out.read_bytes()
@@ -225,7 +266,7 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     load = (*target, "midi", "import", take, "--sample", sid, "--adopt-meter", "--adopt-tempo")
     cli(*load, "--expected-revision", 0, exit_code=3)
     assert path.read_bytes() == before
-    receipt = cli(*load, "--tick", 123, "--expected-revision", 1)
+    receipt = cli(*load, "--muted", "--tick", 123, "--expected-revision", 1)
     assert receipt["revision"] == 2 and receipt["tracks"] == 16 and receipt["notes"] == 32768
     assert receipt["commands"] == 32768 + 3 * 16 + 2
     committed = path.read_bytes()
@@ -233,7 +274,7 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     assert len(disk["undo"]) == 2 and disk["undo"][-1]["project"] == json.loads(before)["project"]
     head = disk["project"]
     assert head["meter"] == seven
-    assert len(head["clips"]) == 16 and all(c["tick"] == 123 for c in head["clips"])
+    assert len(head["clips"]) == 16 and all(c["tick"] == 123 and c["muted"] for c in head["clips"])
     assert len(head["patterns"]) == 16
     for ch, pattern in enumerate(head["patterns"]):
         assert pattern["length"] == 343 * 3360 and len(pattern["notes"]) == 2048
@@ -255,4 +296,4 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     assert cli(*target, "redo")["revision"] == 4
     assert json.loads(path.read_bytes())["project"] == head
     assert cli(*target, "inspect")["clip_count"] == 16
-print("MIDI meter, duration, pedal, placement, dense takes, rollback and MCP grants passed")
+print("MIDI meter, duration, pedal, placement, muted clips, dense takes and MCP grants passed")

@@ -74,7 +74,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   sample score CLIP (--sample ID | --whole-pattern) --output FILE
   sample freeze CLIP FILE.wav (--sample ID | --whole-pattern) --id ID --expected-revision N
   sample loop ID START END       Sustain between WAV frames, 0 0 disables
-  midi import FILE.mid --sample ID [--tick N] [--adopt-tempo] [--adopt-meter] [--dry-run]
+  midi import FILE.mid --sample ID [--tick N] [--muted] [--adopt-tempo] [--adopt-meter] [--dry-run]
   midi export --output FILE.mid [--one-shot-ticks N]
   note insert PATTERN ID --sample ID --tick N [--key 60] [--velocity 127] [--duration TICKS]
   note update PATTERN ID --sample ID --tick N [--key 60] [--velocity 127] [--duration TICKS]
@@ -182,6 +182,7 @@ run :: proc(args: []string) -> int {
 		     "replace",
 		     "dry-run",
 		     "allow-new",
+		     "muted",
 		     "adopt-tempo",
 		     "adopt-meter",
 		     "transport",
@@ -583,7 +584,7 @@ run :: proc(args: []string) -> int {
 			}
 		} else {return usage(
 				machine,
-				"use sig midi import FILE --sample ID or sig midi export --output FILE",
+				"use sig midi import FILE --sample ID [--muted] or sig midi export --output FILE",
 			)}
 	case "sample":
 		if sub == "score" || sub == "freeze" {

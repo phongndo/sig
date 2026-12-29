@@ -36,8 +36,11 @@ def build_fixture(root, kind):
     return binary
 
 
-def fixture(root, kind, binary):
-    plugin = root / f"Trusted {kind}.{kind}"
+def fixture(root, kind, binary, *, stem=None):
+    # On Linux the inner VST3 .so must match the bundle's final stem.
+    if stem is None:
+        stem = f"Trusted {kind}"
+    plugin = root / f"{stem}.{kind}"
     if sys.platform == "darwin":
         contents = plugin / "Contents"
         (contents / "MacOS").mkdir(parents=True)

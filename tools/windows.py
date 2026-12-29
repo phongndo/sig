@@ -33,6 +33,7 @@ DESKTOP_CASES = (
     "list_retina_keyboard",
     "scroll_unphased_surface",
     "scroll_unphased_boundaries",
+    "navigation_clipped_rows",
     "controller_lane_pixels",
     "point_editor_keyboard",
 )

@@ -1,4 +1,4 @@
-"""Local dummy-driver run of the Windows Listen release test: python3 -B tests/windows_listen.py build/sig."""
+"""Rehearse the hidden Windows desktop tests with a native macOS or Linux CLI."""
 
 import os
 import shutil
@@ -9,8 +9,8 @@ from pathlib import Path
 
 
 def main():
-    if len(sys.argv) != 2 or sys.platform != "darwin":
-        raise SystemExit("Usage on macOS: python3 -B tests/windows_listen.py build/sig")
+    if len(sys.argv) != 2 or sys.platform not in ("darwin", "linux"):
+        raise SystemExit("Usage on macOS or Linux: python3 -B tests/windows_listen.py build/sig")
     import pluginhost
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -21,8 +21,8 @@ def main():
         stage = root / "Listen"
         stage.mkdir()
         for kind in windows.MODULES:
-            module = pluginhost.fixture(root, kind, pluginhost.build_fixture(root, kind))
-            module.rename(stage / f"Sig Test.{kind}")
+            binary = pluginhost.build_fixture(root, kind)
+            pluginhost.fixture(stage, kind, binary, stem="Sig Test")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("SDL_", "SIG_"))}
         env.update(
             HOME=str(root),

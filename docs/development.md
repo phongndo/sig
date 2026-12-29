@@ -51,6 +51,25 @@ derivation runs `just check` and installs both binaries. On Darwin it also
 installs an ad hoc signed `Applications/Sig.app` using pinned rcodesign. No source download
 is required inside the build.
 
+## Rehearse the hidden desktop tests on macOS or Linux
+
+In the pinned shell, run the same test selection as the
+[Windows fixture runner](windows.md) with a native CLI. No display,
+audio device or installed plug-ins are needed.
+
+```sh
+just build
+python3 -B tests/windows_listen.py build/sig
+```
+
+The harness builds synthetic CLAP and VST3 instruments in a temporary
+folder and uses the CLI as the worker. It checks monitoring, takes and
+channel 16 expression, compares the printed audio, and verifies that the
+original Listen project stays unchanged. The software renderer also checks
+palette momentum, clipped track and pitch rows, and controller edits.
+Run the Windows release checks separately to exercise the packaged DLLs
+and worker on Windows.
+
 ## Check native scroll input on macOS
 
 From the pinned shell in a graphical login session, run

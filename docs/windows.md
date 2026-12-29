@@ -88,8 +88,10 @@ opening a device. From 0.9 the harness also compares instrument,
 full-mix and placed WAV samples with expected values on channel 16.
 The same runner replays fractional wheel input, command palette
 momentum, keyboard navigation and MIDI controller edits without a
-physical device. Rehearse on macOS with
-`python3 -B tests/windows_listen.py build/sig` in the pinned shell.
+physical device. It checks hit targets on clipped tracks and piano roll
+rows at 1× and 2×, including single-pixel motion during momentum at 2×.
+[Rehearse the same tests on macOS or Linux](development.md#rehearse-the-hidden-desktop-tests-on-macos-or-linux)
+in the pinned shell.
 
 Verify each digest against your local files. Remove both test assets from
 the draft before publishing the end-user archives.

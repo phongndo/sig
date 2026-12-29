@@ -500,7 +500,7 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	fill(c, {0, c.h - FOOT, c.w, FOOT}, c.theme.bg)
 	fill(c, {0, c.h - FOOT, c.w, 1}, c.theme.rule)
 	hint := help(a)
-	if a.op == .TempoMap && a.grip {hint = tempo_marker_hint(e, a)}
+	if (a.op == .TempoMap || a.op == .Signature) && a.grip {hint = conductor_hint(e, a)}
 	if a.op == .None && wave_visible(e) && !navigation_overlay(e) {hint = WAVE_HINT}
 	if trim_locked(e, a.audio_edge) ||
 	   a.op == .SplitAudio && pair_at(e, e.grid.clip_index) != nil {
@@ -534,6 +534,7 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 				   a.op != .MidiChannel &&
 				   a.op != .Tempo &&
 				   a.op != .TempoMap &&
+				   a.op != .Signature &&
 				   a.op != .ShowFreeze &&
 				   a.op != .FreezeBypass &&
 				   a.op != .Thaw &&

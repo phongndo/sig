@@ -2,7 +2,6 @@ package main
 
 import "../../src/api"
 import "../../src/model"
-import "core:fmt"
 import s "vendor:sdl3"
 
 // The transport keeps playing. The position under edit does not follow it.
@@ -48,42 +47,6 @@ active_tempo :: proc(e: ^Editor) -> model.Tempo_Point {
 tempo_display :: proc(e: ^Editor) -> int {
 	if e.drag.action.op == .Tempo {return e.drag.value}
 	return active_tempo(e).tempo_milli
-}
-
-@(private)
-tempo_drop_free :: proc(e: ^Editor, d: ^Drag) -> bool {
-	return(
-		d.value > 0 &&
-		d.value < model.MAX_TICK &&
-		(d.initial == d.value || tempo_start(model.clock(e.current.project), d.value) != d.value) \
-	)
-}
-
-tempo_drop :: proc(e: ^Editor, d: ^Drag) {
-	if e.current == nil || e.current.revision != d.row || record_busy(e) || e.swap.active {
-		notice(e, "Project changed. Grab the tempo marker again.", true)
-		return
-	}
-	if !d.moved {tempo_open(e, d.initial); return}
-	if d.initial == d.value {return}
-	if !tempo_drop_free(e, d) {
-		notice(e, "Choose a free tick after the song start", true)
-		return
-	}
-	if edit_busy(e) {notice(e, "Save pending. Grab the tempo marker again.", true); return}
-	clock := model.clock(e.current.project)
-	if tempo_start(clock, d.initial) != d.initial {return}
-	// Atomic remove and set. An occupied destination must never silently
-	// replace another change, even if both contain the same value.
-	edit(
-		e,
-		fmt.tprint(
-			tempo_remove_command(d.initial),
-			",",
-			tempo_command(d.value, model.tempo_at(clock, d.initial)),
-			sep = "",
-		),
-	)
 }
 
 tempo_motion :: proc(d: ^Drag, y: int) {

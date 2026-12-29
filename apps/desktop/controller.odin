@@ -367,6 +367,7 @@ import_score :: proc(e: ^Editor, path: string, tick := 0, muted := false, expres
 		len(p.samples) == 0 &&
 		p.tempo_milli == 120000 &&
 		len(p.tempo_points) == 0 &&
+		len(p.meter_points) == 0 &&
 		model.resolved_meter(p.meter) == (model.Meter{4, 4})
 	args := encode(struct {
 		path:                                        string,

@@ -119,7 +119,7 @@ arrangement_meter_change :: proc(e: ^Editor, next: ^model.Project) -> bool {
 	if model.resolved_meter(m.base) == model.resolved_meter(next.meter) &&
 	   slice.equal(m.points, next.meter_points) {return false}
 	#partial switch e.drag.action.op {
-	case .Move, .Ruler, .Automation, .TempoMap:
+	case .Move, .Ruler, .Automation, .TempoMap, .Signature:
 		cancel_drag(e)
 	}
 	e.nav.pending.changed -= {.Arrangement}

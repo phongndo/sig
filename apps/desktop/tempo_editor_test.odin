@@ -216,7 +216,7 @@ tempo_hit_targets :: proc(t: ^testing.T, c: ^Canvas) {
 		a = {
 			op = .Ruler,
 		}
-		tempo_marks(c, &e, 0, 6720, &a)
+		conductor_marks(c, &e, 0, 6720, &a)
 		testing.expect(t, a.op == .TempoMap && a.delta == 960)
 		press(c, &e, a, false)
 		release(&e)
@@ -226,7 +226,7 @@ tempo_hit_targets :: proc(t: ^testing.T, c: ^Canvas) {
 		a = {
 			op = .Ruler,
 		}
-		tempo_marks(c, &e, 0, 6720, &a)
+		conductor_marks(c, &e, 0, 6720, &a)
 		testing.expect(t, a.op == .Ruler)
 		press(c, &e, a, true, s.KMOD_SHIFT)
 		testing.expect(t, e.tempo.open && e.tempo.tick == 960)

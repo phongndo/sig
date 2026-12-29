@@ -1020,6 +1020,8 @@ set_pointer :: proc(c: ^Canvas, e: ^Editor, a: Action) {
 	act := e.drag.action if e.drag.action.op != .None else a
 	cursor := s.SystemCursor.DEFAULT
 	#partial switch act.op {
+	case .Signature:
+		if act.grip {cursor = .EW_RESIZE} else if !e.signature.open || Signature_Op(act.row) != .Idle && Signature_Op(act.row) != .Close {cursor = .POINTER}
 	case .TempoMap:
 		if act.grip {cursor = .EW_RESIZE} else if !e.tempo.open || Tempo_Op(act.row) != .Idle && Tempo_Op(act.row) != .Outside {cursor = .POINTER}
 	case .WaveEditor:

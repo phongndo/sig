@@ -75,7 +75,7 @@ help :: proc(a: Action) -> string {
 		)
 	case .Ruler:
 		return(
-			"Drag to seek   ·   Loop with Cmd/Ctrl, Shift or Alt   ·   Right click clears   ·   Shift + right click for tempo" \
+			"Drag to seek   ·   Cmd/Ctrl drag to loop   ·   Right click clears   ·   Shift + right click for tempo   ·   Alt + right click for meter" \
 		)
 	case .RepeatArea:
 		return "Repeat complete clips across tracks in one edit   ·   Cmd / Ctrl D"
@@ -113,8 +113,11 @@ help :: proc(a: Action) -> string {
 		if a.grip {return "Drag across keys to play   ·   Keys mode captures a take"}
 		return "Select a sound   ·   Preview its pitch"
 	case .Signature:
+		if a.row == 0 &&
+		   a.delta ==
+			   0 {return "Edit the active time signature   ·   Right click to start a new bar at the playhead"}
 		return(
-			"Time signature    ·    Enter beats / unit or use arrow keys    ·    Enter applies    ·    Esc closes" \
+			"Type beats / unit   ·   P  At playhead   ·   [ ]  Browse   ·   Enter  Apply   ·   Esc  Close" \
 		)
 	case .Tempo:
 		return(
@@ -220,6 +223,10 @@ press :: proc(
 	}
 	if e.swap.active && !swap_action(a.op) {return}
 	if e.drag.action.op != .None {cancel_drag(e); return}
+	if right && a.op == .Signature {
+		signature_open_at(e, a.delta if a.grip else e.tick)
+		return
+	}
 	if right && (a.op == .Tempo || a.op == .TempoMap) {
 		tempo_open(e, a.delta if a.op == .TempoMap && a.grip else e.tick)
 		return
@@ -267,6 +274,10 @@ press :: proc(
 		if right && mod & s.KMOD_SHIFT != {} {
 			step := 1 if mod & s.KMOD_ALT != {} else clip_grid(e)
 			tempo_open(e, ruler_tick(c, e, c.mx, step))
+			return
+		}
+		if right && mod & s.KMOD_ALT != {} {
+			signature_open_at(e, ruler_tick(c, e, c.mx, clip_grid(e)))
 			return
 		}
 		if right {clear_section(&e.rt); return}
@@ -333,7 +344,7 @@ press :: proc(
 		if !a.grip {dispatch(e, a); return}
 		d.initial = click_view(&e.rt).db
 		d.value = d.initial
-	case .TempoMap:
+	case .TempoMap, .Signature:
 		if !a.grip {dispatch(e, a); return}
 		if record_busy(e) || e.swap.active {return}
 		d.row, d.initial = e.current.revision, a.delta
@@ -411,7 +422,7 @@ motion :: proc(c: ^Canvas, e: ^Editor) {
 	case .Click:
 		d.value = clamp(d.initial - dy / 2, CLICK_MIN_DB, 0)
 		click_set(&e.rt, click_view(&e.rt).enabled, d.value)
-	case .TempoMap:
+	case .TempoMap, .Signature:
 		d.value = ruler_tick(c, e, timeline_x(c, e, d.initial) + dx, d.col)
 	case .Tempo:
 		tempo_motion(d, c.my)
@@ -538,8 +549,8 @@ release :: proc(e: ^Editor) {
 		finish_note(e, d)
 	case .WaveLoop:
 		if !d.moved {preview(e, 60)} else if abs(d.value - d.initial) < 32 {notice(e, "Drag over at least 32 source frames", true)} else {set_wave_loop(e, min(d.value, d.initial), max(d.value, d.initial))}
-	case .TempoMap:
-		tempo_drop(e, &d)
+	case .TempoMap, .Signature:
+		conductor_drop(e, &d)
 	case .Tempo:
 		if !d.moved && d.value == d.initial {tempo_open(e, d.row); return}
 		change := d.value - d.initial

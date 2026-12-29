@@ -1,8 +1,14 @@
 package main
 
-import "../../src/model"
 import "core:fmt"
 import "core:sync"
+
+// A full pickup counts as one bar when it alone is looped.
+@(private)
+bar_fraction :: proc(e: ^Editor, tick: int) -> f64 {
+	b := arrangement_bar(e, tick)
+	return f64(b.number - 1) + f64(tick - b.start) / f64(b.end - b.start)
+}
 
 MENU_NAMES :: [5]string{"File", "Edit", "View", "Pattern", "Tools"}
 MENU_WIDTH :: [5]int{40, 42, 46, 62, 48}
@@ -116,10 +122,10 @@ header :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 			icon(c, b, .Recording if e.recorder.view.active else .Record, col)
 		} else {icon(c, b, .Pause if op == .Play && playing else glyph, col)}
 	}
-	signature_value := model.resolved_meter(p.meter)
-	bar_length, unit := bar_ticks(e), beat_ticks(e)
-	bar, beat, subdivision :=
-		e.tick / bar_length + 1, (e.tick % bar_length) / unit + 1, (e.tick % unit) / STEP + 1
+	local := arrangement_bar(e, e.tick)
+	signature_value := local.meter
+	offset, unit := e.tick - local.start, local.beat_ticks
+	bar, beat, subdivision := local.number, offset / unit + 1, (offset % unit) / STEP + 1
 	fill(c, {SIDE + 174, y + 2, 106, h - 4}, c.theme.line)
 	// Fixed slots avoid moving the separators at beat 10 or bar 1000.
 	bar_font := Font.Title if bar < 100_000 else Font.Small
@@ -157,7 +163,8 @@ header :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 	if hot {a^ = {
 			op = .Signature,
 		}}
-	signature_ink := c.theme.accent if e.signature.open else c.theme.fg if hot else c.theme.dim
+	signature_ink :=
+		c.theme.accent if e.signature.open || len(p.meter_points) > 0 else c.theme.fg if hot else c.theme.dim
 	label(
 		c,
 		signature,
@@ -188,7 +195,10 @@ header :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		label(
 			c,
 			{SIDE + 573, y, 144, h},
-			fmt.tprintf("Loop    %.2f bars", f64(area.last - area.first) / f64(bar_length)),
+			fmt.tprintf(
+				"Loop    %.2f bars",
+				bar_fraction(e, area.last) - bar_fraction(e, area.first),
+			),
 			c.theme.accent,
 			.Small,
 		)

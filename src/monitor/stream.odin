@@ -67,7 +67,10 @@ RAMP :: 32
 
 // Add to the device mix without waiting for, waking or calling the producer.
 // The only variable amount of work is proportional to the requested frames.
-mix :: proc "contextless" (port: ^Port, out: [][2]f32, gain: f32) -> bool {
+// consumed reports only frames from the producer, excluding a synthetic
+// fade on starvation or detach. The caller never needs to borrow the page.
+mix :: proc "contextless" (port: ^Port, out: [][2]f32, gain: f32, consumed: ^int = nil) -> bool {
+	if consumed != nil {consumed^ = 0}
 	if sync.atomic_load(&port.current) == nil && port.warm == 0 {return false}
 	sync.atomic_store(&port.reading, true)
 	p := sync.atomic_load(&port.current)
@@ -90,6 +93,7 @@ mix :: proc "contextless" (port: ^Port, out: [][2]f32, gain: f32) -> bool {
 		}
 	}
 	sync.atomic_store(&port.reading, false)
+	if consumed != nil {consumed^ = n}
 	fade(port, out[n:])
 	return true
 }

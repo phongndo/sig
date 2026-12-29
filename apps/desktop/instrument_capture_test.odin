@@ -1,0 +1,188 @@
+package main
+
+import "../../src/audio"
+import "../../src/files"
+import bridge "../../src/monitor"
+import "core:math"
+import "core:mem"
+import vm "core:mem/virtual"
+import "core:os"
+import "core:strings"
+import "core:sync"
+import "core:testing"
+import "core:time"
+
+@(private = "file")
+instrument_wait :: proc(t: ^testing.T, c: ^Capture, done := false) -> bool {
+	start := time.tick_now()
+	for time.tick_since(start) < 5 * time.Second {
+		v := capture_poll(c)
+		if v.done {return testing.expect(t, done, v.problem)}
+		if v.ready && !done {return true}
+		time.sleep(time.Millisecond)
+	}
+	return testing.expect(t, false, "Instrument capture timed out")
+}
+
+// Exercise the actual ring consumer, compensated mixer, callback and file
+// writer with no plug-in process or audio device. Prime fixture adds native
+// inserts, backing impulses and an independent summed track.
+@(test)
+instrument_capture_audio :: proc(t: ^testing.T) {
+	for mode in ([?]string{"playing", "parked", "underrun", "disconnect", "shutdown"}) {
+		a: vm.Arena
+		defer vm.arena_destroy(&a)
+		context.allocator = vm.arena_allocator(&a)
+		slot := prime_fixture(t, &a, count = 2, live = true)
+		if !testing.expect(t, slot != nil && slot.plan.latency > 0) {return}
+		rt := new(Playback)
+		page := new(bridge.Page)
+		root, err := os.mkdir_temp("", "sig-instrument-*", context.allocator)
+		if !testing.expect(t, err == nil) {return}
+		defer os.remove_all(root)
+		c: Capture
+		defer capture_close(&c)
+		testing.expect(t, instrument_capture_begin(&c, root, rt, slot) != "")
+		bridge.connect(&slot.input, page)
+		bridge.connect(&rt.monitor, page)
+		publish(rt, slot)
+		rt.once = true
+		click_set(rt, true, -6)
+		// A seek queued before the first packet is not yet in rt.frame.
+		start := 0 if mode == "playing" else 317
+		if mode != "parked" {transport_play(rt)}
+		transport_seek(rt, start)
+		n := 1111 if mode == "underrun" else 2051
+		for &v, i in page.samples[:n] {
+			if mode == "playing" && i < 64 {continue}
+			v = {0.375, -0.125}
+			if i % 41 == 0 {v = {-2, 0.5}}
+		}
+		page.write = u32(n)
+		if !testing.expect_value(t, instrument_capture_begin(&c, root, rt, slot), "") {return}
+		if !instrument_wait(t, &c) {return}
+		testing.expect_value(t, sync.atomic_load(&slot.borrows), i32(2))
+		testing.expect(t, !os.exists(c.job.path))
+		out: [2051][2]f32
+		{
+			context.allocator, context.temp_allocator =
+				mem.panic_allocator(), mem.panic_allocator()
+			process(rt, out[:17])
+			if mode == "parked" {transport_play(rt)} else {transport_stop(rt)}
+			process(rt, out[17:])
+		}
+		v := capture_poll(&c)
+		testing.expect_value(t, v.frames, n)
+		testing.expect_value(t, c.job.start_frame, start)
+		testing.expect(t, v.peak > 0)
+		if mode == "playing" {
+			// The click is audible even where the instrument alone was silent.
+			sound := false
+			for sample in out[:17] {sound = sound || sample != {}}
+			testing.expect(t, sound)
+		}
+		path := strings.clone(c.job.path)
+		if mode == "disconnect" {instrument_capture_interrupt(&c)}
+		if mode == "shutdown" {
+			// A final device callback is not required for the join.
+			capture_close(&c)
+		} else {
+			capture_stop(&c)
+			instrument_capture_interrupt(&c)
+			bridge.connect(&slot.input, nil)
+			bridge.connect(&rt.monitor, nil)
+			if !instrument_wait(t, &c, true) {return}
+			v = capture_poll(&c)
+			testing.expect_value(t, v.path, path)
+			if mode == "underrun" {
+				testing.expect(t, strings.contains(v.problem, "underrun"))
+			} else if mode == "disconnect" {
+				testing.expect(t, strings.contains(v.problem, "interrupted"))
+			} else {testing.expect_value(t, v.problem, "")}
+			capture_close(&c)
+		}
+		testing.expect(t, slot.tap.current == nil && !slot.tap.writing && slot.borrows == 1)
+		data, why := files.read(path, 1 << 16)
+		if !testing.expect_value(t, why, "") {return}
+		wav, issue := audio.parse_wave(data)
+		if !testing.expect_value(t, issue, "") {return}
+		if !testing.expect(
+			t,
+			wav.frames == n && wav.channels == 2 && wav.width == 2 && wav.rate == RATE,
+		) {return}
+		pcm := ([^][2]i16)(raw_data(wav.data))[:n]
+		for v, i in pcm {
+			for sample, ch in page.samples[i] {
+				ramp := f32(min(i + 1, bridge.RAMP)) / bridge.RAMP
+				value := clamp(sample, -1, 1) * audio.CONTROLLER_GAIN * ramp
+				if !testing.expect_value(t, v[ch], i16(math.round(value * 32768))) {return}
+			}
+		}
+	}
+}
+
+@(test)
+instrument_capture_boundaries :: proc(t: ^testing.T) {
+	// A ring wrap followed by an overrun or the ten-minute limit keeps
+	// only the uninterrupted prefix, with no post-stop writes.
+	for capped in ([2]bool{true, false}) {
+		j := new(Capture_Job)
+		defer free(j)
+		j.produced = CAPTURE_LIMIT - 3 if capped else CAPTURE_RING - 2
+		j.consumed = j.produced if capped else 1
+		base := j.produced
+		pcm := [4][2]f32{{1, -1}, {0.5, -0.25}, {0, 0.75}, {1, 1}}
+		{
+			context.allocator, context.temp_allocator =
+				mem.panic_allocator(), mem.panic_allocator()
+			instrument_capture_write(j, pcm[:], 4, 0)
+			instrument_capture_write(j, pcm[:], 4, 0)
+		}
+		testing.expect(t, j.stop && j.overrun == !capped && !j.underrun)
+		testing.expect_value(t, j.produced, base + 3)
+		testing.expect_value(t, j.pcm[2 * (base & (CAPTURE_RING - 1))], i16(32767))
+		testing.expect_value(t, j.pcm[2 * ((base + 2) & (CAPTURE_RING - 1)) + 1], i16(24576))
+	}
+}
+
+// Stop while a callback has acquired the old slot. Detaching the page and
+// stopping the device must not require another callback to finish the take.
+@(test)
+instrument_capture_retirement :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+	slot := prime_fixture(t, &a, count = 1, live = true)
+	if slot == nil {return}
+	root, err := os.mkdir_temp("", "sig-instrument-*", context.allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer os.remove_all(root)
+	rt := new(Playback)
+	p := new(bridge.Page)
+	bridge.connect(&slot.input, p)
+	bridge.connect(&rt.monitor, p)
+	c: Capture
+	defer capture_close(&c)
+	if !testing.expect_value(t, instrument_capture_begin(&c, root, rt, slot), "") {return}
+	if !instrument_wait(t, &c) {return}
+	tap := &slot.tap
+	j := instrument_tap_acquire(tap)
+	defer sync.atomic_store(&tap.writing, false)
+	if !testing.expect(t, j == c.job && slot.borrows == 1) {return}
+	capture_stop(&c)
+	bridge.connect(&slot.input, nil)
+	bridge.connect(&rt.monitor, nil)
+	start := time.tick_now()
+	for sync.atomic_load(&tap.current) != nil && time.tick_since(start) < 5 * time.Second {
+		time.sleep(time.Millisecond)
+	}
+	testing.expect(t, sync.atomic_load(&tap.current) == nil && !capture_poll(&c).done)
+	samples := [1][2]f32{{-1, 1}}
+	instrument_capture_write(j, samples[:], 1, 0)
+	sync.atomic_store(&tap.writing, false)
+	if !instrument_wait(t, &c, true) {return}
+	v := capture_poll(&c)
+	testing.expect(t, v.path == "" && v.frames == 0 && v.problem != "" && !os.exists(c.job.path))
+	capture_close(&c)
+	testing.expect(t, slot.borrows == 0 && instrument_tap_acquire(tap) == nil)
+}

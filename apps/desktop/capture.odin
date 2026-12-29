@@ -1,5 +1,5 @@
-// Only a deliberate record action may start this worker. Device setup (which
-// may wait for microphone permission), file I/O and teardown stay off the UI.
+// Only a deliberate record action may start this worker. File I/O and
+// teardown stay off the UI. Only microphone capture opens an input device.
 package main
 
 import "../../src/audio"
@@ -39,20 +39,21 @@ Capture_Clock :: struct {
 
 @(private)
 Capture_Job :: struct {
-	clock:                    Capture_Clock,
-	start_frame:              int, // published once with the first nonzero produced count
-	root, leaf, path:         string,
-	choice:                   Capture_Choice,
-	stop, ready, done:        bool,
-	interrupted, overrun:     bool,
-	produced, consumed, peak: int,
-	skipped:                  int,
-	// Capture thread only. The UI reads the published integer peak.
-	envelope:                 f32,
-	hold:                     int,
-	pcm:                      [CAPTURE_RING * 2]i16,
-	published:                bool, // read along with problem only after done
-	problem:                  string,
+	clock:                          Capture_Clock,
+	instrument:                     ^Snapshot, // pinned armed slot, nil for device capture
+	start_frame:                    int, // published once with the first nonzero produced count
+	root, leaf, path:               string,
+	choice:                         Capture_Choice,
+	stop, ready, done:              bool,
+	interrupted, overrun, underrun: bool,
+	produced, consumed, peak:       int,
+	skipped:                        int,
+	// Producer only. The UI reads the published integer peak.
+	envelope:                       f32,
+	hold:                           int,
+	pcm:                            [CAPTURE_RING * 2]i16,
+	published:                      bool, // read along with problem only after done
+	problem:                        string,
 }
 
 capture_begin :: proc(
@@ -71,11 +72,13 @@ capture_launch :: proc(
 	worker: proc(_: ^Capture_Job),
 	choice := Capture_Choice{},
 	clock := Capture_Clock{},
+	instrument: ^Snapshot = nil,
 ) -> string {
 	if c.job != nil {return "Finish the current take first"}
 	if root == "" || strings.contains(root, "\x00") {return "Choose a project for recording"}
 	job := new(Capture_Job)
-	job.choice, job.clock = choice, clock
+	job.choice, job.clock, job.instrument = choice, clock, instrument
+	if instrument != nil {sync.atomic_add(&instrument.borrows, 1)}
 	job.root = strings.clone(root)
 	job.leaf = fmt.aprintf("Take-%d.wav", time.to_unix_nanoseconds(time.now()))
 	job.path = fmt.aprintf("%s/recordings/%s", root, job.leaf)
@@ -119,6 +122,7 @@ capture_close :: proc(c: ^Capture) {
 		thread.join(c.worker)
 		thread.destroy(c.worker)
 	}
+	if slot := c.job.instrument; slot != nil {sync.atomic_sub(&slot.borrows, 1)}
 	delete(c.job.root)
 	delete(c.job.leaf)
 	delete(c.job.path)
@@ -171,7 +175,6 @@ capture_data :: proc "c" (d: ^ma.device, output, input: rawptr, frames: u32) {
 	available := int(frames) - skip
 	space := CAPTURE_RING - (start - sync.atomic_load(&j.consumed))
 	n := min(available, space, CAPTURE_LIMIT - start)
-	level, hold := j.envelope, j.hold
 	stride := int(d.capture.channels)
 	src := ([^]i16)(input)[skip * stride:]
 	width := capture_width(j.choice.channel)
@@ -186,20 +189,29 @@ capture_data :: proc "c" (d: ^ma.device, output, input: rawptr, frames: u32) {
 			j.pcm[at + 1] = b
 			peak = max(peak, abs(int(b)))
 		}
-		// Hold transients for 50 ms, then fall by 40 dB/s at 48 kHz.
-		// Count input frames so changing the driver quantum cannot change the meter.
-		if f32(peak) >= level {
-			level, hold = f32(peak), RATE / 20
-		} else if hold > 0 {
-			hold -= 1
-		} else if level > 0.5 {
-			level *= 0.99990406
-		} else {
-			level = 0
-		}
+		capture_meter(j, peak)
 	}
-	j.envelope, j.hold = level, hold
-	sync.atomic_store(&j.peak, int(level + 0.5))
+	capture_produced(j, start, n, available)
+}
+
+// Hold transients for 50 ms, then fall by 40 dB/s at 48 kHz.
+// Count frames so changing the driver quantum cannot change the meter.
+@(private)
+capture_meter :: #force_inline proc "contextless" (j: ^Capture_Job, peak: int) {
+	if f32(peak) >= j.envelope {
+		j.envelope, j.hold = f32(peak), RATE / 20
+	} else if j.hold > 0 {
+		j.hold -= 1
+	} else if j.envelope > 0.5 {
+		j.envelope *= 0.99990406
+	} else {
+		j.envelope = 0
+	}
+}
+
+@(private)
+capture_produced :: proc "contextless" (j: ^Capture_Job, start, n, available: int) {
+	sync.atomic_store(&j.peak, int(j.envelope + 0.5))
 	sync.atomic_store(&j.produced, start + n)
 	if start + n == CAPTURE_LIMIT {
 		sync.atomic_store(&j.stop, true)
@@ -282,6 +294,13 @@ capture_device :: proc(j: ^Capture_Job, writer: ^files.Writer) -> string {
 	if device.pContext.backend == .null || ma.device_start(&device) != .SUCCESS {
 		return "Cannot start the audio input. Check microphone access and audio settings."
 	}
+	return capture_stream(j, writer)
+}
+
+// Exactly one producer feeds the same bounded PCM ring in either mode.
+// The caller must retire that producer before returning to capture_save.
+@(private)
+capture_stream :: proc(j: ^Capture_Job, writer: ^files.Writer) -> string {
 	sync.atomic_store(&j.ready, true)
 	last := time.tick_now()
 	last_output := last
@@ -322,7 +341,8 @@ capture_device :: proc(j: ^Capture_Job, writer: ^files.Writer) -> string {
 
 @(private)
 capture_worker :: proc(j: ^Capture_Job) {
-	j.problem = capture_save(j, capture_device)
+	feed := capture_instrument if j.instrument != nil else capture_device
+	j.problem = capture_save(j, feed)
 	sync.atomic_store(&j.done, true)
 }
 
@@ -360,7 +380,16 @@ capture_save :: proc(
 	// The producer has joined. Drain the final callback before fixing RIFF sizes.
 	if !capture_drain(j, &writer) {return "Cannot finish writing the take"}
 	frames := sync.atomic_load(&j.consumed)
-	if frames == 0 {return "No audio captured. Check the input and microphone access."}
+	if frames == 0 {
+		if j.instrument != nil {
+			if j.underrun {return "Plug-in audio underrun before recording started."}
+			if sync.atomic_load(
+				&j.interrupted,
+			) {return "Instrument disconnected before recording started."}
+			return "No instrument audio captured."
+		}
+		return "No audio captured. Check the input and microphone access."
+	}
 	header = audio.header(RATE, capture_width(j.choice.channel), frames)
 	if !files.rewind_writer(&writer) || !files.write(&writer, header[:]) {
 		return "Cannot finish the WAV header"
@@ -373,8 +402,10 @@ capture_save :: proc(
 	if sync.atomic_load(
 		&j.overrun,
 	) {return "Recording buffer overflow. Saved audio up to the dropout."}
-	if sync.atomic_load(
-		&j.interrupted,
-	) {return "Input interrupted. Saved audio up to the dropout."}
+	if j.underrun {return "Plug-in audio underrun. Saved audio up to the dropout."}
+	if sync.atomic_load(&j.interrupted) {
+		if j.instrument != nil {return "Instrument interrupted. Saved audio up to the dropout."}
+		return "Input interrupted. Saved audio up to the dropout."
+	}
 	return ""
 }

@@ -35,6 +35,7 @@ Snapshot :: struct {
 	// Each armed slot has a separate consumer. An old mixer can never
 	// consume the start of a replacement instrument, even on rapid re-arm.
 	input:                  bridge.Port,
+	tap:                    Instrument_Tap,
 	validated:              api.Validated,
 	arena:                  virtual.Arena,
 	project:                ^model.Project,
@@ -282,6 +283,8 @@ live_window :: proc "contextless" (
 process_armed :: proc "contextless" (rt: ^Playback, out: [][2]f32, play, loop: bool) {
 	slot := rt.active
 	window := live_window(slot.plan, rt.window, loop)
+	j := instrument_tap_acquire(&slot.tap)
+	defer if j != nil {sync.atomic_store(&slot.tap.writing, false)}
 	// The driver may request an arbitrary number of frames. Use one bounded
 	// input tile, and retain per-channel peaks across all the tiles.
 	scratch: [1024][2]f32
@@ -289,7 +292,15 @@ process_armed :: proc "contextless" (rt: ^Playback, out: [][2]f32, play, loop: b
 	for at := 0; at < len(out); at += len(scratch) {
 		n := min(len(out) - at, len(scratch))
 		for &frame in scratch[:n] {frame = {}}
-		bridge.mix(&slot.input, scratch[:n], audio.CONTROLLER_GAIN)
+		consumed: int
+		bridge.mix(&slot.input, scratch[:n], audio.CONTROLLER_GAIN, &consumed)
+		if j != nil {
+			frame := rt.cursor.frame
+			if play && window.end > window.start && (frame < window.start || frame >= window.end) {
+				frame = window.start
+			}
+			instrument_capture_write(j, scratch[:n], consumed, frame)
+		}
 		audio.process_live(
 			slot.plan,
 			&rt.cursor,

@@ -145,7 +145,12 @@ shortcut_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 	cmd := pref.Key_Command(slot - 1)
 	if !event.repeat || cmd == .PatternPrevBar || cmd == .PatternNextBar {
 		item := command_item(e, cmd)
-		if menu_enabled(e, item) {dispatch(e, item.action)}
+		if menu_enabled(
+			e,
+			item,
+		) {dispatch(e, item.action)} else if cmd == .ClipSplit && pair_at(e, e.grid.clip_index) != nil {
+			notice(e, LOCKED_TAKE_HINT, true)
+		}
 	}
 	return true
 }

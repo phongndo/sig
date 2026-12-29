@@ -120,6 +120,7 @@ present :: proc(e: ^Editor, slot: ^Snapshot, force: bool, armed: ^Snapshot = nil
 	reset_selection(e)
 	meter_changed := model.resolved_meter(e.grid.meter) != model.resolved_meter(slot.project.meter)
 	e.takes.count = 0
+	index_blends(e, slot.project)
 	e.current = slot
 	e.freezes = {}
 	if slot.freezes != nil {e.freezes = slot.freezes^}
@@ -490,7 +491,7 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		automation_dispatch(e, a)
 	case .Ruler:
 	case .UseTake:
-		use_take(e)
+		use_take(e, a.delta == TAKE_FADE)
 	case .SplitAudio:
 		split_audio(e)
 	case .ClipMute:

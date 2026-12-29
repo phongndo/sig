@@ -73,7 +73,9 @@ begin_clip :: proc(c: ^Canvas, e: ^Editor, d: ^Drag, right: bool, mod: s.Keymod,
 		dispatch(e, {op = .ClipMute})
 		return
 	}
+	if mod & (s.KMOD_SHIFT | s.KMOD_ALT | s.KMOD_CTRL | s.KMOD_GUI) != {} {d.action.blend = false}
 	if d.action.seek == .Line &&
+	   !d.action.blend &&
 	   !double &&
 	   mod & (s.KMOD_SHIFT | s.KMOD_ALT | s.KMOD_CTRL | s.KMOD_GUI) == {} {
 		begin_scrub(c, e, {op = .Seek, seek = .Line, col = timeline_head(c, e)})
@@ -93,6 +95,7 @@ begin_clip :: proc(c: ^Canvas, e: ^Editor, d: ^Drag, right: bool, mod: s.Keymod,
 		length      = model.clip_length(p, src, pat.length),
 	}
 	if d.action.audio_edge != .None {
+		if trim_locked(e, d.action.audio_edge) {notice(e, LOCKED_TAKE_HINT, true); return}
 		a := clip_audio(e, src, pi)
 		if a.rate == 0 || e.grid.clip_index != i {return}
 		d.clip.mode = .Resize
@@ -100,7 +103,7 @@ begin_clip :: proc(c: ^Canvas, e: ^Editor, d: ^Drag, right: bool, mod: s.Keymod,
 		d.clip.audio = audio_drag(c, e, a, d.action.audio_edge, fine)
 	} else if mod & s.KMOD_ALT != {} {
 		d.clip.mode = .Link if mod & s.KMOD_SHIFT != {} else .Copy
-	} else if double && !d.clip.toggle_take {
+	} else if double && !d.clip.toggle_take && !d.action.blend {
 		d.clip.mode = .Open
 	} else if d.action.grip {
 		d.clip.mode = .Resize
@@ -158,6 +161,8 @@ finish_clip :: proc(e: ^Editor, d: Drag) {
 	if i >= 0 && (!d.moved || still && g.mode != .Open) {
 		if !d.moved && g.toggle_take {
 			toggle_take(e, i)
+		} else if !d.moved && d.action.blend {
+			recall_pair(e, i)
 		} else if e.grid.clip_index != i {
 			if e.takes.count > 0 {notice(e, "")}
 			select_clip(e, i)

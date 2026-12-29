@@ -72,6 +72,8 @@ toggle_take :: proc(e: ^Editor, index: int) {
 @(private)
 Take_Status :: enum {
 	Ready,
+	Blended,
+	PairMismatch,
 	Current,
 	NeedTake,
 	NeedRange,
@@ -94,6 +96,13 @@ take_status :: proc(e: ^Editor, cut: Section) -> Take_Status {
 	extra, changed := 0, false
 	for index in g.indices[:g.count] {
 		if int(index) >= len(p.clips) {return .Stale}
+		if b := pair_at(e, int(index)); b != nil {
+			if g.count != 2 ||
+			   pair_at(e, int(g.indices[0])) != pair_at(e, int(g.indices[1])) ||
+			   b.start_tick != cut.first ||
+			   b.end_tick != cut.last {return .PairMismatch}
+			return .Blended
+		}
 		clip := p.clips[index]
 		a, ok := model.audio_clip(p, clip.id)
 		if !ok {return .Stale}
@@ -109,8 +118,22 @@ take_status :: proc(e: ^Editor, cut: Section) -> Take_Status {
 }
 
 @(private)
-take_hint :: proc(e: ^Editor) -> string {
-	switch take_status(e, display_section(e)) {
+take_hint :: proc(e: ^Editor, fade := false) -> string {
+	cut := display_section(e)
+	status := take_status(e, cut)
+	if fade && (status == .Ready || status == .Current || status == .Blended) {
+		if _, why := fade_choice(e, cut, status); why != "" {return why}
+		return "Use selected take with a 5 ms crossfade at each end   ·   Both clips stay unmuted"
+	}
+	switch status {
+	case .Blended:
+		return(
+			"Crossfades in use   ·   Enter   Replace with a hard cut on the chosen take   ·   Esc   Clear group" \
+		)
+	case .PairMismatch:
+		return(
+			"Click the crossed ramps to select the exact pair and range   ·   Use a hard cut before recutting" \
+		)
 	case .Ready:
 		return(
 			"Click to choose   ·   Enter   Use take in range   ·   Shift-click   Edit group   ·   Esc   Clear group" \
@@ -140,13 +163,21 @@ take_hint :: proc(e: ^Editor) -> string {
 }
 
 @(private)
-use_take :: proc(e: ^Editor) {
+use_take :: proc(e: ^Editor, fade: bool) {
 	cut := selection(&e.rt)
 	status := take_status(e, cut)
-	if status != .Ready {
+	if status != .Ready && status != .Blended && !(fade && status == .Current) {
 		notice(e, take_hint(e), status == .Stale || status == .Limit)
 		if status == .Stale {clear_takes(e)}
 		return
+	}
+	from: string
+	ms: Maybe(int)
+	if fade {
+		why: string
+		from, why = fade_choice(e, cut, status)
+		if why != "" {notice(e, why); return}
+		ms = TAKE_FADE
 	}
 	p := e.current.project
 	ids: [32]string
@@ -155,12 +186,16 @@ use_take :: proc(e: ^Editor) {
 			op, id:               string,
 			ids:                  []string,
 			start_tick, end_tick: int,
+			from_take:            string `json:",omitempty"`,
+			crossfade_ms:         Maybe(int) `json:",omitempty"`,
 		} {
 			"clip.comp",
 			p.clips[e.grid.clip_index].id,
 			ids[:e.takes.count],
 			cut.first,
 			cut.last,
+			from,
+			ms,
 		}), Take_Result{e.takes, cut}, comp_done)
 }
 
@@ -196,7 +231,8 @@ take_focus :: proc(e: ^Editor) -> bool {
 take_button :: proc(c: ^Canvas, e: ^Editor, x, room: int, a: ^Action) -> int {
 	if room < 30 || e.takes.count == 0 {return 0}
 	status := take_status(e, display_section(e))
-	wide := room >= 206
+	pair := e.takes.count == 2
+	wide := room >= (274 if pair else 206)
 	width := 104 if wide else 30
 	b := Box{x, HEADER + 3, width, 26}
 	hot := over(c, b)
@@ -205,9 +241,11 @@ take_button :: proc(c: ^Canvas, e: ^Editor, x, room: int, a: ^Action) -> int {
 		}}
 	bg, fg := c.theme.rule, c.theme.dim
 	text := "Use take"
-	if status == .Ready {
+	if status == .Ready || status == .Blended {
 		text = fmt.tprintf("Use take %d", take_member(e, e.grid.clip_index) + 1)
+		if status == .Blended {text = "Hard cut"}
 		bg, fg = c.theme.fg if hot else c.theme.accent, c.theme.ink
+		if status == .Blended && !hot {bg, fg = c.theme.rule, c.theme.fg}
 	} else if status == .Current {
 		bg, fg = c.theme.armed, c.theme.accent
 		text = "In use"
@@ -220,7 +258,13 @@ take_button :: proc(c: ^Canvas, e: ^Editor, x, room: int, a: ^Action) -> int {
 	fill(c, b, bg)
 	icon(c, {x + 2, b.y, 26, b.h}, .Check, fg)
 	if wide {label(c, {x + 30, b.y, width - 32, b.h}, text, fg, .Bold)}
-	return min(room, width + 6)
+	used := width + 6
+	if pair && room - used >= 30 {
+		fw := 66 if room - used >= 164 else 30
+		fade_button(c, e, {x + used, b.y, fw, b.h}, status, a)
+		used += fw + 6
+	}
+	return min(room, used)
 }
 
 // Keep the waveform readable. The ruler's cuts carry through the take
@@ -233,6 +277,7 @@ take_mark :: proc(
 	source: model.Audio_Clip,
 	take, first, last: int,
 	chosen: bool,
+	margin: int,
 ) -> int {
 	tone := c.theme.accent
 	cut := display_section(e)
@@ -248,16 +293,16 @@ take_mark :: proc(
 		fill(c, {x, b.y + 19, end - x, b.h - 20}, tint(c.theme.panel, tone, 30 if chosen else 12))
 		fill(c, {x, b.y + 19, end - x, 2}, tone if chosen else tint(c.theme.panel, tone, 49))
 	}
-	if b.w < 28 {
+	if b.w < margin + 20 {
 		fill(c, {b.x, b.y, min(3, b.w), 18}, tone)
-		return 8
+		return margin
 	}
-	chip := Box{b.x + 4, b.y + 2, 20, 15}
+	chip := Box{b.x + margin - 4, b.y + 2, 20, 15}
 	fill(c, chip, tone if chosen else c.theme.bg)
 	if chosen {
 		icon(c, chip, .Check, c.theme.ink)
 	} else {
 		label(c, chip, fmt.tprint(take + 1), tone, .Small, true)
 	}
-	return 32
+	return margin + 24
 }

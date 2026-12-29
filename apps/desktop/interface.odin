@@ -11,6 +11,7 @@ import s "vendor:sdl3"
 
 Editor :: struct {
 	takes:                                       Take_Group,
+	blend_rows:                                  [model.MAX_CLIPS]u16,
 	writes:                                      Editor_Writes,
 	file_target:                                 File_Target,
 	automation:                                  Automation,
@@ -208,6 +209,7 @@ Action :: struct {
 	audio_edge:      Audio_Edge,
 	grip:            bool,
 	take_header:     bool,
+	blend:           bool,
 }
 Drag :: struct {
 	control:                        Controller_Drag,
@@ -490,8 +492,21 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	fill(c, {0, c.h - FOOT, c.w, FOOT}, c.theme.bg)
 	fill(c, {0, c.h - FOOT, c.w, 1}, c.theme.rule)
 	hint := help(a)
-	if a.op == .UseTake || take_focus(e) && (a.op == .None || a.op == .Ruler || a.take_header) {
-		hint = take_hint(e)
+	if trim_locked(e, a.audio_edge) ||
+	   a.op == .SplitAudio && pair_at(e, e.grid.clip_index) != nil {
+		hint = LOCKED_TAKE_HINT
+	} else if a.blend {
+		if pair_selected(e, a.col) {
+			hint = "Click to choose this take   ·   Enter   Hard cut   ·   Esc   Clear group"
+		} else if b := pair_at(e, a.col); b != nil {
+			hint = fmt.tprintf(
+				"%d ms crossfade   ·   Click to select both takes and loop the exact range",
+				b.milliseconds,
+			)
+		}
+	} else if a.op == .UseTake ||
+	   take_focus(e) && (a.op == .None || a.op == .Ruler || a.take_header) {
+		hint = take_hint(e, a.op == .UseTake && a.delta == TAKE_FADE)
 	}
 	if (a.op == .Pan || a.op == .Fader) &&
 	   automation_touch(e, a) {hint = automation_touch_hint(e, a)}
@@ -538,6 +553,13 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 		if e.drag.roll.mode != .None {hint = roll_feedback(e)}
 		if e.drag.clip.mode != .None {
 			hint = clip_feedback(&e.drag, p.meter)
+			if e.drag.action.blend && !e.drag.moved {
+				hint = "Release to select the pair and its range   ·   Esc   Cancel"
+				if pair_selected(
+					e,
+					e.drag.action.col,
+				) {hint = "Release to choose this take   ·   Esc   Cancel"}
+			}
 			col = c.theme.warn if e.drag.clip.length < e.drag.clip.minimum else c.theme.fg
 		}
 		if e.drag.action.op ==

@@ -50,6 +50,7 @@ Icon :: enum {
 	Recording,
 	Metronome,
 	Freeze,
+	Crossfade,
 }
 
 // Center all controls on the same 20 pt tile. The standard stroke runs
@@ -122,6 +123,8 @@ icon_distance :: proc(i: Icon, x0, y: f32) -> f32 {
 		return abs(circle(x, y, 6.25)) - stroke
 	case .Recording:
 		return circle(x, y, 6.5)
+	case .Crossfade:
+		return min(seg(ax, ay, 0, 0, 4, 4.75), seg(ax, ay, 4, 4.75, edge, 4.75)) - stroke
 	case .Freeze:
 		// Mirror a vertical arm and its sixty-degree rotation into six tips.
 		return(

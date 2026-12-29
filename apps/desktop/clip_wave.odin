@@ -246,6 +246,7 @@ draw_clip_wave :: proc(
 	border := 0,
 	a := model.Audio_Clip{},
 	handles := false,
+	defer_fades := false,
 ) {
 	if b.w < 1 || b.h < 6 {return}
 	x0, width := px_span(LEFT - c.ox, c.w - LEFT - PAD, c.scale)
@@ -295,7 +296,7 @@ draw_clip_wave :: proc(
 		if n == len(rects) {s.RenderFillRects(c.renderer, &rects[0], i32(n)); n = 0}
 	}
 	if n > 0 {s.RenderFillRects(c.renderer, &rects[0], i32(n))}
-	if a.rate > 0 {draw_clip_fades(c, e, b, a, col, handles)}
+	if a.rate > 0 && !defer_fades {draw_clip_fades(c, e, b, a, col, handles)}
 }
 
 // Pick a human clock interval that leaves a fixed label budget. Times

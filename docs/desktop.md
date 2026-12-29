@@ -236,9 +236,24 @@ the range. Selecting a clip outside the group or reloading the project
 also clears it.
 
 [Comping](commands.md#comp-recorded-takes) works on linear recordings,
-including dropped audio and microphone takes. It cuts at source frames
-without adding a crossfade. Listen across both edges, especially when
-combining different sample rates.
+including dropped audio and microphone takes. The default is a hard cut
+at source frames. Listen across both edges, especially when combining
+different sample rates.
+
+#### Crossfade two takes
+
+For a softer change, start with one clip unmuted and the replacement
+muted. Group just those two takes, select the muted one and choose a
+range of at least 12 ms. Click the crossed ramps marked **5 ms**. Sig
+fades into the replacement and back out at the two ends, leaving both
+pieces unmuted. The dim middle of the original shows where it falls silent.
+Track mutes, solos and levels still apply.
+
+Click the crossed ramps in either clip header to select the pair and loop
+its exact range, even after reopening the project. On very narrow pieces
+click the header itself. To remove the crossfades, click the take to keep
+and choose **Hard cut** or press Enter. Do this before trimming, splitting
+or reversing a blended pair. Undo restores the crossfades.
 
 ### Compare sounds in context
 

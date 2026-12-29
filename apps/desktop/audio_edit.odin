@@ -58,7 +58,9 @@ split_position :: proc(e: ^Editor, a: model.Audio_Clip) -> int {
 
 can_split_audio :: proc(e: ^Editor) -> bool {
 	a := selected_audio(e)
-	if a.rate == 0 || len(e.current.project.clips) >= model.MAX_CLIPS {return false}
+	if a.rate == 0 ||
+	   pair_at(e, e.grid.clip_index) != nil ||
+	   len(e.current.project.clips) >= model.MAX_CLIPS {return false}
 	frame := split_position(e, a)
 	return frame > a.start_frame && frame < a.end_frame
 }
@@ -66,6 +68,7 @@ can_split_audio :: proc(e: ^Editor) -> bool {
 split_audio :: proc(e: ^Editor) {
 	a := selected_audio(e)
 	if a.rate == 0 {notice(e, "Select a recording to split", true); return}
+	if pair_at(e, e.grid.clip_index) != nil {notice(e, LOCKED_TAKE_HINT, true); return}
 	p, revision := e.current.project, e.current.revision
 	if len(p.clips) >= model.MAX_CLIPS {notice(e, "Clip limit reached", true); return}
 	frame := split_position(e, a)
@@ -190,6 +193,7 @@ audio_feedback :: proc(d: Audio_Drag) -> string {
 @(private)
 apply_audio_drag :: proc(e: ^Editor, d: Audio_Drag) {
 	if d.value == d.initial {return}
+	if trim_locked(e, d.edge) {notice(e, LOCKED_TAKE_HINT, true); return}
 	src := selected_audio(e)
 	if src.rate == 0 {return}
 	a := audio_preview(src, d)

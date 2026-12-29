@@ -63,7 +63,8 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 				at := x + 4 * 31
 				if room < 4 * 31 + 30 {at = x; x += 31; room -= 31}
 				box := Box{at, HEADER + 2, 30, 28}
-				if tool(c, box, .Scissors, false, can_split_audio(e)) {a^ = {
+				if tool(c, box, .Scissors, false, can_split_audio(e)) ||
+				   over(c, box) && pair_at(e, e.grid.clip_index) != nil {a^ = {
 						op = .SplitAudio,
 					}}
 			}
@@ -281,10 +282,20 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		fill(c, {r.x, r.y, r.w, 18}, tint(c.theme.strip, col, 34 if selected || hot else 21))
 		fill(c, {r.x, r.y, 2, 18}, col)
 		margin := 8
-		if take := take_member(e, i); take >= 0 {
-			margin = take_mark(c, e, b, source, take, first, last, selected)
+		pair := pair_at(e, i)
+		if pair != nil {
+			mark := Box{b.x + 3, b.y + 1, 22, 17}
+			if hot {a.blend = a.take_header && c.mx < mark.x + mark.w}
+			if w >= 26 {
+				fill(c, mark, c.theme.accent if hot && a.blend else c.theme.armed)
+				icon(c, mark, .Crossfade, c.theme.ink if hot && a.blend else c.theme.accent)
+				margin += 24
+			} else {fill(c, {b.x, b.y, min(3, b.w), 18}, c.theme.accent)}
 		}
-		if w > 42 {
+		if take := take_member(e, i); take >= 0 {
+			margin = take_mark(c, e, b, source, take, first, last, selected, margin)
+		}
+		if w > max(42, margin + 6) {
 			if clip.muted && w > margin + 22 {
 				icon(c, {bx + margin - 6, y + 1, 20, 20}, .Close, c.theme.dim)
 				margin += 15
@@ -301,7 +312,7 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 			if clock_height > 0 {
 				recording_scale(c, e, wave_box, wave, col, source, selected)
 			}
-			draw_clip_wave(c, e, wave, wave_box, tick, col, 2, source, selected)
+			draw_clip_wave(c, e, wave, wave_box, tick, col, 2, source, defer_fades = true)
 			// A lone recording has a clip header for editing. Its waveform
 			// and time scale share the ruler's precise seek and loop gestures.
 			if recording && hot && !grip && c.my >= y + 20 {
@@ -310,9 +321,7 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 					delta = ruler_tick(c, e, c.mx, 1),
 				}
 			}
-		} else if source.rate > 0 {
-			draw_clip_fades(c, e, wave_box, source, col, selected)
-		} else if w > 42 {
+		} else if source.rate == 0 && w > 42 {
 			pattern_marks(
 				c,
 				&e.marks,
@@ -324,8 +333,11 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 				col,
 			)
 		}
-		if selected && source.rate > 0 {
-			draw_trim_handles(c, wave_box, origin, end, edge)
+		if source.rate > 0 {
+			if pair != nil &&
+			   pair.from == clip.id {draw_outgoing(c, e, wave_box, origin, end, pair, col)}
+			draw_clip_fades(c, e, wave_box, source, col, selected)
+			if selected && pair == nil {draw_trim_handles(c, wave_box, origin, end, edge)}
 		}
 		if handle && (hot || selected) {
 			gx := b.x + b.w - 4

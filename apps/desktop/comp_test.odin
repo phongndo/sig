@@ -226,4 +226,147 @@ comp_desk :: proc(t: ^testing.T, c: ^Canvas, scale: int) {
 	if !testing.expect(t, refresh(e, true) && e.takes.count == 0) {return}
 	dispatch(e, button)
 	testing.expect(t, !edit_busy(e))
+	key_event(e, {key = s.K_Z, mod = TEST_PRIMARY})
+	if !testing.expect(t, wait_edits(e) && len(e.current.project.clips) == 3) {return}
+	comp_blend(t, c, e, scale, x, y, width, h)
+}
+
+// Continue after restoring the unsplit three-clip project. The precise
+// ruler ticks below cannot both be recovered by dragging at this zoom.
+@(private = "file")
+comp_blend :: proc(t: ^testing.T, c: ^Canvas, e: ^Editor, scale, x, y, w, h: int) {
+	r := e.space.geometry.panel_rects[.Arrangement]
+	btn := r.x + 174 + 110 + 18
+	hit :: proc(c: ^Canvas, e: ^Editor, x, y: int) -> Action {
+		c.mx, c.my = x, y
+		a := draw(c, e)
+		panel_press(c, e, a, false, false, {})
+		release(e)
+		return a
+	}
+	pair :: proc(c: ^Canvas, e: ^Editor, x, y: int) {
+		select_clip(e, 0)
+		c.mx, c.my = x, y
+		panel_press(c, e, draw(c, e), false, false, s.KMOD_SHIFT)
+		release(e)
+	}
+	e.writes.enabled = false
+	cut := Section{model.BAR + 1, 3 * model.BAR - 1}
+	testing.expect(t, select_section(e, cut.first, cut.last))
+	// Both clips audible: no implicit source and no fallback hard cut.
+	if !testing.expect(t, edit(e, `{"op":"clip.mute","id":"close","value":false}`)) {return}
+	pair(c, e, x + w / 3, y + h + 10)
+	hit(c, e, x + w / 3, y + h + 10)
+	rev := e.current.revision
+	a := hit(c, e, btn, r.y + 16)
+	if !testing.expect(
+		t,
+		a.op == .UseTake && a.delta == TAKE_FADE && rev == e.current.revision,
+	) {return}
+	key_event(e, {key = s.K_Z, mod = TEST_PRIMARY})
+	pair(c, e, x + w / 3, y + h + 10)
+	rev = e.current.revision
+	hit(c, e, btn, r.y + 16)
+	testing.expect_value(t, e.current.revision, rev)
+	hit(c, e, x + w / 3, y + h + 10)
+	testing.expect(t, select_section(e, cut.first, cut.first + 23))
+	hit(c, e, btn, r.y + 16)
+	testing.expect_value(t, e.current.revision, rev)
+	testing.expect(t, select_section(e, cut.first, cut.last))
+	e.writes.enabled = true
+	hit(c, e, btn, r.y + 16)
+	if !testing.expect(
+		t,
+		edit_busy(e) && wait_edits(e) && !e.error,
+		string(e.hint[:e.hint_size]),
+	) {return}
+	p := e.current.project
+	if !testing.expect(
+		t,
+		e.current.plan != nil && len(p.blends) == 1 && len(p.clips) == 7,
+	) {return}
+	b := model.Blend{"lead", "close", cut.first, cut.last, 5}
+	testing.expect_value(t, p.blends[0], b)
+	testing.expect(t, !p.clips[0].muted && !p.clips[1].muted && p.clips[2].muted)
+	testing.expect_value(t, take_status(e, cut), Take_Status.Blended)
+	hit(c, e, btn, r.y + 16)
+	testing.expect(t, !edit_busy(e))
+	when #config(SIG_COMP_QA, false) {
+		testing.expect(t, screenshot(c, fmt.tprintf("build/comp-fades-%d.png", scale)))
+	}
+	clear_section(&e.rt)
+	if !testing.expect(t, refresh(e, true) && e.takes.count == 0) {return}
+	c.mx, c.my = x + w / 4 + 14, y + 10
+	hover := draw(c, e)
+	if !testing.expectf(t, hover.blend, "expected crossed ramps, got %v", hover) {return}
+	when #config(SIG_COMP_QA, false) {
+		testing.expect(t, screenshot(c, fmt.tprintf("build/comp-recall-%d.png", scale)))
+	}
+	// Read the actual software-rendered outgoing lane. Both end caps
+	// survive sub-pixel fades but the middle loses its full-level ink.
+	{
+		surface := s.RenderReadPixels(c.renderer, nil)
+		if !testing.expect(t, surface != nil) {return}
+		defer s.DestroySurface(surface)
+		ink := track_color(c, 0)
+		for dx in ([2]int{w / 4 + 4, w * 3 / 4 - 4}) {
+			testing.expect(
+				t,
+				pixel_matches(surface, i32((x + dx) * scale), i32((y + h - 7) * scale), ink),
+			)
+		}
+		for dy in 24 ..< h - 7 {
+			testing.expect(
+				t,
+				!pixel_matches(surface, i32((x + w / 2) * scale), i32((y + dy) * scale), ink),
+			)
+		}
+	}
+	// Split and trimming have a recovery path. Ordinary clip fades remain live.
+	e.frame = model.frame(cut.first + model.PPQ, e.current.project.tempo_milli, RATE)
+	testing.expect(t, !can_split_audio(e) && !command_item(e, .ClipSplit).enabled)
+	key_event(e, {key = s.K_X, mod = TEST_PRIMARY | s.KMOD_SHIFT})
+	testing.expect(t, e.error && string(e.hint[:e.hint_size]) == LOCKED_TAKE_HINT && !edit_busy(e))
+	c.mx, c.my = x + w / 4 + 5, y + h + 43
+	edge := draw(c, e)
+	if !testing.expect_value(t, edge.audio_edge, Audio_Edge.TrimStart) {return}
+	panel_press(c, e, edge, false, false, {})
+	testing.expect(t, e.drag.action.op == .None && e.error && !edit_busy(e))
+	c.my = y + h + 28
+	edge = draw(c, e)
+	if !testing.expect_value(t, edge.audio_edge, Audio_Edge.FadeIn) {return}
+	panel_press(c, e, edge, false, false, {})
+	testing.expect_value(t, e.drag.clip.audio.edge, Audio_Edge.FadeIn)
+	cancel_drag(e)
+	// A zoomed-out header that cannot fit a glyph is itself the target.
+	set_timeline(e, {0, 64 * model.BAR})
+	hover = hit(c, e, x + w / 64 + 4, y + 10)
+	if !testing.expect(t, hover.blend) {return}
+	testing.expect(t, selection(&e.rt) == cut && e.grid.clip.id == "close" && e.takes.count == 2)
+	hit(c, e, x + w / 64 + 4, y + 10)
+	testing.expect_value(t, e.grid.clip.id, "lead")
+	set_timeline(e, {0, 4 * model.BAR})
+	testing.expect_value(t, take_status(e, {cut.first + 1, cut.last}), Take_Status.PairMismatch)
+	// No direct reversal. Choosing the source with Enter is one hard
+	// switch, then undo restores both the blend and its two header marks.
+	hit(c, e, x + w / 3, y + 10)
+	hit(c, e, btn, r.y + 16)
+	testing.expect(t, !edit_busy(e) && e.grid.clip.id == "lead")
+	key_event(e, {key = s.K_RETURN})
+	if !testing.expect(t, edit_busy(e) && wait_edits(e)) {return}
+	p = e.current.project
+	testing.expect(
+		t,
+		len(p.blends) == 0 &&
+		len(p.clips) == 7 &&
+		!p.clips[0].muted &&
+		p.clips[1].muted &&
+		pair_at(e, 0) == nil,
+	)
+	key_event(e, {key = s.K_Z, mod = TEST_PRIMARY})
+	if !testing.expect(t, wait_edits(e) && pair_at(e, 0) != nil) {return}
+	testing.expect(
+		t,
+		pair_at(e, 0)^ == b && pair_at(e, 1) == pair_at(e, 0) && pair_at(e, 2) == nil,
+	)
 }

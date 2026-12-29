@@ -1,0 +1,160 @@
+"""Independent WAV clock checks for tempo edits, queries and saved take anchors."""
+
+import json
+import struct
+import tempfile
+import wave
+from pathlib import Path
+
+from query import cli_json as cli
+from query import cli_text, mcp
+
+
+def wav(path, count):
+    with wave.open(str(path), "rb") as reader:
+        assert reader.getparams()[:4] == (2, 2, 48000, count), reader.getparams()
+        return reader.readframes(count)
+
+
+def impulse(path, count=24):
+    data = bytearray(4 * count)
+    for frame in range(0, count, 311):
+        struct.pack_into("<hh", data, 4 * frame, 10000 + frame % 50, -5000)
+    with wave.open(str(path), "wb") as out:
+        out.setparams((2, 2, 48000, count, "NONE", ""))
+        out.writeframes(data)
+
+
+def transactions(root):
+    song = root / "Pivots.sigproj"
+    cli("new", song)
+    scope = ("--project", song)
+    manifest = song / "project.json"
+    sample = root / "hit.wav"
+    impulse(sample)
+    cli(*scope, "sample", "import", sample, "--id", "hit")
+    ops = [
+        dict(op="track.create", id="a", name="Click"),
+        dict(op="pattern.create", id="p", name="Bar", bars=1),
+        dict(op="clip.insert", id="c", track="a", pattern="p", tick=0),
+    ]
+    for i in range(4):
+        ops.append(
+            dict(
+                op="note.insert",
+                pattern="p",
+                id=f"n{i}",
+                tick=i * 960,
+                key=60,
+                velocity=127,
+                sample="hit",
+            )
+        )
+    ops.extend(
+        [
+            dict(op="tempo.set", tick=1920, tempo_milli=240000),
+            dict(op="tempo.set", tick=960, tempo_milli=60000),
+        ]
+    )
+    request = dict(version=1, commands=ops, expected_revision=1)
+    saved = manifest.read_bytes()
+    mcp(song, "apply", dry_run=True, **request)
+    assert manifest.read_bytes() == saved
+    mcp(song, "apply", **request)
+    assert mcp(song, "inspect")["tempo_changes"] == 2
+    saved = manifest.read_bytes()
+    assert b"elapsed" not in saved
+    mcp(song, "apply", ok=False, **request)
+    for bad in [
+        dict(op="tempo.set", tick=0, tempo_milli=60000),
+        dict(op="tempo.set", tick=1, tempo_milli=1000),
+        dict(op="tempo.remove", tick=4),
+        dict(op="tempo.remove", tick=0),
+    ]:
+        mcp(song, "apply", ok=False, version=1, commands=[dict(op="tempo.remove", tick=960), bad])
+    assert manifest.read_bytes() == saved
+    rows = [
+        dict(tick=0, tempo_milli=120000, frame_48k=0),
+        dict(tick=960, tempo_milli=60000, frame_48k=24000),
+        dict(tick=1920, tempo_milli=240000, frame_48k=72000),
+    ]
+    data = cli(*scope, "tempo", "list")
+    assert data == mcp(song, "query", kind="tempos") and data["items"] == rows
+    assert mcp(song, "query", kind="tempos", start_tick=960, end_tick=1920)["items"] == rows[1:2]
+    assert cli(*scope, "query", "tempos", "--fields", "tick", "--offset", 1, "--limit", 1)[
+        "items"
+    ] == [{"tick": 960}]
+    assert mcp(song, "query", kind="tempos", start_tick=1921)["total"] == 0
+    assert "60.000" in cli_text(*scope, "tempo", "list")
+
+    out = root / "onsets.wav"
+    cli(*scope, "render", "--output", out, "--rate", 48000)
+    samples = wav(out, 96000)
+    attacks = [
+        i
+        for i, (left, right) in enumerate(struct.iter_unpack("<hh", samples))
+        if (left, right) != (0, 0)
+    ]
+    assert attacks == [0, 24000, 72000, 84000], attacks[:10]
+    limited = mcp(song, "render", output="beat.wav", start_tick=960, end_tick=1920)
+    assert limited["frames"] == 48000
+    assert wav(song / "renders" / "beat.wav", 48000) == samples[24000 * 4 : 72000 * 4]
+
+    cli(*scope, "tempo", "123.456", "--tick", 960, "--dry-run")
+    assert manifest.read_bytes() == saved
+    cli(*scope, "tempo", "123.456", "--tick", 960, "--expected-revision", 2)
+    diff = cli(*scope, "diff", "undo")
+    assert diff["total"] == 1 and diff["items"][0]["id"] == "960", diff
+    assert diff["items"][0]["before"] == dict(tick=960, tempo_milli=123456)
+    tempo = cli(*scope, "tempo", "list")
+    assert tempo["items"][1]["tempo_milli"] == 123456
+    cli(*scope, "undo")
+    assert cli(*scope, "tempo", "list")["items"] == rows
+    cli(*scope, "redo")
+    assert cli(*scope, "tempo", "list")["items"] == tempo["items"]
+    cli(*scope, "tempo", "remove", "--tick", 960)
+    cli(*scope, "tempo", "90")
+    assert cli(*scope, "tempo", "list")["items"] == [
+        dict(tick=0, tempo_milli=90000, frame_48k=0),
+        dict(tick=1920, tempo_milli=240000, frame_48k=64000),
+    ]
+
+
+def take(root):
+    song = root / "Take.sigproj"
+    cli("new", song)
+    scope = ("--project", song)
+    sample = root / "tape.wav"
+    impulse(sample, 96000)
+    cli(*scope, "tempo", "60", "--tick", 1920)
+    cli(
+        *scope,
+        "audio",
+        "import",
+        sample,
+        "--id",
+        "mic",
+        "--start-tick",
+        960,
+        "--expected-revision",
+        1,
+    )
+    cli(*scope, "render", "--output", root / "original.wav", "--rate", 48000)
+    original = wav(root / "original.wav", 120000)
+    cmds = [dict(op="clip.split", id="mic", right_id="next", frame=48000)]
+    mcp(song, "apply", version=1, commands=cmds)
+    assert mcp(song, "query", kind="clips", search="next")["items"][0]["tick"] == 2400
+    # The split follows the recorded sound when moving the clock underneath it.
+    cli(*scope, "tempo", "240", "--tick", 1920)
+    assert cli(*scope, "query", "clips", "--search", "next")["items"][0]["tick"] == 3840
+    cli(*scope, "render", "--output", root / "changed.wav", "--rate", 48000)
+    assert wav(root / "changed.wav", 120000) == original
+    assert any(original[24000 * 4 :]) and not any(original[: 24000 * 4])
+    assert "elapsed" not in json.dumps(json.loads((song / "project.json").read_bytes()))
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="sig tempo ") as folder:
+        transactions(Path(folder))
+        take(Path(folder))
+    print("Tempo maps, CLI and MCP edits, impulse positions and recording anchor checks passed")

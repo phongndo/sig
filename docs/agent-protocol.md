@@ -216,6 +216,25 @@ See [phrase edits and limits](commands.md#edit-a-phrase).
 
 ### Read the arrangement
 
+The initial `tempo_milli` counts quarter notes per minute × 1,000.
+`sig_inspect.tempo_changes` excludes the base tempo. Page `sig_query`
+with `kind: "tempos"` for tick zero and each change. Available columns
+are `tick`, `tempo_milli` and `frame_48k`. A tick range filters events
+in the half-open interval. Query the last change at or before the start
+if you need the tempo already in effect.
+
+Set a new tempo at a positive tick with `tempo.set`. Use
+`project.tempo` for tick zero and `tempo.remove` for later points.
+For example, change to 95.5 BPM after four quarters, then return to
+120 BPM after another four.
+
+```json
+{"version":1,"commands":[
+  {"op":"tempo.set","tick":3840,"tempo_milli":95500},
+  {"op":"tempo.set","tick":7680,"tempo_milli":120000}
+]}
+```
+
 `sig_inspect` reports `ppq`, `tempo_milli`, the arrangement's
 `duration_ticks` and `clip_count` even when a page contains only one
 clip. With a `pattern` argument it returns a note page and `total`.

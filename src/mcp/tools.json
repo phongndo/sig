@@ -1,7 +1,7 @@
 [
   {
     "name": "sig_query",
-    "description": "Filter and page entities. Discover columns via sig_schema. In tracks, midi_channel is 0 (unassigned) or 1–16. In samples, kind is keys-v1, midi or the empty string for a WAV. Request preset for the linked project preset ID or an empty string. Use clips for the arrangement and notes for a pattern. Clip and blend ranges test overlap in arrangement ticks. Blends identify a pair of recording clips by from and to, with milliseconds per edge. Search either clip ID. Note and expression ranges use pattern ticks. Expression includes phase, value and insertion index. Inclusive key or velocity filters require notes and a pattern. Automation ranges test individual points in arrangement ticks. Frozen lanes and channel prints report source freshness independently of bypass. Search prints by track or preset ID. Presets contain metadata only, with no paths or state blobs. The end is exclusive.",
+    "description": "Filter and page entities. Discover columns via sig_schema. In tracks, midi_channel is 0 (unassigned) or 1–16. In samples, kind is keys-v1, midi or the empty string for a WAV. Request preset for the linked project preset ID or an empty string. Use clips for the arrangement and notes for a pattern. Use tempos for base BPM at tick zero and each change. Tempo rows include tempo_milli and frame_48k. Tick ranges match tempo events. Clip and blend ranges test overlap in arrangement ticks. Blends identify a pair of recording clips by from and to, with milliseconds per edge. Search either clip ID. Note and expression ranges use pattern ticks. Expression includes phase, value and insertion index. Inclusive key or velocity filters require notes and a pattern. Automation ranges test individual points in arrangement ticks. Frozen lanes and channel prints report source freshness independently of bypass. Search prints by track or preset ID. Presets contain metadata only, with no paths or state blobs. The end is exclusive.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -20,7 +20,8 @@
             "automation",
             "presets",
             "freezes",
-            "prints"
+            "prints",
+            "tempos"
           ]
         },
         "fields": {
@@ -84,7 +85,8 @@
             "automation",
             "presets",
             "freezes",
-            "prints"
+            "prints",
+            "tempos"
           ]
         },
         "fields": {"type": "array", "items": {"type": "string"}},
@@ -99,7 +101,7 @@
   },
   {
     "name": "sig_inspect",
-    "description": "Read project revision, tempo_milli (BPM × 1000), ppq, meter, bar_ticks, beat_ticks, duration_ticks, tracks, patterns, samples, take blends, channel print status, automation lane summaries and missing assets. Pages cover clips, or notes within a supplied pattern. Each clip page includes blends touching either clip in a pair. Check has_more and guard against revision changes while paging.",
+    "description": "Read project revision, tempo_milli (initial BPM × 1000), tempo_changes (count excluding the initial value), ppq, meter, bar_ticks, beat_ticks, duration_ticks, tracks, patterns, samples, take blends, channel print status, automation lane summaries and missing assets. Pages cover clips, or notes within a supplied pattern. Each clip page includes blends touching either clip in a pair. Check has_more and guard against revision changes while paging.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -123,6 +125,7 @@
         "error": {"type": "object"},
         "name": {"type": "string"},
         "tempo_milli": {"type": "integer", "minimum": 0},
+        "tempo_changes": {"type": "integer", "minimum": 0, "maximum": 4096},
         "ppq": {"type": "integer", "minimum": 0},
         "meter": {
           "type": "object",

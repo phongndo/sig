@@ -52,6 +52,7 @@ Diff_Value :: union {
 	model.Clip,
 	model.Audio_Clip,
 	model.Blend,
+	model.Tempo_Point,
 }
 
 @(private)
@@ -103,6 +104,8 @@ diff_key :: proc(row: $T) -> string {
 		return fmt.aprintf("%s/%s", row.track, row.sample)
 	} else when T == model.Channel_Print {
 		return row.track
+	} else when T == model.Tempo_Point {
+		return fmt.aprintf("%d", row.tick)
 	} else when T == model.Blend {
 		return fmt.aprintf("%s>%s", row.from, row.to)
 	} else when T == model.Route {
@@ -131,6 +134,9 @@ diff_equal :: proc(a, b: $T) -> bool {
 		return a.bypassed == b.bypassed
 	} else when T == model.Pattern {
 		return a.name == b.name && a.length == b.length
+	} else when T == model.Tempo_Point {
+		// A change to an earlier segment affects derived time only.
+		return a.tempo_milli == b.tempo_milli
 	} else when T == model.Effect {
 		return(
 			a.track == b.track &&
@@ -244,6 +250,7 @@ project_diff :: proc(p, q: ^model.Project, offset, limit: int) -> Diff {
 	if a != b && diff_record(&d, "project", "updated") {
 		append(&d.items, Diff_Item{"project", "updated", "", "", 0, 0, a, b})
 	}
+	diff_rows(&d, "tempo", p.tempo_points, q.tempo_points)
 	diff_rows(&d, "track", p.tracks, q.tracks)
 	diff_rows(&d, "sample", p.samples, q.samples)
 	diff_rows(&d, "plugin_preset", p.plugin_presets, q.plugin_presets)

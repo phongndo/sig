@@ -9,7 +9,7 @@ import "core:unicode/utf8"
 prepare_query :: proc(pos: []string, options: ^json.Object) -> string {
 	if len(pos) != 2 {
 		return(
-			"use sig query tracks|patterns|clips|blends|notes|expression|samples|routes|effects|automation|presets|freezes|prints" \
+			"use sig query tracks|patterns|clips|blends|notes|expression|samples|routes|effects|automation|presets|freezes|prints|tempos" \
 		)
 	}
 	if "kind" in options^ {
@@ -59,7 +59,14 @@ show_query :: proc(obj: json.Object) {
 	for f, c in fields_arr {
 		name := f.(string)
 		names[c] = name
-		headers[c] = strings.to_upper(name)
+		switch name {
+		case "frame_48k":
+			headers[c] = "FRAME @ 48 kHz"
+		case "tempo_milli":
+			headers[c] = "BPM"
+		case:
+			headers[c] = strings.to_upper(name)
+		}
 		widths[c] = len(headers[c])
 		numeric[c] = query_is_numeric_field(name)
 	}
@@ -84,6 +91,8 @@ show_query :: proc(obj: json.Object) {
 @(private = "file")
 query_title :: proc(kind: string) -> string {
 	switch kind {
+	case "tempos":
+		return "Tempo map"
 	case "automation":
 		return "Automation points"
 	case "presets":
@@ -118,6 +127,8 @@ query_title :: proc(kind: string) -> string {
 query_is_numeric_field :: proc(name: string) -> bool {
 	switch name {
 	case "index",
+	     "tempo_milli",
+	     "frame_48k",
 	     "frames",
 	     "value",
 	     "gain_db",
@@ -147,6 +158,7 @@ query_format_cell :: proc(field: string, v: json.Value) -> string {
 	case string:
 		return x
 	case i64:
+		if field == "tempo_milli" {return fmt.aprintf("%.3f", f64(x) / 1000)}
 		if field == "gain_db" {return fmt.aprintf("%.1f", f64(x))}
 		if field == "pan" {return fmt.aprintf("%.2f", f64(x))}
 		return fmt.aprintf("%d", x)

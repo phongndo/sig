@@ -108,8 +108,9 @@ freeze_commands :: proc(
 validate_freeze :: proc(score: ^model.Clip_Score, data: []byte) -> string {
 	pcm, why := audio.parse_wave(data)
 	if why != "" {return why}
-	first := model.frame(score.start_tick, score.tempo_milli, pcm.rate)
-	last := model.frame(score.start_tick + score.length, score.tempo_milli, pcm.rate)
+	clock := model.Clock{score.tempo_milli, score.tempo_points}
+	first := model.frame(score.start_tick, clock, pcm.rate)
+	last := model.frame(score.start_tick + score.length, clock, pcm.rate)
 	if pcm.channels != 2 || pcm.width != 2 {return "expected a stereo 16-bit PCM bounce"}
 	if pcm.frames < last - first ||
 	   pcm.frames >

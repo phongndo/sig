@@ -60,6 +60,8 @@ registry :: proc() -> []Registration {
 			{"clip.remove", session.Clip_Remove{}},
 			{"arrangement.repeat", session.Arrangement_Repeat{}},
 			{"project.tempo", session.Tempo{}},
+			{"tempo.set", session.Tempo_Set{}},
+			{"tempo.remove", session.Tempo_Remove{}},
 			{"project.meter", session.Meter{}},
 			{"mixer.set", session.Mixer_Set{}},
 			{"mixer.mute", session.Mixer_Mute{}},

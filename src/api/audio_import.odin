@@ -125,17 +125,18 @@ import_recording :: proc(
 	}
 	pcm, encoded, err := inspect_recording(&r, source, budget)
 	if err != "" {return {}, err}
-	ticks := model.tick_at_frame(pcm.frames, s.project.tempo_milli, pcm.rate)
+	clock := model.clock(&s.project)
+	ticks := model.recording_ticks(at, pcm.frames, clock, pcm.rate)
 	if ticks < 1 {return {}, "recording is shorter than one tick"}
 	// Start in the source clock. A late-recording correction can hide
 	// pre-roll before zero, but must never rewrite or truncate the asset.
 	start, exact := obj["start_frame"].(i64)
-	from := model.frame(at, s.project.tempo_milli, pcm.rate)
+	from := model.frame(at, clock, pcm.rate)
 	trim := 0
 	if exact {
 		from = int(start)
 		if from <= -pcm.frames {return {}, "recording ends before timeline start"}
-		if from > model.frame(model.MAX_TICK, s.project.tempo_milli, pcm.rate) - pcm.frames {
+		if from > model.frame(model.MAX_TICK, clock, pcm.rate) - pcm.frames {
 			return {}, "recording ends outside timeline"
 		}
 		trim = max(0, -from)
@@ -155,7 +156,7 @@ import_recording :: proc(
 	b.commands = ops[:len(ops) - 1]
 	if exact {
 		b.commands = ops[:]
-		at = model.tick_at_frame(max(0, from), s.project.tempo_milli, pcm.rate)
+		at = model.tick_at_frame(max(0, from), clock, pcm.rate)
 	}
 	// Only the optional first command creates a strip. Layer the new
 	// clip without disturbing existing sends, gain or automation.

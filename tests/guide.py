@@ -120,6 +120,8 @@ def main():
     assert catalog == live_schema
     for op, topic in (
         ("project.tempo", "tempo"),
+        ("tempo.set", "tempo"),
+        ("tempo.remove", "tempo"),
         ("project.meter", "meter"),
         ("track.midi_channel", "track"),
         ("expression.update", "expression"),
@@ -135,8 +137,8 @@ def main():
         assert any("--freeze" in flag for flag in topics[plugin]["flags"])
         assert any("--freeze" in line for line in topics[plugin]["examples"])
     assert "freezes" in topics["query"]["usage"]
-    for topic in ("tempo", "meter"):
-        assert set(topics[topic]["operations"]) == {"project." + topic}
+    assert set(topics["meter"]["operations"]) == {"project.meter"}
+    assert set(topics["tempo"]["operations"]) == {"project.tempo", "tempo.set", "tempo.remove"}
     for topic in (
         "history",
         "diff",

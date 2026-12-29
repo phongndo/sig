@@ -24,6 +24,7 @@ Query_Kind :: enum {
 	Presets,
 	Freezes,
 	Prints,
+	Tempos,
 	Automation,
 	Expression,
 }
@@ -46,6 +47,8 @@ Query_Field :: enum {
 	Sample,
 	Preset,
 	Tick,
+	Tempo_Milli,
+	Frame_48k,
 	Start_Tick,
 	End_Tick,
 	From,
@@ -142,7 +145,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([]b
 	if !kind_ok {
 		return failure(
 			"invalid",
-			"expected kind: tracks, patterns, clips, blends, notes, expression, samples, routes, effects, presets, freezes, prints or automation",
+			"expected kind: tracks, patterns, clips, blends, notes, expression, samples, routes, effects, presets, freezes, prints, tempos or automation",
 			r,
 		)
 	}
@@ -217,10 +220,11 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([]b
 	   kind != .Blends &&
 	   kind != .Notes &&
 	   kind != .Automation &&
+	   kind != .Tempos &&
 	   kind != .Expression {
 		return failure(
 			"invalid",
-			"tick range filters are only supported for clips, blends, notes, expression and automation",
+			"tick range filters are only supported for clips, blends, notes, expression, tempos and automation",
 			r,
 		)
 	}
@@ -234,6 +238,8 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([]b
 	if has_start && has_end && end_tick <= start_tick {
 		return failure("invalid", "end_tick must be greater than start_tick", r)
 	}
+	if has_search &&
+	   kind == .Tempos {return failure("invalid", "use tick range filters for tempos", r)}
 	if has_search && !model.valid_name(search) {
 		return failure("invalid", "search must be 1..128 printable UTF-8 bytes", r)
 	}
@@ -586,6 +592,31 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([]b
 			total += 1
 		}
 
+	case .Tempos:
+		// Tick zero is the project tempo, so a constant project has one row.
+		// Ranges match changes, including one exactly at the lower bound.
+		clock := model.clock(p)
+		lo := -1 if start_tick == 0 else model.tempo_index(clock, start_tick - 1) + 1
+		hi := model.tempo_index(clock, end_tick - 1) + 1 if has_end else len(clock.points)
+		total = hi - lo
+		first := lo + min(offset, total)
+		for i in first ..< min(first + limit, hi) {
+			tick, milli := 0, clock.base_milli
+			if i >= 0 {tick, milli = clock.points[i].tick, clock.points[i].tempo_milli}
+			row := make(json.Object, len(field_ids))
+			for field, j in field_ids {
+				key := field_names[j]
+				#partial switch field {
+				case .Tick:
+					row[key] = i64(tick)
+				case .Tempo_Milli:
+					row[key] = i64(milli)
+				case .Frame_48k:
+					row[key] = i64(model.frame(tick, clock, 48000))
+				}
+			}
+			append(&items, row)
+		}
 	case .Prints:
 		// Only live status columns need to read and verify the media.
 		view: ^Print_Inspector
@@ -804,6 +835,7 @@ QUERY_NAMES := [Query_Kind]string {
 	.Presets    = "presets",
 	.Freezes    = "freezes",
 	.Prints     = "prints",
+	.Tempos     = "tempos",
 }
 
 @(private = "file")
@@ -869,6 +901,11 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		{"notes", .Notes},
 		{"clips", .Clips},
 		{"expression", .Expression},
+	}
+	@(static) tempo_specs := [?]Query_Field_Spec {
+		{"tick", .Tick},
+		{"tempo_milli", .Tempo_Milli},
+		{"frame_48k", .Frame_48k},
 	}
 	@(static) sample_specs := [?]Query_Field_Spec {
 		{"id", .Id},
@@ -994,6 +1031,8 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		return effect_specs[:], len(effect_specs)
 	case .Freezes:
 		return freeze_specs[:], 6
+	case .Tempos:
+		return tempo_specs[:], len(tempo_specs)
 	case .Prints:
 		return print_specs[:], 7
 	case .Presets:

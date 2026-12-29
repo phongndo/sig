@@ -11,7 +11,7 @@ import "core:encoding/json"
 History_Entry :: struct {
 	steps:                                                                                   int,
 	origin, request_id, name:                                                                string,
-	tempo_milli:                                                                             int,
+	tempo_milli, tempo_changes:                                                              int,
 	meter:                                                                                   model.Meter,
 	tracks, samples, patterns, clips, notes, routes, effects, audio_clips, automation_lanes: int,
 	plugin_presets, freezes, blends, prints:                                                 int,
@@ -31,6 +31,7 @@ describe_snapshot :: proc(
 		request_id,
 		p.name,
 		p.tempo_milli,
+		len(p.tempo_points),
 		model.resolved_meter(p.meter),
 		len(p.tracks),
 		len(p.samples),

@@ -185,6 +185,8 @@ See [the document contract](project-format.md) for ranges and units.
 | automation.bypass | track, parameter, value (boolean) |
 | automation.remove | track, parameter |
 | project.tempo | tempo_milli |
+| tempo.set | tick, tempo_milli |
+| tempo.remove | tick |
 | project.meter | numerator, denominator |
 
 `duration` is an integer tick count. Zero plays the sample once. Positive
@@ -474,6 +476,29 @@ its level. For example, this keeps the existing sends.
 ```
 
 ## Set the musical grid
+
+The project starts at 120 BPM. At tick 3,840 (the start of bar two
+in 4/4), this example drops to 90 BPM. A second change brings it back
+up a bar later. `tempo list` shows tick zero and the changes in order.
+
+```sh
+sig tempo 120
+sig tempo 90 --tick 3840
+sig tempo 120 --tick 7680
+sig tempo list
+sig query tempos --start-tick 3840 --fields tick,tempo_milli,frame_48k --json
+sig tempo remove --tick 7680
+```
+
+A new value at an existing tick replaces it. Each change holds until
+the next change. There are no ramps. Setting `--tick 0` or omitting it
+edits the starting tempo. Quarter notes always contain 960 ticks.
+The displayed frame shows the exact 48 kHz render boundary. See the
+[clock specification](tempo.md) for other rates and rounding.
+Recordings retain source frames. Musical clips follow the beat grid.
+Changing a clock can make a saved instrument or effect print stale.
+
+To change the meter for the entire song and use bar positions, run
 
 ```sh
 sig tempo 120.125

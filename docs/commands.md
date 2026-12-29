@@ -463,6 +463,8 @@ the editor for the actual connected device.
 | --- | --- | --- |
 | `audio_output` | System default | Output device name, or `@offline` to disable output |
 | `buffer_frames` | 256 | 64, 128, 256, 512 or 1024 |
+| `recording_count_in_bars` | 0 | 0 (off), 1 or 2 project bars before recording from stopped playback |
+| `recording_offset_frames` | 0 | Integer from −48000 to 48000 at 48 kHz. Negative moves the take earlier. |
 | `midi_input` | No automatic connection | A unique MIDI input name |
 | `preview_gain_db` | −6 | Integer from −60 to 0 for sample and plug-in previews |
 | `follow_playhead` | false | true or false |

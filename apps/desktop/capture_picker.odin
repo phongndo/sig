@@ -3,7 +3,7 @@ package main
 import pref "../../src/preferences"
 import "core:fmt"
 
-CAPTURE_ROWS :: 7
+CAPTURE_ROWS :: 5
 
 capture_settings :: proc(e: ^Editor) {
 	st := &e.settings
@@ -86,7 +86,7 @@ capture_draw :: proc(c: ^Canvas, e: ^Editor, b: Box, a: ^Action) {
 		msg := "Scan to choose a specific microphone or interface."
 		if p.scan !=
 		   nil {msg = "Looking for audio inputs…"} else if p.scanned {msg = "No inputs listed. Check the connection and scan again."}
-		label(c, {x + 20, y + 127, w - 40, 28}, msg, c.theme.dim, .Body, true)
+		label(c, {x + 20, y + 106, w - 40, 28}, msg, c.theme.dim, .Body, true)
 	}
 	settings_rescan(
 		c,
@@ -102,26 +102,26 @@ capture_draw :: proc(c: ^Canvas, e: ^Editor, b: Box, a: ^Action) {
 	outline(c, list, c.theme.rule)
 	settings_indicator(c, e, list, .CaptureDevice)
 	if p.problem !=
-	   "" {label(c, {x, y + 239, w, 24}, p.problem, c.theme.warn, .Small)} else if selected < 0 {
+	   "" {label(c, {x, y + 183, w, 24}, p.problem, c.theme.warn, .Small)} else if selected < 0 {
 		label(
 			c,
-			{x, y + 239, w, 24},
+			{x, y + 183, w, 24},
 			fmt.tprintf("Unavailable    %s", string(p.draft.source.name[:p.draft.source.size])),
 			c.theme.warn,
 			.Small,
 		)
 	} else {label(
 			c,
-			{x, y + 239, w, 24},
+			{x, y + 183, w, 24},
 			"Scanning lists devices. Only Record opens an input.",
 			c.theme.dim,
 			.Small,
 		)}
-	label(c, {x, y + 285, 157, 30}, "Channels", c.theme.fg, .Bold)
+	label(c, {x, y + 214, 157, 30}, "Channels", c.theme.fg, .Bold)
 	settings_segments(
 		c,
 		e,
-		{x + 164, y + 285, w - 164, 30},
+		{x + 164, y + 214, w - 164, 30},
 		a,
 		.CaptureChannel,
 		[]string{"Stereo  1 + 2", "Mono  1", "Mono  2"},
@@ -135,14 +135,32 @@ capture_draw :: proc(c: ^Canvas, e: ^Editor, b: Box, a: ^Action) {
 	case .Mono_2:
 		info = "Record only input 2 (right) as a mono WAV. Requires two input channels."
 	}
-	label(c, {x, y + 322, w, 28}, info, c.theme.dim, .Small)
+	label(c, {x, y + 247, w, 24}, info, c.theme.dim, .Small)
+	fill(c, {x, y + 276, w, 1}, c.theme.rule)
+	label(c, {x, y + 285, 157, 30}, "Count-in", c.theme.fg, .Bold)
+	settings_segments(
+		c,
+		e,
+		{x + 164, y + 285, w - 164, 30},
+		a,
+		.CaptureCountIn,
+		[]string{"Off", "1 bar", "2 bars"},
+		e.settings.draft.recording_count_in_bars,
+	)
+	label(
+		c,
+		{x, y + 319, w, 24},
+		"Hear clicks before recording. If playback is running, recording starts immediately.",
+		c.theme.dim,
+		.Small,
+	)
 	fill(c, {x, y + 352, w, 1}, c.theme.rule)
 	label(c, {x, y + 362, 157, 40}, "Recording offset", c.theme.fg, .Bold)
 	capture_offset_draw(c, e, {x + 164, y + 362, w - 164, 40}, a)
 	label(
 		c,
 		{x, y + 407, w, 24},
-		"Negative moves the next take earlier. Click the value to reset. Only the offset is saved.",
+		"Negative moves the next take earlier. Click the value to reset.",
 		c.theme.dim,
 		.Small,
 	)

@@ -12,21 +12,22 @@ Settings_Field :: struct {
 }
 
 @(private, rodata)
-SETTINGS_FIELDS := [Settings_Page][5]Settings_Field {
-	.Audio      = {{.Output, 0}, {.Rescan, 0}, {.Frames, 0}, {.Preview, 0}, {.Reset, 0}},
-	.MIDI       = {{.Input, 0}, {.Rescan, 0}, {.Panic, 0}, {.Reset, 0}, {}},
+SETTINGS_FIELDS := [Settings_Page][6]Settings_Field {
+	.Audio      = {{.Output, 0}, {.Rescan, 0}, {.Frames, 0}, {.Preview, 0}, {.Reset, 0}, {}},
+	.MIDI       = {{.Input, 0}, {.Rescan, 0}, {.Panic, 0}, {.Reset, 0}, {}, {}},
 	.Recording  = {
 		{.CaptureDevice, 0},
 		{.Rescan, 0},
 		{.CaptureChannel, 0},
+		{.CaptureCountIn, 0},
 		{.CaptureOffset, 0},
 		{.Reset, 0},
 	},
-	.Editing    = {{.Snap, 0}, {.Velocity, 0}, {.Guides, 0}, {.Follow, 0}, {.Reset, 0}},
+	.Editing    = {{.Snap, 0}, {.Velocity, 0}, {.Guides, 0}, {.Follow, 0}, {.Reset, 0}, {}},
 	.Shortcuts  = {},
-	.Appearance = {{.Theme, 0}, {.Custom, 0}, {.Reset, 0}, {}, {}},
-	.Workspace  = {{.Layout, 0}, {.Manage, 0}, {.Reset, 0}, {}, {}},
-	.Locations  = {{.Folder, 0}, {.Folder, 1}, {.Reset, 0}, {}, {}},
+	.Appearance = {{.Theme, 0}, {.Custom, 0}, {.Reset, 0}, {}, {}, {}},
+	.Workspace  = {{.Layout, 0}, {.Manage, 0}, {.Reset, 0}, {}, {}, {}},
+	.Locations  = {{.Folder, 0}, {.Folder, 1}, {.Reset, 0}, {}, {}, {}},
 }
 
 settings_terms :: proc(field: Settings_Field) -> string {
@@ -41,6 +42,10 @@ settings_terms :: proc(field: Settings_Field) -> string {
 		return "microphone input device recording source"
 	case .CaptureChannel:
 		return "mono stereo left right channel 1 2"
+	case .CaptureCountIn:
+		return(
+			"count-in count in countin bars click metronome pre-roll preroll recording_count_in_bars" \
+		)
 	case .CaptureOffset:
 		return(
 			"recording offset latency correction compensation delay frames alignment earlier later" \
@@ -127,6 +132,8 @@ settings_choice :: proc(e: ^Editor, cmd: Settings_Cmd) -> (int, int) {
 		return capture_index(&st.capture.draft.source, st.capture.list), len(st.capture.list) + 1
 	case .CaptureChannel:
 		return int(st.capture.draft.channel), len(Capture_Channel)
+	case .CaptureCountIn:
+		return d.recording_count_in_bars, 3
 	case .CaptureOffset:
 		return d.recording_offset_frames + pref.MAX_RECORDING_OFFSET,
 			2 * pref.MAX_RECORDING_OFFSET + 1
@@ -222,7 +229,9 @@ settings_field_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 		if settings_field_enabled(e, st.focus) {settings_step_value(e, event)}
 		return true
 	case s.K_BACKSPACE, s.K_DELETE:
-		if field.cmd == .CaptureOffset {settings_action(e, settings_option(.CaptureOffset, 0))}
+		if field.cmd == .CaptureOffset || field.cmd == .CaptureCountIn {
+			settings_action(e, settings_option(field.cmd, 0))
+		}
 		if field.cmd == .Folder && settings_field_enabled(e, field) {
 			settings_action(e, settings_option(.DefaultPath, field.slot))
 		}

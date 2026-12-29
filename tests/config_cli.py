@@ -52,6 +52,10 @@ def exercise(root):
     assert "mixer" in schema["panels"] and "Studio" in schema["workspaces"]
     assert "transport.play" in [a["id"] for a in schema["actions"]]
     assert schema["settings"]["show_guides"] and schema["limits"]["custom_panels"] == 8
+    assert schema["settings"]["recording_count_in_bars"] == 0
+    assert schema["constraints"]["recording_count_in_bars"] == [0, 1, 2]
+    count_in = "return sig.config {settings={recording_count_in_bars=2}}"
+    assert config("check", "-", source=count_in)["settings"]["recording_count_in_bars"] == 2
     example = config("example")
     source = config("example", machine=False)
     assert source == example["source"] and revision(source) == example["revision"]
@@ -79,6 +83,9 @@ def exercise(root):
         "return {}",
         "return sig.config {bogus=true}",
         'return sig.config {settings={buffer_frames="256"}}',
+        'return sig.config {settings={recording_count_in_bars="2"}}',
+        "return sig.config {settings={recording_count_in_bars=3}}",
+        "return sig.config {settings={recording_count_in_bars=true}}",
         'return sig.config {keys={["notes.legato"]="Mod+N"}}',
         'return sig.config {panels={test=sig.ui.panel("X",sig.ui.control("master"))}}',
         'return sig.config {workspaces={x=sig.layout.tabs({"mixer","mixer"})}}',
@@ -89,12 +96,13 @@ def exercise(root):
     assert not path.exists()
 
     # Pre-Lua native values are the base for omitted fields.
-    cli("settings", "set", "preview_gain_db", "-14")
+    cli("settings", "set", "preview_gain_db", "-14", "recording_count_in_bars", "1")
     script = root / "Studio.lua"
     script.write_text(source)
     installed = config("install", script)
     assert installed["previous_revision"] == "none" and installed["revision"] == revision(source)
     assert installed["settings"]["preview_gain_db"] == -14
+    assert installed["settings"]["recording_count_in_bars"] == 1
     assert path.read_text() == source and config("check")["revision"] == revision(source)
     assert config("install", script, code=3)["error"]["code"] == "conflict"
     config("install", "-", "--expect", revision(source), source="return false", code=2)
@@ -102,6 +110,12 @@ def exercise(root):
 
     # Native per-revision edits must export without modifying the installed code.
     device = 'Keys "North" \\ rig {1} – ✓'
+    # An explicit reset must win over a nonzero inherited value.
+    cli("settings", "reset", "recording_count_in_bars")
+    assert config("show")["settings"]["recording_count_in_bars"] == 0
+    zero = config("export")["source"]
+    assert config("check", "-", source=zero)["settings"]["recording_count_in_bars"] == 0
+    cli("settings", "set", "recording_count_in_bars", "2")
     cli("settings", "set", "audio_output", device, "new_velocity", "70")
     cli("theme", "set", "accent", "#c49aff")
     cli("theme", "set", "track8", "#ffbbee")
@@ -115,6 +129,7 @@ def exercise(root):
     effective = config("show")
     assert effective["workspace"] == "editor"
     assert effective["settings"]["audio_output"] == device
+    assert effective["settings"]["recording_count_in_bars"] == 2
     assert effective["theme"]["accent"].lower() == "#c49aff"
     assert effective["keys"]["file.new"] == "" and effective["keys"]["notes.legato"] == "F6"
     snapshot = config("export")

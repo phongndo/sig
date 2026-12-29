@@ -129,7 +129,11 @@ return sig.config({
 ```
 
 Use Lua integers, booleans and strings for [settings](commands.md#user-settings).
-A quoted number fails an integer check. See [shortcuts](shortcuts.md)
+A quoted number fails an integer check. For example,
+`settings = { recording_count_in_bars = 1 }` gives you one bar of clicks
+when you start recording from a stop. Use `2` for two bars or `0` to
+turn off the count-in. Recording during playback always starts immediately.
+See [shortcuts](shortcuts.md)
 for chord names. A theme starts from `studio`, `graphite`, `fjord`, `violet`
 or `paper`. Colors use `#RRGGBB`. Each optional palette, `tracks` or
 `samples`, takes exactly eight colors.
@@ -197,6 +201,13 @@ need an extra layout named `editor` or `editor-1`. Export fails if the
 result exceeds 16 custom layouts or the Lua size limit. Keep your
 handwritten source for its comments and loops. Review device names and
 folder paths before sharing an export.
+
+Version 1 settings files can omit the recording count-in and offset.
+Each defaults to zero. To reopen a profile in Sig 0.3.1, run
+`sig settings reset recording_count_in_bars recording_offset_frames`
+in the current version. This removes both keys from `settings.json`.
+Lua exports include both values explicitly. Remove those fields before
+loading an exported script in a release that predates the recording controls.
 
 ## If a live reload fails
 

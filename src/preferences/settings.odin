@@ -18,6 +18,7 @@ MAX_RECORDING_OFFSET :: 48_000
 Settings :: struct {
 	audio_output, midi_input:       Setting_Text,
 	buffer_frames, preview_gain_db: int,
+	recording_count_in_bars:        int,
 	recording_offset_frames:        int,
 	follow_playhead, show_guides:   bool,
 	new_velocity:                   int,
@@ -28,9 +29,10 @@ Setting_Change :: struct {
 	key, value: string,
 }
 
-SETTING_KEYS :: [11]string {
+SETTING_KEYS :: [?]string {
 	"audio_output",
 	"buffer_frames",
+	"recording_count_in_bars",
 	"recording_offset_frames",
 	"midi_input",
 	"preview_gain_db",
@@ -77,6 +79,8 @@ get :: proc(s: ^Settings, key: string) -> string {
 	switch key {
 	case "buffer_frames":
 		return fmt.tprintf("%d", s.buffer_frames)
+	case "recording_count_in_bars":
+		return fmt.tprintf("%d", s.recording_count_in_bars)
 	case "recording_offset_frames":
 		return fmt.tprintf("%d", s.recording_offset_frames)
 	case "preview_gain_db":
@@ -127,6 +131,9 @@ setting_number :: proc(s: ^Settings, key: string, n: int) -> string {
 		   n != 512 &&
 		   n != 1024 {return "buffer_frames must be 64, 128, 256, 512 or 1024"}
 		s.buffer_frames = n
+	case "recording_count_in_bars":
+		if n < 0 || n > 2 {return "recording_count_in_bars must be 0, 1 or 2"}
+		s.recording_count_in_bars = n
 	case "recording_offset_frames":
 		if n < -MAX_RECORDING_OFFSET || n > MAX_RECORDING_OFFSET {
 			return "recording_offset_frames must be -48000..48000"
@@ -156,7 +163,11 @@ change_settings :: proc(s: ^Settings, changes: []Setting_Change) -> string {
 		value := c.value
 		if value == "" {value = get(&defaults, c.key)}
 		switch c.key {
-		case "buffer_frames", "preview_gain_db", "new_velocity", "recording_offset_frames":
+		case "buffer_frames",
+		     "preview_gain_db",
+		     "new_velocity",
+		     "recording_offset_frames",
+		     "recording_count_in_bars":
 			if len(value) > 6 {return "expected a decimal integer"}
 			for ch, j in value {
 				if j == 0 &&
@@ -186,6 +197,8 @@ settings_object :: proc(s: ^Settings) -> json.Object {
 		switch k {
 		case "buffer_frames":
 			obj[k] = i64(s.buffer_frames)
+		case "recording_count_in_bars":
+			obj[k] = i64(s.recording_count_in_bars)
 		case "recording_offset_frames":
 			obj[k] = i64(s.recording_offset_frames)
 		case "preview_gain_db":
@@ -218,7 +231,11 @@ settings_decode :: proc(data: []byte) -> (Settings, string) {
 	for key, value in obj {
 		switch key {
 		case "version":
-		case "buffer_frames", "new_velocity", "preview_gain_db", "recording_offset_frames":
+		case "buffer_frames",
+		     "new_velocity",
+		     "preview_gain_db",
+		     "recording_offset_frames",
+		     "recording_count_in_bars":
 			n, valid := value.(i64)
 			if !valid {return settings_default(), "expected a JSON integer"}
 			if why := setting_number(&s, key, int(n)); why != "" {return settings_default(), why}
@@ -329,7 +346,13 @@ patch_settings_at :: proc(
 		}
 	}
 	if err = change_settings(&s, changes); err != "" {return s, err}
-	data, issue := json.marshal(settings_object(&s), {sort_maps_by_key = true})
+	// Version 1 fills missing fields from defaults. Older readers reject
+	// unknown keys, so keep the profile portable when recording is at
+	// defaults. CLI output and Lua exports still include explicit zeros.
+	obj := settings_object(&s)
+	if s.recording_count_in_bars == 0 {delete_key(&obj, "recording_count_in_bars")}
+	if s.recording_offset_frames == 0 {delete_key(&obj, "recording_offset_frames")}
+	data, issue := json.marshal(obj, {sort_maps_by_key = true})
 	if issue != nil ||
 	   len(data) > MAX_SETTINGS_BYTES {return settings_default(), "cannot encode settings"}
 	if !files.matches(fd, dir) {return settings_default(), "configuration directory changed"}

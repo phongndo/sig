@@ -48,6 +48,7 @@ Settings_Cmd :: enum {
 	Input,
 	CaptureDevice,
 	CaptureChannel,
+	CaptureCountIn,
 	CaptureOffset,
 	Panic,
 	Previous,
@@ -250,6 +251,7 @@ settings_defaults :: proc(e: ^Editor) {
 		st.reconnect = audio_preference(e) != ""
 	case .Recording:
 		st.capture.draft = {}
+		st.draft.recording_count_in_bars = d.recording_count_in_bars
 		st.draft.recording_offset_frames = d.recording_offset_frames
 		st.capture.first = 0
 		st.devices = {}
@@ -347,6 +349,9 @@ settings_action :: proc(e: ^Editor, a: Action) {
 	case .CaptureChannel:
 		if a.delta >= 0 &&
 		   a.delta < len(Capture_Channel) {st.capture.draft.channel = Capture_Channel(a.delta)}
+	case .CaptureCountIn:
+		st.focus = {.CaptureCountIn, 0}
+		settings_change(e, "recording_count_in_bars", fmt.tprintf("%d", a.delta))
 	case .CaptureOffset:
 		st.focus = {.CaptureOffset, 0}
 		settings_change(e, "recording_offset_frames", fmt.tprintf("%d", a.delta))

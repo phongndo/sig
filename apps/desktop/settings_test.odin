@@ -7,6 +7,7 @@ import vm "core:mem/virtual"
 import "core:os"
 import "core:testing"
 import s "vendor:sdl3"
+import ttf "vendor:sdl3/ttf"
 
 @(test)
 settings_editor_scope :: proc(t: ^testing.T) {
@@ -146,7 +147,7 @@ verify_settings :: proc(t: ^testing.T, c: ^Canvas, e: ^Editor) {
 	c.mx, c.my = b.x + 44, b.y + 48
 	testing.expect_value(t, draw(c, e), settings_option(.CaptureDevice, 0))
 	for channel in Capture_Channel {
-		c.mx, c.my = b.x + 164 + (2 * int(channel) + 1) * (b.w - 164) / 6, b.y + 300
+		c.mx, c.my = b.x + 164 + (2 * int(channel) + 1) * (b.w - 164) / 6, b.y + 229
 		testing.expect_value(t, draw(c, e), settings_option(.CaptureChannel, int(channel)))
 	}
 	testing.expect(t, e.settings.capture.scan == nil && !e.settings.capture.scanned)
@@ -164,6 +165,90 @@ verify_settings :: proc(t: ^testing.T, c: ^Canvas, e: ^Editor) {
 	testing.expect(t, e.settings.draft.new_velocity == 108 && e.settings.active)
 	c.mx, c.my = b.x + b.w - 42, panel.y + panel.h - 26
 	testing.expect(t, draw(c, e) == settings_option(.Apply))
+}
+
+@(test)
+settings_count_in_targets :: proc(t: ^testing.T) {
+	s.SetHintWithPriority(s.HINT_VIDEO_DRIVER, "dummy", .OVERRIDE)
+	s.SetHintWithPriority(s.HINT_RENDER_DRIVER, "software", .OVERRIDE)
+	if !testing.expect(t, s.Init({.VIDEO}), string(s.GetError())) {return}
+	defer s.Quit()
+	if !testing.expect(t, ttf.Init()) {return}
+	defer ttf.Quit()
+	c: Canvas
+	defer close_canvas(&c)
+	if !testing.expect(t, open_canvas(&c, true)) {return}
+	e: Editor
+	capture_settings(&e)
+	defer settings_close(&e)
+	for scale in 1 ..= 2 {
+		if !testing.expect(t, configure_snapshot(&c, 1060, 680, scale)) {return}
+		b := settings_area(&c)
+		for bars in ([3]int{1, 2, 0}) {
+			c.mx, c.my = b.x + 164 + (2 * bars + 1) * (b.w - 164) / 6, b.y + 300
+			a: Action
+			draw_settings(&c, &e, &a)
+			testing.expect_value(t, a, settings_option(.CaptureCountIn, bars))
+			settings_press(&c, &e, a, false)
+			draw_settings(&c, &e, &a)
+			testing.expect_value(t, a, settings_option(.CaptureCountIn, bars))
+			testing.expect_value(t, e.settings.draft.recording_count_in_bars, bars)
+			testing.expect(t, e.settings.current.recording_count_in_bars == 0)
+			when #config(SIG_COUNT_IN_SNAPSHOT, "") != "" {
+				if bars == 1 &&
+				   scale ==
+					   1 {testing.expect(t, screenshot(&c, #config(SIG_COUNT_IN_SNAPSHOT, "")))}
+			}
+		}
+		testing.expect(
+			t,
+			!settings_dirty(&e) && !e.settings.capture.scanned && e.settings.capture.scan == nil,
+		)
+	}
+}
+
+@(test)
+settings_count_in_profile :: proc(t: ^testing.T) {
+	dir, err := os.mkdir_temp("", "sig-count-in-*", context.allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer delete(dir)
+	defer os.remove_all(dir)
+	e: Editor
+	st := &e.settings
+	st.dir, st.path = dir, pref.settings_file(dir)
+	defer delete(st.path)
+	settings_open(&e)
+	settings_key(&e, {key = s.K_F, mod = TEST_PRIMARY})
+	settings_text(&e, "count-in")
+	settings_key(&e, {key = s.K_RETURN})
+	if !testing.expect(t, st.page == .Recording && st.focus.cmd == .CaptureCountIn) {return}
+	settings_key(&e, {key = s.K_RIGHT})
+	testing.expect_value(t, st.draft.recording_count_in_bars, 1)
+	settings_key(&e, {key = s.K_END})
+	settings_key(&e, {key = s.K_RIGHT})
+	testing.expect_value(t, st.draft.recording_count_in_bars, 2)
+	settings_key(&e, {key = s.K_DELETE})
+	testing.expect(t, !settings_dirty(&e))
+	settings_key(&e, {key = s.K_RIGHT})
+	settings_action(&e, settings_option(.Cancel))
+	testing.expect(t, !st.active && !os.exists(st.path))
+	capture_settings(&e)
+	settings_action(&e, settings_option(.CaptureCountIn, 2))
+	settings_action(&e, settings_option(.Apply))
+	saved, why := pref.load_settings_at(dir)
+	if !testing.expect(
+		t,
+		why == "" && saved == st.current && saved.recording_count_in_bars == 2,
+	) {return}
+	capture_settings(&e)
+	settings_action(&e, settings_option(.Reset))
+	testing.expect_value(t, st.draft.recording_count_in_bars, 0)
+	settings_action(&e, settings_option(.Apply))
+	saved, why = pref.load_settings_at(dir)
+	testing.expect(
+		t,
+		why == "" && !st.active && saved == pref.settings_default() && st.current == saved,
+	)
 }
 
 @(test)

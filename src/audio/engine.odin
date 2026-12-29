@@ -15,7 +15,7 @@ Event :: struct {
 	gain:       [2]f32,
 	velocity:   f32, // linear velocity scale so live preview can re-apply balance
 	source:     [][2]f32,
-	keys:       ^Keys_Pitch, // native Keys when source is nil, both nil for silent live MIDI
+	keys:       ^Keys_Voice, // native Keys when source is nil, both nil for silent live MIDI
 	track:      int,
 	fade:       int, // de-click release taper length in output frames (0 = none)
 	loop_start: int, // source frame loop start (inclusive)

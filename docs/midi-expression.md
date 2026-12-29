@@ -31,8 +31,12 @@ and audio with a warning.
 Import the MIDI companion into Sig to edit the notes. Use
 [`--expression`](commands.md#edit-midi-expression) to edit wheel and
 pressure messages for rehearsal and export when each source channel with gestures also
-contains notes and the file fits the project limits. Sig's sampler
-plays the note gates and skips the gestures.
+contains notes and the file fits the project limits.
+
+In the arrangement, [native Keys](native-keys.md) play the pedal and
+pitch wheel (±2 semitones). Gated loop samples follow the pedal. Neither
+plays CC1 or channel pressure. This applies to events in a pattern.
+Live controller response depends on the instrument you play.
 
 ## Rehearse recorded expression
 

@@ -51,7 +51,7 @@ By default, MIDI import lengthens notes held by the pedal. Import with
 releases and edit pedal moves separately. In playback and rendering, a
 sustain value of 64 or more holds released Keys notes and looped WAVs
 with positive note durations. The controller leaves one-shots, unlooped
-WAVs and recordings alone. These sounds ignore modulation, bend and pressure.
+WAVs and recordings alone. Keys and the sampler ignore modulation and pressure.
 
 A held note ends at the first pedal lift, the next strike of that pitch
 on the same sound, or the clip end. A strike only cuts notes already
@@ -61,14 +61,40 @@ clips overlap. Linked placements share one calculation in pattern ticks.
 The compiler converts the resulting gates to frames at each placement,
 so the audio callback needs no controller queue.
 
+## Pitch bend in a pattern
+
+Arranged Keys notes follow pitch bend during playback and rendering,
+including notes held by the pedal. Import MIDI with `--expression` or
+edit the pattern directly. For example, raise the Keys in pattern `lead`
+by two semitones on the second quarter note and reset on the third.
+
+```sh
+sig expression insert lead up --kind bend --tick 960 --value 16383 --phase before
+sig expression insert lead home --kind bend --tick 1920 --value 8192 --phase before
+```
+
+The range is fixed at **±2 semitones**. Value 0 bends down two semitones,
+8,192 is center and 16,383 bends up two. Sig holds each value until the
+next event or clip end. At a shared tick, the last value in
+[controller order](commands.md#edit-midi-expression) sets the outgoing
+pitch. Add intermediate values for a glide. The oscillator keeps its
+phase through a change and the attack and release keep their timing.
+Each placement starts at center unless it has a bend at tick zero.
+
+Pattern bends apply to all Keys sounds in that placement. They leave WAV
+playback, live keyboard monitoring and the written notes alone. External
+instruments choose their own bend range.
+
 ## Sound and timing checks
 
 `keys-v1` fixes the tuning (A4 = 440 Hz), six partials and velocity response.
 Partials taper from 76% to 94% of Nyquist. Extremely high notes can be
 silent at low rates. An immutable pitch bank and interpolated sine table
-take about 16 KiB per plan or prepared keyboard using Keys. Phase and
-envelope use the absolute note offset, so seeking and splitting a block
-need no oscillator warm-up.
+take about 19 KiB per plan or prepared keyboard using Keys. Each bent
+partial follows the same high-frequency rolloff. The compiler shares a
+pitch map across linked clips and saves a phase checkpoint every eight
+changes per placement. Seeking needs a binary search and at most seven
+local advances. Splitting a block produces exactly the same samples.
 
 The output trim is 0.25 per voice. At 48 kHz and velocity 127 with a
 unity fader, eight simultaneous low keys (MIDI 36–43) peaked at 0.656
@@ -106,3 +132,11 @@ of 21 paired trials at 48 kHz with 16 voices and 4,096 CC64 events was
 4.94 ms versus 1.37 ms for a single 32,768-note pattern. For 2,048
 placements of a 16-note pattern it was 1.47 ms versus 1.44 ms.
 These timings cover plan compilation only.
+
+With the same 64 voices at 48 kHz and 120 BPM, the updated engine took
+24.9 µs per metered block without bends and 26.6 µs with bends every
+tick (p95 of 25.5 and 27.3 µs respectively). At 8 kHz and 400 BPM,
+where one tick spans 1.25 frames, bends every tick took 42.5 µs
+(p95 of 45.8 µs). Compiling one held key with 4,096 bends across 2,048
+linked placements at 44.1 kHz took 6.2 ms in one run. Its checkpoints
+used just over 8 MiB.

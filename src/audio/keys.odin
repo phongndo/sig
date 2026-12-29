@@ -8,6 +8,7 @@ import "core:math"
 Keys_Bank :: struct {
 	sine:  [2049]f32,
 	pitch: [128]Keys_Pitch,
+	voice: [128]Keys_Voice,
 	rate:  int,
 }
 
@@ -32,20 +33,28 @@ keys_bank :: proc(rate: int) -> ^Keys_Bank {
 	ratios := [6]f64{1, 0.9989, 1.0013, 2.001, 3.005, 6.82}
 	for &p, key in bank.pitch {
 		root := 440 * math.pow(2, f64(key - 69) / 12)
+		bank.voice[key].pitch = &p
 		p.sine = &bank.sine
 		p.seconds = 1 / f32(rate)
 		p.decay = 0.65 + f32(key) / 100
 		for ratio, i in ratios {
 			f := root * ratio / f64(rate)
-			if f >= 0.47 {continue}
+			// A downward bend can bring a muted partial back into band.
+			// Even two semitones down cannot reach 0.47 from 0.53.
+			if f >= 0.53 {continue}
 			p.step[i] = u32(f * 4294967296 + 0.5)
 			// The absolute sum of all partials is <0.468 before trim.
 			// Eight simultaneous strikes stay below unity on a dry channel,
 			// including identical pitches. Stronger sums need mixer headroom.
-			p.level[i] = 0.25 * f32(min(1.0, (0.47 - f) / 0.09))
+			p.level[i] = partial_level(f)
 		}
 	}
 	return bank
+}
+
+@(private = "file")
+partial_level :: #force_inline proc "contextless" (f: f64) -> f32 {
+	return 0.25 * f32(clamp((0.47 - f) / 0.09, 0, 1))
 }
 
 @(private)
@@ -61,15 +70,21 @@ keys_event :: proc(
 		end = end,
 		gain = gain,
 		velocity = velocity,
-		keys = &bank.pitch[key],
+		keys = &bank.voice[key],
 		track = track,
 		fade = min(taper_frames(bank.rate), (end - start) / 2),
 	}
 }
 
 @(private = "file")
-partial :: #force_inline proc "contextless" (p: ^Keys_Pitch, frame: u32, $i: int) -> f32 {
-	phase := frame * p.step[i]
+partial :: #force_inline proc "contextless" (p: ^Keys_Pitch, frame: $Frame, $i: int) -> f32 {
+	// For a bend the upper 32 bits of (Q32.32 * Q0.32) mod 2^64 are
+	// phase within one turn. Clock wraps lose only whole turns.
+	when Frame == u64 {
+		phase := u32((frame * u64(p.step[i])) >> 32)
+	} else {
+		phase := frame * p.step[i]
+	}
 	index := int(phase >> 21)
 	f := f32(phase & 0x1fffff) / 2097152
 	a, b := p.sine[index], p.sine[index + 1]
@@ -91,17 +106,73 @@ mix_keys :: proc "contextless" (
 	$overwrite: bool,
 	bus: [][2]f32,
 ) {
-	p := event.keys
+	v := event.keys
+	b := v.bend
+	if b == nil {
+		mix_keys_span(event, v.pitch, offset, output, gain, tap, overwrite, bus, false)
+		return
+	}
+	start := event.start + offset
+	i, clock := bend_position(b, start)
+	clock -= v.zero
+	for at := 0; at < len(output); {
+		stop := len(output)
+		if i + 1 < len(b.points) {stop = min(stop, bend_frame(b, i + 1) - start)}
+		speed := b.points[i].speed
+		p := v.pitch^
+		if speed != KEYS_CENTER {
+			// Re-evaluate the same Nyquist taper for the outgoing pitch.
+			ratio := f64(speed) / (f64(KEYS_CENTER) * f64(KEYS_CENTER))
+			for step, j in p.step {
+				f := f64(step) * ratio
+				p.level[j] = 0 if step == 0 else partial_level(f)
+			}
+		}
+		mix_keys_span(
+			event,
+			&p,
+			offset,
+			output[at:stop],
+			gain,
+			tap,
+			overwrite,
+			bus,
+			true,
+			at,
+			clock,
+			speed,
+		)
+		clock += u64(stop - at) * speed
+		at, i = stop, i + 1
+	}
+}
+
+@(private = "file")
+mix_keys_span :: #force_inline proc "contextless" (
+	event: ^Event,
+	p: ^Keys_Pitch,
+	offset: int,
+	output: [][2]f32,
+	gain: $Gain,
+	$tap: bool,
+	$overwrite: bool,
+	bus: [][2]f32,
+	$bent: bool,
+	base := 0,
+	clock: u64 = 0,
+	speed: u64 = 0,
+) {
 	// Velocity already scales gain. A stronger strike also brings out
 	// the tine, reaches full amplitude sooner and rings longer.
 	v := event.velocity
 	bright := v * v
 	rise := 160 + 500 * bright
 	decay := p.decay * (1.45 - 0.65 * v)
-	for &dst, j in output {
+	for &dst, i in output {
+		j := base + i
 		n := offset + j
 		t := f32(n) * p.seconds
-		frame := u32(n)
+		when bent {frame := clock + u64(i) * speed} else {frame := u32(n)}
 		attack := min(1, t * rise)
 		amp := attack * attack * (3 - 2 * attack)
 		remaining := event.end - event.start - n

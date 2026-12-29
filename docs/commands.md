@@ -740,8 +740,9 @@ linkage remain in Sig. MIDI interchange is intentionally lossy.
 
 Use `--expression` to keep physical key releases and edit the pedal separately.
 [Native Keys and gated loop samples](native-keys.md#sustain-in-a-pattern)
-follow CC64 during playback and rendering. They ignore modulation, bend
-and pressure. MIDI export keeps all four controls.
+follow CC64 during playback and rendering. Keys also follow the 14-bit
+pitch wheel over a two-semitone range in each direction. Both ignore
+modulation and pressure. MIDI export keeps all four controls.
 
 ```sh
 sig midi import solo.mid --instrument midi --expression --dry-run --json

@@ -23,6 +23,7 @@ Sample_Slot :: struct {
 Pattern_Slot :: struct {
 	using original: ^model.Pattern,
 	scheduled:      []model.Note,
+	bends:          []Bend_Point,
 }
 
 @(private)
@@ -180,6 +181,7 @@ compile_plan :: proc(
 				}
 			}
 		}
+		bends: []Bend_Point
 		if len(pattern.expression) > 0 {
 			if len(pattern.expression) > controllers {
 				return nil, "too many MIDI expression events"
@@ -188,8 +190,9 @@ compile_plan :: proc(
 			why: string
 			notes, why = pedal_notes(notes, pattern.expression, pattern.length, samples, temp)
 			if why != "" {return nil, why}
+			if len(notes) > 0 {bends = compile_bends(&pattern, p.tempo_milli, rate, temp)}
 		}
-		patterns[pattern.id] = {&pattern, notes}
+		patterns[pattern.id] = {&pattern, notes, bends}
 	}
 
 	if len(p.audio_clips) > len(p.clips) {return nil, "too many audio clips"}
@@ -253,6 +256,7 @@ compile_plan :: proc(
 		track_index := model.index(p.tracks, clip.track)
 		enabled := !clip.muted && audible[track_index]
 		bal := balance(track.gain_db, track.pan)
+		bend: ^Bend_Clip
 		a, edited := model.audio_clip(p, clip.id)
 		for note in pattern.scheduled {
 			if !valid_note(note, pattern.length) {
@@ -275,6 +279,13 @@ compile_plan :: proc(
 					rate,
 				)
 				events[index] = keys_event(keys, note.key, start, end, ev_gain, vel, track_index)
+				if pattern.bends != nil {
+					if bend == nil {
+						if len(p.clips) > model.MAX_CLIPS {return nil, "too many clips"}
+						bend = place_bends(pattern.bends, clip.tick, p.tempo_milli, rate)
+					}
+					bend_note(&events[index], bend)
+				}
 				index += 1
 				continue
 			}

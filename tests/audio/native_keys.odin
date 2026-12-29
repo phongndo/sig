@@ -11,7 +11,7 @@ import "core:slice"
 import "core:testing"
 import "core:time"
 
-@(private = "file")
+@(private)
 keys_song :: proc(count := 1) -> model.Project {
 	p := model.Project {
 		name        = "Keys",
@@ -429,37 +429,42 @@ keys_benchmark :: proc(t: ^testing.T) {
 		p := keys_song(64)
 		p.tracks[0].gain_db = -24
 		for &n, i in p.patterns[0].notes {n.key, n.velocity = 32 + i, 64 + i}
-		plan, why := audio.compile(&p, "", rate)
-		if !testing.expect(t, why == "" && plan.voices == 64) {return}
-		cursor: audio.Cursor
-		m := new(audio.Levels)
-		out: [64][2]f32
-		N :: 4096
-		times: [N]i64
-		check: f64
-		{
-			context.allocator, context.temp_allocator =
-				mem.panic_allocator(), mem.panic_allocator()
-			for i in -128 ..< N {
-				start := time.tick_now()
-				audio.process_metered(plan, &cursor, out[:], true, m)
-				stop := time.tick_now()
-				if i >= 0 {times[i] = i64(time.tick_diff(start, stop))}
-				for s in out {check += f64(abs(s.x) + abs(s.y))}
-			}
-		}
-		testing.expect(t, check > 0)
-		slice.sort(times[:])
-		fmt.printfln(
-			"%d Hz 64 Keys voices, 64 frames metered, ns p50/p95/p99/max %d/%d/%d/%d checksum %.8f",
-			rate,
-			times[N / 2],
-			times[N * 95 / 100],
-			times[N * 99 / 100],
-			times[N - 1],
-			check,
-		)
+		benchmark_keys(t, &p, rate, "plain")
 	}
+}
+
+@(private)
+benchmark_keys :: proc(t: ^testing.T, p: ^model.Project, rate: int, mode: string) {
+	plan, why := audio.compile(p, "", rate)
+	if !testing.expect(t, why == "" && plan.voices == 64) {return}
+	cursor: audio.Cursor
+	m := new(audio.Levels)
+	out: [64][2]f32
+	N :: 4096
+	times: [N]i64
+	check: f64
+	{
+		context.allocator, context.temp_allocator = mem.panic_allocator(), mem.panic_allocator()
+		for i in -128 ..< N {
+			start := time.tick_now()
+			audio.process_metered(plan, &cursor, out[:], true, m)
+			stop := time.tick_now()
+			if i >= 0 {times[i] = i64(time.tick_diff(start, stop))}
+			for s in out {check += f64(abs(s.x) + abs(s.y))}
+		}
+	}
+	testing.expect(t, check > 0)
+	slice.sort(times[:])
+	fmt.printfln(
+		"%s %d Hz 64 Keys voices, 64 frames metered, ns p50/p95/p99/max %d/%d/%d/%d checksum %.8f",
+		mode,
+		rate,
+		times[N / 2],
+		times[N * 95 / 100],
+		times[N * 99 / 100],
+		times[N - 1],
+		check,
+	)
 }
 
 @(test)

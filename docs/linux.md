@@ -13,8 +13,8 @@ and a software-rendered editor snapshot. Other distributions may ship
 different versions of the same libraries.
 
 ```sh
-tar -xzf Sig-0.9.0-linux-x64.tar.gz
-cd Sig-0.9.0-linux-x64
+tar -xzf Sig-0.10.0-linux-x64.tar.gz
+cd Sig-0.10.0-linux-x64
 ./sig --help
 ./sig-editor
 ```

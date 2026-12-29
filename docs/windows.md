@@ -2,7 +2,7 @@
 
 ## Use the portable release
 
-Download `Sig-0.9.0-windows-x64.zip` for Windows 10 or 11 x64. Choose
+Download `Sig-0.10.0-windows-x64.zip` for Windows 10 or 11 x64. Choose
 **Extract All** in File Explorer, open the extracted folder and double-click
 **sig-editor.exe**. Keep the entire folder together. The editor starts
 without a console. Windows may warn about an unsigned publisher. Verify
@@ -23,7 +23,7 @@ editor to render the app icons. Then use the Windows shell for the release.
 ```sh
 just editor
 nix develop .#windows -c python3 tools/release_windows.py
-nix develop .#windows -c python3 tests/windows_release.py build/windows-release/Sig-0.9.0-windows-x64.zip
+nix develop .#windows -c python3 tests/windows_release.py build/windows-release/Sig-0.10.0-windows-x64.zip
 ```
 
 The release script reads the API version and writes a ZIP and SHA-256 file
@@ -37,8 +37,8 @@ third-party notices, font license and runtime credits.
 To test the actual ZIP on Windows with Python 3.10 or newer, run
 
 ```bat
-py -3 tools\release_windows.py --verify build\windows-release\Sig-0.9.0-windows-x64.zip
-py -3 tests\windows_desktop.py build\windows-release\Sig-0.9.0-windows-x64.zip
+py -3 tools\release_windows.py --verify build\windows-release\Sig-0.10.0-windows-x64.zip
+py -3 tests\windows_desktop.py build\windows-release\Sig-0.10.0-windows-x64.zip
 ```
 
 The first test extracts to a Unicode temporary path, confirms the version and
@@ -59,7 +59,7 @@ recall from a separately saved template. The Wine version runs with
 native Python checks for the directory lock, window and menus.
 
 The manual **Windows release smoke test** workflow downloads this repository's
-public asset for the specified release or prerelease tag (such as `v0.9.0`).
+public asset for the specified release or prerelease tag (such as `v0.10.0`).
 For an unpublished candidate provide the ZIP's asset ID as well. Provide
 the expected SHA-256 separately in either case. The workflow verifies the
 digest before extraction. Only the separate staging job has the access
@@ -86,6 +86,8 @@ the accompanying MIDI file, verifies a held voice during the transition
 and cancels a count-in. It drives audio callbacks directly without
 opening a device. From 0.9 the harness also compares instrument,
 full-mix and placed WAV samples with expected values on channel 16.
+Starting with 0.10 the check adds a freeze, a note edit, a reprint,
+thaw and undo. The desktop and CLI must agree on every reprinted sample.
 The same runner replays fractional wheel input, command palette
 momentum, keyboard navigation and MIDI controller edits without a
 physical device. It checks hit targets on clipped tracks and piano roll
@@ -269,9 +271,9 @@ snapshots and CLAP and VST3 fixture checks above. The Hyperhouse render
 contained 2,119,719 stereo frames. Its reported peak and RMS matched
 the macOS render. This check compares summary levels and length only.
 
-Portable ZIPs including 0.3.1, 0.7.0 and 0.8.0 ran on hosted Windows
-Server 2025 runners. The
-native smoke test verified first launch, settings replacement, a Unicode
+Portable ZIPs including 0.3.1, 0.7.0, 0.8.0 and
+[0.9.0](https://github.com/phongndo/sig/actions/runs/52554098928) ran
+on hosted Windows Server 2025 runners. The native smoke test verified first launch, settings replacement, a Unicode
 directory, project locking, the visible editor and menus, named pipes,
 CLI and MCP changes and reopening. The hidden snapshots use SDL's
 software renderer. The runner uses offline output. Still to verify

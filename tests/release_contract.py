@@ -166,8 +166,10 @@ def exercise(root, cli, run):
     local = ("--project", PROJECT)
     cli("new", PROJECT)
     blank = json.loads(manifest.read_bytes())
-    schema = cli("capabilities")["schema"]
-    assert schema in {14, 15}
+    caps = cli("capabilities")
+    version = tuple(map(int, caps["version"].split(".")))
+    schema = 15 if version >= (0, 10, 0) else 14
+    assert caps["schema"] == schema
     if schema == 15:
         assert blank["project"].pop("freezes") == []
     assert blank["schema"] == schema and blank["project"]["meter"] == COMMON

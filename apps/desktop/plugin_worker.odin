@@ -43,25 +43,27 @@ Plugin_Parameter :: struct {
 }
 
 Plugin_Reply :: struct {
-	ok:                              bool,
-	format, id, name, vendor:        string,
-	classes:                         []struct {
+	ok:                                  bool,
+	format, id, name, vendor:            string,
+	classes:                             []struct {
 		id, name: string,
 	},
-	has_audio_input, has_note_input: bool,
-	parameters:                      []Plugin_Parameter,
-	parameter_count:                 int,
-	state_kind:                      string,
-	output, clip, sample:            string,
-	revision:                        int,
-	track, tap:                      string,
-	sample_rate, input_frames:       int,
-	latency_frames, tail_frames:     int,
-	tail_capped:                     bool,
-	whole_pattern:                   bool,
-	rendered_frames:                 int,
-	clipped_frames:                  int,
-	error:                           struct {
+	has_audio_input, has_note_input:     bool,
+	parameters:                          []Plugin_Parameter,
+	parameter_count:                     int,
+	state_kind:                          string,
+	output, clip, sample:                string,
+	revision:                            int,
+	track, tap:                          string,
+	in_mix:                              Maybe(bool),
+	mix_latency_frames, mix_tail_frames: Maybe(int),
+	sample_rate, input_frames:           int,
+	latency_frames, tail_frames:         int,
+	tail_capped:                         bool,
+	whole_pattern:                       bool,
+	rendered_frames:                     int,
+	clipped_frames:                      int,
+	error:                               struct {
 		message: string,
 	},
 }
@@ -78,6 +80,7 @@ Plugin_Job :: struct {
 	cli, dir, path, format, id, settings: string,
 	root, source_id, filename, output:    string,
 	track, saved:                         string,
+	in_mix:                               bool,
 	base:                                 ^Snapshot,
 	inode:                                u128,
 	modified:                             time.Time,
@@ -182,6 +185,26 @@ plugin_validate :: proc(job: ^Plugin_Job) -> string {
 	}
 	if job.task != .Inspect && job.task != .Window {
 		if r.output != job.output || r.rendered_frames < 1 {return "Invalid bounce result"}
+		mix_tail := 0
+		if job.in_mix {
+			latency, has_delay := r.mix_latency_frames.(int)
+			tail, has_tail := r.mix_tail_frames.(int)
+			if job.track == "" ||
+			   (job.task != .Print && job.task != .Preview) ||
+			   r.in_mix == nil ||
+			   !r.in_mix.(bool) ||
+			   !has_delay ||
+			   latency < 0 ||
+			   latency > audio.MAX_COMPENSATION_FRAMES ||
+			   !has_tail ||
+			   tail < 0 ||
+			   tail > audio.MAX_STEM_SECONDS * RATE {
+				return "Invalid full mix response"
+			}
+			mix_tail = tail
+		} else if r.in_mix != nil || r.mix_latency_frames != nil || r.mix_tail_frames != nil {
+			return "Unexpected full mix response"
+		}
 		if job.track != "" &&
 		   (r.track != job.track ||
 				   r.revision != job.revision ||
@@ -194,7 +217,7 @@ plugin_validate :: proc(job: ^Plugin_Job) -> string {
 				   r.tail_frames < 0 ||
 				   r.tail_frames > 10 * RATE ||
 				   r.tail_capped && r.tail_frames != 10 * RATE ||
-				   r.rendered_frames != r.input_frames + r.tail_frames ||
+				   r.rendered_frames != r.input_frames + r.tail_frames + mix_tail ||
 				   r.rendered_frames > audio.MAX_STEM_SECONDS * RATE ||
 				   r.clipped_frames < 0 ||
 				   r.clipped_frames > r.rendered_frames) {
@@ -319,6 +342,7 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 		timeout = 120 * time.Second
 		if job.track != "" {
 			timeout = 600 * time.Second
+			if job.in_mix {append(&args, "--in-mix")}
 			append(
 				&args,
 				"--project",
@@ -392,7 +416,8 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 	if job.track != "" {
 		if !plugin_same_project(job) {return "Project changed during rendering. Reopen Plug-ins."}
 		if job.task == .Print {return plugin_print(job)}
-		if job.reply.rendered_frames > PLUGIN_SAMPLE_FRAMES {return PLUGIN_SAMPLE_LIMIT}
+		if job.reply.rendered_frames >
+		   PLUGIN_SAMPLE_FRAMES {return plugin_sample_limit(job.in_mix)}
 	}
 	wav, read_err := files.read(job.output, audio.MAX_FILE_BYTES)
 	if read_err != "" {return "Expected a rendered WAV up to 16 MiB"}

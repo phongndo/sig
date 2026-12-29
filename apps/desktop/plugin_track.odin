@@ -24,9 +24,11 @@ plugin_cycle_track :: proc(e: ^Editor, delta: int) {
 @(private)
 plugin_track_problem :: proc(e: ^Editor, task: Plugin_Task) -> string {
 	b := &e.plugin
+	if b.in_mix &&
+	   task == .Add {return "Choose Solo to add a sample. Use Print mix WAV for the full mix."}
 	tracks := e.current.project.tracks
 	row := model.index(tracks, listen_id(&b.track))
-	if row < 0 {return "Select a track or bus with the arrows."}
+	if row < 0 {return "Select a track or bus"}
 	if tracks[row].muted {return "Track muted"}
 	plan := e.current.plan
 	if plan == nil || plan.length <= 0 {return "No playable arrangement"}
@@ -36,11 +38,30 @@ plugin_track_problem :: proc(e: ^Editor, task: Plugin_Task) -> string {
 		active := plan.routing.bus_active[row] if plan.routing != nil else plan.source_audible[row]
 		if !active {return "No active route to Master"}
 	}
-	// Master inserts are excluded, so the plan's final tail is not a
-	// reliable predictor. The child also checks the exact wet length.
-	if plan.length > audio.MAX_STEM_SECONDS * RATE {return "Exceeds the 10-minute limit"}
-	if task != .Print && plan.length > PLUGIN_SAMPLE_FRAMES {return PLUGIN_SAMPLE_LIMIT}
+	// The worker checks the exact wet duration once the plug-in
+	// and downstream inserts report their tails.
+	if plan.length > audio.MAX_STEM_SECONDS * RATE {return "Over the 10-minute limit"}
+	if task != .Print && plan.length > PLUGIN_SAMPLE_FRAMES {return plugin_sample_limit(b.in_mix)}
 	return ""
+}
+
+@(private)
+plugin_sample_limit :: proc(in_mix: bool) -> string {
+	return "Over 16 MiB. Print mix WAV." if in_mix else PLUGIN_SAMPLE_LIMIT
+}
+
+// Align frame counts around a fixed plus sign. The mixer value can be
+// seven digits wide on a preview close to the sample limit.
+@(private)
+plugin_track_timing :: proc(c: ^Canvas, x, y, processor: int, mixer: Maybe(int)) {
+	figures(c, {x, y, 44, 24}, fmt.tprint(processor), c.theme.fg, .Small)
+	if frames, ok := mixer.(int); ok {
+		label(c, {x + 48, y, 13, 24}, "+", c.theme.dim, .Small)
+		value := fmt.tprint(frames)
+		figures(c, {x + 61, y, len(value) * 7, 24}, value, c.theme.fg, .Small)
+	} else {
+		label(c, {x + 49, y, 55, 24}, "frames", c.theme.dim, .Small)
+	}
 }
 
 @(private)
@@ -50,24 +71,23 @@ plugin_track_stats :: proc(c: ^Canvas, x, top: int, r: ^Plugin_Reply) {
 	label(c, {x + 17, y, 53, 24}, "Preview", t.dim, .Small)
 	figures(
 		c,
-		{x + 71, y, 62, 24},
+		{x + 71, y, 42, 24},
 		fmt.tprintf("%.3f", f64(r.rendered_frames) / RATE),
 		t.fg,
 		.Small,
 	)
-	label(c, {x + 137, y, 16, 24}, "s", t.dim, .Small)
-	label(c, {x + 175, y, 54, 24}, "Latency", t.dim, .Small)
-	figures(c, {x + 229, y, 52, 24}, fmt.tprint(r.latency_frames), t.fg, .Small)
-	label(c, {x + 286, y, 55, 24}, "frames", t.dim, .Small)
-	label(c, {x + 374, y, 48, 24}, "Tail", t.dim, .Small)
-	figures(c, {x + 422, y, 56, 24}, fmt.tprint(r.tail_frames), t.fg, .Small)
+	label(c, {x + 117, y, 12, 24}, "s", t.dim, .Small)
+	label(c, {x + 140, y, 51, 24}, "Latency", t.dim, .Small)
+	plugin_track_timing(c, x + 191, y, r.latency_frames, r.mix_latency_frames)
 	label(
 		c,
-		{x + 482, y, 82, 24},
-		"frames · cap" if r.tail_capped else "frames",
+		{x + 306, y, 44, 24},
+		"Tail cap" if r.tail_capped else "Tail",
 		t.caution if r.tail_capped else t.dim,
 		.Small,
 	)
+	plugin_track_timing(c, x + 350, y, r.tail_frames, r.mix_tail_frames)
+	if r.in_mix != nil {label(c, {x + 470, y, 99, 24}, "FX + mix (frames)", t.dim, .Small)}
 }
 
 @(private)
@@ -79,9 +99,10 @@ plugin_track_button :: proc(
 	glyph: Icon,
 	title: string,
 	enabled: bool,
+	primary := false,
 ) {
 	if enabled {
-		if action_button(c, b, glyph, title, cmd == .Add) {a^ = plugin_action(cmd)}
+		if action_button(c, b, glyph, title, primary) {a^ = plugin_action(cmd)}
 		return
 	}
 	fill(c, b, c.theme.rule)
@@ -96,39 +117,49 @@ plugin_track_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box) {
 	tracks := e.current.project.tracks
 	row := model.index(tracks, listen_id(&b.track))
 	if tool(c, {x + 13, y + 445, 26, 28}, .Left, false, row > 0) {a^ = plugin_action(.Track, -1)}
-	figures(c, {x + 42, y + 445, 28, 28}, fmt.tprint(row + 1), t.fg, .Body)
-	label(c, {x + 74, y + 445, 8, 28}, "/", t.soft, .Small)
-	label(c, {x + 86, y + 445, 28, 28}, fmt.tprint(len(tracks)), t.dim, .Body)
+	figures(c, {x + 39, y + 445, 22, 28}, fmt.tprint(row + 1), t.fg, .Small)
+	label(c, {x + 64, y + 445, 6, 28}, "/", t.soft, .Small)
+	label(c, {x + 73, y + 445, 23, 28}, fmt.tprint(len(tracks)), t.dim, .Small)
 	if tool(
 		c,
-		{x + 116, y + 445, 26, 28},
+		{x + 96, y + 445, 26, 28},
 		.Right,
 		false,
 		row + 1 < len(tracks),
 	) {a^ = plugin_action(.Track, 1)}
 	print_problem := plugin_track_problem(e, .Print)
-	sample_problem := plugin_track_problem(e, .Add)
+	sample_problem := plugin_track_problem(e, .Preview)
 	if row >= 0 {
-		fill(c, {x + 154, y + 447, 3, 24}, track_color(c, row))
-		fitted_label(c, {x + 165, y + 439, 257, 20}, tracks[row].name, t.fg, .Bold)
+		fill(c, {x + 128, y + 447, 3, 24}, track_color(c, row))
+		fitted_label(c, {x + 138, y + 439, 155, 20}, tracks[row].name, t.fg, .Bold)
 	}
-	detail := "Post-fader   ·   48 kHz   ·   Stereo"
+	detail := "Through Master  ·  48 kHz" if b.in_mix else "Post-fader  ·  48 kHz"
 	if sample_problem != "" {detail = sample_problem}
 	fitted_label(
 		c,
-		{x + 165, y + 459, 262, 20},
+		{x + 138, y + 459, 155, 20},
 		detail,
 		t.caution if sample_problem != "" else t.dim,
 		.Small,
 	)
+	for name, i in ([2]string{"Solo", "In mix"}) {
+		rect := Box{x + 301 + i * 62, y + 444, 61, 30}
+		active := b.in_mix == (i == 1)
+		hot := !active && over(c, rect)
+		fill(c, rect, t.focus if active else t.hover if hot else t.bg)
+		if active {fill(c, {rect.x, rect.y + 29, rect.w, 1}, t.accent)}
+		label(c, rect, name, t.accent if active else t.dim, .Bold, true)
+		if hot {a^ = plugin_action(.Scope, i)}
+	}
 	plugin_track_button(
 		c,
 		a,
 		{x + 434, y + 444, 132, 30},
 		.Print,
 		.Export,
-		"Print WAV",
+		"Print mix WAV" if b.in_mix else "Print WAV",
 		print_problem == "",
+		b.in_mix,
 	)
 	plugin_track_button(
 		c,
@@ -146,6 +177,7 @@ plugin_track_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box) {
 		.Add,
 		.Plus,
 		"Add sample",
-		sample_problem == "",
+		!b.in_mix && sample_problem == "",
+		true,
 	)
 }

@@ -1,42 +1,56 @@
-# Print a track or bus through a plug-in
+# Print a track or a full mix through a plug-in
 
-Use **Track** to process a mixer channel through a trusted CLAP or VST3 effect.
-For example, send several drum tracks to one return, select that return in Mixer,
-and print the combined sound. A return can have no clips of its own.
+Use **Track** to process one mixer channel through a trusted CLAP or VST3 effect.
+For example, send the drums to a return, select that return in Mixer and compare
+the processed drums alone with their sound in the song. The return can have
+no clips of its own.
 
 1. Select a mixer channel and open **Plug-ins** with **Cmd/Ctrl+Alt+P**.
    Verify the local module path before choosing **Open plug-in**.
    A [plug-in](plugins.md) runs in a separate process with your permissions.
-2. Choose **Track** with **Cmd/Ctrl+5**. Sig starts here when you open a compatible
-   effect from Mixer. Use the arrows beside the channel number or **Alt+Left/Right**
-   to switch tracks. If Master was selected, choose a track or bus first.
-3. Set the parameters or recall a preset. **Preview** plays a temporary render
+2. Choose **Track**. Sig starts here when you open a compatible effect from Mixer.
+   Use the arrows beside the channel number or **Alt+Left/Right** to switch
+   tracks. If Master was selected, choose a track or bus first.
+3. Choose **Solo** with **Cmd/Ctrl+5** or **In mix** with **Cmd/Ctrl+6**.
+   These choices affect the offline render only. The mixer stays unchanged.
+4. Set the parameters or recall a preset. **Preview** plays a temporary render
    through an available audio output. **Space** previews when the controls have
    focus, the parameter search is empty and live playing is off.
-4. Choose **Print WAV** with **Cmd/Ctrl+Shift+Enter** to write a new stereo file
-   under the project's `renders/` folder. The printed file stays outside the undo
-   history. Alternatively, **Add sample** with **Cmd/Ctrl+Enter** imports a new
-   project sound in one undoable edit. Both work without an audio device.
 
-Both actions reuse the last preview while the source, processor, settings and
-project remain unchanged. This preserves the exact take even for randomized
-effects. Changing a control or switching sources discards that preview.
+## Choose the output
+
+| Mode | What you hear | What you can keep |
+| --- | --- | --- |
+| **Solo** (default) | The processed channel alone, before its outgoing trims and downstream effects | **Print WAV** or **Add sample** |
+| **In mix** | The song with the processed channel routed through its original outputs, sends and Master | **Print mix WAV** |
+
+**Cmd/Ctrl+Shift+Enter** prints a new stereo WAV under the project's `renders/`
+folder. Full mix filenames start with `mix-`. Printed files stay outside the
+undo history. In Solo, **Cmd/Ctrl+Enter** adds a separate project sample in one
+undoable edit. Printing and adding a sample both work without an audio device.
+
+Both actions reuse the last preview while the source, mode, processor, settings
+and project remain unchanged. This preserves the exact take even for randomized
+effects. Changing a control or switching modes discards that preview.
 Press **Esc** to cancel a render. If the project changes, reopen **Plug-ins**
 to work with the new revision. The original routing and clips stay intact.
 
-## What you hear
+## Signal path and duration
 
-Sig renders the saved arrangement from the beginning, including incoming sends,
-channel inserts, gain, pan and automation. The tap follows the channel fader and
-precedes its outgoing send and output trims. Downstream buses and Master inserts
-are excluded. Saved mutes and solos apply. Temporary listening filters and the
-transport loop have no effect on the print.
+Sig renders the saved arrangement from the beginning. The plug-in receives the
+selected channel after its incoming sends, inserts, gain, pan and automation.
+**In mix** replaces that channel's signal with the processed audio once. Other
+channels and downstream effects, including Master inserts, remain in the mix.
+Saved mutes and solos apply. Temporary listening filters and the transport loop
+have no effect on a print.
 
 The output is stereo 48 kHz PCM16. Sig compensates for the external effect's
 reported latency and includes up to ten seconds of its tail. Preview shows the
-duration in seconds, plus latency and tail in frames. **cap** marks a truncated
+duration in seconds and the latency and tail in frames. In mix, each pair lists
+the plug-in first and the mixer second. **Tail cap** marks a truncated plug-in
 tail. For clipped frames, reduce the level and render again.
 
 **Preview** and **Add sample** accept up to 16 MiB, about 87.38 seconds including
-the tail. **Print WAV** accepts up to ten minutes including tails. The final
-duration can depend on the processor, so Sig checks it again during rendering.
+tails. Both print modes accept up to ten minutes including tails. The final
+duration can depend on the effect and downstream processors, so Sig checks it
+again during rendering.

@@ -180,6 +180,22 @@ modal_plugin_rows :: proc(t: ^testing.T, c: ^Canvas) {
 	   path != "" && c.scale == 1 {
 		testing.expect(t, screenshot(c, path))
 	}
+	b.in_mix = true
+	notice(
+		&b.status,
+		"4194293 clipped  ·  renders/mix-parallel-drum-ret-r2147483647-1893274589193876543.wav",
+		true,
+	)
+	b.staged.reply.in_mix = true
+	b.staged.reply.mix_latency_frames = audio.MAX_COMPENSATION_FRAMES
+	b.staged.reply.mix_tail_frames = 2_000_000
+	c.mx, c.my = panel.x + 760, panel.y + 513
+	plugin_draw(c, &e, &a)
+	testing.expect(t, a.op == .None && b.params.first == 21)
+	if path := os.get_env("SIG_PLUGIN_MIX_DENSE_SNAPSHOT", context.temp_allocator);
+	   path != "" && c.scale == 2 {
+		testing.expect(t, screenshot(c, path))
+	}
 }
 
 @(private)

@@ -144,7 +144,7 @@ plugin_track_limits :: proc(t: ^testing.T) {
 plugin_test_tracks :: proc(t: ^testing.T, e: ^Editor, c: ^Canvas) -> bool {
 	if !edit(
 		e,
-		`{"op":"track.create","id":"parallel","name":"Drum return"},{"op":"mixer.send","track":"kit","output":"parallel","gain_db":-6}`,
+		`{"op":"track.create","id":"parallel","name":"Drum return"},{"op":"mixer.send","track":"kit","output":"parallel","gain_db":-6},{"op":"mixer.set","track":"parallel","gain_db":-4,"pan":0.25}`,
 	) {testing.expect(t, false); return false}
 	reveal_panel(e, .Mixer)
 	mix_focus(e, model.index(e.current.project.tracks, "parallel"))
@@ -178,11 +178,12 @@ plugin_test_tracks :: proc(t: ^testing.T, e: ^Editor, c: ^Canvas) -> bool {
 		testing.expect(t, b.input == .Track)
 		plugin_key(e, {key = s.K_LEFT, mod = s.KMOD_ALT})
 		testing.expect(t, listen_id(&b.track) != "parallel")
-		c.mx, c.my = panel.x + PLUGIN_SPLIT + 126, panel.y + 458
+		c.mx, c.my = panel.x + PLUGIN_SPLIT + 106, panel.y + 458
 		action := draw(c, e)
 		if !testing.expect(t, action == plugin_action(.Track, 1)) {return false}
 		plugin_press(c, e, action, false, false)
 		testing.expect(t, listen_id(&b.track) == "parallel")
+		if !plugin_test_in_mix(t, e, c, format) {return false}
 		// Direct printing is an offline action. Neither preview nor an audio
 		// device is required, and the saved mix stays at the same revision.
 		e.device = false

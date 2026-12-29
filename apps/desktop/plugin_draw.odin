@@ -493,6 +493,7 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		if b.job.task == .Inspect {msg = "Opening plug-in…"}
 		if b.job.task == .Save {msg = "Saving state…"}
 		if b.job.task == .Print {msg = "Printing post-fader WAV…"}
+		if b.job.in_mix {msg = "Printing mix WAV…" if b.job.task == .Print else "Rendering mix preview…"}
 		cancel := "Cancel"
 		if b.job.task == .Window {
 			fill(c, {x + 1, y + 483, 858, 62}, c.theme.strip)
@@ -535,23 +536,24 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		if ready {hint = "Tab   Focus     ·     ← →   Adjust     ·     Enter   Value     ·     Right-click   Reset"}
 		if ready && plugin_input_available(b, .Track) && plugin_current(e) {
 			hint =
-				"Tab   Focus    ·    ← →   Adjust    ·    Enter   Value    ·    " +
+				"Tab   Focus   ·   ← →   Adjust   ·   Enter   Value   ·   " +
 				PRIMARY +
-				"5   Track"
+				"5   Solo   ·   " +
+				PRIMARY +
+				"6   In mix"
 			if b.input == .Track {
-				hint = "Alt ← →   Track"
-				if plugin_track_problem(e, .Print) == "" {
-					hint = "Alt ← →   Track     ·     " + PRIMARY + "Shift Enter   Print WAV"
-				}
-				if e.device &&
-				   b.controls &&
-				   b.params.query.buf_len == 0 &&
-				   plugin_track_problem(e, .Preview) == "" {
-					hint =
-						"Alt ← →   Track     ·     Space   Preview     ·     " +
-						PRIMARY +
-						"Shift Enter   Print WAV"
-				}
+				mode := "5   Solo" if b.in_mix else "6   In mix"
+				preview :=
+					"   ·   Space   Preview" if e.device && b.controls && b.params.query.buf_len == 0 && plugin_track_problem(e, .Preview) == "" else ""
+				print :=
+					"   ·   " + PRIMARY + "Shift Enter   Print" if plugin_track_problem(e, .Print) == "" else ""
+				hint = fmt.tprintf(
+					"Alt ← →   Track   ·   %s%s%s%s",
+					PRIMARY,
+					mode,
+					preview,
+					print,
+				)
 			}
 		}
 		label(c, {x + 16, y + 492, 558, 43}, hint, c.theme.dim, .Caption)

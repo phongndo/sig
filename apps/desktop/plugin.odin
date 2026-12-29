@@ -55,6 +55,7 @@ Plugin_Browser :: struct {
 	clip_len, revision:         int,
 	track:                      Mixer_Id,
 	track_count:                int,
+	in_mix:                     bool,
 	inode:                      u128,
 	modified:                   time.Time,
 	input:                      Plugin_Input,
@@ -251,10 +252,10 @@ plugin_input_available :: proc(b: ^Plugin_Browser, input: Plugin_Input) -> bool 
 }
 
 @(private)
-plugin_input :: proc(b: ^Plugin_Browser, input: Plugin_Input) {
-	if !plugin_input_available(b, input) || b.input == input {return}
+plugin_input :: proc(b: ^Plugin_Browser, input: Plugin_Input, in_mix := false) {
+	if !plugin_input_available(b, input) || b.input == input && b.in_mix == in_mix {return}
 	plugin_unstage(b)
-	b.input = input
+	b.input, b.in_mix = input, input == .Track && in_mix
 	b.status = {}
 }
 
@@ -373,7 +374,10 @@ plugin_render :: proc(e: ^Editor, task: Plugin_Task) {
 	}
 	if task == .Print && b.input != .Track {return}
 	if b.input == .Track {
-		if why := plugin_track_problem(e, task); why != "" {notice(&b.status, why, true); return}
+		if why := plugin_track_problem(e, task); why != "" {
+			notice(&b.status, why, !b.in_mix || task != .Add)
+			return
+		}
 	}
 	if !plugin_input_available(b, b.input) ||
 	   ((b.input == .Sample || b.input == .Lane) && source < 0) {
@@ -389,9 +393,11 @@ plugin_render :: proc(e: ^Editor, task: Plugin_Task) {
 		switch b.input {
 		case .Track:
 			job.track = strings.clone(listen_id(&b.track))
+			job.in_mix = b.in_mix
 			job.inode, job.modified = b.inode, b.modified
 			track := e.current.project.tracks[model.index(e.current.project.tracks, job.track)]
 			job.filename = plugin_filename(track.name, r.name)
+			if job.in_mix {job.filename = fmt.aprintf("mix-%s", job.filename)}
 		case .Lane, .Pattern:
 			job.clip = strings.clone(string(b.clip[:b.clip_len]))
 			if b.input == .Lane {job.lane = strings.clone(e.current.project.samples[source].id)}
@@ -424,6 +430,7 @@ plugin_render :: proc(e: ^Editor, task: Plugin_Task) {
 	   prior.root == job.root &&
 	   prior.revision == job.revision &&
 	   prior.track == job.track &&
+	   prior.in_mix == job.in_mix &&
 	   prior.path == job.path &&
 	   prior.id == job.id &&
 	   prior.settings == job.settings &&
@@ -447,6 +454,7 @@ plugin_render :: proc(e: ^Editor, task: Plugin_Task) {
 
 @(private)
 plugin_commit :: proc(e: ^Editor, job: ^Plugin_Job) -> bool {
+	if job.in_mix {return false}
 	id := fresh_id(e.current.project.samples, "bounce", job.revision)
 	args := encode(struct {
 		path, id:          string,
@@ -552,6 +560,7 @@ plugin_poll :: proc(e: ^Editor) -> bool {
 		plugin_release(b.page)
 		b.page = job
 		if (len(job.state) == 0 && b.input != .Track) || !plugin_input_available(b, b.input) {
+			b.in_mix = false
 			b.input = .Sample
 			if !plugin_input_available(b, .Sample) {
 				if plugin_input_available(

@@ -487,12 +487,12 @@ monitor_run :: proc(job: ^Monitor_Job) -> string {
 	if !os.is_absolute_path(cli) ||
 	   !os.is_file(cli) {return "Install the matching Sig CLI beside the editor"}
 	state_path := ""
-	dir, err := os.mkdir_temp("", "sig-instrument-*", context.allocator)
-	if err != nil {return "Cannot stage instrument state"}
+	dir, err := os.mkdir_temp("", "sig-monitor-*", context.allocator)
+	if err != nil {return "Cannot stage plug-in state"}
 	defer os.remove_all(dir)
 	when ODIN_OS != .Windows {
 		if os.chmod(dir, {.Read_User, .Write_User, .Execute_User}) !=
-		   nil {return "Cannot secure instrument state"}
+		   nil {return "Cannot secure plug-in state"}
 	}
 	staged := fmt.aprintf("%s/capture.sigstate", dir)
 	if len(job.state) > 0 {
@@ -581,7 +581,7 @@ monitor_supervise :: proc(
 			)
 		}
 		why := ""
-		if wait_err != .Timeout {why = "Lost the instrument process"}
+		if wait_err != .Timeout {why = "Lost the plug-in process"}
 		if !stopping && sync.atomic_load(&p.stop) {
 			since, stopping = time.tick_now(), true
 		}
@@ -591,7 +591,9 @@ monitor_supervise :: proc(
 				if sync.atomic_load(&save.cancel) {why = "Cancelled"}
 				if time.tick_since(since) >
 				   save_timeout {why = "Saving live instrument state timed out"}
-			} else if time.tick_since(since) > 250 * time.Millisecond {why = "Instrument stopped"}
+			} else if time.tick_since(since) > 250 * time.Millisecond {
+				why = "Effect stopped" if job.audition else "Instrument stopped"
+			}
 		} else {
 			if next := sync.atomic_load(&p.progress); next != progress {
 				if !playing {bridge.unlink(&job.region)}
@@ -599,11 +601,11 @@ monitor_supervise :: proc(
 			}
 			if playing && time.tick_since(since) > 2 * time.Second ||
 			   time.tick_since(since) > 30 * time.Second {
-				why = "Instrument stopped responding"
+				why =
+					"Effect process stopped responding" if job.audition else "Instrument stopped responding"
 			}
 		}
 		if why != "" {
-			if job.audition {why = "Effect process stopped responding"}
 			_ = os.process_kill(child)
 			_, _ = os.process_wait(child, 2 * time.Second)
 			return why

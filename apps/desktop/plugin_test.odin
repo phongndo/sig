@@ -660,24 +660,36 @@ plugin_watchdog :: proc(t: ^testing.T, e: ^Editor) -> bool {
 	if !testing.expect(t, err == nil) {return false}
 	defer os.close(read)
 	defer os.close(write)
-	for want, i in ([4]string{"Instrument stopped", "Instrument stopped responding", "Saving live instrument state timed out", "Cancelled"}) {
+	cases := [?]struct {
+		listen, stop, capture, cancel: bool,
+		want:                          string,
+	} {
+		{false, true, false, false, "Instrument stopped"},
+		{false, false, false, false, "Instrument stopped responding"},
+		{false, true, true, false, "Saving live instrument state timed out"},
+		{false, true, true, true, "Cancelled"},
+		{true, true, false, false, "Effect stopped"},
+		{true, false, false, false, "Effect process stopped responding"},
+	}
+	for check in cases {
 		region, ok := bridge.create(128, 120_000, nil)
 		if !testing.expect(t, ok) {return false}
 		job := Monitor_Job {
-			region = region,
+			region   = region,
+			audition = check.listen,
 		}
 		defer bridge.close(&job.region)
 		args := []string{cli, "mcp", "--project", e.root}
 		child, why := os.process_start({command = args, stdin = read})
 		if !testing.expect(t, why == nil) {return false}
 		save := Plugin_Job {
-			cancel = i == 3,
+			cancel = check.cancel,
 		}
-		if i >= 2 {job.capture = &save}
-		job.region.page.stop = i != 1
+		if check.capture {job.capture = &save}
+		job.region.page.stop = check.stop
 		job.region.page.progress = 1
 		result := monitor_supervise(&job, child, 50 * time.Millisecond)
-		if !testing.expect_value(t, result, want) {return false}
+		if !testing.expect_value(t, result, check.want) {return false}
 	}
 	return true
 }

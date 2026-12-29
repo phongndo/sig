@@ -100,6 +100,13 @@ stop_row_axis :: proc(e: ^Editor, axis: ^Row_Axis) {
 stop_rows :: proc(e: ^Editor) {
 	stop_row_axis(e, &e.nav.tracks)
 	stop_row_axis(e, &e.nav.keys)
+	if v := &e.nav.step_motion;
+	   v.has_paint && !v.dragging && (v.offset != v.painted || v.goal != v.offset) {
+		if r := sequencer_dock_rows(e); r.v != nil {
+			scroll_direct(v, v.painted, rows_limit(r))
+			r.first^ = rows_first(r)
+		}
+	}
 }
 
 advance_rows :: proc(c: ^Canvas, e: ^Editor, axis: ^Row_Axis, now: u64 = 0) {

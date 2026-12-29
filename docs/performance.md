@@ -514,6 +514,15 @@ window. With one track on the same Mac at 1×, 360 frames after 20 warmups
 took 0.573 ms median, 0.603 ms p95, 0.635 ms p99 and 0.660 ms maximum.
 The [scan cost](loudness.md) is measured separately.
 
+For the step sequencer, `main.navigation_clipped_rows` moves a 64-sound
+grid vertically by half a point per packet at 2× and compares each visible
+pixel in a column with the previous frame. It also checks a button press
+mid-flick and dragging beyond the panel edge at 1×, 2× and 3×.
+In the optimized build on the same Mac, 360 timed frames after 20 warmups
+inside a 790 × 396 software panel took 116 µs median, 123 µs p95 and
+133 µs p99 at 1×, and 246 µs median, 264 µs p95 and 286 µs p99 at 2×.
+This measures input routing, drawing the panel and flushing SDL.
+
 ### First gesture after opening the palette
 
 `main.palette_flick_cadence` opens Commands and immediately replays a

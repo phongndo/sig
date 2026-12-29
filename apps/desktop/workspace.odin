@@ -349,7 +349,6 @@ draw_panels :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		case .Sequencer, .Roll, .Mixer:
 			e.view, _ = panel_view(p)
 			panel := layout(c, e)
-			if p == .Sequencer {e.nav.step_height = panel.pad_height}
 			detail(c, e, panel, &tmp)
 			if p == .Roll && e.roll.menu != .Closed {roll_popup(c, e, panel, &tmp)}
 		case .Sounds:
@@ -912,6 +911,7 @@ panel_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool, mod:
 			(a.op == .Move || a.op == .Seek && (double || mod & s.KMOD_SHIFT != {}))
 		if st.focus != g.active && !defer_focus {choose_view(e, g.active)}
 		if g.active == .Mixer && !right && rows_press(c, mixer_list(&e.mix)) {return}
+		if g.active == .Sequencer && !right && rows_press(c, sequencer_dock_rows(e), PAD) {return}
 		v := enter_panel(c, g.active, panel_bounds(g.active, g.rect), false)
 		defer leave_panel(c, v, false)
 		press(c, e, a, right, mod, double)
@@ -925,6 +925,10 @@ panel_motion :: proc(c: ^Canvas, e: ^Editor) {
 	if e.settings.active {settings_motion(c, e); return}
 	if e.plugin.active {plugin_motion(c, e); return}
 	if browser_scroll_motion(c, e) {return}
+	if e.nav.step_motion.dragging {
+		if !rows_motion(c, sequencer_dock_rows(e)) {e.nav.step_motion.dragging = false}
+		return
+	}
 	if e.mix.list.dragging {
 		if !e.space.geometry.visible[.Mixer] ||
 		   !rows_motion(c, mixer_list(&e.mix)) {e.mix.list.dragging = false}
@@ -998,16 +1002,7 @@ panel_scroll :: proc(c: ^Canvas, e: ^Editor, direction: int, dy: f64 = 0, dx: f6
 		case .Roll:
 			if !precise {dispatch(e, {op = .Octave, delta = dir})}
 		case .Sequencer:
-			if precise {
-				dir = surface_steps(
-					&c.wheel,
-					&e.grid.row,
-					dy,
-					max(19, e.nav.step_height),
-					len(e.grid.rows) - 1,
-				)
-			}
-			if dir != 0 {dispatch(e, {op = .Row, delta = -dir})}
+			sequencer_scroll(c, e, dy if dy != 0 else f64(dir), s.GetTicks())
 		}
 	}
 }

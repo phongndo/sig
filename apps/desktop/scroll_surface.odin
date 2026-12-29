@@ -140,8 +140,11 @@ grip_wheel :: proc(c: ^Canvas, e: ^Editor, mod: s.Keymod, interrupted: uintptr) 
 			if v.goal != v.offset || interrupted == uintptr(v) {mixer_stop(m)}
 			return
 		}
-		if e.space.geometry.visible[.Mixer] &&
-		   over(c, m.list_area) {r = mixer_list(m)} else {r = browser_dock_rows(e)}
+		if e.space.geometry.visible[.Mixer] && over(c, m.list_area) {
+			r = mixer_list(m)
+		} else if steps := sequencer_dock_rows(e); steps.v != nil && over(c, steps.view) {
+			r = steps
+		} else {r = browser_dock_rows(e)}
 	}
 	v := r.v
 	if v == nil || v.dragging || v.goal == v.offset && interrupted != uintptr(v) {return}

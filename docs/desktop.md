@@ -136,8 +136,8 @@ Point at a beat before zooming. The beat stays under the pointer until
 the view reaches an edge. A pinch uses the pointer position at the start
 of the gesture on systems that supply SDL pinch events. Wheel zoom
 works with a mouse or trackpad. Fractional horizontal movement pans
-continuously. Scroll vertically between tracks or pitches. Both panels
-show partial rows as they cross the edge. A mouse wheel notch travels
+continuously. Scroll vertically between tracks, piano pitches or sequencer
+sounds. Each panel shows partial rows as they cross the edge. A mouse wheel notch travels
 one row. Press to stop on the row you see. Keyboard navigation reveals the
 whole target row. Resizing the panel preserves the fraction in view.
 
@@ -167,7 +167,11 @@ fraction arrive in the same direction before anything moves on screen,
 both count. A reversal starts at the last visible position. When SDL
 provides device IDs this applies only to the wheel or pad that started it.
 With fine-resolution wheels in the sequencer or workspace menu,
-fractions add up to one row per detent. Lua panels use 24 points per
+fractions add up to one row per detent. In a long sequencer, swipe
+over the pads, turn the wheel or drag the scrollbar. Scrolling leaves
+the active sound, live keys and velocity lane alone. If the selected
+row is offscreen, Down picks the first fully visible sound and Up picks
+the last. Lua panels use 24 points per
 detent. A whole unit in a recent fractional burst over BPM leaves tempo
 alone. SDL can report a shared device ID and cannot always distinguish
 an isolated whole unit from a physical wheel notch.

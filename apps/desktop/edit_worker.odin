@@ -59,15 +59,15 @@ Edit_Job :: struct {
 }
 
 Edit_Feedback :: struct {
-	arena:           vm.Arena,
-	apply:           proc(_: ^Editor, _: rawptr),
-	data:            rawptr,
-	clip, row, page: int,
-	timeline, piano: Time_Window,
-	keys, tracks:    f64,
-	view:            View,
-	take_through:    u64,
-	restore_audio:   bool,
+	arena:               vm.Arena,
+	apply:               proc(_: ^Editor, _: rawptr),
+	data:                rawptr,
+	clip, row, page:     int,
+	timeline, piano:     Time_Window,
+	keys, tracks, steps: f64,
+	view:                View,
+	take_through:        u64,
+	restore_audio:       bool,
 }
 
 edit_busy :: proc(e: ^Editor) -> bool {return e.writes.job != nil}
@@ -168,6 +168,7 @@ submit_edit :: proc(e: ^Editor, method, args: string, capture: ^Preset_Data = ni
 	f := &w.feedback
 	f.clip, f.row, f.page, f.view = e.grid.clip_index, e.grid.row, e.grid.page, e.view
 	f.timeline, f.piano = e.nav.timeline, e.nav.piano
+	f.steps = e.nav.step_motion.offset
 	f.keys, f.tracks = e.nav.keys.motion.offset, e.nav.tracks.motion.offset
 	j.worker = thread.create_and_start_with_poly_data(j, edit_worker)
 	if j.worker == nil {
@@ -254,6 +255,7 @@ edit_poll :: proc(e: ^Editor, closing := false) -> bool {
 			f.page == e.grid.page &&
 			f.timeline == e.nav.timeline &&
 			f.piano == e.nav.piano &&
+			f.steps == e.nav.step_motion.offset &&
 			f.keys == e.nav.keys.motion.offset &&
 			f.tracks == e.nav.tracks.motion.offset &&
 			!e.nav.pinching

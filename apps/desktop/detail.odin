@@ -227,21 +227,24 @@ step_mark :: proc(c: ^Canvas, pad: Box, base, col: u32, v: Step_View) {
 
 steps :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action, step: int) {
 	g := &e.grid
-	visible := max(1, (l.velocity - l.pad_top) / l.pad_height)
-	follow_row(g, visible)
-	if len(g.rows) > visible {
-		if tool(c, {LEFT - 65, l.pad_top - 27, 24, 24}, .Left) {a^ = {
+	r := sequencer_rows(e, SIDE, 0, c.w - SIDE, l)
+	if r.v == nil {return}
+	if rows_limit(r) > 0 {
+		if tool(c, {LEFT - 65, l.pad_top - 27, 24, 24}, .Up) {a^ = {
 				op    = .Row,
 				delta = -1,
 			}}
-		if tool(c, {LEFT - 36, l.pad_top - 27, 24, 24}, .Right) {a^ = {
+		if tool(c, {LEFT - 36, l.pad_top - 27, 24, 24}, .Down) {a^ = {
 				op    = .Row,
 				delta = 1,
 			}}
 	}
 	beat, columns := beat_ticks(e) / STEP, page_steps(g)
-	for i in g.first ..< min(len(g.rows), g.first + visible) {
-		y := l.pad_top + (i - g.first) * l.pad_height
+	sequencer_follow(e, r)
+	paint := rows_begin(c, r, PAD)
+	defer rows_end(c, r, paint)
+	for i in paint.first ..< paint.end {
+		y := paint.y + (i - paint.first) * r.step
 		b := Box{SIDE, y, GUTTER, l.pad_height}
 		col := sample_color(c, i)
 		active := i == g.row

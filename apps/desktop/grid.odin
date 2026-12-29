@@ -105,10 +105,6 @@ reindex :: proc(g: ^Grid, p: ^model.Project) {
 	}
 }
 
-follow_row :: proc(g: ^Grid, visible: int) {
-	g.first = clamp(g.first, max(0, g.row - visible + 1), g.row)
-	g.first = min(g.first, max(0, len(g.rows) - visible))
-}
 
 Box :: struct {
 	x, y, w, h: int,

@@ -9,7 +9,7 @@ import "core:testing"
 import s "vendor:sdl3"
 import "vendor:sdl3/ttf"
 
-@(private = "file")
+@(private)
 row_fixture :: proc(e: ^Editor) {
 	p := new(model.Project, context.temp_allocator)
 	p.tempo_milli = 120000
@@ -283,6 +283,7 @@ navigation_clipped_rows :: proc(t: ^testing.T) {
 		}
 	}
 	scroll_row_pixels(t, &c)
+	verify_sequencer_rows(t, &c)
 	when #config(SIG_FRAME_BENCH, false) {benchmark_row_motion(t, &c, e)}
 }
 
@@ -451,7 +452,8 @@ scroll_row_pixels :: proc(t: ^testing.T, c: ^Canvas) {
 	defer free(e)
 	row_fixture(e)
 	defer delete(e.grid.rows)
-	for panel in ([2]ws.Panel{.Arrangement, .Roll}) {
+	for panel in ([3]ws.Panel{.Arrangement, .Roll, .Sequencer}) {
+		if panel == .Sequencer {sequencer_fixture(e)}
 		r := e.space.geometry.panel_rects[panel]
 		prev: [192][3]u8
 		for i in 0 ..= 60 {
@@ -471,7 +473,7 @@ scroll_row_pixels :: proc(t: ^testing.T, c: ^Canvas) {
 			a: Action
 			if panel == .Arrangement {arrangement(c, e, l, &a)} else {detail(c, e, l, &a)}
 			leave_panel(c, saved, true)
-			x := r.x + 1 if panel == .Arrangement else r.x + 20
+			x := r.x + 1 if panel == .Arrangement else r.x + 8 if panel == .Sequencer else r.x + 20
 			top := r.y + (LANES - HEADER if panel == .Arrangement else l.pad_top)
 			rect := s.Rect{i32(x * 2), i32(top * 2), 1, len(prev)}
 			surf := s.RenderReadPixels(c.renderer, &rect)

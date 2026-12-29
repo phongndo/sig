@@ -163,7 +163,7 @@ draw_scroll_bar :: proc(c: ^Canvas, b: Scroll_Bar, dragging: bool) {
 	if b.limit <= 0 {return}
 	hot := dragging || over(c, b.track)
 	w := 5 if hot else 3
-	x := b.track.x + b.track.w - 3 - w
+	x := b.track.x + b.track.w - min(3, (b.track.w - w) / 2) - w
 	fill(c, {x, b.track.y, w, b.track.h}, c.theme.rule)
 	fill(c, {x, b.thumb.y, w, b.thumb.h}, c.theme.accent if hot else c.theme.soft)
 }

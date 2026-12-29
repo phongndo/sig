@@ -16,8 +16,14 @@ rows_limit :: proc(r: List_Rows) -> int {
 	return max(0, r.count * r.step - r.view.h)
 }
 
-rows_bar :: proc(r: List_Rows) -> Scroll_Bar {
-	return scroll_bar(r.view, r.count * r.step, r.v.offset)
+rows_bar :: proc(r: List_Rows, width := 12) -> Scroll_Bar {
+	bar := scroll_bar(r.view, r.count * r.step, r.v.offset)
+	if width < bar.track.w {
+		bar.track.x += bar.track.w - width
+		bar.track.w = width
+		bar.thumb.x, bar.thumb.w = bar.track.x, width
+	}
+	return bar
 }
 
 @(private)
@@ -80,10 +86,10 @@ rows_wheel :: proc(c: ^Canvas, r: List_Rows, dy: f64, now: u64) -> bool {
 	return true
 }
 
-rows_press :: proc(c: ^Canvas, r: List_Rows) -> bool {
+rows_press :: proc(c: ^Canvas, r: List_Rows, rail := 12) -> bool {
 	if r.v == nil || !over(c, r.view) {return false}
 	rows_sync(r)
-	if !scroll_press(r.v, rows_bar(r), c.mx, c.my) {return false}
+	if !scroll_press(r.v, rows_bar(r, rail), c.mx, c.my) {return false}
 	r.first^ = rows_first(r)
 	return true
 }
@@ -104,7 +110,7 @@ Rows_Paint :: struct {
 
 // Clip to a nested SDL viewport. Labels can still set independent clip
 // rectangles, including inside the already translated Sounds dock.
-rows_begin :: proc(c: ^Canvas, r: List_Rows) -> Rows_Paint {
+rows_begin :: proc(c: ^Canvas, r: List_Rows, rail := 12) -> Rows_Paint {
 	rows_sync(r)
 	r.v.paint_scale = c.scale
 	// Precise motion or a second detent may have advanced offset since
@@ -123,7 +129,7 @@ rows_begin :: proc(c: ^Canvas, r: List_Rows) -> Rows_Paint {
 		end   = min(r.count, (offset + view.h + r.step - 1 + int(extra_px != 0)) / r.step),
 		y     = view.y - offset % r.step,
 		w     = view.w,
-		bar   = rows_bar(r),
+		bar   = rows_bar(r, rail),
 	}
 	if d.bar.limit > 0 {d.w -= d.bar.track.w}
 	clipped := extra_px != 0 || d.y != view.y || (d.end - d.first) * r.step > view.h
@@ -333,6 +339,8 @@ lists_animating :: proc(e: ^Editor) -> bool {
 	if e.space.geometry.visible[.Arrangement] &&
 	   e.nav.tracks.motion.goal != e.nav.tracks.motion.offset {return true}
 	if e.space.geometry.visible[.Mixer] && mixer_animating(&e.mix) {return true}
+	if e.nav.step_motion.goal != e.nav.step_motion.offset &&
+	   sequencer_dock_rows(e).v != nil {return true}
 	if e.space.geometry.visible[.Roll] &&
 	   e.grid.pattern != nil &&
 	   len(e.grid.rows) > 0 &&
@@ -345,6 +353,7 @@ cancel_lists :: proc(e: ^Editor) {
 	mixer_stop(&e.mix)
 	views := [?]^List_Scroll {
 		&e.mix.list,
+		&e.nav.step_motion,
 		&e.browser.project_scroll,
 		&e.browser.library_scroll,
 		&e.settings.devices,

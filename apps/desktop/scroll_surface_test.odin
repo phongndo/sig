@@ -132,13 +132,17 @@ scroll_surface_ownership :: proc(t: ^testing.T) {
 	group.active = .Sequencer
 	reindex(&e.grid, &p)
 	defer delete(e.grid.rows)
-	e.nav.step_height = 22
+	g.visible[.Mixer] = false
+	g.visible[.Sequencer], g.panel_rects[.Sequencer] = true, group.rect
+	e.grid.pattern = &model.Pattern{}
+	ev.mouse_y = 220
 	ev.y = -0.2
 	navigation_wheel(&c, &e, ev, {}, .Contact)
 	testing.expect_value(t, e.grid.row, 0)
 	ev.integer_y, ev.y = SCROLL_CHANGED, -2
 	navigation_wheel(&c, &e, ev, {}, .Contact)
-	testing.expect_value(t, e.grid.row, 1)
+	testing.expect_value(t, e.grid.row, 0)
+	testing.expect(t, abs(e.nav.step_motion.offset - 22) < 0.001)
 	names: [20]string
 	e.space.menu, e.space.names = true, names[:]
 	ev.integer_y, ev.y = SCROLL_BEGAN, -0.1
@@ -210,6 +214,8 @@ scroll_unphased_surface :: proc(t: ^testing.T) {
 	g.group_count = 1
 	group := &g.groups[0]
 	group.rect, group.active = {0, HEADER, 1000, 600}, .Sequencer
+	g.visible[.Sequencer], g.panel_rects[.Sequencer] = true, group.rect
+	e.grid.pattern = &model.Pattern{}
 	ev := s.MouseWheelEvent {
 		mouse_x = 120,
 		mouse_y = 210,
@@ -222,7 +228,8 @@ scroll_unphased_surface :: proc(t: ^testing.T) {
 		horizontal.x, horizontal.y = 0.125, 0
 		navigation_wheel(&c, e, horizontal, {})
 	}
-	testing.expect_value(t, e.grid.row, 1)
+	testing.expect_value(t, e.grid.row, 0)
+	testing.expect_value(t, e.nav.step_motion.offset, f64(19))
 	group.active = .Custom1
 	e.space.block_limit[0] = 400
 	for _ in 0 ..< 8 {navigation_wheel(&c, e, ev, {})}

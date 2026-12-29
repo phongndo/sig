@@ -25,6 +25,7 @@ Icon :: enum {
 	Folder,
 	Left,
 	Right,
+	Up,
 	Down,
 	Grid,
 	Piano,
@@ -163,8 +164,8 @@ icon_distance :: proc(i: Icon, x0, y: f32) -> f32 {
 		return min(bar, rect(x, y, stroke, edge)) if i == .Plus else bar
 	case .Left, .Right:
 		return seg(x if i == .Right else -x, ay, -2.75, 5.5, 2.75, 0) - stroke
-	case .Down:
-		return seg(ax, y, 5.5, -2.75, 0, 2.75) - stroke
+	case .Up, .Down:
+		return seg(ax, y if i == .Down else -y, 5.5, -2.75, 0, 2.75) - stroke
 	case .Grid:
 		return min(rect(ax - 5.5, ay - 3, 1.75, 2), rect(x, ay - 3, 1.75, 2))
 	case .Piano:

@@ -721,7 +721,11 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		if e.view == .Roll {focus_pitch(e)}
 	case .Row:
 		reset_selection(e)
-		g.row = clamp(g.row + a.delta, 0, max(0, len(g.rows) - 1))
+		if r := sequencer_dock_rows(e); e.view == .Steps && r.v != nil {
+			g.row = clamp(rows_key_target(r, g.row, a.delta), 0, r.count - 1)
+			rows_reveal(r, g.row)
+			e.nav.step_sound = g.row
+		} else {g.row = clamp(g.row + a.delta, 0, max(0, len(g.rows) - 1))}
 		if e.view == .Roll {focus_pitch(e)}
 	case .Column:
 		g.column = clamp(g.column + a.delta, 0, max(0, page_steps(g) - 1))

@@ -21,7 +21,8 @@ Navigation :: struct {
 	target:          ws.Panel,
 	anchor:          f64,
 	hold_follow:     u64,
-	step_height:     int,
+	step_motion:     List_Scroll,
+	step_sound:      int,
 }
 
 // Wheel and pinch packets can share an event pump with a press. Keep

@@ -14,7 +14,10 @@ icon_position :: proc(glyph: Icon, scale: int) -> (x, y: int) {
 // Use the SDL lifetime of software_canvas. Pass -define:SIG_ICON_SHEET=path.png
 // to review the atlas with all three densities at their native resolution.
 verify_icons :: proc(t: ^testing.T, c: ^Canvas) {
-	if !testing.expect(t, configure_snapshot(c, 1060, 680, 1)) {return}
+	if !testing.expect(
+		t,
+		configure_snapshot(c, 1060, max(680, 24 + 108 * (1 + int(max(Icon)) / 7)), 1),
+	) {return}
 	sheet :: #config(SIG_ICON_SHEET, "")
 	fill(c, {0, 0, c.w, c.h}, 0x14161a)
 	for glyph in Icon {

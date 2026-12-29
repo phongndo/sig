@@ -127,8 +127,7 @@ settings_waiting :: proc(e: ^Editor) -> bool {
 	return(
 		transport_running(&e.rt) ||
 		e.swap.active ||
-		e.signature.open ||
-		e.midi.menu ||
+		picker_open(e) ||
 		e.browser.audition ||
 		(e.browser.worker != nil && e.browser.job.path != "") ||
 		(e.plugin.worker != nil && e.plugin.job != nil && e.plugin.job.task == .Preview) \

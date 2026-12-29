@@ -19,6 +19,7 @@ Editor :: struct {
 	arranged_ticks:                              int,
 	recording_view:                              bool,
 	signature:                                   Signature_Edit,
+	channel:                                     Channel_Choice,
 	recorder:                                    Recorder,
 	measurement:                                 ^Measurement,
 	settings:                                    Settings_State,
@@ -143,6 +144,8 @@ Operation :: enum {
 	Import,
 	ImportAudio,
 	ImportMidi,
+	ImportExpression,
+	MidiChannel,
 	ExportMidi,
 	ExportArea,
 	Ruler,
@@ -366,22 +369,23 @@ sample_inspector :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 				op    = .Key,
 				delta = 60,
 			}}
-		instrument_inspector(c, e, a, model.SOUND_KEYS)
+		instrument_inspector(c, e, a)
 		return
 	}
 	if e.swap.active {compare_controls(c, e, a); return}
 	i := clamp(e.grid.row, 0, len(p.samples) - 1)
 	w, h := c.w, c.h
+	if p.samples[i].kind == model.SOUND_MIDI {midi_inspector(c, e, a, p.samples[i].name); return}
 	head := Box{8, 0, w - 48, 28}
 	fitted_label(c, head, sample_name(p.samples[i].name), c.theme.fg, .Bold)
 	kind := p.samples[i].kind
-	if kind != model.SOUND_MIDI && tool(c, {w - 34, 0, 28, 28}, .Play) {a^ = {
+	if tool(c, {w - 34, 0, 28, 28}, .Play) {a^ = {
 			op    = .Preview,
 			row   = i,
 			delta = 60,
 		}}
 	if kind != "" {
-		instrument_inspector(c, e, a, kind)
+		instrument_inspector(c, e, a)
 		return
 	}
 	data := envelope(e, i)
@@ -443,7 +447,7 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	a: Action
 	if e.space.colors.loaded {c.theme = e.space.colors.current}
 	mx, my := c.mx, c.my
-	if e.starter.active {c.mx, c.my = -10000, -10000}
+	if e.starter.active || e.channel.track.n > 0 {c.mx, c.my = -10000, -10000}
 	if e.settings.active {c.theme = e.settings.theme; c.mx, c.my = -10000, -10000}
 	p := e.current.project
 	e.frame = display_frame(e)
@@ -480,7 +484,10 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	if e.typing &&
 	   a.op ==
 		   .None {hint = "Z  S  X  D  C  V  G  B • play     Q • next octave     K • exit Keys     Keep take • add a track"}
-	if e.hint_size > 0 {hint = string(e.hint[:e.hint_size]); if e.error {col = c.theme.warn}}
+	if e.hint_size > 0 && (e.error || a.op != .MidiChannel && !(a.op == .Plugin && a.grip)) {
+		hint = string(e.hint[:e.hint_size])
+		if e.error {col = c.theme.warn}
+	}
 	if e.current.problem != "" && !e.error {hint = e.current.problem; col = c.theme.warn}
 	if e.swap.active && !e.error {
 		hint = "↑ ↓   Try sound     ·     A / B   Compare     ·     Enter   Keep B     ·     Esc   Cancel"
@@ -544,6 +551,7 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 		.Caption,
 		true,
 	)
+	if e.channel.track.n > 0 {c.mx, c.my = mx, my; channel_draw(c, e, &a)}
 	if e.settings.active {c.mx, c.my = mx, my; draw_settings(c, e, &a)}
 	if e.starter.active {c.mx, c.my = mx, my; starter_draw(c, e, &a)}
 	return a

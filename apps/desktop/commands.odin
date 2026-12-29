@@ -110,6 +110,11 @@ command_item :: proc(
 		item.action = {
 			op = .ImportMidi,
 		}
+	case .FileMidiExpression:
+		item.action = {
+			op = .ImportExpression,
+		}
+		item.enabled = !record_busy(e)
 	case .FileExportMix:
 		item.action = {
 			op = .Export,
@@ -301,6 +306,11 @@ command_item :: proc(
 			op    = .Variation,
 			delta = int(Variation.New),
 		}
+	case .TrackMidiChannel:
+		item.action = {
+			op = .MidiChannel,
+		}
+		item.enabled = channel_blocked(e) == ""
 	case .ClipRepeat:
 		if area {item.title = "Repeat section"}
 		item.action = {
@@ -481,8 +491,7 @@ menu_enabled :: proc(e: ^Editor, item: Palette_Item) -> bool {
 		!e.palette.active &&
 		!e.starter.active &&
 		!e.settings.active &&
-		!e.signature.open &&
-		!e.midi.menu &&
+		!picker_open(e) &&
 		!e.plugin.active &&
 		!e.space.menu &&
 		!e.space.colors.active &&
@@ -543,7 +552,7 @@ draw_menu :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 			op    = .Menu,
 			delta = e.menu_index,
 		}}
-	w := 270
+	w := 324 if group == "File" else 270
 	y := TITLE_HEIGHT
 	for item in command_items(e) {
 		if item.group != group {continue}
@@ -554,14 +563,14 @@ draw_menu :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		fill(c, {b.x + w - 1, b.y, 1, b.h}, c.theme.keyline)
 		label(
 			c,
-			{b.x + 12, b.y, 146, b.h},
+			{b.x + 12, b.y, w - 124, b.h},
 			item.title,
 			c.theme.fg if item.enabled else c.theme.soft,
 			.Body,
 		)
 		label(
 			c,
-			{b.x + 155, b.y, 113, b.h},
+			{b.x + w - 115, b.y, 113, b.h},
 			item.shortcut,
 			c.theme.dim if item.enabled else c.theme.soft,
 			.Small,

@@ -222,6 +222,8 @@ finish_file :: proc(e: ^Editor, ok: bool) {
 	#partial switch pending.kind {
 	case .AudioTrack:
 		import_audio(e, pending.path, pending.tick, pending.track)
+	case .MidiExpression:
+		import_score(e, pending.path, pending.tick, pending.muted, expression = true)
 	case .Midi:
 		if score_target(e) != listen_id(&pending.sample) {
 			notice(e, "Sound changed   ·   MIDI file not imported", true)

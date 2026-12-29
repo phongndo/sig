@@ -56,7 +56,7 @@ header :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 	if c.unified {
 		chrome_set_exclusions(
 			c,
-			0 if e.drag.action.op != .None || e.signature.open else HEADER,
+			0 if e.drag.action.op != .None || picker_open(e) else HEADER,
 			[]Box {
 				{SIDE, 0, 172, h},
 				{SIDE + 287, y, 131, h},

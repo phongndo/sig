@@ -13,6 +13,7 @@ Key_Command :: enum u8 {
 	FileImportWav,
 	FileImportAudio,
 	FileImportMidi,
+	FileMidiExpression,
 	FileExportMix,
 	FileExportLoop,
 	FileExportMidi,
@@ -50,6 +51,7 @@ Key_Command :: enum u8 {
 	PatternPrevBar,
 	PatternNextBar,
 	TrackNew,
+	TrackMidiChannel,
 	ClipRepeat,
 	ClipClone,
 	ClipUnlink,
@@ -161,6 +163,13 @@ key_info :: proc(id: Key_Command) -> Key_Info {
 			"Import MIDI",
 			"score",
 			{'I', {.Primary, .Shift}},
+		},
+		.FileMidiExpression = {
+			"file.import_midi_expression",
+			"File",
+			"Import MIDI with expression…",
+			"score midi only sustain pitch bend wheel modulation pressure aftertouch controllers plug-ins song",
+			{},
 		},
 		.FileExportMix      = {
 			"file.export_mix",
@@ -348,6 +357,13 @@ key_info :: proc(id: Key_Command) -> Key_Info {
 			"New track",
 			"create blank",
 			{'T', {.Primary}},
+		},
+		.TrackMidiChannel   = {
+			"track.midi_channel",
+			"Pattern",
+			"Track MIDI channel…",
+			"change part output export song plug-in",
+			{},
 		},
 		.ClipRepeat         = {
 			"clip.repeat",

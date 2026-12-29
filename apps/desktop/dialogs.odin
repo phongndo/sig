@@ -16,6 +16,7 @@ Dialog_Kind :: enum {
 	New,
 	Sample,
 	Midi,
+	MidiExpression,
 	PluginLoad,
 	PluginSave,
 	LibraryDir,
@@ -107,10 +108,10 @@ dialog_spec :: proc(kind: Dialog_Kind) -> Dialog_Spec {
 			filters = &PROJECT_FILTERS[0],
 			nfilters = len(PROJECT_FILTERS),
 		}
-	case .Midi:
+	case .Midi, .MidiExpression:
 		return {
 			kind = .OPENFILE,
-			title = "Import MIDI with Selected Sound",
+			title = "Import MIDI with Expression · New MIDI-only Tracks" if kind == .MidiExpression else "Import MIDI with Selected Sound",
 			accept = "Import",
 			filters = &MIDI_FILTERS[0],
 			nfilters = len(MIDI_FILTERS),
@@ -309,6 +310,10 @@ dialog_props :: proc(t: ^testing.T) {
 	testing.expect(t, new_filters != nil && new_filters[0].pattern == "sigproj")
 	testing.expect(t, s.GetNumberProperty(new_props, s.PROP_FILE_DIALOG_NFILTERS_NUMBER, 0) == 1)
 
+	score_spec := dialog_spec(.MidiExpression)
+	testing.expect(t, score_spec.kind == .OPENFILE && score_spec.nfilters == 1)
+	testing.expect(t, score_spec.filters == dialog_spec(.Midi).filters)
+	testing.expect(t, strings.contains(string(score_spec.title), "Expression"))
 	sample_spec := dialog_spec(.Sample)
 	for kind in ([2]Dialog_Kind{.PluginLoad, .PluginSave}) {
 		spec := dialog_spec(kind)

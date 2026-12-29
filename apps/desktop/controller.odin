@@ -309,16 +309,21 @@ score_target :: proc(e: ^Editor) -> string {
 
 @(private)
 Score_Start :: struct {
-	first, track: int,
-	adopt:        bool,
+	first, track:      int,
+	adopt, expression: bool,
 }
 
-import_score :: proc(e: ^Editor, path: string, tick := 0, muted := false) {
+import_score :: proc(e: ^Editor, path: string, tick := 0, muted := false, expression := false) {
 	p := e.current.project
-	if edit_busy(e) {defer_file(e, path, .Midi, tick, muted = muted); return}
+	if edit_busy(e) {
+		defer_file(e, path, .MidiExpression if expression else .Midi, tick, muted = muted)
+		return
+	}
 	first, track := len(p.clips), len(p.tracks)
 	sample := score_target(e)
 	instrument := model.SOUND_KEYS if sample == "" else ""
+	// Expressive imports own a new silent sound even when a recording is selected.
+	if expression {sample, instrument = "", model.SOUND_MIDI}
 	// Selecting the just-recorded take also selects its backing sample.
 	// Preserve that explicit binding, but do not retrigger the whole
 	// recording on every note as soon as the import finishes.
@@ -335,14 +340,14 @@ import_score :: proc(e: ^Editor, path: string, tick := 0, muted := false) {
 		p.tempo_milli == 120000 &&
 		model.resolved_meter(p.meter) == (model.Meter{4, 4})
 	args := encode(struct {
-		path:                            string,
-		sample:                          string `json:",omitempty"`,
-		instrument:                      string `json:",omitempty"`,
-		tick, expected_revision:         int,
-		muted, adopt_tempo, adopt_meter: bool,
-	}{path, sample, instrument, tick, e.current.revision, quiet, adopt, adopt})
+		path:                                        string,
+		sample:                                      string `json:",omitempty"`,
+		instrument:                                  string `json:",omitempty"`,
+		tick, expected_revision:                     int,
+		muted, adopt_tempo, adopt_meter, expression: bool,
+	}{path, sample, instrument, tick, e.current.revision, quiet, adopt, adopt, expression})
 	if submit_edit(e, "midi_import", args) {
-		on_edited(e, Score_Start{first, track, adopt}, score_added)
+		on_edited(e, Score_Start{first, track, adopt, expression}, score_added)
 	}
 }
 
@@ -355,6 +360,25 @@ score_added :: proc(e: ^Editor, start: Score_Start) {
 	reveal_panel(e, .Roll)
 	n := len(e.current.project.tracks) - track
 	suffix := "s" if n != 1 else ""
+	if start.expression {
+		e.first_sound = e.grid.row
+		patterns := e.current.project.patterns
+		events := 0
+		for clip in e.current.project.clips[first:] {
+			events += len(patterns[model.index(patterns, clip.pattern)].expression)
+		}
+		notice(
+			e,
+			fmt.tprintf(
+				"%d MIDI-only track%s   ·   %d expression event%s   ·   Plug-ins → Song",
+				n,
+				suffix,
+				events,
+				"s" if events != 1 else "",
+			),
+		)
+		return
+	}
 	if e.grid.clip != nil && e.grid.clip.muted {
 		p := e.current.project
 		if recording_sound(p, p.samples[e.grid.row].id) {
@@ -553,12 +577,13 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		) {notice(e, "Recording dialog unavailable or already open", true)}
 	case .StarterAction:
 		starter_action(e, Starter_Op(a.row), a.delta)
-	case .New, .Open, .Import, .Sketch, .ImportMidi, .ImportAudio:
+	case .New, .Open, .Import, .Sketch, .ImportMidi, .ImportExpression, .ImportAudio:
 		e.menu = false
 		kind: Dialog_Kind = .Sample
 		if a.op == .ImportAudio {kind = .AudioTrack}
 		if a.op == .Open {kind = .Open}
 		if a.op == .ImportMidi {kind = .Midi}
+		if a.op == .ImportExpression {kind = .MidiExpression}
 		if a.op == .New || a.op == .Sketch {kind = .New}
 		if !show_dialog(
 			e.window,
@@ -649,6 +674,8 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		submit_edit(e, method, encode(struct {
 				expected_revision: int,
 			}{s.revision}))
+	case .MidiChannel:
+		channel_open(e)
 	case .Signature:
 		signature_open(e)
 	case .Tempo:
@@ -926,6 +953,7 @@ key_event :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	if e.starter.active {starter_key(e, event); return}
 	if e.settings.active {settings_key(e, event); return}
 	if e.plugin.active {plugin_key(e, event); return}
+	if e.channel.track.n > 0 {channel_key(e, event); return}
 	if e.signature.open {signature_key(e, event); return}
 	if midi_key(e, event) {return}
 	if workspace_key(e, event) {return}

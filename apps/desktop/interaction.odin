@@ -147,6 +147,15 @@ help :: proc(a: Action) -> string {
 		return "Electric keys   ·   Play with MIDI or press K for the typing keyboard"
 	case .AddMidi:
 		return "Silent lane for MIDI export, sound assignment or plug-in rendering"
+	case .ImportExpression:
+		return "New MIDI-only tracks with pitch bend, modulation, pressure and sustain"
+	case .MidiChannel:
+		if a.delta ==
+		   0 {return "Default channel 1   ·   Change the channel for every clip on this track"}
+		return "Choose the MIDI channel for every clip on this track"
+	case .Plugin:
+		if a.grip {return "Choose a CLAP or VST3 instrument, then Song and Listen"}
+		return "Browse plug-ins"
 	case .ImportMidi:
 		return "Add MIDI tracks with the selected sound or start with electric keys"
 	case .ExportMidi:

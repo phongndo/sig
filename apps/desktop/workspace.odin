@@ -188,8 +188,7 @@ sync_settings :: proc(c: ^Canvas, e: ^Editor) -> bool {
 	   e.plugin.active ||
 	   e.swap.active ||
 	   e.browser.searching ||
-	   e.signature.open ||
-	   e.midi.menu {return false}
+	   picker_open(e) {return false}
 	if poll_profile(c, e) {return true}
 	dirty := shortcuts_reload(e)
 	dirty = settings_reload(e) || dirty
@@ -867,6 +866,7 @@ panel_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool, mod:
 	}
 	if e.settings.active {settings_press(c, e, a, right); return}
 	if e.plugin.active {plugin_press(c, e, a, right, double); return}
+	if e.channel.track.n > 0 {channel_press(e, a, right); return}
 	if e.signature.open {signature_press(e, a, right); return}
 	if e.midi.menu {if !right && a.op == .MidiDevice {midi_action(e, a)}; return}
 	if st.colors.active && !right {
@@ -959,7 +959,7 @@ panel_scroll :: proc(c: ^Canvas, e: ^Editor, direction: int, dy: f64 = 0, dx: f6
 	}
 	if e.plugin.active {plugin_scroll(c, e, dir, dy); return}
 	st := &e.space
-	if st.colors.active || e.signature.open || e.midi.menu {return}
+	if st.colors.active || picker_open(e) {return}
 	if st.menu {
 		n := 0
 		for name in st.names {if name != pref.CURRENT {n += 1}}

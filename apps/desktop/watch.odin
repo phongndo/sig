@@ -189,8 +189,7 @@ watch_can_switch :: proc(e: ^Editor, protocol: string) -> bool {
 	   e.space.naming ||
 	   e.browser.searching ||
 	   e.browser.worker != nil ||
-	   e.signature.open ||
-	   e.midi.menu ||
+	   picker_open(e) ||
 	   e.midi.input.active ||
 	   e.menu ||
 	   e.roll.menu != .Closed {return false}

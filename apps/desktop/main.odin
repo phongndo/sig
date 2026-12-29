@@ -248,6 +248,7 @@ run :: proc(
 				browser_blur(&e)
 				e.menu = false
 				e.signature = {}
+				e.channel = {}
 				close_commands(&e)
 				end_typing(&e)
 				cancel_drag(&e)
@@ -293,8 +294,7 @@ run :: proc(
 				if e.starter.active ||
 				   e.settings.active ||
 				   e.space.colors.active ||
-				   e.signature.open ||
-				   e.midi.menu {e.file_target = {}; break}
+				   picker_open(&e) {e.file_target = {}; break}
 				snap, layer := drop_keys()
 				x, y := int(event.drop.x), int(event.drop.y)
 				if event.type == .DROP_POSITION {
@@ -341,8 +341,8 @@ run :: proc(
 						)
 					case .Sample:
 						drop(&e, path)
-					case .Midi:
-						import_score(&e, path)
+					case .Midi, .MidiExpression:
+						import_score(&e, path, expression = kind == .MidiExpression)
 					case .Open, .New:
 						switch_project(&e, path, kind == .New)
 					case .LibraryDir, .PluginDir:

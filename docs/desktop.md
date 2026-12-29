@@ -224,6 +224,33 @@ Import a second sound first if the project contains only the recording.
 With one sound in the muted pattern, Swap offers that fresh import as B.
 CLI and MCP imports use the explicitly supplied sample and mute flag.
 
+### Import a MIDI performance
+
+Choose **File → Import MIDI with expression…** to create silent MIDI-only
+tracks. This preserves key releases, sustain, pitch bend, modulation and
+channel pressure. On a fresh default project the file sets the tempo and
+meter. Undo removes the whole import. Regular **Import MIDI** and file
+drops keep their existing behavior, using the selected sound or Electric
+keys and folding sustain into note lengths.
+
+To hear the part, select its clip and MIDI-only sound. Click
+**Plug-ins → Song** in Source or open **View → Plug-ins**. Choose a trusted CLAP or VST3
+instrument, select **Song** with **Cmd/Ctrl+7**, then use **Cmd/Ctrl+L** to
+[listen in context](plugins.md#listen-to-a-midi-lane-in-the-song). Opening
+the browser alone starts no playback.
+
+The **Ch** button in Source and **Pattern → Track MIDI channel…** both
+target the selected clip’s track. Choose a number, or type 1–16 and press
+Enter. The arrows move the selection. Use 0 for **Default** (channel 1)
+or Esc to cancel. This is one undoable change for all clips on that track.
+The MIDI input device stays unchanged. Both new commands are searchable
+with **Cmd/Ctrl+K** and assignable in Settings → Shortcuts.
+
+Expression needs a channel of its own for MIDI export. A dot marks a
+channel where sharing with another track would block MIDI export. If
+an import reports that conflict, move the existing part to a free channel
+and retry. See [MIDI expression limits](commands.md#edit-midi-expression).
+
 ### Piano roll
 
 Use Expand for the full height. Choose one, two or four bars, a straight

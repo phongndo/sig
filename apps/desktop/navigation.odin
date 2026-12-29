@@ -266,8 +266,7 @@ navigation_overlay :: proc(e: ^Editor) -> bool {
 		e.settings.active ||
 		e.plugin.active ||
 		e.menu ||
-		e.signature.open ||
-		e.midi.menu ||
+		picker_open(e) ||
 		e.palette.active ||
 		e.space.colors.active ||
 		e.space.menu ||

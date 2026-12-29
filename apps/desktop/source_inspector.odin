@@ -90,21 +90,9 @@ pressed_pitches :: proc(e: ^Editor) -> (pressed: bit_set[0 ..= 127;u128]) {
 	return
 }
 
-instrument_inspector :: proc(c: ^Canvas, e: ^Editor, a: ^Action, kind: string) {
+instrument_inspector :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 	hold_switch(c, e, a)
 	if c.h < 75 {return}
-	if kind == model.SOUND_MIDI {
-		b := Box{8, 31, c.w - 16, c.h - 72}
-		fill(c, b, c.theme.bg)
-		label(c, b, "Silent MIDI lane", c.theme.dim, .Caption, true)
-		if c.w > 170 &&
-		   sound_button(c, {99, c.h - 34, c.w - 108, 26}, .Swap, "Assign", can_swap(e)) {
-			a^ = {
-				op = .Swap,
-			}
-		}
-		return
-	}
 	notes: [25]Source_Key
 	n := inspector_keys(c, e, &notes)
 	if n == 0 {return}

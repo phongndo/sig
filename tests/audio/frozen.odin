@@ -148,12 +148,12 @@ freeze_identity :: proc(t: ^testing.T) {
 	}
 }
 
-@(private = "file")
+@(private)
 freeze_signal :: proc(i: int) -> [2]f32 {
 	return {f32(4096 + i % 79) / 32768, -f32(1024 + i % 17) / 32768}
 }
 
-@(private = "file")
+@(private)
 freeze_media :: proc(t: ^testing.T, frames := 17003) -> (model.Project, string, []byte) {
 	p := freeze_project()
 	root, err := os.mkdir_temp("", "sig-frozen-*", context.allocator)

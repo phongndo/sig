@@ -74,19 +74,23 @@ read_frozen_wave :: proc(
 // importing. Count the whole canonical file or decoded PCM with its guard
 // frame, whichever is larger. No WAV or linked plug-in state is opened.
 frozen_budget :: proc(p: ^model.Project) -> int {
-	if len(p.freezes) > model.MAX_FREEZES {return MAX_PROJECT_WAVE + 1}
-	seen: [model.MAX_FREEZES]string
+	if len(p.freezes) > model.MAX_FREEZES || len(p.prints) > model.MAX_PRINTS {
+		return MAX_PROJECT_WAVE + 1
+	}
+	seen: [model.MAX_FREEZES + model.MAX_PRINTS]string
 	count, total := 0, 0
+	charge :: proc(seen: []string, count, total: ^int, digest: string, frames: int) {
+		for sha in seen[:count^] {if sha == digest {return}}
+		seen[count^] = digest
+		count^ += 1
+		total^ += max(44 + 4 * frames, (frames + 1) * size_of([2]f32))
+	}
 	for &f in p.freezes {
 		if f.bypassed || !model.freeze_current(p, &f) {continue}
-		duplicate := false
-		for sha in seen[:count] {
-			if sha == f.wav_sha256 {duplicate = true; break}
-		}
-		if duplicate {continue}
-		seen[count] = f.wav_sha256
-		count += 1
-		total += max(44 + 4 * f.frames, (f.frames + 1) * size_of([2]f32))
+		charge(seen[:], &count, &total, f.wav_sha256, f.frames)
+	}
+	for &c in p.prints {
+		if !c.bypassed {charge(seen[:], &count, &total, c.wav_sha256, c.frames)}
 	}
 	return total
 }

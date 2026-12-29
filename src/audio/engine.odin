@@ -27,6 +27,7 @@ Event :: struct {
 // Immutable after compilation. Each lane contains non-overlapping events in
 // chronological order. Only leased PCM may outlive the plan arena.
 Plan :: struct {
+	prints:                                    [METER_TRACKS]Print_Status,
 	beat_ticks, bar_ticks:                     int,
 	rate, tempo_milli, frames, length, voices: int,
 	lanes:                                     [MAX_VOICES][]Event,

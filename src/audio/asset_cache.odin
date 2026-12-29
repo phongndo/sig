@@ -10,6 +10,7 @@ import "core:sync"
 // No callback ever operates on the cache or changes a reference count.
 MAX_CACHED_PCM :: 1 << 30
 Asset_Cache :: struct {
+	proofs:     Proof_Cache,
 	mutex:      sync.Mutex,
 	head:       ^Cached_PCM,
 	bytes:      int,
@@ -20,7 +21,7 @@ Asset_Cache :: struct {
 // its plan has retired. Releasing it preserves the cache binding for reuse.
 Asset_Lease :: struct {
 	cache: ^Asset_Cache,
-	items: [model.MAX_ITEMS + model.MAX_FREEZES]^Cached_PCM,
+	items: [model.MAX_ITEMS + model.MAX_FREEZES + model.MAX_PRINTS]^Cached_PCM,
 	count: int,
 }
 

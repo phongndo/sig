@@ -197,7 +197,30 @@ compile_plan :: proc(
 	}
 
 	if len(p.audio_clips) > len(p.clips) {return nil, "too many audio clips"}
-	count, length, edits := 0, 0, 0
+	if why := model.validate_freezes(p); why != "" {return nil, why}
+	if why := model.validate_prints(p); why != "" {return nil, why}
+	budget := MAX_PROJECT_WAVE
+	dry := audible
+	bank: Print_Bank
+	status: [METER_TRACKS]Print_Status
+	printed: [model.MAX_PRINTS]Event
+	nprints, failure := print_events(
+		p,
+		root,
+		rate,
+		dry[:],
+		mask,
+		routed,
+		allow_stale,
+		&budget,
+		lease,
+		&bank,
+		status[:],
+		printed[:],
+		temp,
+	)
+	if failure != "" {return nil, failure}
+	count, length, edits := nprints, 0, 0
 	for clip in p.clips {
 		track, pattern := tracks[clip.track], patterns[clip.pattern]
 		if pattern.original == nil || track == nil {
@@ -227,7 +250,7 @@ compile_plan :: proc(
 			length = max(length, model.frame(clip.tick + pattern.length, p.tempo_milli, rate))
 		}
 		track_index := model.index(p.tracks, clip.track)
-		if clip.muted || !audible[track_index] {continue}
+		if clip.muted || !dry[track_index] {continue}
 		selected := len(pattern.scheduled)
 		if mask != nil {
 			selected = 0
@@ -246,10 +269,8 @@ compile_plan :: proc(
 	if edits != len(p.audio_clips) {return nil, "unknown audio clip"}
 	blends, blend_err := compile_blends(p, rate, temp)
 	if blend_err != "" {return nil, blend_err}
-	if why := model.validate_freezes(p); why != "" {return nil, why}
 	count += min(len(p.freezes), MAX_EVENTS - count)
 	events := make([]Event, count, temp)
-	budget := MAX_PROJECT_WAVE
 	recording :=
 		len(p.audio_clips) > 0 &&
 		len(p.audio_clips) == len(p.clips) &&
@@ -259,7 +280,14 @@ compile_plan :: proc(
 	for clip in p.clips {
 		track, pattern := tracks[clip.track], patterns[clip.pattern]
 		track_index := model.index(p.tracks, clip.track)
-		enabled := !clip.muted && audible[track_index]
+		enabled := !clip.muted && dry[track_index]
+		// The editor still needs the original recording for trims and
+		// high zoom, even when its printed effect owns the audible voice.
+		keep_source :=
+			allow_stale &&
+			!clip.muted &&
+			status[track_index] == .Active &&
+			len(pattern.scheduled) == 1
 		bal := balance(track.gain_db, track.pan)
 		bend: ^Bend_Clip
 		a, edited := model.audio_clip(p, clip.id)
@@ -271,7 +299,13 @@ compile_plan :: proc(
 			if !ok {
 				return nil, "note references unknown sample"
 			}
-			if !enabled || !lane_enabled(mask, track_index, slot.index) {continue}
+			if enabled {
+				if !lane_enabled(mask, track_index, slot.index) {continue}
+			} else if !keep_source ||
+			   slot.kind != "" ||
+			   note.duration != 0 ||
+			   note.tick != 0 ||
+			   note.key != 60 {continue}
 			start_tick := clip.tick + note.tick
 			start := model.frame(start_tick, p.tempo_milli, rate)
 			vel := f32(note.velocity) / 127
@@ -325,6 +359,7 @@ compile_plan :: proc(
 					) ==
 					pattern.length
 			}
+			if !enabled {continue}
 			ev := one_shot(slot.data, note.key, rate, start, ev_gain)
 			ev.track = track_index
 			ev.velocity = vel
@@ -361,17 +396,20 @@ compile_plan :: proc(
 		}
 	}
 
+	copy(events[index:], printed[:nprints])
+	index += nprints
 	if len(p.freezes) != 0 {
 		n, why := frozen_events(
 			p,
 			root,
 			rate,
-			audible[:],
+			dry[:],
 			mask,
 			routed,
 			allow_stale,
 			&budget,
 			lease,
+			&bank,
 			events[index:],
 		)
 		if why != "" {return nil, why}
@@ -383,6 +421,7 @@ compile_plan :: proc(
 	// dropped live event or unbounded work in the callback.
 	slice.sort_by(events, proc(a, b: Event) -> bool {return a.start < b.start})
 	plan := new(Plan)
+	plan.prints = status
 	if mask == nil {
 		plan.source_audible = audible
 	} else {

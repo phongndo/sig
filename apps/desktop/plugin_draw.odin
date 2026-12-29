@@ -305,6 +305,9 @@ plugin_output_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live:
 			"Project changed. Reopen Plug-ins to use the new revision.",
 			c.theme.warn,
 		)
+	} else if b.input == .Song {
+		plugin_song_draw(c, e, a, panel, live)
+		return
 	} else if b.input == .Track {
 		plugin_track_draw(c, e, a, panel, live)
 		return
@@ -450,10 +453,16 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 	} else {
 		if ready && (b.page.reply.has_note_input || b.page.reply.has_audio_input) {
 			xx := x + PLUGIN_SPLIT + 16
-			label(c, {xx, y, 58, 42}, "Render", c.theme.soft, .Caption)
+			label(c, {xx, y, 58, 42}, "Source", c.theme.soft, .Caption)
 			xx += 58
 			for name, i in ([5]string{"Sample", "Note", "Lane", "Pattern", "Track"}) {
 				mode := Plugin_Input(i)
+				// A silent MIDI lane has no WAV to process. Keep every other
+				// tab in place when offering the complete arrangement.
+				title := name
+				if mode == .Sample && b.song_track.n > 0 {
+					mode, title = .Song, "Song"
+				}
 				rect := Box{xx, y + 7, 65, 28}
 				allowed := plugin_input_available(b, mode) && plugin_current(e)
 				hot := allowed && over(c, rect)
@@ -461,7 +470,7 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 				if hot || selected {fill(c, rect, c.theme.focus if selected else c.theme.hover)}
 				if selected {fill(c, {xx, y + 34, rect.w, 1}, c.theme.accent)}
 				col := c.theme.accent if selected else c.theme.dim if allowed else c.theme.disabled
-				label(c, rect, name, col, .Bold, true)
+				label(c, rect, title, col, .Bold, true)
 				if hot {a^ = plugin_action(.Input, i)}
 				xx += rect.w + 1
 			}
@@ -471,7 +480,7 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 				label(
 					c,
 					{x + 727, y, 88, 42},
-					"Bypassed" if live.bypassed else "Listening" if live.ready else "Starting…",
+					"Muted" if live.bypassed && b.input == .Song else "Bypassed" if live.bypassed else "Listening" if live.ready else "Starting…",
 					col,
 					.Bold,
 				)
@@ -551,7 +560,7 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 	} else if opened {
 		// Presets own the footer while the browser is open.
 	} else if ready && live.audition {
-		plugin_listen_draw(c, a, panel, live)
+		plugin_listen_draw(c, a, panel, live, b.input == .Song)
 	} else if ready && b.page.reply.has_note_input && !b.in_mix {
 		plugin_live_draw(c, e, a, panel, live)
 	} else if b.status.hint_size > 0 {
@@ -562,6 +571,8 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 			c.theme.warn if b.status.error else c.theme.dim,
 			.Caption,
 		)
+	} else if ready && b.input == .Song && plugin_current(e) {
+		plugin_song_hint(c, e, panel)
 	} else {
 		hint := "↑ ↓   Select     ·     Enter   Open     ·     Esc   Close"
 		if ready {hint = "Tab   Focus     ·     ← →   Adjust     ·     Enter   Value     ·     Right-click   Reset"}

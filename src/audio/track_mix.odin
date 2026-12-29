@@ -1,5 +1,6 @@
 package audio
 
+import "../model"
 import "core:math"
 import "core:slice"
 
@@ -92,9 +93,59 @@ open_track_mix :: proc(s: ^Track_Stream, tail_frames: int) -> (^Track_Mix, strin
 	if tail_frames < 0 || tail_frames > 10 * s.plan.rate {return nil, "invalid processor tail"}
 	p := new(Plan)
 	p^ = s.return_path.plan^
-	if p.latency > MAX_COMPENSATION_FRAMES {return nil, "mixer lookahead exceeds the delay limit"}
 	tail := return_tail(p, s.row)
-	frames := s.frames + tail_frames + tail
+	return prepare_mix(p, s.frames + tail_frames + tail, tail)
+}
+
+// A scheduled instrument is a local source. Preserve this row's native
+// inserts, automation, fader, other clips and all incoming and outgoing sends.
+plan_instrument_mix :: proc(
+	project: ^model.Project,
+	root, track: string,
+	rate: int,
+) -> (
+	^Plan,
+	string,
+) {
+	if project == nil {return nil, "Missing project"}
+	row := model.index(project.tracks, track)
+	if row < 0 {return nil, "Unknown MIDI track"}
+	if project.tracks[row].muted {return nil, "MIDI track is muted"}
+	p, why := compile_live(project, root, rate, track)
+	if why != "" {return nil, why}
+	if p.routing == nil || !p.routing.live_enabled {
+		// A soloed child can still feed this bus while excluding the
+		// bus's own sources. Diagnose that separately from broken routing.
+		tracks := slice.clone(project.tracks)
+		for &t in tracks {t.solo = false}
+		all, issue := model.compile_routing(tracks, project.routes, project.automation)
+		if issue != "" {return nil, issue}
+		if all.audible[row] {return nil, "Solo excludes this MIDI lane"}
+		return nil, "MIDI track has no active route to Master"
+	}
+	if p.length <= 0 {return nil, "Empty arrangement"}
+	if p.frames > rate * MAX_STEM_SECONDS {return nil, "Rehearsal exceeds 10 minutes"}
+	return p, ""
+}
+
+open_instrument_mix :: proc(plan: ^Plan, tail_frames: int) -> (^Track_Mix, string) {
+	row := live_track(plan)
+	if row < 0 ||
+	   plan.inserts == nil ||
+	   !plan.routing.live_enabled {return nil, "Invalid rehearsal mixer"}
+	if tail_frames < 0 || tail_frames > 10 * plan.rate {return nil, "Invalid instrument tail"}
+	p := new(Plan)
+	p^ = plan^
+	// Backing audio can already extend beyond the last clip. Its decay
+	// runs in parallel with the plug-in and its route, never in series.
+	end := p.length + tail_frames
+	frames := max(p.frames, end + return_tail(p, row))
+	return prepare_mix(p, frames, frames - end)
+}
+
+@(private)
+prepare_mix :: proc(p: ^Plan, frames, tail: int) -> (^Track_Mix, string) {
+	if p.latency > MAX_COMPENSATION_FRAMES {return nil, "mixer lookahead exceeds the delay limit"}
 	if frames > MAX_STEM_SECONDS * p.rate {return nil, "mix with tails exceeds 10 minutes"}
 	// Feed every frame through the live mixer, including its initial
 	// lookahead. The caller trims those output frames. A normal seek would
@@ -110,7 +161,7 @@ open_track_mix :: proc(s: ^Track_Stream, tail_frames: int) -> (^Track_Mix, strin
 	return m, ""
 }
 
-// The wet signal starts at song frame zero, already compensated for the
+// The external signal starts at song frame zero, already compensated for the
 // external processor's latency. Input beyond the wet duration is silence.
 // Supply frames + latency samples in total and discard the first latency
 // samples of output. Abort the render on a false result.

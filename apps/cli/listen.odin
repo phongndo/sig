@@ -11,13 +11,15 @@ import "core:strconv"
 import "core:sync"
 import "core:time"
 
-listen_child :: proc(args: []string) -> int {
-	if len(args) != 8 && len(args) != 9 {return 2}
+listen_child :: proc(args: []string, rehearse := false) -> int {
+	count := 9 if rehearse else 8
+	if len(args) != count && len(args) != count + 1 {return 2}
+	if rehearse && (args[8] == "" || len(args[8]) > 64) {return 2}
 	region, ok := m.attach(args[0], audition = true)
 	if !ok {return 2}
 	defer m.close(&region)
 	p := region.page
-	if why := stream_listen(p, args); why != "" {
+	if why := stream_listen(p, args, rehearse); why != "" {
 		m.fail(p, why)
 		return 1
 	}
@@ -26,7 +28,7 @@ listen_child :: proc(args: []string) -> int {
 }
 
 @(private)
-stream_listen :: proc(p: ^m.Page, args: []string) -> string {
+stream_listen :: proc(p: ^m.Page, args: []string, rehearse: bool) -> string {
 	if sync.atomic_load(&p.stop) {return ""}
 	format, path, id := args[1], args[2], args[3]
 	root, track, expected := args[4], args[5], args[7]
@@ -47,12 +49,13 @@ stream_listen :: proc(p: ^m.Page, args: []string) -> string {
 	   sync.atomic_load(&p.write) != 0 ||
 	   sync.atomic_load(&p.total) != 0 ||
 	   sync.atomic_load(&p.wet) > 1000 {
-		return "Invalid effect audition request"
+		return "Invalid plug-in audition request"
 	}
 	state := ""
-	if len(args) == 9 {
-		state = args[8]
-		if !os.is_absolute_path(state) {return "Invalid effect state path"}
+	state_index := 9 if rehearse else 8
+	if len(args) > state_index {
+		state = args[state_index]
+		if !os.is_absolute_path(state) {return "Invalid plug-in state path"}
 	}
 	keep: api.Validated
 	head, err := api.head(root, &keep)
@@ -64,12 +67,18 @@ stream_listen :: proc(p: ^m.Page, args: []string) -> string {
 	   string(manifest) != string(keep.manifest) {
 		return "Project changed. Reopen Plug-ins."
 	}
-	listener, issue := host.plan_listener(head.project, root, track, m.RATE)
+	listener: ^host.Listener
+	issue: string
+	if rehearse {
+		listener, issue = host.plan_rehearsal(head.project, root, track, args[8], m.RATE, p.meter)
+	} else {
+		listener, issue = host.plan_listener(head.project, root, track, m.RATE)
+	}
 	if issue != "" {return issue}
 	if sync.atomic_load(&p.stop) {return ""}
 	initial: [m.MAX_PARAMS]host.Setting
 	n := p.initial_count
-	if n < 0 || n > len(initial) {return "Invalid effect parameters"}
+	if n < 0 || n > len(initial) {return "Invalid plug-in parameters"}
 	for value, i in p.initial[:n] {initial[i] = {value.id, value.value}}
 	inst, reason := host.open(format, path, id, state, live = true)
 	if reason != "" {return reason}
@@ -86,11 +95,13 @@ stream_listen :: proc(p: ^m.Page, args: []string) -> string {
 	sync.atomic_store(&p.latency, u32(inst.latency))
 	sync.atomic_store(&p.total, u32(listener.frames))
 	sync.atomic_store(&p.progress, 1)
-	return listen_blocks(p, listener)
+	if issue = listen_blocks(p, listener, rehearse); issue != "" {return issue}
+	if rehearse {return host.release_rehearsal(listener)}
+	return ""
 }
 
 @(private)
-listen_blocks :: proc(p: ^m.Page, listener: ^host.Listener) -> string {
+listen_blocks :: proc(p: ^m.Page, listener: ^host.Listener, rehearse: bool) -> string {
 	values: [m.MAX_CHANGES]m.Control
 	changes: [m.MAX_CHANGES]host.Setting
 	total := u32(listener.frames)
@@ -105,7 +116,9 @@ listen_blocks :: proc(p: ^m.Page, listener: ^host.Listener) -> string {
 			sync.atomic_add(&p.progress, 1)
 		} else if time.tick_since(last) > 3 * time.Second {return "Editor disconnected"}
 		read := sync.atomic_load(&p.read)
-		if read > head || head - read > m.CAPACITY {return "Invalid effect stream position"}
+		if read > head ||
+		   head - read >
+			   m.CAPACITY {return "Invalid rehearsal stream position" if rehearse else "Invalid effect stream position"}
 		if read == total {return ""}
 		if head - read >= lead || head == total {
 			if !primed {sync.atomic_store(&p.phase, .Playing); primed = true}
@@ -121,7 +134,7 @@ listen_blocks :: proc(p: ^m.Page, listener: ^host.Listener) -> string {
 		if why != "" {return why}
 		n := len(out[0])
 		if n == 0 {continue}
-		if n > m.BLOCK || n > int(total - head) {return "Invalid effect stream length"}
+		if n > m.BLOCK || n > int(total - head) {return "Invalid audition stream length"}
 		// Latency trimming can split a block anywhere, including ring wrap.
 		for i in 0 ..< n {
 			p.samples[(head + u32(i)) & (m.CAPACITY - 1)] = {out[0][i], out[1][i]}

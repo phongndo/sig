@@ -197,6 +197,34 @@ and may use external resources. Keep its libraries installed. Sig does
 not package them or load a state file when you open a project. For a
 portable result, add the rendered sample or freeze the clip.
 
+### Listen to a MIDI lane in the song
+
+1. Choose a clip on the destination track and its **MIDI only** sound
+   in Sounds. Open Plug-ins and explicitly open a trusted CLAP or VST3
+   instrument. **Song** appears in the source strip where a WAV would
+   normally use Sample. Switching tabs never starts a plug-in pass.
+2. Press **Cmd/Ctrl+L** or click **Listen**. The pass starts at bar 1
+   and includes the unmuted occurrences of that sound on the clip's
+   track, even in other patterns. Previously selecting a different
+   mixer strip does not change this destination. Sig uses the saved
+   mix with its inserts and sends. Temporary listening filters stay
+   out of the pass. Live keyboard input stays off.
+3. Adjust instrument parameters in the list. **Cmd/Ctrl+B** fades
+   just that instrument out or in over 5 ms. Backing tracks keep
+   playing. **Esc** stops. You can restart as soon as the pass ends.
+4. Choose **Note** to play live or **Lane** to freeze one clip. The
+   arrangement remains unchanged after listening. The main transport
+   stays paused at its previous position.
+
+Song follows the project tempo and meter. A note without an explicit
+duration gets a sixteenth note or the remaining pattern length, whichever
+is shorter. Notes use the track's MIDI channel, defaulting to 1. Listen
+checks the saved revision and manifest, compensates plug-in latency
+and requires an active path to Master. The current limits are 10 minutes,
+32,768 scheduled notes across repeats and 448 simultaneous events. A
+muted track or empty lane cannot play this way. See
+[the track guide](track-print.md) for effect listening.
+
 ### Freeze an instrument part
 
 Select an arrangement clip and a sound before opening Plug-ins. Choose an
@@ -231,6 +259,9 @@ the project tempo later.
 | Delete | Restore the parameter default |
 | Space | Preview from controls with an empty parameter filter |
 | Cmd/Ctrl 1, 2, 3, 4 | Choose Sample, Note, Lane or Pattern when available |
+| Cmd/Ctrl 5, 6, 7 | Track solo, track in mix or MIDI lane in song |
+| Cmd/Ctrl L | Start or stop listening in mix or song mode, otherwise play an instrument live |
+| Cmd/Ctrl B | While listening, mute the scheduled instrument or bypass the track effect |
 | Cmd/Ctrl Enter | Add a new sample or freeze the selected clip |
 | Cmd/Ctrl R | Rescan the catalog and discard current controls |
 | Esc | Cancel the active edit or job, otherwise close |

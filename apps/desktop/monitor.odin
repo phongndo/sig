@@ -22,6 +22,7 @@ Monitor :: struct {
 	source:             ^Plugin_Job, // UI identity only
 	retiring:           ^Snapshot, // previous armed plan during a take transition
 	stopping, ready:    bool,
+	replay:             bool, // at most one explicit Listen while the last pass retires
 	serial:             u64,
 	sent:               []f64,
 	touched:            []bool,
@@ -52,11 +53,13 @@ Monitor_Job :: struct {
 	// Both slots keep a borrow until the supervisor and inputs have stopped.
 	base, armed:      ^Snapshot,
 	root, track:      string,
+	lane:             string, // nonempty only for a scheduled MIDI instrument
 	listen:           Listen_State,
 }
 
 monitor_view :: proc(e: ^Editor) -> Monitor_View {
 	m := &e.monitor
+	if m.replay {return {active = true, audition = true}}
 	if m.job == nil || m.stopping {return {}}
 	p := m.job.region.page
 	return {
@@ -117,18 +120,49 @@ monitor_seed_motion :: proc(e: ^Editor, p: ^bridge.Page) {
 	bridge.publish_motion(p, 0, motion)
 }
 
+// The request is scoped to this exact song, lane and inspected class. A
+// change to any of these invalidates both a running pass and a queued replay.
+@(private)
+audition_current :: proc(e: ^Editor, job: ^Monitor_Job) -> bool {
+	b := &e.plugin
+	return(
+		e.device &&
+		b.active &&
+		b.job == nil &&
+		b.bank.mode == .Closed &&
+		e.current == job.base &&
+		plugin_current(e) &&
+		e.root == job.root &&
+		!transport_running(&e.rt) &&
+		!record_busy(e) &&
+		plugin_can_listen(b) &&
+		b.page.path == job.path &&
+		b.page.reply.id == job.id &&
+		b.page.reply.format == job.format &&
+		plugin_audition_track(b) == job.track &&
+		plugin_audition_lane(b) == job.lane \
+	)
+}
+
 @(private)
 monitor_start_or_stop :: proc(e: ^Editor, audition: bool) {
 	b, m := &e.plugin, &e.monitor
+	if m.replay {m.replay = false; return}
 	if m.stopping {monitor_reap(e, false)}
 	if m.job != nil {
+		// The last samples can be consumed a few milliseconds before the
+		// worker exits. Honor a quick replay without joining on the UI thread.
+		if m.stopping && audition && m.job.audition && audition_current(e, m.job) {
+			m.replay = true
+			return
+		}
 		if m.stopping {notice(&b.status, "Previous plug-in is closing", true)} else {monitor_stop(e)}
 		return
 	}
 	if !plugin_ready(b) || b.job != nil {return}
 	if record_busy(e) {notice(&b.status, "Finish the current take first", true); return}
 	if audition {
-		if b.input != .Track || !b.in_mix || !b.page.reply.has_audio_input {return}
+		if !plugin_can_listen(b) {return}
 		if !plugin_current(e) ||
 		   e.current.project == nil ||
 		   len(e.current.validated.manifest) == 0 {
@@ -193,7 +227,8 @@ monitor_start_or_stop :: proc(e: ^Editor, audition: bool) {
 	job.base = e.current
 	sync.atomic_add(&job.base.borrows, 1)
 	if audition {
-		job.track = strings.clone(listen_id(&b.track), alloc)
+		job.track = strings.clone(plugin_audition_track(b), alloc)
+		job.lane = strings.clone(plugin_audition_lane(b), alloc)
 	} else {
 		job.armed = vacant(&e.slots, e.current, e.swap.variant)
 		sync.atomic_add(&job.armed.borrows, 1)
@@ -301,6 +336,7 @@ monitor_key :: proc(e: ^Editor, code: s.Keycode, pitch: int, down: bool) -> bool
 // copy of its launch data, so the page and selection can change immediately.
 monitor_stop :: proc(e: ^Editor) {
 	m := &e.monitor
+	m.replay = false
 	if m.job == nil || m.stopping {return}
 	if e.recorder.instrument {record_stop(e)}
 	if m.retiring != nil {bridge.connect(&m.retiring.input, nil)}
@@ -380,18 +416,18 @@ monitor_update :: proc(e: ^Editor) -> bool {
 			   b.page != m.source ||
 			   !plugin_ready(b) ||
 			   e.current != m.job.base ||
-			   (m.job.audition &&
-					   (transport_running(&e.rt) ||
-							   record_busy(e) ||
-							   b.input != .Track ||
-							   !b.in_mix ||
-							   listen_id(&b.track) != m.job.track ||
-							   !plugin_current(e) ||
-							   e.root != m.job.root))) {
+			   (m.job.audition && !audition_current(e, m.job))) {
 		if !e.device || e.current != m.job.base {instrument_capture_interrupt(&e.recorder.input)}
 		monitor_stop(e)
 	}
-	if m.stopping {monitor_reap(e, false); return m.job == nil}
+	if m.stopping {
+		m.replay = m.replay && audition_current(e, m.job)
+		replay := m.replay
+		monitor_reap(e, false)
+		if m.job != nil {return false}
+		if replay {monitor_start_or_stop(e, true)}
+		return true
+	}
 	p := m.job.region.page
 	finished := sync.atomic_load(&m.job.finished)
 	phase := sync.atomic_load(&p.phase)
@@ -559,7 +595,7 @@ monitor_run :: proc(job: ^Monitor_Job) -> string {
 		if sync.atomic_load(&p.stop) {return ""}
 		args := [?]string {
 			cli,
-			"_listen",
+			"_rehearse" if job.lane != "" else "_listen",
 			bridge.name(&job.region),
 			job.format,
 			job.path,
@@ -568,11 +604,19 @@ monitor_run :: proc(job: ^Monitor_Job) -> string {
 			job.track,
 			fmt.aprintf("%d", job.base.revision),
 			expected,
-			state_path,
+			"",
+			"",
 		}
-		child, start_err := os.process_start(
-			{command = args[:10] if state_path == "" else args[:]},
-		)
+		count := 10
+		if job.lane != "" {
+			args[count] = job.lane
+			count += 1
+		}
+		if state_path != "" {
+			args[count] = state_path
+			count += 1
+		}
+		child, start_err := os.process_start({command = args[:count]})
 		if start_err != nil {return "Cannot start the mix audition"}
 		return monitor_supervise(job, child)
 	}
@@ -628,7 +672,7 @@ monitor_supervise :: proc(
 				)
 			}
 			return(
-				"Effect process exited unexpectedly" if job.audition else "Instrument process exited unexpectedly" \
+				"Effect process exited unexpectedly" if job.audition && job.lane == "" else "Instrument process exited unexpectedly" \
 			)
 		}
 		why := ""
@@ -643,7 +687,7 @@ monitor_supervise :: proc(
 				if time.tick_since(since) >
 				   save_timeout {why = "Saving live instrument state timed out"}
 			} else if time.tick_since(since) > 250 * time.Millisecond {
-				why = "Effect stopped" if job.audition else "Instrument stopped"
+				why = "Effect stopped" if job.audition && job.lane == "" else "Instrument stopped"
 			}
 		} else {
 			if next := sync.atomic_load(&p.progress); next != progress {
@@ -653,7 +697,7 @@ monitor_supervise :: proc(
 			if playing && time.tick_since(since) > 2 * time.Second ||
 			   time.tick_since(since) > 30 * time.Second {
 				why =
-					"Effect process stopped responding" if job.audition else "Instrument stopped responding"
+					"Effect process stopped responding" if job.audition && job.lane == "" else "Instrument stopped responding"
 			}
 		}
 		if why != "" {

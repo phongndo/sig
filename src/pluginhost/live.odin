@@ -251,7 +251,8 @@ process_live_at :: proc(
 		return reject_live(inst, .Bad_Block)
 	}
 	if len(settings) > MAX_LIVE_SETTINGS {return reject_live(inst, .Bad_Parameter)}
-	if !valid_events(events, n, len(settings), MAX_LIVE_NOTE_IDS) ||
+	ids := MAX_NOTES if clock.scheduled else MAX_LIVE_NOTE_IDS
+	if !valid_events(events, n, len(settings), ids) ||
 	   (len(events) != 0 && !inst.info.has_note_input) {
 		return reject_live(inst, .Bad_Events)
 	}

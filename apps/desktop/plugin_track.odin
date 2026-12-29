@@ -28,7 +28,7 @@ plugin_track_problem :: proc(e: ^Editor, task: Plugin_Task) -> string {
 	if b.in_mix &&
 	   task == .Add {return "Choose Solo to add a sample. Use Print mix WAV for the full mix."}
 	tracks := e.current.project.tracks
-	row := model.index(tracks, listen_id(&b.track))
+	row := model.index(tracks, plugin_audition_track(b))
 	if row < 0 {return "Select a track or bus"}
 	if tracks[row].muted {return "Track muted"}
 	plan := e.current.plan

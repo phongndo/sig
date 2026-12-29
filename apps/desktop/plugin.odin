@@ -33,6 +33,7 @@ Plugin_Input :: enum {
 	Lane,
 	Pattern,
 	Track,
+	Song,
 }
 
 Plugin_Browser :: struct {
@@ -55,6 +56,7 @@ Plugin_Browser :: struct {
 	clip:                       [64]byte,
 	clip_len, revision:         int,
 	track:                      Mixer_Id,
+	song_track:                 Mixer_Id, // clip destination, independent of mixer focus
 	track_count:                int,
 	in_mix:                     bool,
 	inode:                      u128,
@@ -175,6 +177,9 @@ plugin_open :: proc(e: ^Editor) {
 		sound := e.current.project.samples[e.grid.row]
 		b.source_len = copy(b.source[:], sound.id)
 		b.virtual_source = sound.kind != ""
+		if sound.kind == model.SOUND_MIDI && e.grid.clip != nil {
+			b.song_track = mix_id(e.grid.clip.track)
+		}
 	}
 	if e.window != nil {_ = s.StartTextInput(e.window)}
 	plugin_scan(e)
@@ -250,6 +255,13 @@ plugin_input_available :: proc(b: ^Plugin_Browser, input: Plugin_Input) -> bool 
 		return r.has_note_input && b.clip_len > 0
 	case .Track:
 		return r.has_audio_input && b.track_count > 0
+	case .Song:
+		return(
+			b.song_track.n > 0 &&
+			b.source_len > 0 &&
+			r.has_note_input &&
+			(r.format == "clap" || r.format == "vst3") \
+		)
 	}
 	return false
 }
@@ -257,11 +269,12 @@ plugin_input_available :: proc(b: ^Plugin_Browser, input: Plugin_Input) -> bool 
 @(private)
 plugin_input :: proc(e: ^Editor, input: Plugin_Input, in_mix := false) {
 	b := &e.plugin
-	if !plugin_input_available(b, input) || b.input == input && b.in_mix == in_mix {return}
-	// Never carry a playing instrument's note input into an effect audition.
-	if b.in_mix || input == .Track && in_mix {monitor_stop(e)}
+	mix := input == .Song || input == .Track && in_mix
+	if !plugin_input_available(b, input) || b.input == input && b.in_mix == mix {return}
+	// A finite mix pass and a live instrument have different transport owners.
+	if b.in_mix || mix {monitor_stop(e)}
 	plugin_unstage(b)
-	b.input, b.in_mix = input, input == .Track && in_mix
+	b.input, b.in_mix = input, mix
 	b.status = {}
 }
 
@@ -379,6 +392,12 @@ plugin_render :: proc(e: ^Editor, task: Plugin_Task) {
 		notice(&b.status, "Project changed. Reopen Plug-ins to use the new revision.", true)
 		return
 	}
+	if b.input == .Song {
+		if task == .Preview {plugin_listen_toggle(e)} else {
+			notice(&b.status, "Select Lane to freeze a clip or use Listen to hear the song.")
+		}
+		return
+	}
 	if task == .Print && b.input != .Track {return}
 	if b.input == .Track {
 		if why := plugin_track_problem(e, task); why != "" {
@@ -398,7 +417,7 @@ plugin_render :: proc(e: ^Editor, task: Plugin_Task) {
 		context.allocator = vm.arena_allocator(&job.arena)
 		job.root = strings.clone(e.root)
 		job.revision = e.current.revision
-		switch b.input {
+		#partial switch b.input {
 		case .Track:
 			job.track = strings.clone(listen_id(&b.track))
 			job.in_mix = b.in_mix
@@ -567,10 +586,13 @@ plugin_poll :: proc(e: ^Editor) -> bool {
 		plugin_unstage(b)
 		plugin_release(b.page)
 		b.page = job
-		if (len(job.state) == 0 && b.input != .Track) || !plugin_input_available(b, b.input) {
+		if (len(job.state) == 0 && b.input != .Track && b.input != .Song) ||
+		   !plugin_input_available(b, b.input) {
 			b.in_mix = false
 			b.input = .Sample
-			if !plugin_input_available(b, .Sample) {
+			if plugin_input_available(b, .Song) {
+				b.input, b.in_mix = .Song, true
+			} else if !plugin_input_available(b, .Sample) {
 				if plugin_input_available(
 					b,
 					.Note,

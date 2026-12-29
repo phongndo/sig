@@ -9,6 +9,8 @@ import vst "../vst3host"
 Listener :: struct {
 	frames:                int,
 	source:                ^audio.Track_Stream,
+	score:                 ^Rehearsal,
+	first:                 int,
 	mix:                   ^audio.Track_Mix,
 	inst:                  ^Instance,
 	clock:                 Position,
@@ -48,59 +50,107 @@ prepare_listener :: proc(
 	wet: u32,
 ) -> string {
 	if s == nil ||
-	   s.source == nil ||
+	   (s.source == nil && s.score == nil) ||
 	   s.inst != nil ||
 	   inst == nil ||
 	   block < 1 ||
 	   block > BLOCK_FRAMES ||
 	   wet > 1000 {return "invalid listening setup"}
-	if !inst.info.has_audio_input {return "plug-in has no stereo audio input"}
-	source := s.source
-	rate := source.plan.rate
+	rate, frames := 0, 0
+	if q := s.score; q != nil {
+		if why := check_rehearsal(q, inst); why != "" {return why}
+		rate, frames = q.plan.rate, q.plan.length
+	} else {
+		if !inst.info.has_audio_input {return "plug-in has no stereo audio input"}
+		rate, frames = s.source.plan.rate, s.source.frames
+	}
 	if why := prepare_live(inst, rate, block, initial); why != "" {return why}
 	if inst.latency > 10 * rate {return "plug-in latency exceeds 10 seconds"}
 	s.inst = inst
 	s.timing = {
 		sample_rate  = rate,
-		input_frames = source.frames,
+		input_frames = frames,
 	}
 	s.amount = f64(wet) / 1000
 	s.target = s.amount
-	if why := listen_effect(s, min(source.frames, block), nil); why != "" {return why}
-	mix, why := audio.open_track_mix(source, s.timing.tail_frames)
+	first, issue := listen_native(s, min(frames, block), nil)
+	if issue != "" {return issue}
+	s.first = first
+	mix: ^audio.Track_Mix
+	why: string
+	if s.score != nil {
+		mix, why = audio.open_instrument_mix(s.score.plan, s.timing.tail_frames)
+	} else {
+		mix, why = audio.open_track_mix(s.source, s.timing.tail_frames)
+		if inst.latency > 0 {s.delay = make([][2]f32, inst.latency)}
+	}
 	if why != "" {return why}
 	s.mix, s.frames = mix, mix.frames
-	if inst.latency > 0 {s.delay = make([][2]f32, inst.latency)}
 	return ""
 }
 
 @(private)
-listen_effect :: proc(s: ^Listener, n: int, settings: []Setting) -> string {
-	input := [2][]f32{s.input[0][:n], s.input[1][:n]}
-	output := [2][]f32{s.effect[0][:n], s.effect[1][:n]}
-	if !audio.read_track_stream(s.source, input) {return "track produced non-finite samples"}
-	// Reuse the master scratch as a pristine dry copy. An external effect
-	// can modify its own buffers, including in bypass.
-	for ch in 0 ..< 2 {copy(s.master[ch][:n], input[ch])}
+listen_native :: proc(s: ^Listener, limit: int, settings: []Setting) -> (int, string) {
+	n := limit
 	inst := s.inst
-	if !process_live_at(inst, input, output, nil, settings, s.pos, s.clock) {
-		return live_error_message(inst.live_error)
+	packet: []Event
+	song: Song_Time
+	clock: ^Song_Time
+	if q := s.score; q != nil {
+		n, packet = score_packet(q, s.pos, n)
+		if s.pos >= q.plan.length {
+			song = {
+				frame = q.plan.length,
+				meter = {s.clock.meter.numerator, s.clock.meter.denominator},
+			}
+			clock = &song
+		}
+	}
+	input: [2][]f32
+	if inst.info.has_audio_input {input = {s.input[0][:n], s.input[1][:n]}}
+	output := [2][]f32{s.effect[0][:n], s.effect[1][:n]}
+	// Preserve the dry tap across a possible activation retry. An
+	// instrument adds to the track, so its dry contribution is silence.
+	if s.score == nil {
+		if !audio.read_track_stream(
+			s.source,
+			input,
+		) {return 0, "track produced non-finite samples"}
+		for ch in 0 ..< 2 {copy(s.master[ch][:n], input[ch])}
+	} else {
+		for ch in 0 ..< 2 {
+			for &x in s.master[ch][:n] {x = 0}
+			for &x in input[ch] {x = 0}
+		}
+	}
+	if !process_live_at(inst, input, output, packet, settings, s.pos, s.clock, clock) {
+		return 0, live_error_message(inst.live_error)
 	}
 	if p := inst.vst_instance; p != nil && vst.reopen_requested(p) {
-		// Before the first output block, a latency notification permits one
-		// reactivation. Never replay delivered material or advance the track
-		// reader twice. Other structural changes end this pass.
-		if s.pos != 0 {return live_error_message(.VST3_Restart)}
+		// One latency-only reactivation before any samples are published.
+		// Retry the same deterministic packet without advancing the tap
+		// or the schedule. Live keyboard input never enters this path.
+		if s.pos != 0 {return 0, live_error_message(.VST3_Restart)}
 		latency, tail := vst.timing(p)
-		if !vst.restart_latency(p) {return live_error_message(.VST3_Restart)}
+		if !vst.restart_latency(p) {return 0, live_error_message(.VST3_Restart)}
 		for ch in 0 ..< 2 {copy(input[ch], s.master[ch][:n])}
 		inst.next_frame = 0
-		if !process_live_at(inst, input, output, nil, nil, 0, s.clock) {
-			return live_error_message(inst.live_error)
-		}
-		if !vst.confirm_latency(p, latency, tail) {return live_error_message(.VST3_Restart)}
+		if !process_live_at(
+			inst,
+			input,
+			output,
+			packet,
+			nil,
+			0,
+			s.clock,
+			clock,
+		) {return 0, live_error_message(inst.live_error)}
+		if !vst.confirm_latency(p, latency, tail) {return 0, live_error_message(.VST3_Restart)}
 	}
-	return check_timing(s.inst, &s.timing, s.pos == 0)
+	if s.score != nil {
+		for e in packet {s.score.held[e.note_id] = e.velocity > 0}
+	}
+	return n, check_timing(inst, &s.timing, s.pos == 0)
 }
 
 // Delay dry by exactly the native latency, even when it exceeds a block.
@@ -144,10 +194,12 @@ listen_block :: proc(s: ^Listener, settings: []Setting, wet: u32) -> ([2][]f32, 
 	if frame < s.timing.rendered_frames {
 		if s.pos == 0 {
 			if len(settings) != 0 {return {}, "first block already prepared"}
-			n = min(n, s.source.frames)
+			n = s.first
 		} else {
 			n = min(n, s.timing.rendered_frames - frame)
-			if why := listen_effect(s, n, settings); why != "" {return {}, why}
+			why: string
+			n, why = listen_native(s, n, settings)
+			if why != "" {return {}, why}
 		}
 		listen_blend(s, n, wet)
 	} else {

@@ -559,7 +559,18 @@ plugin_process :: proc "c" (
 	if clock := proc_data.transport; clock != nil {
 		if clock.flags & 15 != 15 || clock.header.type != claphost.EVENT_TRANSPORT {return .Error}
 		if s.kind == .Tone_Instrument && s.max_frames == 128 && s.sample_rate == 48000 {
-			if fixture.listening(&s.timing, clock.tempo) {
+			if clock.tsig_num == 5 {
+				// Rehearsal uses real-time DSP, scheduled note flags and a
+				// separate project clock held through the end of the score.
+				_ = fixture.listening(&s.timing, clock.tempo)
+				if clock.tsig_denom != 8 || clock.flags & 64 != 0 {return .Error}
+				if clock.flags & 16 != 0 &&
+				   abs(
+					   f64(clock.song_pos_seconds) / (1 << 31) * 48000 -
+					   f64(proc_data.steady_time),
+				   ) >
+					   0.001 {return .Error}
+			} else if fixture.listening(&s.timing, clock.tempo) {
 				if clock.tsig_num != 4 ||
 				   clock.tsig_denom != 4 ||
 				   clock.flags & (16 | 64) != 0 ||
@@ -658,6 +669,13 @@ plugin_process :: proc "c" (
 		for ev_idx < ev_count {
 			hdr := proc_data.in_events.get(proc_data.in_events, ev_idx)
 			if hdr == nil || hdr.time > frame {break}
+			if clock := proc_data.transport;
+			   clock != nil &&
+			   clock.tsig_num == 5 &&
+			   (hdr.type == claphost.EVENT_NOTE_ON ||
+					   hdr.type == claphost.EVENT_NOTE_OFF ||
+					   hdr.type == claphost.EVENT_MIDI) &&
+			   hdr.flags & claphost.EVENT_IS_LIVE != 0 {return .Error}
 			apply_event(s, hdr, proc_data.out_events, false)
 			ev_idx += 1
 		}
@@ -684,6 +702,15 @@ plugin_process :: proc "c" (
 		case .None, .Fail_Init:
 			return .Error
 		}
+	}
+	// Nonzero three-frame release on the first parked rehearsal block.
+	if c := proc_data.transport;
+	   c != nil &&
+	   c.tsig_num == 5 &&
+	   c.flags & 16 == 0 &&
+	   s.timing.latency == 301 &&
+	   i64(f64(c.song_pos_seconds) / (1 << 31) * 48000 + 0.5) == proc_data.steady_time {
+		for i in 0 ..< min(int(proc_data.frames_count), 3) {out_l[i] = 0.0625; out_r[i] = -0.03125}
 	}
 	if s.kind !=
 	   .Separate_Effect {_ = fixture.timing_process(&s.timing, out_l, out_r, int(proc_data.frames_count))}

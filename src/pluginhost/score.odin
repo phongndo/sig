@@ -56,7 +56,7 @@ read_score :: proc(
 @(private)
 Position :: struct {
 	frame, continuous:       i64,
-	paused:                  bool,
+	paused, scheduled:       bool,
 	cycle:                   [2]int,
 	tempo, beat, rate:       f64,
 	meter:                   model.Meter,

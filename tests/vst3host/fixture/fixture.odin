@@ -214,6 +214,7 @@ component_table := v.Component_VTable {
 		   (timing.latency == 301 || rate == 44001 && timing.latency == 512) &&
 		   handler != nil {
 			frame = 0
+			if tone {gates = {}; velocity = 0; gain = 1}
 			fixture.timing_setup(&timing, rate)
 			h := (^^v.Handler_VTable)(handler)^
 			_ = h.restart(handler, 1 << 3)
@@ -321,9 +322,20 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 	if clock.flags & clock_fields != clock_fields {return 1}
 	playing := clock.flags & 2 != 0
 	delayed := armed && fixture.listening(&timing, clock.tempo)
+	scheduled :=
+		armed &&
+		clock.numerator == 5 &&
+		clock.denominator == 8 &&
+		(clock.tempo == 100 || clock.tempo == 120)
 	if armed {
 		if clock.continuous_frame != frame {return 1}
-		if delayed {
+		if scheduled {
+			if clock.denominator != 8 ||
+			   playing && clock.project_frame != frame ||
+			   clock.flags & 4 != 0 ||
+			   abs(clock.beat - f64(clock.project_frame) * clock.tempo / (60 * rate)) >
+				   1e-9 {return 1}
+		} else if delayed {
 			if clock.numerator != 4 ||
 			   clock.denominator != 4 ||
 			   playing ||
@@ -429,7 +441,7 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 				out[0][at] = velocity
 				at += 1
 			}
-			if event.flags & 1 != u16(mode == v.REALTIME) {return 1}
+			if event.flags & 1 != u16(mode == v.REALTIME && !scheduled) {return 1}
 			id := event.data.on.id if event.kind == 0 else event.data.off.id
 			if id < 0 || id >= len(gates.levels) || event.kind > 1 {return 1}
 			// Test-only latches remembered by the live instance, never by host controls.
@@ -469,6 +481,9 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 		for i in i32(0) ..< data.frames {
 			for ch in 0 ..< 2 {out[ch][i] = data.input[0].buffers[ch][i] * gain}
 		}
+	}
+	if scheduled && delayed && !playing && clock.project_frame == frame {
+		for i in 0 ..< min(int(data.frames), 3) {out[0][i] = 0.0625; out[1][i] = -0.03125}
 	}
 	changed := fixture.timing_process(&timing, out[0], out[1], int(data.frames))
 	if (changed || ((delayed || from_track) && mode == v.REALTIME && frame == 0)) &&

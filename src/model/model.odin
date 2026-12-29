@@ -20,7 +20,7 @@ Track :: struct {
 	gain_db, pan:   f64,
 	muted, solo:    bool,
 	output_gain_db: f64, // Primary path only, including the implicit Master output.
-	midi_channel:   int, // File export only. Zero is the unassigned legacy default.
+	midi_channel:   int, // MIDI export and scheduled plug-ins. Zero defaults to channel one.
 }
 
 valid_midi_channel :: proc(channel: int) -> bool {

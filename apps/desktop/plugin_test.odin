@@ -96,6 +96,7 @@ plugin_desktop :: proc(t: ^testing.T) {
 	if !testing.expect(t, open_canvas(&c, true), string(s.GetError())) {return}
 	c.theme = preferences.theme_default()
 	for format in ([2]string{"clap", "vst3"}) {
+		if !plugin_test_song(t, &c, dir, format) {return}
 		if !plugin_test_take(t, &c, dir, format) {return}
 	}
 	e := Editor {

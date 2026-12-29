@@ -320,7 +320,7 @@ process :: proc(
 			n += 1
 			notes[i] = {
 				offset = i32(e.offset),
-				flags  = u16(inst.live),
+				flags  = u16(inst.live && !pos.scheduled),
 			}
 			if e.velocity > 0 {
 				notes[i].data.on = {
@@ -391,7 +391,7 @@ process :: proc(
 		}
 		notes[used] = clap.Note_Event {
 			channel       = i16(e.channel),
-			flags         = clap.EVENT_IS_LIVE if inst.live else 0,
+			flags         = clap.EVENT_IS_LIVE if inst.live && !pos.scheduled else 0,
 			sample_offset = u32(e.offset),
 			note_id       = i32(e.note_id),
 			key           = i16(e.key),

@@ -2,6 +2,25 @@ package main
 
 import "core:fmt"
 
+@(private)
+plugin_can_listen :: proc(b: ^Plugin_Browser) -> bool {
+	return(
+		b.in_mix &&
+		(b.input == .Song || b.input == .Track) &&
+		plugin_input_available(b, b.input) \
+	)
+}
+
+@(private)
+plugin_audition_track :: proc(b: ^Plugin_Browser) -> string {
+	return listen_id(&b.song_track) if b.input == .Song else listen_id(&b.track)
+}
+
+@(private)
+plugin_audition_lane :: proc(b: ^Plugin_Browser) -> string {
+	return string(b.source[:b.source_len]) if b.input == .Song else ""
+}
+
 // Listening owns a finite stream, never a note destination or a state
 // capture. The visible controls stay editable throughout the audition.
 @(private)
@@ -9,10 +28,7 @@ plugin_listen_toggle :: proc(e: ^Editor) {
 	b := &e.plugin
 	live := monitor_view(e)
 	if !live.audition {
-		if live.active ||
-		   !b.in_mix ||
-		   !plugin_input_available(b, .Track) ||
-		   !plugin_number_done(b) {return}
+		if live.active || !plugin_can_listen(b) || !plugin_number_done(b) {return}
 		plugin_focus(e, true)
 	}
 	b.status = {}
@@ -59,7 +75,7 @@ plugin_listen_time :: proc(frames: int) -> string {
 }
 
 @(private)
-plugin_listen_draw :: proc(c: ^Canvas, a: ^Action, panel: Box, live: Monitor_View) {
+plugin_listen_draw :: proc(c: ^Canvas, a: ^Action, panel: Box, live: Monitor_View, song: bool) {
 	x, y, t := panel.x, panel.y + 499, c.theme
 	button := Box{x + 16, y, 141, 32}
 	hot := live.ready && over(c, button)
@@ -67,7 +83,7 @@ plugin_listen_draw :: proc(c: ^Canvas, a: ^Action, panel: Box, live: Monitor_Vie
 	fill(c, button, t.hover if hot else t.focus if live.bypassed else t.rule)
 	if live.bypassed {outline(c, button, t.caution)}
 	icon(c, {x + 22, y, 24, 32}, .Power, col)
-	label(c, {x + 50, y, 56, 32}, "Bypass", col, .Bold)
+	label(c, {x + 50, y, 56, 32}, "Mute" if song else "Bypass", col, .Bold)
 	label(
 		c,
 		{x + 106, y, 45, 32},

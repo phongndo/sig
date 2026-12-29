@@ -211,6 +211,8 @@ plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	switch event.key {
 	case s.K_1, s.K_2, s.K_3, s.K_4, s.K_5:
 		if mod && !event.repeat {plugin_input(e, Plugin_Input(int(event.key) - int(s.K_1)))}
+	case s.K_7:
+		if mod && !event.repeat {plugin_input(e, .Song)}
 	case s.K_6:
 		if mod && !event.repeat {plugin_input(e, .Track, true)}
 	case s.K_TAB:
@@ -402,7 +404,7 @@ plugin_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool) {
 	case .LoadState, .SaveState:
 		plugin_choose_state(e, .PluginSave if cmd == .SaveState else .PluginLoad)
 	case .Input:
-		plugin_input(e, Plugin_Input(a.delta), b.in_mix)
+		plugin_input(e, Plugin_Input(a.delta), b.input == .Track && b.in_mix)
 	case .Scope:
 		plugin_input(e, .Track, a.delta == 1)
 	case .Track:

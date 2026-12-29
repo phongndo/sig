@@ -13,7 +13,9 @@
 With count-in off (the default), start playback first to play along,
 or leave the transport stopped for a free take. Use the [metronome](click.md) to keep time. Sig records the
 chosen input directly. For live monitoring, use your interface's headphone
-output and direct monitor control.
+output and direct monitor control. Capture uses a separate 256-frame
+engine block at 48 kHz. On macOS the packaged app reads the system input
+buffer size without changing it.
 
 For immediate recording, the first input block reads the output playhead in 48 kHz frames. Sig
 keeps that position even between musical ticks. The take stays linear if

@@ -67,6 +67,8 @@ def test(archive, source, dest):
     binaries = contents / "MacOS"
     for binary in [*binaries.iterdir(), *frameworks.iterdir()]:
         inspect(binary, frameworks)
+    for binary in binaries.iterdir():
+        assert b"sig-coreaudio-buffer-readback-v1" in binary.read_bytes(), binary
 
     home = dest / "Fresh Home"
     home.mkdir()

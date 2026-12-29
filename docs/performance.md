@@ -201,6 +201,33 @@ the engine block duration. A 512-frame device at 48 kHz can request four
 128-frame engine blocks in a burst. The intervals in that case describe
 batching as well as scheduling. A long gap alone cannot diagnose a dropout.
 
+### Read-only CoreAudio check, 29 December 2026
+
+On an M4 Max, 64 GiB, macOS 27.2.1, Odin dev-2026-12 arm64 `-o:speed`,
+the hyperhouse fixture played into scratch under the hidden 1440 × 900
+Metal editor at 2×. An independent CoreAudio property reader observed
+512 frames at 48 kHz before, during (88 reads across six runs) and after
+all modes. The variable-size probe received 512 frames per call.
+These short runs timed callback bodies only.
+
+| Engine frames | Calls | Median µs | p95 µs | p99 µs | Maximum µs |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| Variable | 189 | 381.00 | 978.25 | 1688.50 | 1824.08 |
+| 64 | 1593 | 44.92 | 149.75 | 452.33 | 675.71 |
+| 128 | 781 | 88.46 | 285.04 | 517.67 | 738.79 |
+| 256 | 397 | 189.08 | 654.00 | 950.83 | 997.71 |
+| 512 | 199 | 365.13 | 1255.92 | 1786.00 | 1908.33 |
+| 1024 | 100 | 913.92 | 1995.71 | 2362.96 | 2394.83 |
+
+No body exceeded its nominal duration. At 64 and 128 frames the probe
+counted 198 and 194 gaps of at least two engine blocks respectively,
+consistent with batching into larger hardware buffers. No input,
+external interface, round-trip latency or long session was measured.
+
+The historical measurements below predate the
+[CoreAudio buffer change](development.md). Those builds requested a change
+to the shared device buffer. Current Darwin builds leave it in place.
+
 ### Silent CoreAudio probe, 28 December 2026
 
 Run the following on a Mac with an available output device. Use an

@@ -17,6 +17,14 @@ sig=/Applications/Sig.app/Contents/MacOS/sig
 /Applications/Sig.app/Contents/MacOS/sig-editor Afterglow.sigproj
 ```
 
+## Audio settings
+
+Choose the engine block in **Settings → Audio**. The driver buffer is a
+separate readout. Sig's pinned CoreAudio build reads the active device
+buffer without changing its size, including after a device switch. The
+engine runs at 48 kHz and converts as needed, leaving the hardware sample
+rate alone. See [how to measure the callback](performance.md#silent-device-probe).
+
 ## Building the release
 
 From a clean checkout with Nix, the pinned shell and Apple's command line tools, run the release script.

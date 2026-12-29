@@ -30,6 +30,9 @@ freely, subject to the following restrictions:
 
 ## miniaudio, including its built-in decoders
 
+The Darwin build modifies the pinned CoreAudio backend to read the
+current device buffer size without setting it. See `nix/odin.nix`.
+
 ```text
 MIT No Attribution
 ===============================================================================

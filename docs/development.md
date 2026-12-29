@@ -7,6 +7,16 @@ also supplies a [pinned Lua runtime](../nix/lua.nix) for user profiles and
 LAME for generating test inputs. Production code is Odin. Python is used for
 process tests, independent PCM checks, packaging and a dependency lint.
 
+On Darwin use the [flake's Odin wrapper](../nix/odin.nix) for **all**
+editor builds. The upstream miniaudio archive in this compiler tries to
+write a shared CoreAudio buffer size even if the requested period is zero.
+The wrapper selects a private vendor tree with a read-only buffer query.
+It rebuilds only the universal miniaudio object from the pinned sources
+and keeps the original Windows libraries. No system SDK or shared store
+files are modified. If updating Odin, review both the initial and reroute
+paths before accepting a new header hash. Package tests check the marker in
+the CLI and editor. A stock Odin build lacks this safeguard.
+
 | Command in the shell | Result |
 | --- | --- |
 | `just build` | Optimized `build/sig` |

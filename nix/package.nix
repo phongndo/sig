@@ -2,7 +2,6 @@
   lib,
   stdenv,
   rcodesign,
-  odin,
   just,
   python3,
   sox,
@@ -18,7 +17,7 @@ stdenv.mkDerivation {
   version = "0.5.0";
   src = ../.;
   nativeBuildInputs = [
-    odin
+    (callPackage ./odin.nix { })
     just
     python3
     sox
@@ -39,6 +38,12 @@ stdenv.mkDerivation {
   '';
   # Sign after the Darwin fixup hooks have finished changing the Mach-O.
   postFixup = lib.optionalString stdenv.hostPlatform.isDarwin ''
+    for binary in "$out"/{bin,Applications/Sig.app/Contents/MacOS}/{sig,sig-editor}; do
+      if ! grep -aFq 'sig-coreaudio-buffer-readback-v1' "$binary"; then
+        echo "Expected the guarded CoreAudio backend in $binary" >&2
+        exit 1
+      fi
+    done
     ${rcodesign}/bin/rcodesign sign "$out/Applications/Sig.app"
   '';
   meta.mainProgram = "sig";

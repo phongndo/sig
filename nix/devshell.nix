@@ -1,6 +1,5 @@
 {
   mkShell,
-  odin,
   ols,
   git,
   jujutsu,
@@ -30,7 +29,7 @@ mkShell {
   ++ lib.optional stdenv.hostPlatform.isLinux portmidi;
   SIG_FONT = "${inter}/share/fonts/truetype/Inter.ttc";
   packages = [
-    odin
+    (callPackage ./odin.nix { })
     ols
     git
     jujutsu

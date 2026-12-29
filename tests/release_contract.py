@@ -1,10 +1,12 @@
 """Exercise the packaged CLI, MCP server and editor with a generated stereo signal."""
 
+import hashlib
 import json
 import struct
 import subprocess
 import tempfile
 import wave
+import zlib
 from pathlib import Path, PureWindowsPath
 
 RATE = 48_000
@@ -98,6 +100,56 @@ def check_readers(root, cli, run):
     image = (root / "levels.png").read_bytes()
     assert image.startswith(b"\x89PNG\r\n\x1a\n") and image[-8:-4] == b"IEND"
     assert struct.unpack_from(">II", image, 16) == (1440, 900)
+
+
+def check_automation_and_presets(root, cli, run, wet):
+    local = ("--project", PROJECT)
+    # Change only the left channel seven frames before the third pulse.
+    points = [dict(tick=0, value=-6, shape="step"), dict(tick=480, value=0, shape="step")]
+    lane = dict(op="automation.set", track="dry", parameter="gain_db", points=points)
+    edit, page = exchange(
+        run,
+        ("apply", dict(version=1, commands=[lane], expected_revision=4)),
+        ("query", dict(kind="automation", fields="tick,value,shape", expected_revision=5)),
+    )
+    assert edit["ok"] and edit["revision"] == 5 and page["items"] == points, (edit, page)
+    cli(*local, "render", "--output", "step.wav", "--from", "1", "--to", "2")
+    cut = 4 * TICK * 480
+    quiet = pulses(round(4096 * 10 ** (-6 / 20)), wet)
+    check_audio(root / "step.wav", quiet[:cut] + pulses(4096, wet)[cut:])
+
+    # A parameter-only CLAP state, assembled independently of Sig. No module required.
+    name = b"dev.sig.release"
+    body = struct.pack("<8sBBH4I", b"SIGINST1", 1, 0, 0, len(name), 1, 0, 0)
+    body += name + struct.pack("<Id", 10, 0.25)
+    state = body + struct.pack("<I", zlib.crc32(body))
+    source = root / "tone.sigstate"
+    source.write_bytes(state)
+    preset = (*local, "preset")
+    imported = cli(
+        *preset, "import", source.name, "--id", "tone", "--track", "dry", "--expected-revision", "5"
+    )
+    assert imported["revision"] == 6
+    source.unlink()
+    history, diff, undo, cleared = exchange(
+        run,
+        ("history_list", dict(expected_revision=6)),
+        ("diff", dict(undo=1, expected_revision=6)),
+        ("history", dict(action="undo", expected_revision=6)),
+        ("query", dict(kind="presets", expected_revision=7)),
+    )
+    assert history["current"]["automation_lanes"] == history["current"]["plugin_presets"] == 1
+    (change,) = diff["items"]
+    assert (
+        change["kind"] == "plugin_preset"
+        and change["before"]["sha256"] == hashlib.sha256(state).hexdigest()
+    )
+    assert undo["ok"] and cleared["items"] == []
+    assert cli(*local, "redo", "--expected-revision", "7")["revision"] == 8
+    view = cli(*local, "inspect")
+    assert not view["missing_presets"] and view["plugin_presets"] == [change["before"]]
+    cli(*preset, "export", "tone", "--output", "recalled.sigstate")
+    assert (root / "recalled.sigstate").read_bytes() == state
 
 
 def exercise(root, cli, run):
@@ -195,8 +247,10 @@ def exercise(root, cli, run):
     assert cli(*local, "redo", "--expected-revision", "3")["revision"] == 4
     assert cli(*local, "inspect") == dict(view, revision=4)
     assert cli(*local, "query", "routes") == dict(routes, revision=4)
+    check_automation_and_presets(root, cli, run, wet)
     print(
-        "Release CLI/MCP, settings, migration, 7/8 mix, stems, history, diff and loudness snapshot passed"
+        "Release CLI/MCP, settings, migration, 7/8 mix, stems, history, diff, "
+        "loudness snapshot, automation and preset recall passed"
     )
 
 

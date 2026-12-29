@@ -35,12 +35,13 @@ def check_lock(project, apply):
     print("Windows directory writer lock passed")
 
 
-def exercise_window(pid, commands, check):
-    """Drive just this editor's menu. Never send desktop-wide keystrokes."""
+def exercise_window(process, commands, check):
+    """Address only this editor's HWND, without moving the cursor or taking focus."""
     from ctypes import wintypes as w
 
     user = ctypes.WinDLL("user32", use_last_error=True)
-    user.GetMenu.restype = w.HMENU
+    user.GetMenu.restype = user.GetSubMenu.restype = w.HMENU
+    user.PostMessageW.argtypes = (w.HWND, w.UINT, w.WPARAM, w.LPARAM)
     callback = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
     seen = []
 
@@ -49,7 +50,7 @@ def exercise_window(pid, commands, check):
         hwnd = w.HWND(handle)
         owner = w.DWORD()
         user.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        if owner.value == pid and user.IsWindowVisible(hwnd):
+        if owner.value == process.pid and user.IsWindowVisible(hwnd):
             text = ctypes.create_unicode_buffer(256)
             user.GetWindowTextW(hwnd, text, len(text))
             if "Afterglow" in text.value:
@@ -62,13 +63,73 @@ def exercise_window(pid, commands, check):
     # menubar_windows.odin maps WM_COMMAND to a base plus Key_Command ordinal.
     # 'keys list' enumerates the same catalog as the packaged GUI.
     ids = [entry["id"] for entry in commands]
+    hwnd = seen[0]
+    menu = w.HMENU(user.GetMenu(hwnd))
+    groups = [w.HMENU(user.GetSubMenu(menu, i)) for i in range(user.GetMenuItemCount(menu))]
+
+    def post(message, word=0, param=0):
+        if not user.PostMessageW(hwnd, message, word, param):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    def key(vk):
+        scan = user.MapVirtualKeyW(vk, 0)
+        if not scan:
+            raise SystemExit(f"No scan code for virtual key {vk:#x}")
+        param = 1 | (scan << 16) | (0x01000000 if 0x21 <= vk <= 0x28 else 0)
+        post(0x0100, vk, param)  # WM_KEYDOWN
+        post(0x0101, vk, param | 0xC0000000)  # WM_KEYUP
+
+    def wait_menu(name, *, enabled=True, checked=False):
+        # native_sync mirrors modal state and the selected view in the menu.
+        # GetMenuState returns -1 for groups which do not contain the command.
+        command = 0x4000 + ids.index(name)
+        deadline = time.monotonic() + 10
+        flags = []
+        while process.poll() is None and time.monotonic() < deadline:
+            flags = [user.GetMenuState(group, command, 0) for group in groups]
+            # MF_DISABLED | MF_GRAYED = 3, MF_CHECKED = 8
+            if any(f != -1 and (f & 3 == 0) == enabled and bool(f & 8) == checked for f in flags):
+                return
+            time.sleep(0.025)
+        raise SystemExit(
+            f"Menu timeout: {name} {enabled=} {checked=} {flags=} exit={process.poll()}"
+        )
+
     for offset, (name, tempo) in enumerate((("edit.undo", 121000), ("edit.redo", 137000)), 1):
-        if not user.PostMessageW(seen[0], 0x0111, 0x4000 + ids.index(name), 0):
-            raise SystemExit(f"Could not invoke {name}")
+        post(0x0111, 0x4000 + ids.index(name))  # WM_COMMAND
         check(offset, tempo)
-    if not user.PostMessageW(seen[0], 0x0010, 0, 0):  # WM_CLOSE
-        raise SystemExit("Could not close the test editor")
-    print("Visible editor and Win32 menu passed")
+
+    # Keep hover outside the list. A fractional packet scrolls immediately
+    # to Mixer + 1/4 row without depending on viewport height, DPI or easing.
+    # Once the selection scrolls offscreen, Down picks the first visible row.
+    post(0x0200, 0, (1 << 16) | 1)  # WM_MOUSEMOVE, client (1, 1)
+    post(0x0111, 0x4000 + ids.index("view.commands"))
+    wait_menu("view.commands", enabled=False)
+    delta = -120 * ids.index("view.mixer") - 30
+    post(0x020A, (delta & 0xFFFF) << 16)  # WM_MOUSEWHEEL
+    check(2, 137000)  # round trip through the UI loop before keyboard selection
+    key(0x28)  # Down
+    key(0x0D)  # Enter
+    wait_menu("view.mixer", checked=True)
+    print("Windows palette wheel and mixer selection passed")
+
+    key(0x27)  # Right from Afterglow's initial kit channel to bass
+    key(ord("A"))
+    wait_menu("view.automation", checked=True)
+    key(0x24)  # Home selects the first point
+    key(0x26)  # Up nudges gain by 0.1 dB
+    check(3, 137000)
+    key(ord("A"))
+    wait_menu("view.automation")
+    for shortcut, name in [("2", "view.roll"), ("1", "view.sequencer")]:
+        key(ord(shortcut))
+        wait_menu(name, checked=True)
+    post(0x0111, 0x4000 + ids.index("file.save_template"))
+    wait_menu("file.save_template", enabled=False)
+    key(0x0D)  # Save under the project's default name in our isolated profile
+    wait_menu("file.save_template")
+    post(0x0010)  # WM_CLOSE
+    print("Windows automation keyboard edit, navigation and template save passed")
 
 
 def mcp_edits(command, options, revision):
@@ -178,7 +239,15 @@ def exercise(folder, root, env, wine):
             {
                 "version": 1,
                 "expected_revision": revision,
-                "commands": [{"op": "project.tempo", "tempo_milli": 121000}],
+                "commands": [
+                    {"op": "project.tempo", "tempo_milli": 121000},
+                    dict(
+                        op="automation.set",
+                        track="bass",
+                        parameter="gain_db",
+                        points=[dict(tick=0, value=-11, shape="linear")],
+                    ),
+                ],
             }
         ).encode()
         if not wine:
@@ -202,18 +271,34 @@ def exercise(folder, root, env, wine):
             subprocess.run([wine, "taskkill", "/IM", "sig-editor.exe"], check=True, **options)
         else:
 
-            def check_menu(offset, tempo):
+            def check_editor(offset, tempo):
                 status(revision + 4 + offset)
-                if invoke(*prefix, "inspect")["tempo_milli"] != tempo:
-                    raise SystemExit("Unexpected tempo after native menu action")
+                actual = invoke(*prefix, "inspect")["tempo_milli"]
+                if actual != tempo:
+                    raise SystemExit(f"Expected tempo {tempo} after editor action, got {actual}")
 
-            exercise_window(process.pid, invoke("keys", "list")["items"], check_menu)
+            exercise_window(process, invoke("keys", "list")["items"], check_editor)
         if process.wait(timeout=15) != 0:
             raise SystemExit(f"Unclean editor exit: {process.returncode}")
         if invoke(*prefix, "transport", "status", required=False)["ok"]:
             raise SystemExit("Named pipe still active after exit")
         if invoke(*prefix, "inspect")["tempo_milli"] != 137000:
             raise SystemExit("Saved edits changed on exit")
+        if not wine:
+            copy = invoke("template", "new", "Afterglow", "Recall")["path"]
+            for path in (project, copy):
+                points = invoke(
+                    "--project",
+                    path,
+                    "query",
+                    "automation",
+                    "--fields",
+                    "track,parameter,tick,value,shape",
+                )["items"]
+                if points != [
+                    dict(track="bass", parameter="gain_db", tick=0, value=-10.9, shape="linear")
+                ]:
+                    raise SystemExit(f"Unexpected automation in {path}: {points}")
         print("Clean editor exit and persistent edits passed")
     finally:
         if process.poll() is None:

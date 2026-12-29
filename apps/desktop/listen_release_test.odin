@@ -130,6 +130,8 @@ listen_release :: proc(t: ^testing.T) {
 		plugin_close(&e)
 		if os.get_env("SIG_TEST_SONG", context.temp_allocator) == "1" &&
 		   !plugin_test_song(t, &c, dir, format) {return}
+		if os.get_env("SIG_TEST_FROZEN", context.temp_allocator) == "1" &&
+		   !plugin_test_song(t, &c, dir, format, freeze = true) {return}
 		if !plugin_test_take(t, &c, dir, format) {return}
 	}
 }

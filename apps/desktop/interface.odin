@@ -20,6 +20,7 @@ Editor :: struct {
 	recording_view:                              bool,
 	signature:                                   Signature_Edit,
 	channel:                                     Channel_Choice,
+	freezes:                                     Freeze_Cache,
 	recorder:                                    Recorder,
 	measurement:                                 ^Measurement,
 	settings:                                    Settings_State,
@@ -146,6 +147,8 @@ Operation :: enum {
 	ImportMidi,
 	ImportExpression,
 	MidiChannel,
+	FreezeBypass,
+	Thaw,
 	ExportMidi,
 	ExportArea,
 	Ruler,
@@ -490,7 +493,12 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	   a.op ==
 		   .None {hint = "Z  S  X  D  C  V  G  B • play     Q • next octave     K • exit Keys     Keep take • add a track"}
 	if e.hint_size > 0 &&
-	   (e.error || a.op != .MidiChannel && a.op != .ControlPoint && !(a.op == .Plugin && a.grip)) {
+	   (e.error ||
+			   a.op != .MidiChannel &&
+				   a.op != .FreezeBypass &&
+				   a.op != .Thaw &&
+				   a.op != .ControlPoint &&
+				   !(a.op == .Plugin && a.grip)) {
 		hint = string(e.hint[:e.hint_size])
 		if e.error {col = c.theme.warn}
 	}

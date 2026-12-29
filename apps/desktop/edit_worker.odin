@@ -2,6 +2,7 @@ package main
 
 import "../../src/api"
 import "../../src/audio"
+import "../../src/files"
 import "core:fmt"
 import vm "core:mem/virtual"
 import "core:os"
@@ -49,6 +50,7 @@ free_capture :: proc(p: ^Preset_Data) {
 }
 
 Edit_Job :: struct {
+	stamp:              files.Reader_Stamp,
 	capture:            ^Preset_Data,
 	worker:             ^thread.Thread,
 	root, method, args: string,
@@ -102,7 +104,13 @@ write_snapshot :: proc(j: ^Edit_Job, grants: api.Grants = {}) {
 
 @(private)
 edit_worker :: proc(j: ^Edit_Job) {
-	write_snapshot(j, {preset_state = j.capture.bytes if j.capture != nil else nil})
+	write_snapshot(
+		j,
+		{
+			preset_state = j.capture.bytes if j.capture != nil else nil,
+			take_stamp = &j.stamp if j.stamp != {} else nil,
+		},
+	)
 }
 
 // Specialized imports still need immediate results and their own grants.
@@ -142,10 +150,24 @@ edit_release :: proc(e: ^Editor, published: bool) {
 }
 
 @(private)
-submit_edit :: proc(e: ^Editor, method, args: string, capture: ^Preset_Data = nil) -> bool {
+submit_edit :: proc(
+	e: ^Editor,
+	method, args: string,
+	capture: ^Preset_Data = nil,
+	stamp := files.Reader_Stamp{},
+) -> bool {
 	w := &e.writes
 	if !w.enabled {
-		return commit(e, method, args, {preset_state = capture.bytes if capture != nil else nil})
+		identity := stamp
+		return commit(
+			e,
+			method,
+			args,
+			{
+				preset_state = capture.bytes if capture != nil else nil,
+				take_stamp = &identity if identity != {} else nil,
+			},
+		)
 	}
 	if edit_busy(e) {
 		edit_refuse(e, "Edit not applied   ·   Wait for the pending save")
@@ -157,7 +179,7 @@ submit_edit :: proc(e: ^Editor, method, args: string, capture: ^Preset_Data = ni
 	}
 	j := new(Edit_Job)
 	if capture != nil {capture.owners += 1}
-	j.capture = capture
+	j.capture, j.stamp = capture, stamp
 	j.root, j.method, j.args = e.root, method, strings.clone(args)
 	j.base, j.result = e.current, snapshot_slot(e)
 	sync.atomic_add(&j.base.borrows, 1)

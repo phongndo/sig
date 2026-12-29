@@ -70,7 +70,7 @@ listen_compile :: proc(
 	string,
 ) {
 	if p == nil || l == nil || l.bus.n == 0 && len(l.lanes) == 0 {
-		return audio.compile_live(p, root, RATE, armed_track, lease = assets)
+		return audio.compile_live(p, root, RATE, armed_track, lease = assets, allow_stale = true)
 	}
 	a: vm.Arena
 	defer vm.arena_destroy(&a)
@@ -86,7 +86,7 @@ listen_compile :: proc(
 		if row.solo {append(&solo, id)}
 	}
 	spec.mute, spec.solo = mute[:], solo[:]
-	return audio.compile_live(p, root, RATE, armed_track, spec, assets)
+	return audio.compile_live(p, root, RATE, armed_track, spec, assets, allow_stale = true)
 }
 
 listen_audible :: proc(e: ^Editor, track, sample: string) -> bool {

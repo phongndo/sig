@@ -54,7 +54,10 @@ Search commands with **Cmd/Ctrl+K**.
   listens with the backing tracks. Stop and choose **Add audio** to keep
   the take on the timeline with the original notes intact. You can
   [link a preset](docs/plugins.md#link-a-preset-to-a-midi-sound) to
-  the sound for later recall.
+  the sound for later recall. To share the project with someone who
+  doesn’t have that instrument, [freeze the lane](docs/desktop-freeze.md)
+  in Song with **Cmd/Ctrl+Shift+F**. Your collaborator can press Space,
+  hear the instrument through the mixer and still edit the notes.
 - **Record** with **Cmd/Ctrl+R**. Right-click the record icon to [choose
   an input](docs/inputs.md). Select the meter next to BPM and set a one-
   or two-bar count-in under Recording. **Cmd/Ctrl+Shift+C** toggles the

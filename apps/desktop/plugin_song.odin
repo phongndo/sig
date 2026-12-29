@@ -4,10 +4,12 @@ import "../../src/model"
 import "core:fmt"
 import vm "core:mem/virtual"
 import "core:strings"
+import "core:sync"
 
 @(private)
 Song_Print :: enum {
 	Place,
+	Freeze,
 	Stem,
 	Mix,
 }
@@ -22,8 +24,15 @@ plugin_song_problem :: proc(e: ^Editor, mode: Song_Print) -> string {
 	   record_busy(e) ||
 	   e.swap.active {return "Finish the current take or edit first."}
 	if mode == .Mix {return plugin_track_problem(e, .Print)}
-	if model.index(e.current.project.tracks, plugin_audition_track(b)) <
-	   0 {return "Select a MIDI track."}
+	p := e.current.project
+	track, lane := plugin_audition_track(b), plugin_audition_lane(b)
+	if model.index(p.tracks, track) < 0 {return "Select a MIDI track."}
+	if mode == .Freeze {return freeze_problem(e)}
+	if mode == .Place {
+		if i := model.freeze_index(p, track, lane); i >= 0 && !p.freezes[i].bypassed {
+			return "Bypass or thaw this lane before adding another copy."
+		}
+	}
 	return ""
 }
 
@@ -38,13 +47,23 @@ plugin_song_print :: proc(e: ^Editor, mode: Song_Print) {
 	if why := plugin_song_problem(e, mode); why != "" {notice(&b.status, why, true); return}
 	job := plugin_configure(b, .Print)
 	if job == nil {return}
+	if mode == .Freeze {
+		if job.settings != "" {
+			plugin_release(job)
+			notice(&b.status, FREEZE_CHANGED, true)
+			return
+		}
+		// Borrow the recalled identity alongside the exact same state bytes.
+		// The page remains alive until the job has joined.
+		job.freeze_lane, job.preset = true, b.page.preset
+	}
 	{
 		context.allocator = vm.arena_allocator(&job.arena)
 		job.track = strings.clone(plugin_audition_track(b))
 		job.lane = strings.clone(plugin_audition_lane(b))
 		job.root = strings.clone(e.root)
 		job.inode, job.modified, job.revision = e.inode, e.modified, e.current.revision
-		job.in_mix, job.place_lane = mode == .Mix, mode == .Place
+		job.in_mix, job.place_lane = mode == .Mix, mode == .Place || mode == .Freeze
 		track := e.current.project.tracks[model.index(e.current.project.tracks, job.track)]
 		job.filename = plugin_filename(track.name, b.page.reply.name)
 		if job.in_mix {job.filename = fmt.aprintf("mix-%s", job.filename)}
@@ -59,9 +78,11 @@ plugin_song_print :: proc(e: ^Editor, mode: Song_Print) {
 @(private)
 plugin_song_place :: proc(e: ^Editor, job: ^Plugin_Job) {
 	b := &e.plugin
-	why := plugin_song_problem(e, .Place)
+	why := plugin_song_problem(e, .Freeze if job.freeze_lane else .Place)
 	if why == "" &&
 	   (b.input != .Song ||
+			   sync.atomic_load(&job.cancel) ||
+			   (job.freeze_lane && (job.preset != b.page.preset || job.settings != "")) ||
 			   job.in_mix ||
 			   !job.place_lane ||
 			   job.root != e.root ||
@@ -80,6 +101,7 @@ plugin_song_place :: proc(e: ^Editor, job: ^Plugin_Job) {
 		return
 	}
 	path := fmt.tprintf("%s/%s", e.root, job.saved)
+	if job.freeze_lane {freeze_attach(e, job, path); return}
 	record_retain(e)
 	e.recorder.track = mix_id(job.track)
 	placement_start(e, path, stamp = job.printed_stamp)
@@ -104,10 +126,19 @@ plugin_song_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live: M
 	fitted_label(c, {x + 27, y + 15, 118, 20}, line, t.dim, .Small)
 	dry := !live.active && plugin_song_problem(e, .Stem) == ""
 	mix := plugin_song_problem(e, .Mix) == ""
-	plugin_button(c, a, {x + 154, y, 108, 30}, .Add, .Plus, "Add audio", dry)
+	plugin_button(
+		c,
+		a,
+		{x + 154, y, 108, 30},
+		.Add,
+		.Plus,
+		"Add audio",
+		dry && plugin_song_problem(e, .Place) == "",
+	)
 	plugin_button(c, a, {x + 268, y, 73, 30}, .Stem, .Export, "Stem", dry)
 	plugin_button(c, a, {x + 347, y, 81, 30}, .Print, .Export, "Mix", !live.active && mix)
 	plugin_listen_button(c, a, {x + 434, y, 132, 30}, live, e.device && mix)
+	if !live.active && b.job == nil {freeze_button(c, e, a, panel)}
 }
 
 @(private)
@@ -121,7 +152,10 @@ plugin_song_hint :: proc(c: ^Canvas, e: ^Editor, panel: Box) {
 		"Shift Enter   Print mix     ·     " +
 		PRIMARY +
 		"2   Play live"
-	if over(c, {x + 154, y, 108, 30}) {
+	if over(c, freeze_box(panel)) {
+		issue = plugin_song_problem(e, .Freeze)
+		hint = "Replace this lane’s instrument with a pre-fader print. Keep the editable MIDI."
+	} else if over(c, {x + 154, y, 108, 30}) {
 		issue = plugin_song_problem(e, .Place)
 		hint = "Layer a stem on this track at bar 1. Keep the MIDI. Undo removes the audio."
 	} else if over(c, {x + 268, y, 73, 30}) {

@@ -158,6 +158,13 @@ help :: proc(a: Action) -> string {
 		return "Silent lane for MIDI export, sound assignment or plug-in rendering"
 	case .ImportExpression:
 		return "New MIDI-only tracks with pitch bend, modulation, pressure and sustain"
+	case .Thaw:
+		return(
+			"Remove this lane’s frozen audio   ·   Keep the MIDI and preset   ·   Undo restores the print" \
+		)
+	case .FreezeBypass:
+		if a.grip {return "Enable this lane’s frozen audio   ·   No plug-in required"}
+		return "Bypass the frozen audio   ·   Keep the print and allow export"
 	case .MidiChannel:
 		if a.delta ==
 		   0 {return "Default channel 1   ·   Change the channel for every clip on this track"}

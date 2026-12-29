@@ -1,5 +1,6 @@
 """Rehearse the hidden Windows desktop tests with a native macOS or Linux CLI."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -30,6 +31,7 @@ def main():
             SIG_PLUGIN_DIR=str(stage),
             SIG_SAMPLE_LIBRARY=str(root / "Samples"),
             SIG_TEST_SONG="1",
+            SIG_TEST_FROZEN="1",
             SDL_AUDIODRIVER="dummy",
             SDL_VIDEODRIVER="dummy",
             SDL_RENDER_DRIVER="software",
@@ -38,7 +40,10 @@ def main():
         shutil.copy2(pluginhost.sig, stage / "sig")
 
         def invoke(*args):
-            subprocess.run(args, cwd=root, env=env, timeout=20, check=True)
+            result = subprocess.run(
+                args, cwd=root, env=env, timeout=20, check=True, capture_output=True
+            )
+            return json.loads(result.stdout)
 
         manifest = windows.listen_project(stage, pluginhost.sig, invoke)
         before = manifest.read_bytes()
@@ -60,6 +65,7 @@ def main():
             timeout=120,
         )
         windows.check_listen(stage, True)
+        windows.check_frozen(stage, pluginhost.sig, invoke)
         if manifest.read_bytes() != before:
             raise SystemExit("Listen changed the project")
 

@@ -234,6 +234,7 @@ preset_store :: proc(e: ^Editor, job: ^Plugin_Job) {
 	page.preset = {}
 	page.state, page.state_path = page.capture.bytes, "Captured sound · unsaved"
 	page.reply.state_kind = job.reply.state_kind
+	b.overrides = 0
 	for &p, i in page.reply.parameters {if p.writable {p.value = b.values[i]}}
 	bank.pending, bank.live = true, {}
 	preset_write(e)

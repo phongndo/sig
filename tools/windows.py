@@ -2,6 +2,7 @@
 
 import argparse
 import filecmp
+import hashlib
 import json
 import os
 import shutil
@@ -27,6 +28,9 @@ LISTEN_TEST = Path("listen-test.exe")
 DESKTOP_CASES = (
     "listen_release",
     "palette_batched_first_flick",
+    "palette_cross_axis_burst",
+    "navigation_cross_axis_burst",
+    "wheel_ambiguous_first_paint",
     "palette_flick_cadence",
     "palette_modifier_grip",
     "palette_retina_keyboard",
@@ -550,6 +554,79 @@ def check_song(stage, kind):
         raise SystemExit(f"Expected two identical dry renders and one full mix for {kind}")
 
 
+def check_frozen(stage, cli, invoke):
+    """Verify both editor prints independently, then exercise the CLI staging handle."""
+    for kind, relative in MODULES.items():
+        project = stage / f"Freeze-{kind}.sigproj"
+        saved = json.loads((project / "project.json").read_bytes())
+        head = saved["project"]
+        (row,) = head["freezes"]
+        if (row["track"], row["sample"], row["frames"], row["bypassed"]) != (
+            "lead",
+            "part",
+            72003,
+            False,
+        ):
+            raise SystemExit(f"Invalid frozen lane in {project}")
+        if head["audio_clips"] or saved["redo"][-1]["project"]["freezes"]:
+            raise SystemExit(f"Thaw and undo did not restore just the print in {project}")
+        original = edited = None
+        prints = list((project / "renders").glob("*.wav"))
+        if len(prints) != 2 or len(list((project / "assets").glob("*.freeze.wav"))) != 2:
+            raise SystemExit(f"Expected exactly two freeze captures in {project}")
+        for path in prints:
+            data = path.read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+            if (project / "assets" / f"{digest}.freeze.wav").read_bytes() != data:
+                raise SystemExit(f"Instrument print changed during publication in {project}")
+            with wave.open(str(path), "rb") as wav:
+                if (
+                    wav.getframerate(),
+                    wav.getnchannels(),
+                    wav.getsampwidth(),
+                    wav.getnframes(),
+                ) != (48000, 2, 2, 72003):
+                    raise SystemExit(f"Invalid instrument print {path}")
+                wav.setpos(960)
+                held = wav.readframes(27840)
+                if held == struct.pack("<hh", 16384, -8192) * 27840:
+                    original = digest
+                elif held == struct.pack("<hh", 13288, -6644) * 27840:
+                    edited = digest
+        if not original or not edited or row["wav_sha256"] != edited:
+            raise SystemExit(f"Expected two distinct velocity levels in {project}")
+        preset = next(s["preset"] for s in head["samples"] if s["id"] == "part")
+        prefix = ("--project", f"{stage.name}/{project.name}")
+        result = invoke(
+            cli,
+            *prefix,
+            kind,
+            "bounce",
+            f"{stage.name}/{relative.parts[0]}",
+            "--track",
+            "lead",
+            "--lane",
+            "part",
+            "--preset",
+            preset,
+            "--freeze",
+            "--expected-revision",
+            str(saved["revision"]),
+            "--json",
+        )
+        if (
+            result["revision"] != saved["revision"] + 1
+            or result["wav_sha256"] != edited
+            or result["source_sha256"] != row["source_sha256"]
+        ):
+            raise SystemExit(f"CLI differs from desktop in {project}")
+        if len(list((project / "assets").glob("*.freeze.wav"))) != 2 or list(
+            project.glob(".sig-write-*")
+        ):
+            raise SystemExit(f"Duplicate or unfinished print found in {project}")
+    print("CLAP/VST3 desktop freeze, reprint, thaw, undo and CLI equivalence passed")
+
+
 def check_listen(stage, song):
     # Require both images so a filtered-out Odin test cannot look successful.
     check_snapshot(stage / "clap-listen.png", 1060, 680)
@@ -566,18 +643,27 @@ def smoke_listen(root, launcher, cli, env, fixtures, invoke, version):
     """Test the matching desktop code with the release's worker, font and DLLs."""
     check_pe(fixtures / LISTEN_TEST, CONSOLE)
     stage = stage_listen(root, cli.parent, fixtures)
-    song = tuple(map(int, version.split("."))) >= (0, 9, 0)
+    release = tuple(map(int, version.split(".")))
+    song = release >= (0, 9, 0)
+    frozen = release >= (0, 10, 0)
     manifest = listen_project(stage, cli, invoke)
     before = manifest.read_bytes()
     plugins = "Z:" + str(stage).replace("/", "\\") if launcher else str(stage)
     subprocess.run(
         [*launcher, stage / LISTEN_TEST],
         cwd=stage,
-        env=dict(env, SIG_PLUGIN_DIR=plugins, SIG_TEST_SONG="1" if song else "0"),
+        env=dict(
+            env,
+            SIG_PLUGIN_DIR=plugins,
+            SIG_TEST_SONG="1" if song else "0",
+            SIG_TEST_FROZEN="1" if frozen else "0",
+        ),
         timeout=120,
         check=True,
     )
     check_listen(stage, song)
+    if frozen:
+        check_frozen(stage, cli, invoke)
     if manifest.read_bytes() != before:
         raise SystemExit("Listen changed the project")
     print("Hidden desktop CLAP/VST3 Track, In mix, Listen, Bypass and Stop passed")

@@ -104,6 +104,7 @@ present :: proc(e: ^Editor, slot: ^Snapshot, force: bool, armed: ^Snapshot = nil
 	reset_selection(e)
 	meter_changed := model.resolved_meter(e.grid.meter) != model.resolved_meter(slot.project.meter)
 	e.current = slot
+	e.freezes = {}
 	automation_refresh(e)
 	// The plan length excludes effect tails. Fall back to the document if
 	// the device-independent plan could not be built (e.g. missing media).
@@ -678,6 +679,8 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		submit_edit(e, method, encode(struct {
 				expected_revision: int,
 			}{s.revision}))
+	case .Thaw, .FreezeBypass:
+		freeze_action(e, a)
 	case .MidiChannel:
 		channel_open(e)
 	case .Signature:

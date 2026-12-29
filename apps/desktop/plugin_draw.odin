@@ -535,6 +535,7 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 			if b.job.lane !=
 			   "" {msg = "Rendering instrument to track…" if b.job.place_lane else "Printing instrument WAV…"}
 		}
+		if b.job.freeze_lane {msg = "Freezing MIDI lane…"}
 		if b.job.in_mix {msg = "Printing mix WAV…" if b.job.task == .Print else "Rendering mix preview…"}
 		cancel := "Cancel"
 		if b.job.task == .Window {
@@ -567,6 +568,8 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		plugin_listen_draw(c, a, panel, live, b.input == .Song)
 	} else if ready && b.page.reply.has_note_input && !b.in_mix {
 		plugin_live_draw(c, e, a, panel, live)
+	} else if ready && b.input == .Song && plugin_current(e) && over(c, freeze_box(panel)) {
+		plugin_song_hint(c, e, panel)
 	} else if b.status.hint_size > 0 {
 		fitted_label(
 			c,

@@ -227,12 +227,13 @@ muted track or empty lane cannot play this way. See
 
 ### Turn a MIDI lane into audio
 
-Stop listening, then choose an action in **Song**. All three start a new
+Stop listening, then choose an action in **Song**. All four start a new
 render through the current plug-in with the controls shown. Instruments
 with random variation can sound different from the listening pass.
 
 | Action | Shortcut | Result |
 | --- | --- | --- |
+| [Freeze lane](desktop-freeze.md) | Cmd/Ctrl Shift F | Keep the linked preset’s sound on the MIDI lane, replacing its previous print |
 | Add audio | Cmd/Ctrl Enter | Print the stem and layer it on the selected clip's track at bar 1 |
 | Stem | Cmd/Ctrl Alt Enter | Export the instrument before track inserts, fader, pan or sends |
 | Mix | Cmd/Ctrl Shift Enter | Export the full arrangement, including the instrument and mixer effects |
@@ -483,8 +484,9 @@ The link follows the sound across patterns and template copies. Click
 its name in **Source** to return to that preset. Choose a matching
 module, check its path and load the preset to [listen in the song](#listen-to-a-midi-lane-in-the-song).
 A link remembers the preset ID. It never authorizes native code, stores
-a module path or adds sound to normal transport. Use **Add audio**
-to keep a playable copy without requiring the plug-in.
+a module path or adds sound to normal transport. [Freeze the lane](desktop-freeze.md)
+to play the linked sound without the plug-in. Use **Add audio** for an
+independent recording you can cut or move.
 
 F2 changes the name and track in a single undo step. Cycle past the
 first track for **Unassigned**. Delete opens a confirmation. Removing

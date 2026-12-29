@@ -81,7 +81,7 @@ Plugin_Job :: struct {
 	cli, dir, path, format, id, settings: string,
 	root, source_id, filename, output:    string,
 	track, saved:                         string,
-	place_lane:                           bool,
+	place_lane, freeze_lane:              bool,
 	printed_stamp:                        files.Reader_Stamp,
 	in_mix:                               bool,
 	base:                                 ^Snapshot,
@@ -301,6 +301,7 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 	if job.track != "" {
 		if !plugin_same_project(job) {return "Project changed. Reopen Plug-ins."}
 		if job.task == .Print && job.output != "" {
+			if job.freeze_lane {return "Freeze requires a fresh print"}
 			if problem := plugin_validate(job); problem != "" {return problem}
 			return plugin_print(job)
 		}
@@ -328,7 +329,23 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 	command := "inspect" if inspect else "save-state" if job.task == .Save else "bounce"
 	append(&args, job.cli, job.format, command, job.path, "--json")
 	if job.id != "" {append(&args, "--plugin-id", job.id)}
-	if job.task == .Inspect && job.preset.id != "" {
+	if job.freeze_lane {
+		// A recalled page borrows the same state through the worker join.
+		// Prove those exact bytes still belong to the linked preset before
+		// running any third-party code. Frozen renders have no overrides.
+		if job.task != .Print ||
+		   !job.place_lane ||
+		   job.in_mix ||
+		   job.lane == "" ||
+		   job.preset.id == "" ||
+		   job.id != job.preset.class_id ||
+		   job.format != job.preset.format ||
+		   job.settings != "" ||
+		   job.output != "" {return "Invalid freeze source"}
+		data, why := api.read_preset(job.root, job.preset)
+		if why != "" {return why}
+		if string(data) != string(job.state) {return "Recall the linked preset before freezing."}
+	} else if job.task == .Inspect && job.preset.id != "" {
 		data, why := api.read_preset(job.root, job.preset)
 		if why != "" {return why}
 		job.state, job.state_path = data, job.preset.name

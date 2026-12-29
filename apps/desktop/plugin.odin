@@ -48,6 +48,7 @@ Plugin_Browser :: struct {
 	files, params:              Plugin_Filter,
 	values:                     []f64,
 	parameter_serial:           u64,
+	overrides:                  int,
 	number:                     Rename,
 	key, duration:              int,
 	source:                     [64]byte,
@@ -627,6 +628,7 @@ plugin_poll :: proc(e: ^Editor) -> bool {
 			query = {active = true},
 			matches = make([]int, n, alloc),
 		}
+		b.overrides = 0
 		b.values = make([]f64, n, alloc)
 		for p, i in job.reply.parameters {b.values[i] = p.value}
 		b.controls = true
@@ -696,6 +698,7 @@ plugin_set :: proc(b: ^Plugin_Browser, i: int, value: f64) {
 	if b.values[i] != v {
 		plugin_unstage(b)
 		b.parameter_serial += 1
+		b.overrides += int(v != p.value) - int(b.values[i] != p.value)
 	}
 	b.values[i] = v
 	b.status = {}

@@ -12,7 +12,13 @@ import s "vendor:sdl3"
 // asynchronous writer and confirmation that a musician uses. Verify the
 // recalled parameters by playing the result through plugin_test_song.
 @(private)
-plugin_test_link :: proc(t: ^testing.T, e: ^Editor, c: ^Canvas, format: string) -> bool {
+plugin_test_link :: proc(
+	t: ^testing.T,
+	e: ^Editor,
+	c: ^Canvas,
+	format: string,
+	snapshot: bool,
+) -> bool {
 	before := e.current.revision
 	b := &e.plugin
 	e.writes.enabled = true
@@ -71,7 +77,7 @@ plugin_test_link :: proc(t: ^testing.T, e: ^Editor, c: ^Canvas, format: string) 
 	plugin_text(e, format)
 	plugin_key(e, {key = s.K_RETURN})
 	if shot := os.get_env("SIG_LINK_SNAPSHOT", context.temp_allocator);
-	   shot != "" && format == "vst3" {
+	   snapshot && shot != "" && format == "vst3" {
 		c.mx, c.my = 0, 0
 		draw(c, e)
 		testing.expect(t, screenshot(c, shot))
@@ -98,10 +104,10 @@ plugin_test_link :: proc(t: ^testing.T, e: ^Editor, c: ^Canvas, format: string) 
 // The selected MIDI clip and the previously selected mixer strip disagree.
 // Only the plug-in can make sound at frame zero. Only Keys can at the fifth eighth of this 5/8 bar.
 @(private)
-plugin_test_song :: proc(t: ^testing.T, c: ^Canvas, dir, format: string) -> bool {
+plugin_test_song :: proc(t: ^testing.T, c: ^Canvas, dir, format: string, freeze := false) -> bool {
 	e := new(Editor)
 	defer free(e)
-	e.root = fmt.aprintf("%s/Song-%s.sigproj", dir, format)
+	e.root = fmt.aprintf("%s/%s-%s.sigproj", dir, "Freeze" if freeze else "Song", format)
 	e.manifest = fmt.aprintf("%s/project.json", e.root)
 	e.owned_root, e.device, e.octave, e.bars = true, true, KEY_OCTAVE_DEFAULT, 8
 	defer close_editor(e)
@@ -152,7 +158,8 @@ plugin_test_song :: proc(t: ^testing.T, c: ^Canvas, dir, format: string) -> bool
 			   b.input == .Song && b.in_mix && plugin_can_listen(b) && e.monitor.job == nil,
 		   ) {return false}
 	plugin_set(b, 0, 0.25)
-	if !plugin_test_link(t, e, c, format) {return false}
+	if !plugin_test_link(t, e, c, format, !freeze) {return false}
+	if freeze {return plugin_test_freeze(t, e, c, format)}
 	before := e.current.revision
 	plugin_key(e, {key = s.K_3, mod = TEST_PRIMARY})
 	if !testing.expect(t, b.input == .Lane && !b.in_mix) {return false}

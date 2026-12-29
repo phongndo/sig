@@ -255,7 +255,8 @@ instrument, select **Song** with **Cmd/Ctrl+7**, then use **Cmd/Ctrl+L** to
 the browser alone starts no playback. After you [link a project
 preset](plugins.md#link-a-preset-to-a-midi-sound), its name replaces
 **Plug-ins → Song**. Clicking it returns to the saved preset. Choose and
-confirm the installed module before listening.
+confirm the installed module before listening. In Song, press **Cmd/Ctrl
+Shift F** to [freeze the lane](desktop-freeze.md) for normal playback.
 
 The **Ch** button in Source and **Pattern → Track MIDI channel…** both
 target the selected clip’s track. Choose a number, or type 1–16 and press

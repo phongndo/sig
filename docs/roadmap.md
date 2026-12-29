@@ -34,6 +34,8 @@ a device. Protect the real-time path and measure release builds.
   save a project preset and freeze a clip into the project. [Song mode](plugins.md#listen-to-a-midi-lane-in-the-song)
   rehearses one MIDI sound on a track against its backing. Print the
   instrument stem, place it on the timeline or render a full mix.
+  [Freeze the lane](desktop-freeze.md) to share its sound without sharing
+  the plug-in. The MIDI and mixer stay editable.
   [Listen through a CLAP or VST3 effect](track-print.md), adjust it
   during a pass, compare with aligned bypass and print a channel or mix.
   Open supported native editors in separate processes. Project presets

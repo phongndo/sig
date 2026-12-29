@@ -209,7 +209,8 @@ midi_inspector :: proc(c: ^Canvas, e: ^Editor, a: ^Action, name: string) {
 			delta = g.track.midi_channel,
 		}}
 	if h < 58 {return}
-	foot := h >= 94
+	frozen := freeze_selection(e)
+	foot := h >= 94 && (frozen < 0 || h >= 123)
 	if foot {
 		hold_switch(c, e, a)
 		if c.w > 170 &&
@@ -228,10 +229,11 @@ midi_inspector :: proc(c: ^Canvas, e: ^Editor, a: ^Action, name: string) {
 		   i >= 0 {variant = p.plugin_presets[i].name}
 	}
 	if why == "" && len(g.pattern.notes) == 0 && variant == "" {why = "Add notes first"}
-	if song.y >= 53 && available {
+	if frozen >=
+	   0 {freeze_inspector(c, e, a, &song, frozen, available)} else if song.y >= 53 && available {
 		fitted_label(c, {9, 29, w, 22}, g.track.name, t.dim, .Caption)
 	}
-	if song.y >= 76 && available {
+	if frozen < 0 && song.y >= 76 && available {
 		summary := fmt.tprintf(
 			"Notes %d    ·    Expression %d",
 			len(g.pattern.notes),
@@ -244,7 +246,23 @@ midi_inspector :: proc(c: ^Canvas, e: ^Editor, a: ^Action, name: string) {
 	msg := "Plug-ins → Song" if w >= 114 else "Song"
 	if why != "" {msg = why}
 	ink = t.fg if hot else t.accent if why == "" else t.dim
-	if variant != "" && why == "" {
+	if frozen >= 0 &&
+	   why == "" &&
+	   variant != "" &&
+	   !freeze_ready(e, frozen) &&
+	   frozen not_in e.freezes.muted {
+		variant = "Reprint to enable" if p.freezes[frozen].bypassed else "Reprint to export"
+		ink = t.caution if !hot else t.fg
+	}
+	if frozen >= 0 && song.y < 57 {
+		fitted_label(
+			c,
+			{song.x + 3, song.y, song.w - 6, song.h},
+			freeze_label(e, frozen),
+			ink,
+			.Caption,
+		)
+	} else if variant != "" && why == "" {
 		icon(c, {song.x + 3, song.y, 24, song.h}, .Link, ink)
 		fitted_label(c, {song.x + 30, song.y, song.w - 36, song.h}, variant, ink, .Caption)
 	} else {label(c, song, msg, ink, .Caption, true)}

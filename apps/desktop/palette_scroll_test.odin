@@ -116,7 +116,9 @@ verify_palette_scroll :: proc(t: ^testing.T, c: ^Canvas, e: ^Editor) {
 	defer {c.mx, c.my = ox, oy}
 	items := command_items(e)
 	layout := palette_layout(c, len(items))
-	c.mx, c.my = layout.list.x + 32, layout.list.y + 14
+	// A half wheel unit scrolls 5 points on macOS and 14 elsewhere.
+	// Place the pointer inside the visible fragment on every platform.
+	c.mx, c.my = layout.list.x + 32, layout.list.y + 6
 	draw(c, e)
 	ev := s.MouseWheelEvent {
 		mouse_x = f32(c.mx),
@@ -125,7 +127,9 @@ verify_palette_scroll :: proc(t: ^testing.T, c: ^Canvas, e: ^Editor) {
 	}
 	navigation_wheel(c, e, ev, {})
 	draw(c, e)
-	testing.expect(t, p.drawn_y > 0 && p.drawn_y < PALETTE_ROW_H)
+	half := 5 when ODIN_OS == .Darwin else PALETTE_ROW_H / 2
+	testing.expect_value(t, p.drawn_y, half)
+	testing.expect_value(t, p.selected, 0)
 	testing.expect(t, c.ox == 0 && c.oy == 0 && !s.RenderClipEnabled(c.renderer))
 	if surf := s.RenderReadPixels(c.renderer, nil); testing.expect(t, surf != nil) {
 		defer s.DestroySurface(surf)
@@ -139,6 +143,17 @@ verify_palette_scroll :: proc(t: ^testing.T, c: ^Canvas, e: ^Editor) {
 	}
 	when #config(SIG_PALETTE_SNAPSHOT, "") != "" {
 		testing.expect(t, screenshot(c, #config(SIG_PALETTE_SNAPSHOT, "")))
+	}
+	// Hit-testing must switch rows at the first unclipped pixel, with no
+	// accent bleeding back into the previous row or the search field.
+	c.my = layout.list.y + PALETTE_ROW_H - half
+	draw(c, e)
+	testing.expect_value(t, p.selected, 1)
+	if surf := s.RenderReadPixels(c.renderer, nil); testing.expect(t, surf != nil) {
+		defer s.DestroySurface(surf)
+		x, y := i32(layout.list.x), i32(c.my)
+		testing.expect(t, pixel_matches(surf, x, y - 1, c.theme.bg))
+		testing.expect(t, pixel_matches(surf, x, y, c.theme.accent))
 	}
 	if #config(SIG_FRAME_BENCH, false) {
 		samples: [360]i64

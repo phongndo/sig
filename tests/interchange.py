@@ -195,6 +195,93 @@ def format_one(*chunks):
     )
 
 
+def meter_map(root):
+    # Two partial bars. The note track introduces 5/8 at tick 480 and
+    # both chunks change to 3/4 at tick 1440. Track 1 carries a longer rest.
+    source = root / "Bars.mid"
+    source.write_bytes(
+        format_one(
+            bytes.fromhex("00 ff5804 07030c08 8170 ff5103 0f4240 8360 ff5804 03021808 8360 ff2f00"),
+            bytes.fromhex(
+                "00 9f3c55 8170 ff5804 05030c08 8360 ff5804 03021808 8170 8f3c00 00 ff2f00"
+            ),
+        )
+    )
+    changes = [
+        dict(tick=480, numerator=5, denominator=8),
+        dict(tick=1440, numerator=3, denominator=4),
+    ]
+    song = root / "Meters.sigproj"
+    cli("new", song)
+    cmd = ("--project", song)
+    manifest = song / "project.json"
+
+    def project():
+        return json.loads(manifest.read_bytes())["project"]
+
+    load = (*cmd, "midi", "import", source, "--instrument", "midi", "--source-track", 2)
+    initial = manifest.read_bytes()
+    preview = cli(*load, "--adopt-meter", "--adopt-tempo", "--dry-run")
+    assert preview["source_meter"] == dict(numerator=7, denominator=8)
+    assert preview["source_meter_changes"] == 2 and preview["source_end_tick"] == 2400
+    assert preview["commands"] == 9  # Includes one tick-exact pattern resize.
+    displaced = cli(*load, "--tick", 1, "--adopt-meter", exit_code=2)
+    assert "tick 0" in displaced["error"]["message"]
+    assert manifest.read_bytes() == initial
+    cli(*load, "--tick", 1)
+    assert not project().get("meter_points") and project()["patterns"][0]["length"] == 3840
+    cli(*cmd, "undo")
+
+    cli(*load, "--adopt-meter", "--adopt-tempo")
+    p = project()
+    assert p["meter_points"] == changes and p["meter"] == preview["source_meter"]
+    assert p["patterns"][0]["length"] == 4320
+    assert p["patterns"][0]["notes"][0]["duration"] == 1920
+    cli(*cmd, "undo")
+    assert not project().get("meter_points")
+    cli(*cmd, "redo")
+    assert project() == p
+
+    # The tempo precedes the signature when both land at the same tick.
+    out = root / "BarsOut.mid"
+    info = cli(*cmd, "midi", "export", "--output", out)
+    assert info["tempo_changes"] == 1 and info["meter_changes"] == 2
+    raw = out.read_bytes()
+    end = 22 + struct.unpack_from(">I", raw, 18)[0]
+    assert raw[22:end].endswith(
+        bytes.fromhex(
+            "00 ff5103 07a120 00 ff5804 07030c08 8360 ff5103 0f4240"
+            " 00 ff5804 05030c08 8740 ff5804 03021808 9640 ff2f00"
+        )
+    )
+    restored = root / "BarCopy.sigproj"
+    cli("new", restored)
+    args = dict(path=out.name, instrument="midi", adopt_meter=True)
+    bad, good = mcp_exchange(
+        restored,
+        mcp_tool(1, "midi_import", tick=1, **args),
+        mcp_tool(2, "midi_import", expected_revision=0, **args),
+        grants=("--midi-dir", root),
+    )
+    assert "tick 0" in mcp_content(bad, ok=False)["error"]["message"]
+    assert mcp_content(good)["source_meter_changes"] == 2
+    copy = json.loads((restored / "project.json").read_bytes())["project"]
+    assert copy["meter_points"] == changes and not copy.get("tempo_points")
+    assert copy["patterns"][0]["length"] == 4320
+
+    # An offset import ends exactly on the next downbeat. One tick
+    # later, padding must extend to the end of the following 3/4 bar.
+    source.write_bytes(format_zero(bytes.fromhex("00 903c55 8360 803c00 00 ff2f00")))
+    plain = (*cmd, "midi", "import", source, "--instrument", "midi")
+    for at, length in [(480, 960), (481, 3839)]:
+        cli(*plain, "--tick", at)
+        assert project()["patterns"][-1]["length"] == length
+        assert project()["meter_points"] == changes
+    assert cli(*plain, "--adopt-meter", "--tick", 1)["source_meter_changes"] == 0
+    assert not project().get("meter_points") and project()["tempo_points"] == p["tempo_points"]
+    assert project()["meter"] == dict(numerator=4, denominator=4)
+
+
 def tempo_map(root):
     # Three quarters in 6/8 at 100, 120 and 60 BPM. The first change arrives
     # in the second chunk, before the note ends. Both tracks declare tick 960.
@@ -596,6 +683,7 @@ def expressive_part(root):
 
 with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     root = Path(name)
+    meter_map(root)
     tempo_map(root)
     expressive_part(root)
     score = root / "Idea 1.mid"
@@ -605,9 +693,9 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     score.write_bytes(melody(signature))
     omitted = root / "Common.mid"
     omitted.write_bytes(melody())
-    changing = root / "Changing.mid"
-    changing.write_bytes(
-        format_zero(signature + bytes.fromhex("01 ff 58 04 03 02 18 08 00 ff 2f 00"))
+    conflict = root / "SignatureConflict.mid"
+    conflict.write_bytes(
+        format_zero(signature + bytes.fromhex("00 ff 58 04 03 02 18 08 00 ff 2f 00"))
     )
     (root / "bad.mid").write_bytes(melody()[:-1])
     (root / "alias.mid").symlink_to(score)
@@ -637,8 +725,8 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     assert cli(*load, "--tick", latest, "--adopt-meter", "--dry-run")["commands"] == 7
     cli(*load, "--tick", latest + 1, "--adopt-meter", exit_code=2)
     assert cli(*load, "--tick", latest + 1, "--dry-run")["commands"] == 6
-    fail = cli(*source, "midi", "import", changing, "--sample", "tone", exit_code=2)
-    assert "changing time signature" in fail["error"]["message"], fail
+    fail = cli(*source, "midi", "import", conflict, "--sample", "tone", exit_code=2)
+    assert "conflicting MIDI time signatures" in fail["error"]["message"], fail
     # Crossing the public batch cap still yields one import receipt.
     full = root / "Full.mid"
     full.write_bytes(
@@ -913,4 +1001,4 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     assert cli(*target, "redo")["revision"] == 4
     assert json.loads(path.read_bytes())["project"] == head
     assert cli(*target, "inspect")["clip_count"] == 16
-print("MIDI tempo maps, meter, duration, pedal, placement, dense takes and MCP grants passed")
+print("MIDI tempo and meter maps, duration, pedal, placement, dense takes and MCP grants passed")

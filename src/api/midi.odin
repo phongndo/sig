@@ -73,6 +73,7 @@ MIDI_Import :: struct {
 	request_id, origin:                        string,
 	tracks, notes, source_tempo_milli:         int,
 	source_tempo_changes:                      int,
+	source_meter_changes:                      int,
 	source_meter:                              model.Meter,
 	sample:                                    string `json:",omitempty"`,
 	source_ppq, source_end_tick, source_parts: int,
@@ -138,17 +139,35 @@ arrange_midi :: proc(
 			{},
 			"Adopting a MIDI tempo map requires tick 0. Keep project tempo to import at an offset."
 	}
+	if adopt_meter && at != 0 && len(song.meter_points) != 0 {
+		return nil,
+			nil,
+			{},
+			"Adopting a MIDI meter map requires tick 0. Keep project meter to import at an offset."
+	}
 	end := song.end_tick
 	for track in song.tracks {
 		for n in track.notes {end = max(end, n.tick + max(1, n.duration))}
 	}
-	// Preserve PPQ positions and the source's trailing rest. Pattern_Create
-	// uses the effective project meter at its position in the batch.
-	bar := model.bar_ticks(song.meter if adopt_meter else p.meter)
+	// Pad through the bar containing the last occupied tick, including
+	// trailing rests. A change at the exact end does not add another bar.
+	meters := model.meter_map(p)
+	if adopt_meter {meters = {song.meter, song.meter_points}}
+	bar := model.bar_ticks(meters.base)
 	if bar <= 0 {return nil, nil, {}, "invalid time signature"}
-	bars := (end + bar - 1) / bar
-	if at >
-	   model.MAX_TICK - bars * bar {return nil, nil, {}, "imported MIDI exceeds project timeline"}
+	if at > model.MAX_TICK - end {return nil, nil, {}, "imported MIDI exceeds project timeline"}
+	length := (end + bar - 1) / bar * bar
+	if len(meters.points) > 0 {
+		length = model.bar_at(meters, at + end - 1).end - at
+	}
+	if length < end || at > model.MAX_TICK - length {
+		return nil, nil, {}, "imported MIDI exceeds project timeline"
+	}
+	// Pattern_Create takes whole base-meter bars. Use the existing
+	// tick-exact resize command for a partial bar or mixed-meter span.
+	bars := max(1, length / bar)
+	resize := bars * bar != length
+	if resize {size += len(lanes)}
 	commands := make([dynamic]session.Command, 0, size + streams)
 	notes := make([dynamic]session.Note_Insert, 0, total)
 	receipt = {
@@ -156,6 +175,7 @@ arrange_midi :: proc(
 		source_end_tick      = song.end_tick,
 		source_parts         = len(song.tracks),
 		source_meter         = song.meter,
+		source_meter_changes = len(song.meter_points),
 		source_tempo_milli   = song.tempo_milli,
 		source_tempo_changes = len(song.tempo_points),
 		tracks               = len(lanes),
@@ -170,7 +190,7 @@ arrange_midi :: proc(
 		sample, receipt.sample = sound.id, sound.id
 	}
 	if adopt_tempo {append(&commands, session.Tempo_Import{song.tempo_milli, song.tempo_points})}
-	if adopt_meter {append(&commands, session.Meter{song.meter.numerator, song.meter.denominator})}
+	if adopt_meter {append(&commands, session.Meter_Import{song.meter, song.meter_points})}
 	seq := 0
 	for lane, index in lanes {
 		id: string
@@ -199,11 +219,9 @@ arrange_midi :: proc(
 				session.Track_MIDI_Channel{id, source_channel},
 			)
 		}
-		append(
-			&commands,
-			session.Pattern_Create{id, name, bars},
-			session.Clip_Insert{id, track, id, at, muted},
-		)
+		append(&commands, session.Pattern_Create{id, name, bars})
+		if resize {append(&commands, session.Pattern_Resize{id, length})}
+		append(&commands, session.Clip_Insert{id, track, id, at, muted})
 		receipt.parts[index] = {
 			source_track     = lane.source_track + 1,
 			channel          = source_channel,
@@ -277,10 +295,21 @@ write_midi :: proc(
 	skipped: Maybe(int)
 	if notes_only {skipped = len(p.audio_clips)}
 	return reply(struct {
-		ok:                                  bool,
-		revision:                            int,
-		output:                              string,
-		bytes, overlaps, ppq, tempo_changes: int,
-		skipped_audio_clips:                 Maybe(int) `json:",omitempty"`,
-	}{true, revision, output, len(bytes), overlaps, midi.PPQ, len(p.tempo_points), skipped})
+		ok:                           bool,
+		revision:                     int,
+		output:                       string,
+		bytes, overlaps, ppq:         int,
+		tempo_changes, meter_changes: int,
+		skipped_audio_clips:          Maybe(int) `json:",omitempty"`,
+	} {
+		true,
+		revision,
+		output,
+		len(bytes),
+		overlaps,
+		midi.PPQ,
+		len(p.tempo_points),
+		len(p.meter_points),
+		skipped,
+	})
 }

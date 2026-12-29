@@ -586,13 +586,15 @@ import_tempo_and_meter_validation :: proc(t: ^testing.T) {
 		testing.expect(t, strings.contains(e, "time signature"))
 	}
 
-	// Mid-song meter change from 4/4 to 3/4 -> must fail.
+	// A signature at the exact track end starts another bar.
 	m_change := make([dynamic]byte)
 	imp_put_timesig(&m_change, 0, 4, 2)
 	imp_put_timesig(&m_change, 3840, 3, 2)
 	imp_put_eot(&m_change, 0)
-	_, err = midi.decode(imp_build_smf(0, 960, [][]byte{m_change[:]}))
-	testing.expect(t, strings.contains(err, "changing time signature"))
+	changed, why := midi.decode(imp_build_smf(0, 960, {m_change[:]}))
+	if !testing.expect_value(t, why, "") {return}
+	if !testing.expect_value(t, len(changed.meter_points), 1) {return}
+	testing.expect_value(t, changed.meter_points[0], model.Meter_Point{3840, 3, 4, 2})
 }
 
 @(test)
@@ -683,8 +685,52 @@ import_constant_meter :: proc(t: ^testing.T) {
 	}
 	for tracks in ([][][]byte{{late[:]}, {initial[:], conflict[:]}, {late[:], conflict[:]}}) {
 		_, why := midi.decode(imp_build_smf(1, 32767, tracks))
-		testing.expect(t, strings.contains(why, "changing time signature"))
+		testing.expect(t, strings.contains(why, "time signature"))
 	}
+}
+
+@(test)
+import_meter_order_and_limits :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+	// 18 and 34 source ticks both land on tick 1. A repeated signature
+	// one tick later still starts bar 3, even in a different chunk.
+	varied, late: [dynamic]byte
+	imp_put_timesig(&varied, 18, 7, 3)
+	imp_put_timesig(&varied, 34, 7, 3)
+	imp_put_eot(&varied)
+	imp_put_timesig(&late, 34, 7, 3)
+	imp_put_timesig(&late, 68, 1, 4)
+	imp_put_eot(&late)
+	for chunks in ([][][]byte{{varied[:], late[:]}, {late[:], varied[:]}}) {
+		s, why := midi.decode(imp_build_smf(1, 32767, chunks))
+		if !testing.expect_value(t, why, "") {return}
+		m := model.Meter_Map{s.meter, s.meter_points}
+		testing.expect(t, model.valid_meters(m))
+		testing.expect_value(t, s.meter, model.Meter{4, 4})
+		if !testing.expect_value(t, len(m.points), 3) {return}
+		testing.expect_value(t, m.points[0], model.Meter_Point{1, 7, 8, 2})
+		testing.expect_value(t, m.points[1], model.Meter_Point{2, 7, 8, 3})
+		testing.expect_value(t, m.points[2], model.Meter_Point{3, 1, 16, 4})
+		testing.expect_value(t, model.grid_tick(m, 1, 1, 1), -1)
+		testing.expect_value(t, model.grid_tick(m, 4, 1, 0), 3)
+	}
+	late[4] = 3
+	_, conflict := midi.decode(imp_build_smf(1, 32767, {late[:], varied[:]}))
+	testing.expect(t, strings.contains(conflict, "conflicting MIDI time signatures"))
+
+	tr := make([dynamic]byte)
+	for _ in 0 ..= model.MAX_METER_POINTS {imp_put_timesig(&tr, 1, 4, 2)}
+	imp_put_eot(&tr)
+	_, err := midi.decode(imp_build_smf(0, 960, {tr[:]}))
+	testing.expect(t, strings.contains(err, "too many MIDI meter changes"))
+	clear(&tr)
+	for _ in 0 ..< 3 {imp_put_cc(&tr, midi.MAX_VLQ, 0, 7, 100)}
+	imp_put_timesig(&tr, model.MAX_TICK - 3 * midi.MAX_VLQ, 4, 2)
+	imp_put_eot(&tr)
+	_, err = midi.decode(imp_build_smf(0, 960, {tr[:]}))
+	testing.expect(t, strings.contains(err, "timeline"))
 }
 
 @(test)

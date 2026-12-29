@@ -798,7 +798,7 @@ accepts the same `tap` values. Stem export is unavailable over MCP.
 
 ```sh
 sig midi import idea.mid --instrument keys-v1
-sig midi import score.mid --instrument midi
+sig midi import score.mid --instrument midi --adopt-tempo --adopt-meter
 sig midi import idea.mid --sample keys --tick 3840 --dry-run
 sig midi import idea.mid --sample keys --tick 3840
 sig midi import take.mid --sample keys --muted
@@ -826,8 +826,10 @@ Use `--dry-run --json` to list populated parts and the proposed IDs.
 conductor and empty tracks. Format 0 has only track 1. `--channel N`
 selects MIDI channel 1–16 across tracks. Combine both for a single part.
 Sig validates the entire file and keeps its timeline, even when you import
-just one part. It rounds the duration up to whole project bars. A second
-import at the same tick with a different selection can use another sound.
+just one part. With a single meter it rounds duration up to whole bars.
+With meter changes it pads to the next project bar line, stopping on an
+exact boundary. A second import at the same tick with a different selection
+can use another sound.
 
 Each new track inherits its source channel. The import receipt gives the
 source `channel` and destination `export_channel` for every part. When they
@@ -853,13 +855,14 @@ between a dry run and commit for the same file, options and project revision.
 is the original division. `source_end_tick` is the full file end in Sig's
 960 PPQ time, before bar padding or placement.
 
-Sig reads format 0 and 1 files in PPQ time with a single signature and
-a [tempo map](midi-tempo.md). Adopting a map replaces the existing one,
-including clearing all changes when adopting a constant tempo. A file with
-tempo changes must start at tick zero to use `--adopt-tempo`. Its receipt
-counts changes after tick zero in `source_tempo_changes`. By default, Sig
-keeps the destination clock. It rounds events to 960 PPQ and assigns at least
-one tick to each note. The default import bakes pedal sustain into note
+Sig reads format 0 and 1 files in PPQ time with [tempo and meter maps](midi-tempo.md).
+Each adoption flag replaces its entire map. Adopting a constant value clears
+the corresponding changes. Place the file at tick zero when adopting a map
+with changes. The receipt gives `source_tempo_milli` and `source_meter` at
+tick zero and counts later points in `source_tempo_changes` and
+`source_meter_changes`. Each map allows up to 4,096 changes.
+Sig rounds events to 960 PPQ and assigns at least one tick to each note.
+The default import bakes pedal sustain into note
 durations and skips the controllers. Use [`--expression`](#edit-midi-expression)
 to keep key releases and four controller types for export.
 The reader accepts up to 1 MiB, 131,072 events, 129
@@ -875,8 +878,9 @@ as a recording. This mode reports `skipped_audio_clips` in JSON and writes
 no file if there are no placed notes.
 
 Export writes format 1 at 960 PPQ with tempo and meter on the conductor
-track. The conductor ends at the last placed pattern edge or the last
-change of tempo, whichever is later. This preserves
+track. The receipt counts `tempo_changes` and `meter_changes` after tick zero.
+The conductor ends at the latest placed pattern edge, tempo point or meter
+point. This preserves
 leading and trailing rests including empty or muted placements. Skipped
 recordings do not extend this time. Each populated track and sample pair
 exports as one part on the assigned track channel, including muted music.

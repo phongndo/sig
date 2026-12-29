@@ -56,7 +56,7 @@ Lane_Span :: struct {
 // - Track 0 is the conductor track: UTF-8 sequence name (project name), Set
 //   Tempo (60_000_000_000 / tempo_milli rounded half-up), project time signature,
 //   the full step map, then End of Track at the later of the last placed
-//   pattern edge (including empty bars) and the last tempo change.
+//   pattern edge (including empty bars) and the last tempo or meter change.
 // - Emits one musical track per active (arrangement track, sample) combination,
 //   ordered by (track index, sample index). Use the track MIDI channel,
 //   falling back to channel 1 for unassigned and legacy tracks.
@@ -227,7 +227,13 @@ encode :: proc(
 	track_names := build_track_names(p, spans[:], temp)
 
 	// Encode SMF into a single scratch buffer, then copy once to context.allocator.
-	est_bytes := 64 + len(p.tempo_points) * 10 + len(p.name) + len(spans) * 64 + len(resolved) * 14
+	est_bytes :=
+		64 +
+		len(p.tempo_points) * 10 +
+		len(p.meter_points) * 11 +
+		len(p.name) +
+		len(spans) * 64 +
+		len(resolved) * 14
 	buf := make([dynamic]byte, 0, est_bytes, temp)
 
 	if why := append_conductor(
@@ -239,6 +245,7 @@ encode :: proc(
 		p.meter,
 		end_tick,
 		p.tempo_points,
+		p.meter_points,
 	); why != "" {
 		return nil, 0, why
 	}
@@ -357,6 +364,16 @@ append_tempo :: proc(buf: ^[dynamic]byte, delta: int, us: i64) -> bool {
 	return append_meta(buf, delta, 0x51, payload[:])
 }
 
+// FF 58 uses a base-two exponent for the denominator. One click
+// per notated beat, 24 clocks and eight 32nd notes per quarter.
+@(private)
+append_meter :: proc(buf: ^[dynamic]byte, delta: int, m: model.Meter) -> bool {
+	power: byte
+	for d := m.denominator; d > 1; d >>= 1 {power += 1}
+	time_sig := [4]byte{byte(m.numerator), power, byte(96 / m.denominator), 8}
+	return append_meta(buf, delta, 0x58, time_sig[:])
+}
+
 // Advance across a long rest with empty text events (at most three
 // per song), leaving the final 28-bit delta for the actual event.
 @(private)
@@ -379,6 +396,7 @@ append_conductor :: proc(
 	meter: model.Meter,
 	end_tick := 0,
 	points: []model.Tempo_Point = nil,
+	meters: []model.Meter_Point = nil,
 ) -> string {
 	header: [14]byte
 	copy(header[0:4], "MThd")
@@ -393,22 +411,30 @@ append_conductor :: proc(
 		return "failed to encode project name"
 	}
 	if !append_tempo(buf, 0, us_per_quarter) {return "failed to encode tempo"}
-	// FF 58 uses a base-two exponent for the denominator. One click
-	// per notated beat, 24 clocks and eight 32nd notes per quarter.
-	m := model.resolved_meter(meter)
-	power: byte
-	for d := m.denominator; d > 1; d >>= 1 {power += 1}
-	time_sig := [4]byte{byte(m.numerator), power, byte(96 / m.denominator), 8}
-	if !append_meta(buf, 0, 0x58, time_sig[:]) {
+	if !append_meter(buf, 0, model.resolved_meter(meter)) {
 		return "failed to encode time signature"
 	}
-	tick := 0
-	for point in points {
-		delta := conductor_delta(buf, point.tick - tick)
-		if !append_tempo(buf, delta, tempo_us(point.tempo_milli)) {
-			return "failed to encode tempo change"
+	// Merge the two sorted maps. Emit tempo before meter on a shared tick,
+	// matching the order at tick zero and writing zero for the second delta.
+	tick, i, j := 0, 0, 0
+	for i < len(points) || j < len(meters) {
+		if j == len(meters) || i < len(points) && points[i].tick <= meters[j].tick {
+			point := points[i]
+			delta := conductor_delta(buf, point.tick - tick)
+			if !append_tempo(buf, delta, tempo_us(point.tempo_milli)) {
+				return "failed to encode tempo change"
+			}
+			tick = point.tick
+			i += 1
+		} else {
+			point := meters[j]
+			delta := conductor_delta(buf, point.tick - tick)
+			if !append_meter(buf, delta, {point.numerator, point.denominator}) {
+				return "failed to encode time signature change"
+			}
+			tick = point.tick
+			j += 1
 		}
-		tick = point.tick
 	}
 	gap := conductor_delta(buf, max(0, end_tick - tick))
 	if !end_track(buf, body_start, gap) {

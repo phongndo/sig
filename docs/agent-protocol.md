@@ -41,8 +41,10 @@ sig mcp --project New.sigproj --allow-new --import-dir ./incoming
   take without doubling playback. Only the new clips are muted. The
   default is `false`. Other options include `tick`, `adopt_tempo`,
   `adopt_meter`, `request_id`, `expected_revision` and `dry_run`.
-  `adopt_tempo` replaces the complete tempo map. Place a file with tempo
-  changes at tick zero to adopt it. Check `source_tempo_changes` in the receipt.
+  `adopt_tempo` and `adopt_meter` independently replace the complete
+  tempo and meter maps. Use tick zero when adopting a map with changes.
+  Check `source_tempo_changes` and `source_meter_changes` in the receipt.
+  Adopting a constant value clears earlier changes for that map.
   Use `expression: true` for CC1, CC64, pitch bend and channel pressure
   with physical key releases. Each part and the whole receipt include
   `expression_events` in this mode. The default import bakes sustain into
@@ -94,6 +96,8 @@ includes these controls automatically. See [ordering and channel limits](command
 
 The default `sig_midi_export` tool accepts `output` such as `take.mid`
 and optional `one_shot_ticks`, `expected_revision` and `notes_only`.
+Its conductor includes both maps. The result counts changes after tick zero
+in `tempo_changes` and `meter_changes`.
 Projects with recording clips require `"notes_only": true`. This mode
 skips recording clips, includes muted notes and reports `skipped_audio_clips`.
 It requires at least one placed note. The output is always a fresh file

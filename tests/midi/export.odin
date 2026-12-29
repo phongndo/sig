@@ -1013,11 +1013,56 @@ conductor_tempo_map :: proc(t: ^testing.T) {
 		}
 	}
 	if !testing.expect(t, model.index_tempos(model.clock(&p))) {return}
+	p.meter_points = make([]model.Meter_Point, model.MAX_METER_POINTS)
+	for &pt, i in p.meter_points {pt = {
+			tick        = i + 1,
+			numerator   = 1 + i % 16,
+			denominator = 8,
+		}}
+	if !testing.expect(t, model.index_meters(model.meter_map(&p))) {return}
 	raw, _, why := midi.encode(&p, 100)
 	if !testing.expect_value(t, why, "") {return}
 	s, issue := midi.decode(raw)
 	if !testing.expect_value(t, issue, "") {return}
 	testing.expect(t, slice.equal(s.tempo_points, p.tempo_points))
+	testing.expect(t, slice.equal(s.meter_points, p.meter_points))
+}
+
+@(test)
+mixed_meter_conductor :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+	p := base_project()
+	p.tempo_points = {{1, 60_000, 0}, {2, 120_000, 0}, {4, 80_000, 0}}
+	p.meter_points = {{1, 7, 8, 0}, {3, 8, 2, 0}, {model.MAX_TICK - 1, 1, 16, 0}}
+	if !testing.expect(
+		t,
+		model.index_tempos(model.clock(&p)) && model.index_meters(model.meter_map(&p)),
+	) {return}
+	b, _, why := midi.encode(&p, 240)
+	if !testing.expect_value(t, why, "") {return}
+	smf, err := parse_smf(b)
+	if !testing.expect_value(t, err, "") {return}
+	e := smf.tracks[0].events
+	if !testing.expect_value(t, len(e), 13) {return}
+	testing.expect_value(t, e[3].tempo_us, u32(1_000_000))
+	testing.expect_value(t, e[4].time_sig, [4]u8{7, 3, 12, 8})
+	testing.expect_value(t, e[4].delta, 0)
+	testing.expect_value(t, e[5].tick, 2)
+	testing.expect_value(t, e[6].time_sig, [4]u8{8, 1, 48, 8})
+	testing.expect_value(t, e[6].tick, 3)
+	testing.expect_value(t, e[7].tick, 4)
+	testing.expect_value(t, e[11].time_sig, [4]u8{1, 4, 6, 8})
+	testing.expect_value(t, e[11].tick, model.MAX_TICK - 1)
+	testing.expect_value(t, e[12].kind, SMF_Event_Kind.Meta_End_Of_Track)
+	testing.expect_value(t, e[12].delta, 0)
+	s, issue := midi.decode(b)
+	if !testing.expect_value(t, issue, "") {return}
+	testing.expect(t, slice.equal(s.meter_points, p.meter_points))
+	p.meter_points[0].bar = 0
+	b, _, why = midi.encode(&p, 240)
+	testing.expect(t, b == nil && why != "")
 }
 
 @(test)

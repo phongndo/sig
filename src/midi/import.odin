@@ -28,12 +28,13 @@
 // - Supports Sequence/Track Name (FF 03), sanitized to valid printable UTF-8
 //   <= 128 bytes (compatible with model.valid_name when non-empty).
 // - Supports step tempo maps (FF 51, 20..400 BPM; default 120_000 milli-BPM)
-//   and constant Time Signature (FF 58, default 4/4 when omitted).
+//   and time signature maps (FF 58, default 4/4 when omitted).
 //
 // Unsupported operations (explicitly rejected with an error):
 // - SMF format 2 (asynchronous multi-pattern tracks) and unknown formats.
 // - SMPTE time division (MThd division bit 15 set).
-// - Changing or conflicting time signatures and meters outside project limits.
+// - Conflicting time signatures at one Sig tick, invalid meters or more than
+//   model.MAX_METER_POINTS changes after tick zero.
 // - Conflicting tempos at one Sig tick, tempos outside 20..400 BPM,
 //   or more than model.MAX_TEMPO_POINTS changes after tick zero.
 // - Unknown chunk types, non-6-byte MThd headers, missing or trailing data
@@ -86,6 +87,7 @@ Song :: struct {
 	tempo_milli:  int, // 20_000..400_000 milli-BPM (default 120_000)
 	tempo_points: []model.Tempo_Point, // indexed changes after tick zero
 	meter:        model.Meter, // resolved tick-zero signature (default 4/4)
+	meter_points: []model.Meter_Point, // indexed bar changes after tick zero
 	tracks:       []Track,
 	name:         string, // optional sanitized sequence name from track 0
 	format:       int, // SMF format 0 or 1
@@ -181,7 +183,8 @@ decode :: proc(data: []byte, expression := false) -> (Song, string) {
 	tempo := Imp_Tempo {
 		us = make(map[int]u32, temp),
 	}
-	meter, later_meter: model.Meter
+	signatures := make(map[int]model.Meter, temp)
+	initial_signature := false
 	staged := make([dynamic]Imp_Staged_Track, 0, min(ntrks, 16), temp)
 	// Keep the pitch queues off small worker stacks and reuse them for
 	// every track. Staged voices live separately in the scratch arena.
@@ -320,13 +323,10 @@ decode :: proc(data: []byte, expression := false) -> (Song, string) {
 					if !model.valid_meter(m) {
 						return {}, "unsupported MIDI time signature"
 					}
-					// Format 1 chunks are not in chronological order. A later
-					// chunk may still supply the tick-zero signature.
-					slot := &meter if raw_tick == 0 else &later_meter
-					if slot.numerator != 0 && slot^ != m {
-						return {}, "unsupported changing time signature in MIDI file"
+					if raw_tick == 0 {initial_signature = true}
+					if err := imp_record_meter(&signatures, cur_sig, m); err != "" {
+						return {}, err
 					}
-					slot^ = m
 				case 0x54:
 					if meta_len != 5 {
 						return {}, "invalid SMPTE Offset meta event"
@@ -545,10 +545,8 @@ decode :: proc(data: []byte, expression := false) -> (Song, string) {
 	if terr != "" {
 		return {}, terr
 	}
-	meter = model.resolved_meter(meter)
-	if later_meter.numerator != 0 && later_meter != meter {
-		return {}, "unsupported changing time signature in MIDI file"
-	}
+	meters, merr := imp_finalize_meters(signatures, initial_signature, temp)
+	if merr != "" {return {}, merr}
 
 	// Copy the validated result into context.allocator only after all checks pass.
 	out_tracks: []Track
@@ -580,7 +578,8 @@ decode :: proc(data: []byte, expression := false) -> (Song, string) {
 	return Song {
 			tempo_milli = clock.base_milli,
 			tempo_points = slice.clone(clock.points),
-			meter = meter,
+			meter = meters.base,
+			meter_points = slice.clone(meters.points),
 			tracks = out_tracks,
 			name = out_name,
 			format = format,
@@ -633,6 +632,53 @@ imp_us_to_tempo_milli :: proc(us: u32) -> (int, bool) {
 		return 0, false
 	}
 	return int(milli), true
+}
+
+@(private = "file")
+imp_record_meter :: proc(signatures: ^map[int]model.Meter, tick: int, m: model.Meter) -> string {
+	if tick >= model.MAX_TICK {return "MIDI time signature exceeds timeline limit"}
+	if prev, found := signatures^[tick]; found {
+		if prev != m {return "conflicting MIDI time signatures at the same Sig tick"}
+		return ""
+	}
+	if tick > 0 && len(signatures^) - int(0 in signatures^) >= model.MAX_METER_POINTS {
+		return "too many MIDI meter changes"
+	}
+	signatures^[tick] = m
+	return ""
+}
+
+// Format 1 chunks can arrive out of order. A positive high-PPQ tick
+// rounding to zero must agree with the explicit or implicit opening.
+// Retain even repeated meters at distinct ticks: each starts a new bar.
+@(private = "file")
+imp_finalize_meters :: proc(
+	signatures: map[int]model.Meter,
+	initial: bool,
+	temp: mem.Allocator,
+) -> (
+	model.Meter_Map,
+	string,
+) {
+	base := model.resolved_meter(signatures[0])
+	if !initial && base != (model.Meter{4, 4}) {
+		return {}, "MIDI time signature rounds onto the implicit opening 4/4"
+	}
+	points := make([]model.Meter_Point, len(signatures) - int(0 in signatures), temp)
+	i := 0
+	for tick, m in signatures {
+		if tick == 0 {continue}
+		points[i] = {
+			tick        = tick,
+			numerator   = m.numerator,
+			denominator = m.denominator,
+		}
+		i += 1
+	}
+	slice.sort_by(points, proc(a, b: model.Meter_Point) -> bool {return a.tick < b.tick})
+	m := model.Meter_Map{base, points}
+	if !model.index_meters(m) {return {}, "invalid MIDI meter map"}
+	return m, ""
 }
 
 @(private = "file")

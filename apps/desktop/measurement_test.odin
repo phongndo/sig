@@ -167,6 +167,10 @@ verify_measurement :: proc(t: ^testing.T, c: ^Canvas) {
 benchmark_measurement :: proc(t: ^testing.T, c: ^Canvas, e: ^Editor, hit: Action) {
 	// Stress the densest graph and moving readout without spending ten
 	// minutes playing it. Include the entire software-rendered workspace.
+	if !testing.expect(
+		t,
+		c.w == 1440 && c.h == 900 && s.GetRenderTarget(c.renderer) == nil,
+	) {return}
 	j := e.measurement
 	j.stats.frames = 600 * RATE
 	j.report.blocks = 5997

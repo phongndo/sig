@@ -57,8 +57,12 @@ The manual **Windows release smoke test** workflow downloads this repository's
 public asset for the specified release or prerelease tag (such as `v0.3.1`).
 For an unpublished candidate provide the ZIP's asset ID as well. Provide
 the expected SHA-256 separately in either case. The workflow verifies the
-digest before extraction. Only the download step sees the repository
-token. The test runs on a hosted Windows runner and publishes nothing.
+digest before extraction. Only the separate staging job has the access
+needed to retrieve a draft. It runs from main and passes an artifact to
+the unprivileged Windows runner for one day. Use only release-ready files
+here. The workflow does not publish a release. Optionally stage the
+standalone `tests/files` executable with its own asset ID and SHA-256 to
+exercise NTFS directory handles and writer exclusion on the same machine.
 
 ## Build locally with MSVC
 

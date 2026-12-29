@@ -15,41 +15,84 @@ on:
         description: Candidate ZIP asset ID for testing a draft before publication
         type: string
         required: false
+      files_asset_id:
+        description: Optional draft asset ID for the standalone Odin file tests
+        type: string
+        required: false
+      files_sha256:
+        description: Expected SHA-256 of the optional file test executable
+        type: string
+        required: false
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
+  stage:
+    # GitHub restricts unpublished assets to push-capable identities.
+    # Do not check out the project or execute the candidate in this job.
+    if: inputs.asset_id != '' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch candidate from this repository
+        shell: bash
+        env:
+          ASSET_ID: ${{ inputs.asset_id }}
+          FILES_ID: ${{ inputs.files_asset_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir candidate
+          fetch_asset() {
+            [[ "$1" =~ ^[1-9][0-9]{0,18}$ ]] || exit 1
+            curl --fail --silent --show-error --location --proto '=https' \
+              --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/octet-stream' \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/assets/$1" --output "$2"
+          }
+          fetch_asset "$ASSET_ID" candidate/archive.zip
+          if [[ -n "$FILES_ID" ]]; then
+            fetch_asset "$FILES_ID" candidate/files.exe
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-candidate
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
   smoke:
+    needs: stage
+    if: "!cancelled() && (inputs.asset_id == '' || needs.stage.result == 'success')"
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
-      - name: Fetch and verify the portable archive
+      - if: inputs.asset_id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-candidate
+      - name: Verify the portable archive
         shell: pwsh
         env:
           TAG: ${{ inputs.tag }}
           EXPECTED_SHA256: ${{ inputs.sha256 }}
           ASSET_ID: ${{ inputs.asset_id }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:TAG -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Expected vX.Y.Z' }
           if ($env:EXPECTED_SHA256 -cnotmatch '\A[0-9a-fA-F]{64}\z') { throw 'Expected SHA-256' }
-
           $repo = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
           $zip = "Sig-$($env:TAG.Substring(1))-windows-x64.zip"
           if ($env:ASSET_ID) {
-            if ($env:ASSET_ID -cnotmatch '\A[1-9][0-9]{0,18}\z') { throw 'Invalid asset ID' }
-            $url = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/assets/$env:ASSET_ID"
-            $headers = @{Authorization="Bearer $env:GH_TOKEN"; Accept='application/octet-stream'}
-            Invoke-WebRequest -Uri $url -Headers $headers -OutFile $zip
+            Move-Item archive.zip $zip
           } else {
             Invoke-WebRequest -Uri "$repo/releases/download/$env:TAG/$zip" -OutFile $zip
           }
           if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:EXPECTED_SHA256) {
             throw 'Release checksum mismatch'
           }
-
           "SIG_ARCHIVE=$zip" >> $env:GITHUB_ENV
 
       - name: Exercise the CLI and editor in a disposable profile
@@ -70,3 +113,16 @@ jobs:
           python -B tools/release_windows.py --verify $zip
           if ($LASTEXITCODE) { throw 'Archive smoke test failed' }
           python -B tests/windows_desktop.py $zip
+
+      - name: Run file and directory handle tests on NTFS
+        if: "!cancelled() && inputs.asset_id != '' && inputs.files_asset_id != ''"
+        shell: pwsh
+        env:
+          EXPECTED: ${{ inputs.files_sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:EXPECTED -cnotmatch '\A[0-9a-fA-F]{64}\z') { throw 'Expected SHA-256' }
+          if ((Get-FileHash files.exe -Algorithm SHA256).Hash -ne $env:EXPECTED) {
+            throw 'File tests checksum mismatch'
+          }
+          .\files.exe

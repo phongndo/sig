@@ -63,6 +63,7 @@ def main():
         "pattern",
         "sample",
         "sound",
+        "lane",
         "note",
         "clip",
         "arrangement",
@@ -125,9 +126,15 @@ def main():
         ("parameter.set", "effect"),
         ("note.transform", "note"),
         ("clip.fade", "clip"),
+        ("lane.bypass", "lane"),
+        ("lane.thaw", "lane"),
     ):
         assert run_json("help", op) == topics[topic]
         assert topics[topic]["operations"][op] == live_schema[op]
+    for plugin in ("clap", "vst3"):
+        assert any("--freeze" in flag for flag in topics[plugin]["flags"])
+        assert any("--freeze" in line for line in topics[plugin]["examples"])
+    assert "freezes" in topics["query"]["usage"]
     for topic in ("tempo", "meter"):
         assert set(topics[topic]["operations"]) == {"project." + topic}
     for topic in (

@@ -16,29 +16,46 @@ State_Report :: struct {
 	state_controls, component_bytes, controller_bytes: int,
 }
 
+// Nil and the legacy empty path mean a fresh instance. A supplied byte
+// slice is always a snapshot, even when empty or malformed.
+State_Source :: union {
+	string,
+	[]byte,
+}
+
+@(private)
+read_state :: proc(format, id: string, source: State_Source) -> (Snapshot, string) {
+	if source == nil {return {}, ""}
+	raw: []byte
+	switch value in source {
+	case string:
+		if value == "" {return {}, ""}
+		why: string
+		raw, why = files.read(value, pluginstate.MAX_STATE_BYTES)
+		if why != "" {return {}, why}
+	case []byte:
+		raw = value
+	}
+	return pluginstate.decode(format, id, raw)
+}
+
 open :: proc(
 	format, path: string,
 	id := "",
-	state_path := "",
+	source: State_Source = nil,
 	live := false,
 	editor := false,
 ) -> (
 	^Instance,
 	string,
 ) {
-	state: Snapshot
-	class := id
-	if state_path != "" {
-		raw, why := files.read(state_path, pluginstate.MAX_STATE_BYTES)
-		if why != "" {return nil, why}
-		state, why = pluginstate.decode(format, id, raw)
-		if why != "" {return nil, why}
-		class = state.id
-	}
+	state, read_err := read_state(format, id, source)
+	if read_err != "" {return nil, read_err}
+	class := state.id if state.id != "" else id
 	if live && editor {return nil, "editor cannot share a live instance"}
 	inst, err := open_native(format, path, class, &state, live, editor)
 	if err != "" {return nil, err}
-	if state_path != "" {
+	if state.id != "" {
 		if why := validate_settings(&inst.info, state.controls);
 		   why != "" {close(inst); return nil, why}
 		inst.saved = state.controls

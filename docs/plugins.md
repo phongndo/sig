@@ -274,6 +274,18 @@ sig preset export warm --output ../Late.sigstate
 sig template save "Late session" --setup-only
 ```
 
+To recall directly, pass a specific trusted module path, preset ID and
+project. The host checks the stored format, digest and class before it
+loads the module. Add `--expected-revision N` to guard the read. The
+optional `--plugin-id` must agree with the saved class. `--preset` and
+`--state` are mutually exclusive.
+
+```sh
+sig clap inspect /path/to/Keys.clap --project Song.sigproj --preset warm
+sig clap bounce /path/to/Keys.clap --project Song.sigproj --preset warm --notes 60:90:0:300 --output check.wav
+```
+
+Both formats accept these options for inspect, bounce and save-state.
 An import copies the checked state into the bundle. To update the sound,
 use `sig preset import ../Take2.sigstate --id warm --replace --expected-revision N`
 with the current revision. Omitted track and name keep their current

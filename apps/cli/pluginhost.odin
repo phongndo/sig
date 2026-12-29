@@ -14,6 +14,7 @@ plugin_command :: proc(
 	format: string,
 	args: []string,
 	options: json.Object,
+	root: string,
 	machine: bool,
 ) -> int {
 	if len(args) < 2 ||
@@ -30,7 +31,12 @@ plugin_command :: proc(
 	}
 	inspect := args[0] == "inspect"
 	save := args[0] == "save-state"
+	preset, selected := options["preset"].(string)
+	if selected !=
+	   (root != "") {return usage(machine, "use --preset ID with --project DIR.sigproj")}
+	if selected && "state" in options {return usage(machine, "choose either --preset or --state")}
 	for key in options {
+		if selected && (key == "preset" || key == "expected-revision") {continue}
 		if key == "plugin-id" || key == "state" {continue}
 		if !inspect && (key == "set" || key == "output") {continue}
 		if !inspect && !save && (key == "notes" || key == "score" || key == "rate") {continue}
@@ -41,10 +47,19 @@ plugin_command :: proc(
 		path   = args[1],
 	}
 	req.id, _ = options["plugin-id"].(string)
-	req.state_path, _ = options["state"].(string)
+	if selected {
+		expected: Maybe(int)
+		if rev, guarded := options["expected-revision"].(i64); guarded {
+			if rev < 0 {return usage(machine, "expected a nonnegative revision")}
+			expected = int(rev)
+		}
+		if code := plugin_preset(&req, root, preset, expected, machine); code != 0 {return code}
+	} else if state, ok := options["state"].(string); ok {
+		req.state = state
+	}
 	if inspect {
 		if len(args) != 2 {return usage(machine, "inspect accepts one trusted plug-in path")}
-		inst, err := host.open(format, req.path, req.id, req.state_path)
+		inst, err := host.open(format, req.path, req.id, req.state)
 		if err != "" {return plugin_failure(machine, err)}
 		defer host.close(inst)
 		info := &inst.info
@@ -132,7 +147,7 @@ plugin_command :: proc(
 		}
 	}
 	if save {
-		inst, err := host.open(format, req.path, req.id, req.state_path)
+		inst, err := host.open(format, req.path, req.id, req.state)
 		if err != "" {return plugin_failure(machine, err)}
 		defer host.close(inst)
 		report, why := host.save_state(inst, req.settings, req.output)
@@ -165,6 +180,32 @@ plugin_command :: proc(
 	return 0
 }
 
+// Capture one immutable record at the requested revision. Only the local
+// user supplies a binary path. The host checks the requested class and
+// format against the captured bytes before entering any native module.
+@(private = "file")
+plugin_preset :: proc(
+	req: ^host.Request,
+	root, id: string,
+	expected: Maybe(int),
+	machine: bool,
+) -> int {
+	project, revision, err := api.snapshot(root)
+	if err != "" {return plugin_failure(machine, err, "project")}
+	if wanted, guarded := expected.?; guarded && wanted != revision {
+		msg := fmt.aprintf("expected revision %d, found %d", wanted, revision)
+		return plugin_failure(machine, msg, "conflict", revision)
+	}
+	for preset in project.plugin_presets {
+		if preset.id != id {continue}
+		data, why := api.read_preset(root, preset)
+		if why != "" {return plugin_failure(machine, why, "asset", revision)}
+		req.state = data
+		return 0
+	}
+	return plugin_failure(machine, "unknown plug-in preset", "invalid", revision)
+}
+
 @(private = "file")
 plugin_uint :: proc(s: string) -> (u32, bool) {
 	if len(s) == 0 || len(s) > 10 {return 0, false}
@@ -182,12 +223,14 @@ plugin_json :: proc(v: any) -> int {
 }
 
 @(private = "file")
-plugin_failure :: proc(machine: bool, err: string) -> int {
+plugin_failure :: proc(machine: bool, err: string, code := "audio", revision := -1) -> int {
 	if machine {
-		data, _ := api.failure("audio", err)
+		data, _ := api.failure(code, err, revision)
 		fmt.println(string(data))
 	} else {
 		fmt.eprintf("sig: %s\n", err)
 	}
+	if code == "conflict" {return 3}
+	if code == "invalid" {return 2}
 	return 1
 }

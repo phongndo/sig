@@ -12,7 +12,7 @@ Note :: struct {
 }
 
 Request :: struct {
-	state_path:       string,
+	state:            State_Source,
 	format, path, id: string,
 	source, output:   string,
 	score:            string,
@@ -102,7 +102,7 @@ bounce :: proc(req: Request) -> (Report, string) {
 	if schedule_err != "" {return {}, schedule_err}
 	frames := max(src.frames, note_frames)
 	if frames <= 0 || frames > src.rate * 600 {return {}, "input exceeds 10 minutes"}
-	inst, why := open(req.format, req.path, req.id, req.state_path)
+	inst, why := open(req.format, req.path, req.id, req.state)
 	if why != "" {return {}, why}
 	defer close(inst)
 	if req.source != "" &&

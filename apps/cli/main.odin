@@ -32,10 +32,12 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   settings show | set KEY VALUE [KEY VALUE ...] | reset KEY...
   theme list | show [NAME] | use NAME | set FIELD '#rrggbb' | load FILE|- | reset
   workspace list | show [NAME] | use NAME | save NAME FILE|- | remove NAME | reset
-  clap|vst3 inspect PLUGIN [--plugin-id ID] [--state FILE]
-            save-state PLUGIN --output FILE.sigstate [--state FILE] [--set ID=VALUE,...]
-            bounce PLUGIN [SOURCE.wav] --output OUT.wav [--set ID=VALUE,...] [--plugin-id ID] [--state FILE]
+  clap|vst3 inspect PLUGIN
+            save-state PLUGIN --output FILE.sigstate [--set ID=VALUE,...]
+            bounce PLUGIN [SOURCE.wav] --output OUT.wav [--set ID=VALUE,...]
                    [--notes KEY:VELOCITY:START_MS:DURATION_MS,... | --score FILE] [--rate HZ]
+            All three accept [--plugin-id ID] and one trusted state source
+              --state FILE | --project DIR.sigproj --preset ID [--expected-revision N]
   au list | inspect MFR SUB | bounce MFR SUB SRC.wav --output DST.wav [--set K=V,...]
   track add ID [--name TEXT]     Add a mixer track
   track rename ID NAME           Keep ID and change the label
@@ -185,6 +187,7 @@ run :: proc(args: []string) -> int {
 		     "as",
 		     "asset",
 		     "plugin-id",
+		     "preset",
 		     "state",
 		     "notes",
 		     "score",
@@ -450,8 +453,7 @@ run :: proc(args: []string) -> int {
 		   len(options) > 0 {return usage(machine, "use sig plugin list [DIRECTORY]")}
 		return plugin_list(pos[1:], machine)
 	case "clap", "vst3":
-		if root != "" {return usage(machine, "--project is not used with native plug-ins")}
-		return plugin_command(cmd, pos[1:], options, machine)
+		return plugin_command(cmd, pos[1:], options, root, machine)
 	case "au":
 		if root != "" {return usage(machine, "--project is not used with sig au")}
 		return au_command(pos[1:], options, machine)

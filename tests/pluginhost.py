@@ -165,6 +165,7 @@ def exercise(root, kind, path):
         assert "non-finite" in error["error"]["message"]
     assert not bad.exists() and not list(root.glob(".sig-render-*"))
     state_roundtrip(root, kind, path, info, source)
+    project_preset(root, kind, path, info)
     freeze(root, kind, path, tone_id)
     print(f"{kind} inspection, stereo WAV, timed notes, saved state and clip freeze passed")
 
@@ -308,6 +309,54 @@ def state_roundtrip(root, kind, path, info, source):
     native.write_bytes(raw)
     loaded = run(*inspect, native)
     assert loaded["state_controls"] == 0 and loaded["parameters"][0]["value"] == 0.375
+
+
+def project_preset(root, kind, path, info):
+    project = root / f"Presets {kind}.sigproj"
+    native = root / f"{kind}-instrument.sigstate"
+    run("new", project)
+    run("--project", project, "preset", "import", native, "--id", "lead")
+    manifest = project / "project.json"
+    before = manifest.read_bytes()
+    flags = ["--project", project, "--preset", "lead"]
+    pinned = [*flags, "--expected-revision", "1"]
+    inspect = [kind, "inspect", path]
+    tone = info["classes"][1]["id"]
+    match = tone.lower() if kind == "vst3" else tone
+    loaded = run(*inspect, *pinned, "--plugin-id", match)
+    assert loaded == run(*inspect, "--state", native) and loaded["id"] == tone
+    assert any("--preset" in f for f in run("help", kind)["flags"])
+
+    bounce = root / f"Preset {kind}.wav"
+    saved = root / f"Edited {kind}.sigstate"
+    rendered = run(*flags, kind, "bounce", path, "--notes", "59:127:0:8", "--output", bounce)
+    assert rendered["id"] == tone and rendered["peak"] == 0.375
+    run(kind, "save-state", path, *pinned, "--set", "10=0.125", "--output", saved)
+    assert run(*inspect, "--state", saved)["parameters"][0]["value"] == 0.125
+    assert run(*inspect, *flags) == loaded
+
+    run(*inspect, "--preset", "lead", code=2)
+    run(*inspect, "--expected-revision", "1", code=2)
+    run(*inspect, *flags, "--state", native, code=2)
+    run(*inspect, *flags, "--expected-revision", "-1", code=2)
+    run(*inspect, "--project", project, "--preset", "unknown", code=2)
+
+    # A nonexistent module makes any attempt to open it distinguishable from
+    # revision, identity and asset errors that must precede native execution.
+    absent = root / f"Absent.{kind}"
+    check = [kind, "inspect", absent, *flags]
+    conflict = run(*check, "--expected-revision", "0", code=3)
+    assert conflict["revision"] == 1 and conflict["error"]["code"] == "conflict"
+    wrong = run(*check, "--plugin-id", info["id"], code=1)
+    assert "class ID mismatch" in wrong["error"]["message"]
+    other = "vst3" if kind == "clap" else "clap"
+    assert "format mismatch" in run(other, *check[1:], code=1)["error"]["message"]
+    (asset,) = (project / "assets").glob("*.sigstate")
+    asset.write_bytes(bytes(asset.stat().st_size))
+    assert run(*check, code=1)["error"]["code"] == "asset"
+    asset.unlink()
+    assert run(*check, code=1)["error"]["code"] == "asset"
+    assert manifest.read_bytes() == before
 
 
 def score_clocks(root, project, kind, synth, part, output):

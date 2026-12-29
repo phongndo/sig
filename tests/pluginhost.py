@@ -603,7 +603,17 @@ def frozen_mcp(project, work, mix, rev):
     rev = apply(dict(op="clip.mute", id="clip", value=True))["revision"]
     assert mcp(target, "query", kind="freezes")["items"][0]["state"] == "muted"
     assert run("--project", target, "analyze", "peaks")["peak"] == 0
-    rev = apply(dict(op="clip.mute", id="clip", value=False))["revision"]
+    unmute = dict(op="clip.mute", id="clip", value=False)
+    muted = manifest.read_bytes()
+    printed.unlink()
+    apply(unmute, dry=True, ok=False)
+    apply(unmute, ok=False)
+    assert manifest.read_bytes() == muted
+    # Only the final state of an atomic batch matters. Keep working even
+    # with a missing print if the lane remains inaudible after the batch.
+    assert apply(unmute, bypass, dry=True)["dry_run"]
+    printed.write_bytes(trusted)
+    rev = apply(unmute)["revision"]
     assert mcp(target, "query", kind="freezes")["items"][0]["current"]
     rev = apply(dict(op="clip.remove", id="clip"))["revision"]
     assert not mcp(target, "inspect")["freezes"]

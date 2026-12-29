@@ -17,7 +17,9 @@ file available.
 Muting all placements silences the lane and retains the freeze. Unmuting
 a different subset changes the source. Removing or moving its last
 placement thaws the lane at the end of that transaction. Undo restores
-the placement and its print together.
+the placement and its print together. A batch that brings an inactive
+print back into use must pass the same WAV integrity and memory budget
+checks as an explicit enable. Dry runs perform these checks too.
 
 The source fingerprint covers tempo, resolved meter, effective MIDI
 channel, the linked preset ID, format, class and saved state digest, and

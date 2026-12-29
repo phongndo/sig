@@ -148,8 +148,9 @@ freeze_overview :: proc(root: string, p: ^model.Project) -> []Freeze_Info {
 	return out
 }
 
-// Verify explicit reactivation on the final draft only. Other edits must
-// still work if an unrelated asset is missing.
+// An edit can also bring a print back by unmuting its placements or
+// restoring the original notes. Check the final draft, allowing repairs
+// and unrelated edits when some other lane's file is offline.
 @(private)
 validate_enabled_lanes :: proc(root: files.Directory, before, after: ^model.Project) -> string {
 	dir := files.INVALID
@@ -157,7 +158,10 @@ validate_enabled_lanes :: proc(root: files.Directory, before, after: ^model.Proj
 	for &f in after.freezes {
 		if f.bypassed {continue}
 		i := model.freeze_index(before, f.track, f.sample)
-		if i < 0 || !before.freezes[i].bypassed {continue}
+		if i < 0 {continue}
+		old := &before.freezes[i]
+		if !old.bypassed && model.freeze_current(before, old) {continue}
+		if !model.freeze_current(after, &f) {continue}
 		if dir == files.INVALID {
 			dir = files.directory_child(root, "assets")
 			if dir == files.INVALID {return "missing or symlinked freeze assets"}

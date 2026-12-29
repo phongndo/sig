@@ -219,3 +219,62 @@ frozen_template_assets :: proc(t: ^testing.T) {
 		!os.exists(fmt.aprintf("%s/templates/Bad.sigtemplate", config)),
 	)
 }
+
+@(test)
+frozen_unmute_respects_plan_budget :: proc(t: ^testing.T) {
+	arena: vm.Arena
+	defer vm.arena_destroy(&arena)
+	context.allocator = vm.arena_allocator(&arena)
+	root, err := os.mkdir_temp("", "sig-frozen-budget-*", context.allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer os.remove_all(root)
+	if !testing.expect(t, os.mkdir(fmt.aprintf("%s/assets", root)) == nil) {return}
+
+	s := session.create("Takes")
+	p := &s.project
+	p.samples = []model.Sample{{id = "m", name = "MIDI", kind = model.SOUND_MIDI, preset = "p"}}
+	p.plugin_presets = []model.Plugin_Preset {
+		{
+			id = "p",
+			name = "Tone",
+			format = "clap",
+			class_id = "org.test.tone",
+			bytes = 96,
+			sha256 = PRINT_HASH,
+		},
+	}
+	p.patterns = []model.Pattern {
+		{
+			id = "a",
+			name = "Phrase",
+			length = 960,
+			notes = []model.Note{{"n", "m", 0, 60, 90, 240}},
+		},
+	}
+	p.tracks = make([]model.Track, 4)
+	p.clips = make([]model.Clip, 4)
+	p.freezes = make([]model.Frozen_Lane, 4)
+	for id, i in ([4]string{"a", "b", "c", "d"}) {
+		p.tracks[i] = {
+			id   = id,
+			name = id,
+		}
+		p.clips[i] = {fmt.aprintf("take%d", i), id, "a", 0, false}
+		h, why := model.freeze_hash(p, id, "m")
+		if !testing.expect_value(t, why, "") {return}
+		p.freezes[i] = {id, "m", h, strings.repeat(id, 64), model.MAX_FREEZE_FRAMES, false}
+	}
+	// No multi-hundred-MiB fixtures. The preflight must reject these
+	// four distinct prints before opening the first WAV.
+	testing.expect(t, audio.frozen_budget(p) > audio.MAX_PROJECT_WAVE)
+	p.clips[0].muted = true
+	testing.expect(t, audio.frozen_budget(p) < audio.MAX_PROJECT_WAVE)
+	if !testing.expect_value(t, store.save(root, &s), "") {return}
+	req := `{"version":1,"commands":[{"op":"clip.mute","id":"take0","value":false}]}`
+	resp, ok := api.call(root, "apply", transmute([]byte)string(req), "cli")
+	testing.expectf(t, !ok && strings.contains(string(resp), audio.WAVE_BUDGET_ERROR), "%s", resp)
+	reloaded, why := store.load(root)
+	if testing.expect_value(t, why, "") {
+		testing.expect(t, reloaded.revision == s.revision && reloaded.project.clips[0].muted)
+	}
+}

@@ -231,8 +231,8 @@ play_pitch :: proc(e: ^Editor, key: int) {
 	if e.typing {remember(&e.take, sample.id, key, tick, p.tempo_milli, playing, now, model.sound_class(sample.kind))}
 }
 
-play_typing :: proc(e: ^Editor, code: s.Keycode, key: int) {
-	if !e.device {notice(e, "No audio output available", true); return}
+play_typing :: proc(e: ^Editor, code: s.Keycode, key: int) -> bool {
+	if !e.device {notice(e, "No audio output available", true); return false}
 	p := e.current.project
 	sample := keyboard_source(e)
 	now := s.GetTicksNS()
@@ -253,7 +253,7 @@ play_typing :: proc(e: ^Editor, code: s.Keycode, key: int) {
 		gated,
 		sample.kind,
 	)
-	if err != "" {notice(e, err, true); return}
+	if err != "" {notice(e, err, true); return false}
 	if gated {hold_key_voice(&e.rt.keys, code, handle)}
 	if e.typing {
 		if gated {
@@ -281,6 +281,7 @@ play_typing :: proc(e: ^Editor, code: s.Keycode, key: int) {
 			)
 		}
 	}
+	return true
 }
 
 end_typing_note :: proc(e: ^Editor, code: s.Keycode) {
@@ -295,6 +296,7 @@ end_typing_note :: proc(e: ^Editor, code: s.Keycode) {
 }
 
 end_typing :: proc(e: ^Editor) {
+	if e.drag.action.op == .Key {e.drag = {}}
 	release_all_key_voices(&e.rt.keys)
 	if e.current == nil || e.current.project == nil {
 		e.take.held = {}

@@ -98,6 +98,7 @@ help :: proc(a: Action) -> string {
 	case .RollMenu:
 		return "Choose timing for the piano roll"
 	case .Preview, .Key:
+		if a.grip {return "Drag across keys to play   ·   Keys mode captures a take"}
 		return "Select a sound   ·   Preview its pitch"
 	case .Signature:
 		return(
@@ -208,6 +209,9 @@ press :: proc(
 		value  = a.delta,
 	}
 	#partial switch a.op {
+	case .Key:
+		if !a.grip {dispatch(e, a); return}
+		if a.row != g.row || !play_typing(e, POINTER_KEY, a.delta) {return}
 	case .Automation:
 		if Automation_Op(a.delta) == .Point {
 			automation_press(c, e, &d, right, mod)
@@ -301,6 +305,7 @@ press :: proc(
 motion :: proc(c: ^Canvas, e: ^Editor) {
 	d := &e.drag
 	if d.action.op == .None {return}
+	if d.action.op == .Key {glide_key(c, e); return}
 	if d.action.op == .Seek {scrub_to(c, e); return}
 	dx, dy := c.mx - d.x, c.my - d.y
 	if d.stroke.active {
@@ -370,6 +375,8 @@ monitor_mix :: proc(e: ^Editor, d: ^Drag) {
 cancel_drag :: proc(e: ^Editor) {
 	d := e.drag
 	#partial switch d.action.op {
+	case .Key:
+		end_typing_note(e, POINTER_KEY)
 	case .Click:
 		click_set(&e.rt, click_view(&e.rt).enabled, d.initial)
 	case .SettingsAction:
@@ -394,6 +401,8 @@ release :: proc(e: ^Editor) {
 	d := e.drag
 	e.drag = {}
 	#partial switch d.action.op {
+	case .Key:
+		end_typing_note(e, POINTER_KEY)
 	case .Click:
 		if !d.moved {click_toggle(&e.rt)}
 	case .DockTab, .Split:

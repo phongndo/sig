@@ -60,10 +60,19 @@ source_hit :: proc(keys: []Source_Key, x, y: int) -> int {
 	return -1
 }
 
+@(private)
+inspector_keys :: proc(c: ^Canvas, e: ^Editor, keys: ^[25]Source_Key) -> int {
+	return source_keys(keys, {9, 31, c.w - 18, min(88, c.h - 74)}, e.octave)
+}
+
 // The editor owns this bounded capture ring. Using the pitch at note-on
 // keeps a held key stable across octave changes, for MIDI and typing alike.
 @(private)
 pressed_pitches :: proc(e: ^Editor) -> (pressed: bit_set[0 ..= 127;u128]) {
+	// Pointer auditions are visible even when take capture is off.
+	if e.drag.action.op == .Key && e.drag.row == e.grid.row && e.drag.value >= 0 {
+		pressed += {e.drag.value}
+	}
 	selected := keyboard_source(e)
 	source := model.sound_class(selected.kind)
 	for held in e.take.held {
@@ -97,11 +106,12 @@ instrument_inspector :: proc(c: ^Canvas, e: ^Editor, a: ^Action, kind: string) {
 		return
 	}
 	notes: [25]Source_Key
-	n := source_keys(&notes, {9, 31, c.w - 18, min(88, c.h - 74)}, e.octave)
+	n := inspector_keys(c, e, &notes)
 	if n == 0 {return}
 	hot := source_hit(notes[:n], c.mx, c.my)
 	if hot >= 0 {a^ = {
 			op    = .Key,
+			grip  = true,
 			delta = hot,
 			row   = e.grid.row,
 		}}
@@ -111,8 +121,9 @@ instrument_inspector :: proc(c: ^Canvas, e: ^Editor, a: ^Action, kind: string) {
 		col := c.theme.bg if k.dark else tint(c.theme.rule, c.theme.dim, 72)
 		if !k.dark {b.w -= 1}
 		if k.pitch == hot {col = c.theme.dim if k.dark else c.theme.fg}
-		if k.pitch in pressed || k.pitch == hot && c.pressed {col = c.theme.accent}
+		if k.pitch in pressed {col = c.theme.accent}
 		fill(c, b, col)
+		if k.dark && b.w >= 4 && k.pitch in pressed {outline(c, b, c.theme.bg)}
 	}
 	if c.w >= 162 {
 		if hot >= 0 {

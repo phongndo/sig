@@ -112,3 +112,40 @@ key_pitch :: proc(key: s.Keycode, octave: int) -> (pitch: int, ok: bool) {
 	}
 	return p, true
 }
+
+// Outside Unicode and SDL's extended/scancode ranges. Physical MIDI
+// bindings use the high bit, so even unison notes release independently.
+POINTER_KEY :: s.Keycode(1 << 24)
+
+// Include the one-point separators. Crossing one should change pitch
+// once, without a gap or a repeated strike when the pointer jitters.
+roll_key_hit :: proc(c: ^Canvas, l: Layout, rows: Row_Window) -> int {
+	if !over(c, {SIDE + 18, l.pad_top, GUTTER - 26, l.velocity - l.pad_top}) ||
+	   c.mx >= c.w ||
+	   c.my >= row_y(rows, rows.end) {return -1}
+	return 127 - row_at(rows, c.my)
+}
+
+glide_key :: proc(c: ^Canvas, e: ^Editor) {
+	// The last motion on button-up must never strike a new note.
+	if !c.pressed {return}
+	d := &e.drag
+	if e.grid.row != d.row {cancel_drag(e); return}
+	key := -1
+	#partial switch e.space.capture {
+	case .Roll:
+		l := detail_layout(e, c.h, .Roll)
+		key = roll_key_hit(c, l, key_window(e, l.pad_top, l.height))
+	case .Inspector:
+		notes: [25]Source_Key
+		n := inspector_keys(c, e, &notes)
+		key = source_hit(notes[:n], c.mx, c.my)
+	}
+	if key == d.value {return}
+	d.value = key
+	if key < 0 {
+		end_typing_note(e, POINTER_KEY)
+	} else if !play_typing(e, POINTER_KEY, key) {
+		cancel_drag(e)
+	}
+}

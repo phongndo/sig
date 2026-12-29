@@ -256,6 +256,8 @@ run :: proc(
 				panel_motion(&c, &e)
 			case .MOUSE_BUTTON_DOWN, .MOUSE_BUTTON_UP:
 				c.wheel = {}
+				// A secondary click cannot take the left pointer's held note.
+				if event.button.button == 3 && e.drag.action.op == .Key {break}
 				if event.button.button == 1 || event.button.button == 3 {
 					c.mx, c.my = int(event.button.x), int(event.button.y)
 					button = int(event.button.button)
@@ -281,6 +283,11 @@ run :: proc(
 				if e.starter.active {starter_text(&e.starter, string(event.text.text))} else if e.settings.active {settings_text(&e, string(event.text.text))} else if e.plugin.active {plugin_text(&e, string(event.text.text))} else if e.space.colors.active {color_text(&e.space.colors, string(event.text.text))} else if e.space.naming {workspace_name(&e.space, string(event.text.text))} else if e.browser.searching {browser_text(&e, string(event.text.text))} else if e.palette.active {if !e.palette.binding {palette_input(&e.palette, string(event.text.text))}} else if e.rename.active {rename_input(&e.rename, string(event.text.text))}
 			case .DROP_BEGIN, .DROP_COMPLETE, .WINDOW_MOUSE_LEAVE:
 				if event.type == .DROP_BEGIN {c.wheel = {}}
+				if event.type == .WINDOW_MOUSE_LEAVE && e.drag.action.op == .Key {
+					// Outside the window a platform may not deliver button-up.
+					cancel_drag(&e)
+					c.pressed = false
+				}
 				e.file_target = {}
 			case .DROP_POSITION, .DROP_FILE:
 				if e.starter.active ||

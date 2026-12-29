@@ -360,6 +360,14 @@ piano :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	saved := clip_music_rows(c, {SIDE, l.pad_top, c.w - SIDE, axis.span}, rows)
 	defer restore_rows(c, saved)
 	color := sample_color(c, g.row)
+	pressed := pressed_pitches(e)
+	hot := roll_key_hit(c, l, rows)
+	if hot >= 0 {a^ = {
+			op    = .Key,
+			grip  = true,
+			delta = hot,
+			row   = g.row,
+		}}
 	for row in rows.first ..< rows.end {
 		key := 127 - row
 		black := key % 12 in bit_set[0 ..= 11]{1, 3, 6, 8, 10}
@@ -370,19 +378,18 @@ piano :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 			c.theme.panel if black else c.theme.focus,
 		)
 		b := Box{SIDE + 18, y, GUTTER - 26, l.height - 1}
-		if over(c, b) {a^ = {
-				op    = .Key,
-				delta = key,
-				row   = g.row,
-			}}
 		if !black {fill(c, b, c.theme.hover if key % 12 == 0 else c.theme.rule)}
 		w := b.w * 2 / 3 if black else b.w
-		if black || over(c, b) {fill(c, {b.x, y, w, b.h}, color if over(c, b) else c.theme.strip)}
+		lit := key in pressed
+		if black || lit || hot == key {
+			col := c.theme.accent if lit else (color if hot == key else c.theme.strip)
+			fill(c, {b.x, y, w, b.h}, col)
+		}
 		label(
 			c,
 			{b.x + 8, y, w - 10, b.h},
 			key_name(key),
-			c.theme.ink if over(c, b) else (c.theme.fg if key % 12 == 0 else c.theme.dim),
+			c.theme.ink if lit || hot == key else (c.theme.fg if key % 12 == 0 else c.theme.dim),
 			.Small,
 		)
 		if key % 12 == 0 {fill(c, {LEFT, y + l.height - 1, c.w - LEFT - PAD, 1}, c.theme.hover)}

@@ -489,6 +489,12 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	}
 	if e.drag.action.op != .None {
 		hint = "Release to apply   ·   Esc to cancel"
+		if e.drag.action.op == .Key {
+			hint = "Drag across keys to play    ·    Release to finish"
+			if e.typing {hint = "Capturing take    ·    Drag across keys to play"}
+			if e.drag.value >=
+			   0 {hint = fmt.tprintf("%s    ·    %s", key_name(e.drag.value), hint)}
+		}
 		if e.drag.action.op ==
 		   .Click {hint = fmt.tprintf("Metronome    %d dB    ·    Drag vertically to adjust", e.drag.value)}
 		if e.drag.action.op == .Automation {hint = automation_feedback(e)}

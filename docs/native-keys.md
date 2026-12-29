@@ -16,12 +16,23 @@ audio data.
 Press **K** on a blank project and play the Z and Q rows. Enable a MIDI
 device from the Keys header to play a controller. Keep take commits a new
 part. Use **+** in Sounds to add keys or a silent MIDI lane directly.
-Choose another row to change the sound for new notes. The inspector shows
-held pitches from the local take buffer, including sustained MIDI notes.
-Changing the computer keyboard octave leaves already held pitches alone.
+Choose another row to change the sound for new notes.
+
+Press and hold a key in the piano roll or the Electric keys inspector.
+Drag across the keyboard to play a glissando. With **Hold keys** on,
+leaving the keys releases the note and moving back plays a new one.
+Release the button or press **Esc** to finish. Each pitch you touch
+plays once, even if you move around within the key. **One-shot** lets
+each sound finish on its own, including WAV previews.
+
+Turn on **Keys** with **K** before playing to capture pointer notes
+alongside typing. With Keys off, pointer playing is a preview. The
+keyboards highlight held pitches, including sustained MIDI notes.
+Typing, the pointer and a MIDI controller can hold the same pitch
+independently. Changing octave leaves already held pitches alone.
 
 - A held key rings until release. The live controller honors sustain and
-  fades over 5 ms after release. A tapped audition plays for one second.
+  fades over 5 ms after release. A one-shot Electric keys note plays for a second.
   Live notes use the same dry, post-master monitor path as the sampler.
 - Arrangement playback and rendering apply the track mixer, inserts and
   routing. The taper fits **inside** the note, up to 5 ms or half the note,

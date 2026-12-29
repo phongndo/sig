@@ -89,6 +89,7 @@ refresh :: proc(e: ^Editor, force: bool, stop := false) -> bool {
 }
 
 present :: proc(e: ^Editor, slot: ^Snapshot, force: bool, armed: ^Snapshot = nil) {
+	if e.drag.action.op == .Key {cancel_drag(e)}
 	measurement_invalidate(e)
 	interrupted := e.swap.active
 	if interrupted {end_swap(e, false)}
@@ -951,14 +952,14 @@ key_event :: proc(e: ^Editor, event: s.KeyboardEvent) {
 		}
 		e.roll.menu = .Closed; cancel_drag(e); e.menu = false; notice(e, ""); return
 	}
-	if e.drag.action.op != .None {return}
+	if e.drag.action.op != .None && e.drag.action.op != .Key {return}
 	if e.typing && event.mod & (s.KMOD_CTRL | s.KMOD_GUI | s.KMOD_ALT) == {} {
 		if key, ok := key_pitch(event.key, e.octave); ok {
 			if !event.repeat {play_typing(e, event.key, key)}
 			return
 		}
 	}
-	if e.roll.menu != .Closed {return}
+	if e.drag.action.op == .Key || e.roll.menu != .Closed {return}
 	if automation_key(e, event) {return}
 	if shortcut_key(e, event) {return}
 	if event.mod & (s.KMOD_CTRL | s.KMOD_GUI | s.KMOD_ALT) == {} && !event.repeat {

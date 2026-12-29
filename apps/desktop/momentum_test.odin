@@ -160,3 +160,53 @@ wheel_deadline_at_edge :: proc(t: ^testing.T) {
 	scroll_advance(&v, 222)
 	testing.expect_value(t, v.offset, 28.0)
 }
+
+@(test)
+wheel_whole_first_burst :: proc(t: ^testing.T) {
+	// SDL's unphased Windows and Linux inputs can report whole and
+	// fractional detents in either order within one event pump.
+	step :: PALETTE_ROW_H
+	add :: proc(v: ^List_Scroll, dy: f64, ms: u64, id: u32 = 0, contact := false) {
+		scroll_wheel(v, dy, step, 1000, ms, contact, id, fractional_rows = true)
+	}
+	for packets in ([4][3]f64{{-1, -1, -0.25}, {-1, -0.25, -1}, {-0.25, -1, -1}, {-2, -0.25, 0}}) {
+		v := List_Scroll {
+			has_paint = true,
+		}
+		for dy, i in packets {add(&v, dy, 100 + u64(i))}
+		testing.expect_value(t, v.offset, 2.25 * step)
+		testing.expect_value(t, v.goal, v.offset)
+	}
+	// An actual takeover uses the displayed position. Separate devices,
+	// a reversal, stale input and explicit AppKit contact are not merged.
+	start := List_Scroll {
+		has_paint = true,
+	}
+	scroll_direct(&start, 100, 1000)
+	start.painted = start.offset
+	add(&start, -1, 100, 5)
+	testing.expect(t, start.offset == 100 && start.goal == 100 + step)
+	v := start
+	scroll_advance(&v, 100)
+	add(&v, -0.25, 102, 5)
+	testing.expect_value(t, v.offset, 100 + 1.25 * step)
+	v = start
+	add(&v, -0.25, 102, 6)
+	testing.expect_value(t, v.offset, 100 + 0.25 * step)
+	v = start
+	add(&v, 0.25, 102, 5)
+	testing.expect_value(t, v.offset, 100 - 0.25 * step)
+	v = start
+	add(&v, -0.25, 500, 5)
+	testing.expect_value(t, v.offset, 100 + 0.25 * step)
+	v = start
+	add(&v, -0.25, 102, 5, true)
+	testing.expect_value(t, v.offset, 102.5)
+	// Even a fresh detent cannot revive the rest of a painted glide.
+	v = start
+	scroll_advance(&v, 108)
+	v.painted = v.offset
+	add(&v, -1, 110, 5)
+	add(&v, -0.25, 112, 5)
+	testing.expect_value(t, v.offset, v.painted + 0.25 * step)
+}

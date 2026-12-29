@@ -9,7 +9,8 @@ List_Scroll :: struct {
 	painted:                f64, // last list position available for hit testing
 	duration, tangent:      f64,
 	started, precise_until: u64,
-	precise_device:         u32,
+	device:                 u32,
+	unpainted_wheel:        bool,
 	dragging, has_paint:    bool,
 	grab_y:                 int,
 	grab_offset:            f64,
@@ -38,12 +39,21 @@ scroll_direct :: proc(s: ^List_Scroll, y: f64, limit: int) {
 	s.offset = clamp(y, 0, f64(max(0, limit)))
 	s.goal, s.origin = s.offset, s.offset
 	s.duration, s.tangent = 0, 0
+	s.unpainted_wheel = false
+}
+
+scroll_advance :: proc(s: ^List_Scroll, now: u64) -> f64 {
+	// Drawing at the very start of a detent can leave the view unchanged.
+	speed := scroll_sample(s, now)
+	if s.offset != s.painted {s.unpainted_wheel = false}
+	return speed
 }
 
 // Cubic Hermite with a zero terminal velocity. A detent during flight
 // carries forward the exact current speed. Limit the tangent for a
 // monotone approach with no overshoot and a finite idle deadline.
-scroll_advance :: proc(s: ^List_Scroll, now: u64) -> f64 {
+@(private)
+scroll_sample :: proc(s: ^List_Scroll, now: u64) -> f64 {
 	if s.offset == s.goal {return 0}
 	elapsed := f64(max(now, s.started) - s.started)
 	if elapsed >= s.duration {s.offset = s.goal; return 0}
@@ -61,20 +71,31 @@ scroll_wheel :: proc(
 	now: u64,
 	precise := false,
 	device: u32 = 0,
-	fractional_rows := false,
+	fractional_rows := ODIN_OS != .Darwin,
 ) {
 	if dy == 0 || s.dragging || math.is_nan(dy) || math.is_inf(dy) {return}
 	// SDL exposes precise and detent events through the same field. Preserve
 	// integral samples within a burst, but only from the same device.
-	burst := s.precise_until != 0 && now <= s.precise_until && s.precise_device == device
+	same_device := s.device == device
+	burst := s.precise_until != 0 && now <= s.precise_until && same_device
 	if precise || math.trunc(dy) != dy || burst {
 		s.precise_until = 0 if precise else now + 180
-		s.precise_device = device
+		s.device = device
 		// SDL's Cocoa backend converts precise motion to 0.1 units per point.
-		unit := 10.0 if precise || ODIN_OS == .Darwin && !fractional_rows else f64(row)
+		unit := 10.0 if precise || !fractional_rows else f64(row)
 		// A finger taking over from an animated wheel starts at the frame
 		// on screen. Continue accumulating subsequent precise packets.
 		base := s.painted if s.has_paint && s.goal != s.offset else s.offset
+		// An unphased burst may start with whole units. Before the first
+		// paint, count those units just as if the fraction had arrived
+		// first. Never pull in a displayed glide or an opposing detent.
+		if !precise &&
+		   fractional_rows &&
+		   same_device &&
+		   s.unpainted_wheel &&
+		   now >= s.started &&
+		   f64(now - s.started) < s.duration &&
+		   (s.goal - s.offset) * dy < 0 {base = s.goal}
 		scroll_direct(s, base - dy * unit, limit)
 		return
 	}
@@ -83,11 +104,13 @@ scroll_wheel :: proc(
 	// never moves the wrong way while cancelling a previous wheel burst.
 	reverse := (s.goal - s.offset) * dy > 0
 	if reverse && s.has_paint {scroll_direct(s, s.painted, limit)}
-	speed := scroll_advance(s, now)
+	speed := scroll_sample(s, now)
 	base := s.offset if reverse else s.goal
 	goal := clamp(base - dy * f64(row), 0, f64(max(0, limit)))
 	// Further outward detents at an edge keep the original landing time.
 	if goal == s.goal {return}
+	s.unpainted_wheel = s.goal == s.offset || s.unpainted_wheel && same_device
+	s.device = device
 	s.origin, s.started, s.goal = s.offset, now, goal
 	span := s.goal - s.origin
 	s.duration = 106 + min(58.0, 16.0 * abs(span) / f64(max(1, row)))

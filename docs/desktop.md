@@ -124,8 +124,10 @@ detent moves one row and carries forward the velocity from the previous
 detent. Repeated turns against an edge finish at the original landing time.
 Switching to a trackpad takes over at the displayed position. On systems
 without gesture phases, Sig treats whole units within 180 ms of fractional
-motion as part of the same gesture. When SDL provides device IDs this
-applies only to the wheel or pad that started it.
+motion as part of the same gesture. If an initial whole unit and a
+fraction arrive in the same direction before anything moves on screen,
+both count. A reversal starts at the last visible position. When SDL
+provides device IDs this applies only to the wheel or pad that started it.
 Drag the scrollbar for fine control, or click its rail to jump and keep
 dragging. Assigning a shortcut keeps a fully visible command in place.
 At high display densities, a list can move one physical pixel at a time.

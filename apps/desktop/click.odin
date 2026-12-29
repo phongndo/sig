@@ -16,10 +16,11 @@ Click_View :: struct {
 Click :: struct {
 	// UI publishes one gain + level word and one take anchor. Zeroed
 	// playback starts silent. No table or plan is shared across threads.
-	settings, anchor:   u64,
+	settings, anchor:      u64,
 	// Callback-owned continuation when a take outlasts the arrangement.
-	seen:               u64,
-	frame, tempo, rate: int,
+	seen:                  u64,
+	frame, tempo, rate:    int,
+	beat_ticks, bar_ticks: int,
 }
 
 click_view :: proc(rt: ^Playback) -> Click_View {
@@ -39,40 +40,74 @@ click_toggle :: proc(rt: ^Playback) {
 	click_set(rt, !v.enabled, v.db)
 }
 
+CLICK_EPOCH_SHIFT :: 55
+#assert(model.MAX_TICK < 1 << 30)
+
 // Without backing clips, follow the tick containing the uncorrected input
 // start. New takes at the same tick need a fresh epoch.
-// Bits 0..29 are tick, 30..48 are milli-BPM and 49..63 are generation.
+// One coherent word holds tick [0,30), milli-BPM [30,49), numerator - 1
+// [49,53), denominator index [53,55) and generation [55,64).
+// Capture joins the previous device before another arm, so no late writer
+// can survive a complete wrap of the nine-bit generation.
 // The capture callback may write once, on its first input frame. Stop advances
 // the epoch even before an input has opened. A late packet cannot re-arm it.
-click_arm :: proc "contextless" (anchor: ^u64, before: u64, start_tick, tempo_milli: int) {
+click_arm :: proc "contextless" (
+	anchor: ^u64,
+	before: u64,
+	start_tick, tempo_milli: int,
+	signature := model.Meter{},
+) {
 	if start_tick < 0 ||
 	   start_tick > model.MAX_TICK ||
 	   tempo_milli < 20_000 ||
 	   tempo_milli > 400_000 {return}
-	next := (before >> 49) + 1
-	value := next << 49 | u64(tempo_milli) << 30 | u64(start_tick)
+	meter := model.resolved_meter(signature)
+	if !model.valid_meter(meter) {return}
+	unit: u64
+	switch meter.denominator {
+	case 4:
+		unit = 1
+	case 8:
+		unit = 2
+	case 16:
+		unit = 3
+	}
+	next := (before >> CLICK_EPOCH_SHIFT) + 1
+	value :=
+		next << CLICK_EPOCH_SHIFT |
+		unit << 53 |
+		u64(meter.numerator - 1) << 49 |
+		u64(tempo_milli) << 30 |
+		u64(start_tick)
 	sync.atomic_compare_exchange_strong(anchor, before, value)
 }
 
 click_record_stop :: proc(rt: ^Playback) {
-	epoch := (sync.atomic_load(&rt.click.anchor) >> 49) + 1
-	sync.atomic_store(&rt.click.anchor, epoch << 49)
+	epoch := (sync.atomic_load(&rt.click.anchor) >> CLICK_EPOCH_SHIFT) + 1
+	sync.atomic_store(&rt.click.anchor, epoch << CLICK_EPOCH_SHIFT)
 }
 
 // Damped, rounded pulse. Phase and envelope both use the sample index
 // within the beat. Partial blocks and seeks reproduce the same waveform.
 @(private)
-click_span :: proc "contextless" (out: [][2]f32, frame, tempo, rate: int, gain: f32) {
+click_span :: proc "contextless" (
+	out: [][2]f32,
+	frame, tempo, rate: int,
+	gain: f32,
+	beat := model.PPQ,
+	bar := model.BAR,
+) {
 	if len(out) == 0 || gain <= 0 {return}
 	tick := model.tick_at_frame(frame, tempo, rate)
 	if tick < 0 {return}
 	length := rate / 50
-	for at := tick - tick % model.PPQ; at <= model.MAX_TICK; at += model.PPQ {
+	if beat <= 0 || bar <= 0 {return}
+	for at := tick - tick % beat; at <= model.MAX_TICK; at += beat {
 		start := model.frame(at, tempo, rate) - frame
 		if start >= len(out) {break}
 		lo, hi := max(start, 0), min(start + length, len(out))
 		if hi <= lo {continue}
-		strong := at % model.BAR == 0
+		strong := at % bar == 0
 		hz := 1560 if strong else 1040
 		peak := gain if strong else gain * f32(0.68)
 		for &dst, i in out[lo:hi] {
@@ -109,16 +144,20 @@ mix_click :: proc "contextless" (
 
 	if plan != nil {
 		c.frame, c.tempo, c.rate = start, plan.tempo_milli, plan.rate
+		c.beat_ticks, c.bar_ticks = plan.beat_ticks, plan.bar_ticks
+		if c.beat_ticks == 0 && c.bar_ticks == 0 {c.beat_ticks, c.bar_ticks = model.PPQ, model.BAR}
 	} else if anchor != c.seen {
 		c.frame = model.frame(int(anchor & 0x3fffffff), tempo, RATE)
 		c.tempo, c.rate = tempo, RATE
+		meter := model.Meter{int((anchor >> 49) & 15) + 1, 2 << ((anchor >> 53) & 3)}
+		c.beat_ticks, c.bar_ticks = model.beat_ticks(meter), model.bar_ticks(meter)
 	}
 	c.seen = anchor
 	if window.end > window.start {
 		if c.frame < window.start || c.frame >= window.end {c.frame = window.start}
 		for pos := 0; pos < len(out); {
 			n := min(window.end - c.frame, len(out) - pos)
-			click_span(out[pos:pos + n], c.frame, c.tempo, c.rate, gain)
+			click_span(out[pos:pos + n], c.frame, c.tempo, c.rate, gain, c.beat_ticks, c.bar_ticks)
 			c.frame += n
 			if c.frame == window.end {c.frame = window.start}
 			pos += n
@@ -126,7 +165,7 @@ mix_click :: proc "contextless" (
 	} else {
 		n := len(out)
 		if plan != nil && !recording {n = min(n, max(0, plan.frames - start))}
-		click_span(out[:n], c.frame, c.tempo, c.rate, gain)
+		click_span(out[:n], c.frame, c.tempo, c.rate, gain, c.beat_ticks, c.bar_ticks)
 		c.frame += n
 	}
 	return gain > 0

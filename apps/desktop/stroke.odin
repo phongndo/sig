@@ -9,10 +9,10 @@ Stroke :: struct {
 	pattern:                         ^model.Pattern,
 	page, revision:                  int,
 	row:                             int,
-	values:                          [16]int,
+	values:                          [model.MAX_BAR_STEPS]int,
 }
 
-#assert(len(Stroke{}.values) == STEPS)
+#assert(len(Stroke{}.values) == model.MAX_BAR_STEPS)
 
 @(private = "file")
 Stroke_Ids :: struct {
@@ -25,7 +25,7 @@ Stroke_Ids :: struct {
 @(private = "file")
 next_stroke_id :: proc(ids: ^Stroke_Ids, notes: []model.Note, revision: int) -> string {
 	if !ids.ready {
-		ids.used = make(map[string]bool, len(notes) + STEPS, context.temp_allocator)
+		ids.used = make(map[string]bool, len(notes) + model.MAX_BAR_STEPS, context.temp_allocator)
 		for note in notes {ids.used[note.id] = true}
 		ids.base = fmt.tprintf("step-%d", revision + 1)
 		ids.ready = true
@@ -61,9 +61,11 @@ stroke_commands :: proc(g: ^Grid, s: ^Snapshot, stroke: Stroke) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	ids: Stroke_Ids
 
-	for v, col in stroke.values {
+	first := page_tick(g)
+	for col in 0 ..< page_steps(g) {
+		v := stroke.values[col]
 		if v == 0 {continue}
-		at := model.BAR * g.page + col * STEP
+		at := first + col * STEP
 		if at < 0 || at >= pattern.length {continue}
 		note := row[col].top
 		cmd: string
@@ -104,8 +106,8 @@ current_stroke :: proc(e: ^Editor, st: ^Stroke) -> bool {
 }
 
 // Nudging never sends a hit to an invisible bar or shortens its gate.
-step_nudge :: proc(note: ^model.Note, length, dx: int) -> int {
-	first := note.tick / model.BAR * model.BAR
-	last := min(first + model.BAR - 1, length - max(1, note.duration))
+step_nudge :: proc(note: ^model.Note, length, dx: int, bar := model.BAR) -> int {
+	first := note.tick / bar * bar
+	last := min(first + bar - 1, length - max(1, note.duration))
 	return clamp(note.tick + dx, first, last)
 }

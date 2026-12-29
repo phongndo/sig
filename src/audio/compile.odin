@@ -49,6 +49,7 @@ compile_plan :: proc(
 	if lease != nil && lease.count != 0 {return nil, "asset lease still in use"}
 	defer if result == nil {release_assets(lease)}
 	if p == nil {return nil, "missing project"}
+	if !model.valid_meter(model.resolved_meter(p.meter)) {return nil, "invalid time signature"}
 	if len(p.samples) > model.MAX_ITEMS {return nil, "too many samples"}
 	if model.frame(0, p.tempo_milli, rate) < 0 {
 		return nil, "invalid tempo or sample rate"
@@ -314,6 +315,7 @@ compile_plan :: proc(
 		plan.routing = rt
 	}
 	plan.rate, plan.tempo_milli = rate, p.tempo_milli
+	plan.beat_ticks, plan.bar_ticks = model.beat_ticks(p.meter), model.bar_ticks(p.meter)
 	plan.length, plan.frames = length, length
 	ends, sizes: [MAX_VOICES]int
 	lanes := make([]int, count, temp)

@@ -15,6 +15,7 @@ Editor :: struct {
 	nav:                                         Navigation,
 	arranged_ticks:                              int,
 	recording_view:                              bool,
+	signature:                                   Signature_Edit,
 	recorder:                                    Recorder,
 	settings:                                    Settings_State,
 	shortcuts:                                   Shortcuts,
@@ -96,6 +97,7 @@ Operation :: enum {
 	Play,
 	Record,
 	Click,
+	Signature,
 	Undo,
 	Redo,
 	Export,
@@ -444,6 +446,7 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	}
 	workspace_menu(c, e, &a)
 	if e.midi.menu {draw_midi_menu(c, e, &a)}
+	if e.signature.open {signature_draw(c, e, &a)}
 	if e.plugin.active {plugin_draw(c, e, &a)}
 	fill(c, {0, c.h - FOOT, c.w, FOOT}, c.theme.bg)
 	fill(c, {0, c.h - FOOT, c.w, 1}, c.theme.rule)
@@ -467,7 +470,7 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 		if e.drag.action.op == .Seek {hint = "Drag to seek   ·   Esc restores position and loop"}
 		if e.drag.roll.mode != .None {hint = roll_feedback(e)}
 		if e.drag.clip.mode != .None {
-			hint = clip_feedback(&e.drag)
+			hint = clip_feedback(&e.drag, p.meter)
 			col = c.theme.warn if e.drag.clip.length < e.drag.clip.minimum else c.theme.fg
 		}
 		if e.drag.action.op ==

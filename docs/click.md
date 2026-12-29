@@ -2,7 +2,9 @@
 
 Turn on **Click** with Cmd Shift C on macOS or Ctrl Shift C on Linux and
 Windows. Start playback or record a take. A higher, stronger pulse marks
-beat one of each four-beat bar. The other three pulses are quieter.
+beat one of each bar. The other pulses are quieter. The denominator
+sets the pulse. In 6/8 you hear six eighth notes per bar. Choose a
+[time signature](desktop.md#time-signature) next to BPM.
 Toggle it during playback without moving the playhead.
 
 Each desktop session starts with Click off and the level set to −18 dB.

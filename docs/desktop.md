@@ -36,7 +36,7 @@ missing or invalid WAV blocks creation. See the [design evidence](decisions/002-
 | Shift Cmd/Ctrl N, S | [Start from a template or save one](templates.md) |
 | Shift Cmd/Ctrl O | [Create a project from a recording](reference.md) |
 | Shift Cmd/Ctrl I, E | Import MIDI using the selected sound, export the full MIDI score |
-| Drop .mid or .midi | Add a track per imported part, keeping the project tempo |
+| Drop .mid or .midi | Add a track per imported part, keeping project tempo and meter |
 | Drop a WAV, MP3 or FLAC on the timeline | Add an [audio track](linear.md) at the drop position |
 | Drop audio outside the timeline | Add a sampler sound for PCM WAV up to 16 MiB. Otherwise open New from recording |
 | Drop a .sigproj | Open that project |
@@ -82,6 +82,19 @@ missing or invalid WAV blocks creation. See the [design evidence](decisions/002-
 | Drag fader or pan | Hear the adjustment immediately. Release to commit once, Esc to restore. Right-click resets |
 | Cmd/Ctrl Z, add Shift | Undo or redo a transaction |
 | Escape, R | Cancel gesture or rename, reload project and media |
+
+### Time signature
+
+Click the signature beside BPM or search for **Change time signature**
+in the command palette. Click a preset to apply it. For a custom meter,
+type `11/8` and press Enter. Tab or Left and Right switch fields. Up and
+Down step through legal values. Escape cancels. Each change takes one
+undo step and leaves the original note and recording positions intact.
+
+Each sequencer pad is a sixteenth. There are 14 in a 7/8 bar. A shorter
+final page marks the pattern end. Piano roll snaps restart at downbeats.
+With a quarter-note grid, a grid-length note in the last cell of 7/8
+fills the remaining eighth. Explicit lengths can cross downbeats.
 
 ### Navigating by mouse or trackpad
 

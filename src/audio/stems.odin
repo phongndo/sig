@@ -241,6 +241,8 @@ stems :: proc(
 		isolated := Plan {
 			rate        = plan.rate,
 			tempo_milli = plan.tempo_milli,
+			beat_ticks  = plan.beat_ticks,
+			bar_ticks   = plan.bar_ticks,
 			frames      = plan.frames,
 			length      = plan.length,
 			tracks      = plan.tracks,

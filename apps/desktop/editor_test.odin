@@ -234,6 +234,7 @@ software_canvas :: proc(t: ^testing.T) {
 	verify_settings(t, &c, &e)
 	verify_icons(t, &c)
 	click_control_and_record_hit_boxes(t, &c)
+	signature_hit_targets(t, &c)
 	verify_starter(t, &c, &e)
 	verify_mixer_outputs(t, &c)
 	verify_blocks(t, &c)

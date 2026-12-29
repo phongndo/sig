@@ -33,6 +33,7 @@ Capture_Clock :: struct {
 	anchor: ^u64,
 	before: u64,
 	tempo:  int,
+	meter:  model.Meter,
 }
 
 @(private)
@@ -136,7 +137,7 @@ capture_data :: proc "c" (d: ^ma.device, output, input: rawptr, frames: u32) {
 		// Sample the published output cursor before any UI polling or loop wrap.
 		j.start_frame = sync.atomic_load(clock.frame)
 		tick := model.tick_at_frame(j.start_frame, clock.tempo, RATE)
-		click_arm(clock.anchor, clock.before, tick, clock.tempo)
+		click_arm(clock.anchor, clock.before, tick, clock.tempo, clock.meter)
 	}
 	space := CAPTURE_RING - (start - sync.atomic_load(&j.consumed))
 	n := min(int(frames), space, CAPTURE_LIMIT - start)

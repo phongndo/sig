@@ -68,7 +68,7 @@ repeat_range :: proc(e: ^Editor) {
 	select_section(e, cut.last, cut.last + span)
 	first, last := visible_ticks(timeline_window(e))
 	if cut.last < first || cut.last + span > last {
-		timeline_to(e, cut.last / model.BAR * model.BAR)
+		timeline_to(e, cut.last / bar_ticks(e) * bar_ticks(e))
 	}
 	notice(
 		e,
@@ -86,8 +86,8 @@ ruler_tick :: proc(c: ^Canvas, e: ^Editor, x, step: int) -> int {
 }
 
 ruler_press :: proc(c: ^Canvas, e: ^Editor, d: ^Drag, mod: s.Keymod) {
-	d.col = model.BAR
-	if mod & s.KMOD_SHIFT != {} {d.col = model.PPQ}
+	d.col = bar_ticks(e)
+	if mod & s.KMOD_SHIFT != {} {d.col = beat_ticks(e)}
 	if mod & s.KMOD_ALT != {} {d.col = STEP}
 	if mod & s.KMOD_SHIFT != {} && mod & s.KMOD_ALT != {} {d.col = 1}
 	d.row = song_end(e.current.project)
@@ -129,10 +129,12 @@ range_toolbar :: proc(c: ^Canvas, e: ^Editor, x, room: int, a: ^Action) {
 		area := display_section(e)
 		ticks := area.last - area.first
 		title := fmt.tprintf("%d ticks", ticks)
-		if ticks % model.BAR ==
-		   0 {title = "1 bar" if ticks == model.BAR else fmt.tprintf("%d bars", ticks / model.BAR)}
-		if ticks % model.BAR != 0 &&
-		   ticks % model.PPQ == 0 {title = fmt.tprintf("%d beats", ticks / model.PPQ)}
+		bar, beat := bar_ticks(e), beat_ticks(e)
+		if ticks % bar == 0 {
+			title = "1 bar" if ticks == bar else fmt.tprintf("%d bars", ticks / bar)
+		} else if ticks % beat == 0 {
+			title = "1 beat" if ticks == beat else fmt.tprintf("%d beats", ticks / beat)
+		}
 		label(c, {at + 16, HEADER + 3, 116, 28}, title, c.theme.accent, .Caption)
 	}
 }

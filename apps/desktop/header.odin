@@ -56,8 +56,13 @@ header :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 	if c.unified {
 		chrome_set_exclusions(
 			c,
-			0 if e.drag.action.op != .None else HEADER,
-			[]Box{{SIDE, 0, 172, h}, tempo_box(), {c.w - 164, 0, 150, h}, {82, 0, SIDE - 82, h}},
+			0 if e.drag.action.op != .None || e.signature.open else HEADER,
+			[]Box {
+				{SIDE, 0, 172, h},
+				{SIDE + 287, y, 131, h},
+				{c.w - 164, 0, 150, h},
+				{82, 0, SIDE - 82, h},
+			},
 		)
 	}
 	fill(c, {0, y, c.w, h}, c.theme.strip)
@@ -111,15 +116,20 @@ header :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 			icon(c, b, .Recording if e.recorder.view.active else .Record, col)
 		} else {icon(c, b, .Pause if op == .Play && playing else glyph, col)}
 	}
+	signature_value := model.resolved_meter(p.meter)
+	bar_length, unit := bar_ticks(e), beat_ticks(e)
 	bar, beat, subdivision :=
-		e.tick / model.BAR + 1, (e.tick / model.PPQ) % 4 + 1, (e.tick / STEP) % 4 + 1
+		e.tick / bar_length + 1, (e.tick % bar_length) / unit + 1, (e.tick % unit) / STEP + 1
 	fill(c, {SIDE + 174, y + 2, 106, h - 4}, c.theme.line)
+	// Fixed slots avoid moving the separators at beat 10 or bar 1000.
+	bar_font := Font.Title if bar < 100_000 else Font.Small
+	figures(c, {SIDE + 178, y, 49, h}, fmt.tprintf("%03d", bar), c.theme.fg, bar_font)
 	figures(
 		c,
-		{SIDE + 175, y, 101, h},
-		fmt.tprintf("%03d . %d . %02d", bar, beat, subdivision),
+		{SIDE + 227, y, 46, h},
+		fmt.tprintf(".%02d.%02d", beat, subdivision),
 		c.theme.fg,
-		.Digits,
+		.Title,
 	)
 	bpm := tempo_box()
 	if !e.swap.active && (over(c, bpm) || e.drag.action.op == .Tempo) {
@@ -131,7 +141,22 @@ header :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 	milli := e.drag.value if e.drag.action.op == .Tempo else p.tempo_milli
 	figures(c, {bpm.x, y, 49, h}, fmt.tprintf("%.1f", f64(milli) / 1000), c.theme.fg, .Title)
 	label(c, {bpm.x + 54, y, 32, h}, "BPM", c.theme.soft, .Small, true)
-	label(c, {SIDE + 375, y, 41, h}, "4 / 4", c.theme.dim, .Body, true)
+	signature := signature_box()
+	can_change := !e.swap.active && !record_busy(e)
+	hot := can_change && over(c, signature)
+	if hot || e.signature.open {fill(c, signature, c.theme.focus)}
+	if hot {a^ = {
+			op = .Signature,
+		}}
+	signature_ink := c.theme.accent if e.signature.open else c.theme.fg if hot else c.theme.dim
+	label(
+		c,
+		signature,
+		fmt.tprintf("%d/%d", signature_value.numerator, signature_value.denominator),
+		signature_ink,
+		.Body,
+		true,
+	)
 	fill(c, {SIDE + 420, y + 8, 1, h - 16}, c.theme.rule)
 	frame := e.frame
 	ms := 1000 * frame / RATE
@@ -154,7 +179,7 @@ header :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		label(
 			c,
 			{SIDE + 573, y, 144, h},
-			fmt.tprintf("Loop    %.2f bars", f64(area.last - area.first) / model.BAR),
+			fmt.tprintf("Loop    %.2f bars", f64(area.last - area.first) / f64(bar_length)),
 			c.theme.accent,
 			.Small,
 		)

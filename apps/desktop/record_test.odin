@@ -72,7 +72,7 @@ record_latch_and_meter :: proc(t: ^testing.T) {
 	anchor: u64
 	j := new(Capture_Job)
 	defer free(j)
-	j.clock = {&frame, &anchor, 0, 120_000}
+	j.clock = {&frame, &anchor, 0, 120_000, {4, 4}}
 	d := ma.device {
 		pUserData = j,
 	}
@@ -96,11 +96,11 @@ record_latch_and_meter :: proc(t: ^testing.T) {
 	rt := new(Playback)
 	defer free(rt)
 	j^ = {
-		clock = {&frame, &rt.click.anchor, 0, 120_000},
+		clock = {&frame, &rt.click.anchor, 0, 120_000, {4, 4}},
 	}
 	click_record_stop(rt)
 	capture_data(&d, nil, &pcm[0], 128)
-	testing.expect(t, rt.click.anchor >> 49 == 1 && (rt.click.anchor & ((1 << 49) - 1)) == 0)
+	testing.expect(t, rt.click.anchor == 1 << CLICK_EPOCH_SHIFT)
 }
 
 @(test)

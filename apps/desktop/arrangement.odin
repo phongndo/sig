@@ -27,6 +27,7 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	p, g := e.current.project, &e.grid
 	if e.bars == 0 {e.bars = 8}
 	view := timeline_window(e)
+	bar_length, beat_length := model.bar_ticks(p.meter), model.beat_ticks(p.meter)
 	from_tick, to_tick := visible_ticks(view)
 	recording := recording_lane(e)
 	clock_height := 24 if recording && l.lane >= 128 else 0
@@ -92,7 +93,13 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 				delta = 1,
 			}}
 		if x <= nav + 74 &&
-		   tool(c, {nav + 106, HEADER + 2, 28, 28}, .Plus, false, view.span > model.BAR) {a^ = {
+		   tool(
+			   c,
+			   {nav + 106, HEADER + 2, 28, 28},
+			   .Plus,
+			   false,
+			   view.span > f64(bar_length),
+		   ) {a^ = {
 				op    = .Zoom,
 				delta = -1,
 			}}
@@ -159,12 +166,12 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		fill(c, {first, LANES - 28, last - first, 28}, tint(c.theme.strip, c.theme.accent, 14))
 	}
 	subdivide := clip_grid(e) == STEP
-	minor, major := ruler_density(view, c.w - LEFT - PAD)
-	start_bar := int(view.first) / model.BAR
-	for bar := start_bar / minor * minor; bar <= (to_tick - 1) / model.BAR; bar += minor {
-		at := bar * model.BAR
+	minor, major := ruler_density(view, c.w - LEFT - PAD, bar_length)
+	start_bar := int(view.first) / bar_length
+	for bar := start_bar / minor * minor; bar <= (to_tick - 1) / bar_length; bar += minor {
+		at := bar * bar_length
 		xx := timeline_x(c, e, at)
-		end := timeline_x(c, e, at + model.BAR)
+		end := timeline_x(c, e, at + bar_length)
 		if xx >= LEFT {
 			height := 23 if bar % major == 0 else 5
 			fill(c, {xx, LANES - height, 1, l.split - LANES + height}, c.theme.rule)
@@ -176,17 +183,18 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 				}
 			}
 		}
-		if minor == 1 && end - xx >= 72 {
-			for j in 1 ..< 4 {
-				beat := timeline_x(c, e, at + j * model.PPQ)
+		beats := bar_length / beat_length
+		if minor == 1 && end - xx >= beats * 12 {
+			for j in 1 ..< beats {
+				beat := timeline_x(c, e, at + j * beat_length)
 				if beat < LEFT || beat >= c.w - PAD {continue}
 				fill(c, {beat, LANES, 1, l.split - LANES}, tint(c.theme.panel, c.theme.rule, 58))
 				fill(c, {beat, LANES - 5, 1, 5}, c.theme.hover)
 			}
 		}
-		if subdivide && end - xx >= 128 {
-			for j in 1 ..< 16 {
-				if j % 4 == 0 {continue}
+		if subdivide && end - xx >= 8 * (bar_length / STEP) {
+			for j in 1 ..< bar_length / STEP {
+				if j * STEP % beat_length == 0 {continue}
 				subtick := timeline_x(c, e, at + j * STEP)
 				if subtick < LEFT || subtick >= c.w - PAD {continue}
 				fill(

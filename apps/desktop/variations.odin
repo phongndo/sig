@@ -115,7 +115,7 @@ next_free_bar :: proc(p: ^model.Project, track_id: string) -> (int, string) {
 		}
 	}
 	if !found {return 0, "no clips on track"}
-	bar := i64(model.BAR)
+	bar := i64(model.bar_ticks(p.meter))
 	next := ((max_end + bar - 1) / bar) * bar
 	if next > i64(model.MAX_TICK) {return 0, "clip would exceed timeline limit"}
 	return int(next), ""

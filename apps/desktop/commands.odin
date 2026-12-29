@@ -1,6 +1,5 @@
 package main
 
-import "../../src/model"
 import pref "../../src/preferences"
 import "core:fmt"
 import "core:sync"
@@ -260,7 +259,7 @@ command_item :: proc(
 			op    = .Zoom,
 			delta = -1,
 		}
-		item.enabled = timeline_window(e).span > model.BAR
+		item.enabled = timeline_window(e).span > f64(bar_ticks(e))
 	case .ViewZoomOut:
 		item.action = {
 			op    = .Zoom,
@@ -341,6 +340,11 @@ command_item :: proc(
 		}
 		item.enabled = record_enabled(e)
 		if e.recorder.input.job != nil {item.title = "Finish recording"}
+	case .ProjectMeter:
+		item.action = {
+			op = .Signature,
+		}
+		item.enabled = !record_busy(e)
 	case .TransportClick:
 		item.action = {
 			op = .Click,
@@ -459,6 +463,7 @@ menu_enabled :: proc(e: ^Editor, item: Palette_Item) -> bool {
 		!e.palette.active &&
 		!e.starter.active &&
 		!e.settings.active &&
+		!e.signature.open &&
 		!e.midi.menu &&
 		!e.plugin.active &&
 		!e.space.menu &&

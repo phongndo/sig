@@ -1,6 +1,5 @@
 package main
 
-import "../../src/model"
 import "core:fmt"
 import s "vendor:sdl3"
 
@@ -51,11 +50,12 @@ begin_note :: proc(c: ^Canvas, e: ^Editor, d: ^Drag, right: bool, mod: s.Keymod)
 				box  = {c.mx, c.my, 1, 1},
 			}
 		} else {
-			tick := g.page * model.BAR + a.col * snap_ticks(e)
+			grid := roll_snap(e)
+			tick := snap_onset(grid, g.page * grid.count + a.col)
 			if loose {tick = roll_tick(c, e, c.mx)}
 			if tick >= g.pattern.length {return}
 			r.selection = {}
-			length := min(length_ticks(e), g.pattern.length - tick)
+			length := min(length_ticks(e, tick), g.pattern.length - tick)
 			d.roll = {
 				mode     = .Write,
 				anchor   = tick,
@@ -73,7 +73,8 @@ drag_note :: proc(c: ^Canvas, e: ^Editor, l: Layout) {
 	d := &e.drag
 	g := &e.grid
 	r := &d.roll
-	step := 1 if r.loose else snap_ticks(e)
+	grid := roll_snap(e)
+	step := 1 if r.loose else grid.step
 	dx, dy := c.mx - d.x, c.my - d.y
 	raw := time_delta(roll_window(e), dx, c.w - LEFT - PAD, 1)
 	rows := key_window(e, l.pad_top, l.height)
@@ -88,10 +89,12 @@ drag_note :: proc(c: ^Canvas, e: ^Editor, l: Layout) {
 		if abs(dx) > 2 {
 			// Dragging spans whole cells, with the anchor remaining fixed.
 			end := roll_tick(c, e, c.mx)
-			end = nearest(end, step)
+			if !r.loose {end = nearest_onset(grid, end)}
+			minimum := step
+			if !r.loose {minimum = snap_onset(grid, snap_slot(grid, r.anchor) + 1) - r.anchor}
 			r.duration = clamp(
 				end - r.anchor,
-				min(step, g.pattern.length - r.anchor),
+				min(minimum, g.pattern.length - r.anchor),
 				g.pattern.length - r.anchor,
 			)
 		}
@@ -99,11 +102,17 @@ drag_note :: proc(c: ^Canvas, e: ^Editor, l: Layout) {
 	case .Move, .Copy:
 		r.dk = pitch - d.action.row if abs(dy) > 2 else 0
 		r.dt = nearest(raw, step)
+		if !r.loose && grid.bar % step != 0 {
+			r.dt = nearest_onset(grid, r.anchor + raw) - nearest_onset(grid, r.anchor)
+		}
 		constrain(e, r)
 	case .Resize:
 		base := r.duration if r.duration > 0 else min(STEP, g.pattern.length - r.anchor)
 		// Never make a short or off-grid note shorter on a rightward drag.
 		target := nearest(base + raw, step)
+		if !r.loose && grid.bar % step != 0 {
+			target = nearest_onset(grid, r.anchor + base + raw) - r.anchor
+		}
 		r.dd = max(0, target - base) if raw > 0 else min(0, target - base)
 		if raw == 0 {r.dd = 0}
 		constrain(e, r)
@@ -170,7 +179,7 @@ roll_feedback :: proc(e: ^Editor) -> string {
 		return fmt.tprintf(
 			"%s    ·    %s    ·    Tick %d",
 			key_name(d.row),
-			unit(r.duration),
+			unit(r.duration, bar_ticks(e)),
 			r.anchor,
 		)
 	case .Move, .Copy:
@@ -183,7 +192,11 @@ roll_feedback :: proc(e: ^Editor) -> string {
 		)
 	case .Resize:
 		base := r.duration if r.duration > 0 else min(STEP, e.grid.pattern.length - r.anchor)
-		return fmt.tprintf("Length    %s    ·    %d ticks", unit(base + r.dd), base + r.dd)
+		return fmt.tprintf(
+			"Length    %s    ·    %d ticks",
+			unit(base + r.dd, bar_ticks(e)),
+			base + r.dd,
+		)
 	case .Marquee:
 		return "Select notes   ·   Shift to add   ·   Esc to cancel"
 	}

@@ -264,17 +264,18 @@ end_typing :: proc(e: ^Editor) {
 take_batch :: proc(t: ^Take, p: ^model.Project, revision, bars: int) -> (string, int, string) {
 	if t.count == 0 {return "", 0, "Play notes with Keys or a MIDI controller first"}
 	if t.tempo != p.tempo_milli {return "", 0, "Tempo changed since this take"}
-	start := max(0, t.last / model.BAR + 1 - bars) * model.BAR
-	extent := t.last / model.BAR + 1 - start / model.BAR
-	max_extent := max(extent, min(bars, (model.MAX_TICK - start) / model.BAR))
+	bar := model.bar_ticks(p.meter)
+	start := max(0, t.last / bar + 1 - bars) * bar
+	extent := t.last / bar + 1 - start / bar
+	max_extent := max(extent, min(bars, (model.MAX_TICK - start) / bar))
 	for i in 0 ..< t.count {
 		h := &t.notes[(t.head - t.count + len(t.notes) + i) % len(t.notes)]
 		if h.tick < start || h.duration <= 0 {continue}
 		last_occupied := h.tick + h.duration - 1
-		needed := last_occupied / model.BAR + 1 - start / model.BAR
+		needed := last_occupied / bar + 1 - start / bar
 		extent = min(max_extent, max(extent, needed))
 	}
-	pattern_length := extent * model.BAR
+	pattern_length := extent * bar
 	lane := fresh_id(p.tracks, "take", revision)
 	pat := fresh_id(p.patterns, "take", revision)
 	clip := fresh_id(p.clips, "take", revision)
@@ -344,8 +345,8 @@ keep_take :: proc(e: ^Editor) {
 	edit(e, commands)
 	if e.current.revision == rev {return}
 	select_clip(e, len(e.current.project.clips) - 1)
-	e.first_track = max(0, len(e.current.project.tracks) - 4)
-	timeline_to(e, e.grid.clip.tick / model.BAR * model.BAR)
+	reveal_track(e, len(e.current.project.tracks) - 1)
+	timeline_to(e, e.grid.clip.tick / bar_ticks(e) * bar_ticks(e))
 	e.view = .Roll
 	e.take = {}
 	notice(e, fmt.tprintf("Kept %d notes in a separate track   ·   Undo to remove", count))

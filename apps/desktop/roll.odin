@@ -70,16 +70,97 @@ snap_ticks :: proc(e: ^Editor) -> int {
 	return values[e.roll.grid]
 }
 
+// Restart the snap grid on every downbeat. The final cell in a bar can
+// be shorter than the selected division (e.g. quarters in 7/8).
+Roll_Snap :: struct {
+	bar, step, count: int,
+}
+
+roll_snap :: proc(e: ^Editor) -> Roll_Snap {
+	bar, step := bar_ticks(e), snap_ticks(e)
+	return {bar, step, (bar + step - 1) / step}
+}
+
+snap_slot :: proc(grid: Roll_Snap, tick: int) -> int {
+	return tick / grid.bar * grid.count + tick % grid.bar / grid.step
+}
+
+snap_onset :: proc(grid: Roll_Snap, slot: int) -> int {
+	return slot / grid.count * grid.bar + slot % grid.count * grid.step
+}
+
+// A Grid-length note in a short cell ends on the downbeat. Explicit
+// note lengths and the duration of an existing note never change here.
+snap_width :: proc(grid: Roll_Snap, tick: int) -> int {
+	if tick % grid.bar % grid.step != 0 {return grid.step}
+	return min(grid.step, grid.bar - tick % grid.bar)
+}
+
+snap_advance :: proc(grid: Roll_Snap, first, last: int) -> int {
+	if first % grid.bar % grid.step != 0 {
+		// Preserve the relative offset of a free-timed phrase.
+		return first + (last - first + grid.step - 1) / grid.step * grid.step
+	}
+	return snap_onset(grid, snap_slot(grid, last - 1) + 1)
+}
+
+nearest_onset :: proc(grid: Roll_Snap, tick: int) -> int {
+	if tick <= 0 {return 0}
+	slot := snap_slot(grid, tick)
+	left, right := snap_onset(grid, slot), snap_onset(grid, slot + 1)
+	return left if tick - left < right - tick else right
+}
+
 roll_bars :: proc(e: ^Editor) -> int {
 	if e.view != .Roll {return 1}
 	_, last := visible_ticks(roll_window(e))
-	return max(1, (last - 1) / model.BAR - e.grid.page + 1)
+	return max(1, (last - 1) / bar_ticks(e) - e.grid.page + 1)
+}
+
+// Quantize whole bars in one undo step. Uneven divisions need a fresh
+// anchor on each downbeat, including a short final page.
+quantize_view :: proc(e: ^Editor, strength: int) {
+	g := &e.grid
+	bar := bar_ticks(e)
+	first := page_tick(g)
+	length, spacing := roll_bars(e) * bar, STEP
+	if e.view == .Roll {spacing = snap_ticks(e)}
+	last := min(g.pattern.length, first + length)
+	span := length if bar % spacing == 0 else bar
+	id := e.current.project.samples[g.row].id
+	batch := strings.builder_make(context.temp_allocator)
+	for from := first; from < last; from += span {
+		end := min(last, from + span)
+		for note in g.pattern.notes {
+			if note.sample != id ||
+			   note.tick < from ||
+			   note.tick >= end ||
+			   (note.tick - from) % spacing == 0 {continue}
+			if strings.builder_len(batch) > 0 {strings.write_byte(&batch, ',')}
+			strings.write_string(&batch, encode(struct {
+					op, pattern, sample:                string,
+					from_tick, to_tick, grid, strength: int,
+				} {
+					"note.quantize",
+					g.pattern.id,
+					id,
+					from,
+					end,
+					min(end - from, spacing),
+					strength,
+				}))
+			break
+		}
+	}
+	if strings.builder_len(batch) ==
+	   0 {notice(e, "No off-grid notes for this sound in view"); return}
+	edit(e, strings.to_string(batch))
 }
 
 can_turn_page :: proc(e: ^Editor, forward: bool) -> bool {
 	if e.view == .Roll {
 		v := roll_window(e)
-		return v.first + v.span < f64(pages(&e.grid) * model.BAR) if forward else v.first > 0
+		return v.first < last_roll_origin(e, v.span) if forward else v.first > 0
 	}
 	return e.grid.page + 1 < pages(&e.grid) if forward else e.grid.page > 0
 }
@@ -104,22 +185,24 @@ remember_length :: proc(e: ^Editor, value: int) {
 	e.roll.has_last = true
 }
 
-length_ticks :: proc(e: ^Editor) -> int {
+length_ticks :: proc(e: ^Editor, tick: int) -> int {
+	width := snap_width(roll_snap(e), tick)
 	lengths := [9]int {
-		snap_ticks(e),
-		e.roll.last if e.roll.has_last else snap_ticks(e),
+		width,
+		e.roll.last if e.roll.has_last else width,
 		0,
 		120,
 		240,
 		480,
 		960,
 		1920,
-		3840,
+		bar_ticks(e),
 	}
 	return lengths[e.roll.size]
 }
 
-unit :: proc(ticks: int) -> string {
+unit :: proc(ticks, bar: int) -> string {
+	if ticks == bar {return "1 bar"}
 	switch ticks {
 	case 0:
 		return "One-shot"
@@ -140,7 +223,7 @@ unit :: proc(ticks: int) -> string {
 	case 1920:
 		return "1/2"
 	case 3840:
-		return "1 bar"
+		return "1/1"
 	}
 	return fmt.tprintf("%d t", ticks)
 }
@@ -184,12 +267,13 @@ constrain :: proc(e: ^Editor, d: ^Roll_Drag) {
 	if !active_roll(e) {return}
 	p := e.grid.pattern
 	sample := e.current.project.samples[e.grid.row].id
-	step := 1 if d.loose else snap_ticks(e)
+	grid := roll_snap(e)
 	for n, i in p.notes {
 		if !has_note(&e.roll.selection, i) || n.sample != sample {continue}
 		d.dk = clamp(d.dk, -n.key, 127 - n.key)
 		d.dt = clamp(d.dt, -n.tick, p.length - n.tick - max(n.duration, 1))
 		base := n.duration if n.duration > 0 else min(STEP, p.length - n.tick)
+		step := 1 if d.loose else snap_width(grid, n.tick)
 		d.dd = clamp(d.dd, min(base, step) - base, p.length - n.tick - base)
 	}
 }
@@ -249,11 +333,12 @@ selected_notes :: proc(e: ^Editor) -> ([]Phrase_Note, int, int) {
 	if !active_roll(e) {return nil, 0, 0}
 	sample := e.current.project.samples[e.grid.row].id
 	notes := make([]Phrase_Note, e.roll.selection.count, context.temp_allocator)
+	grid := roll_snap(e)
 	first, last, count := model.MAX_TICK, 0, 0
 	for n, i in e.grid.pattern.notes {
 		if !has_note(&e.roll.selection, i) || n.sample != sample {continue}
 		first = min(first, n.tick)
-		last = max(last, n.tick + (n.duration if n.duration > 0 else snap_ticks(e)))
+		last = max(last, n.tick + (n.duration if n.duration > 0 else snap_width(grid, n.tick)))
 		notes[count] = phrase_note(n)
 		count += 1
 	}
@@ -270,8 +355,7 @@ copy_selection :: proc(e: ^Editor, cut := false) -> bool {
 	delete(e.roll.clipboard)
 	e.roll.clipboard = make([]Phrase_Note, len(notes))
 	copy(e.roll.clipboard, notes)
-	grid := snap_ticks(e)
-	next := first + ((last - first + grid - 1) / grid) * grid
+	next := snap_advance(roll_snap(e), first, last)
 	show_cursor(e, first if cut || next >= e.grid.pattern.length else next, notes[0].key)
 	notice(e, fmt.tprintf("Copied %d notes   ·   Paste into the selected sound", len(notes)))
 	return true
@@ -281,9 +365,8 @@ repeat_selection :: proc(e: ^Editor) {
 	if e.roll.selection.count == 0 {notice(e, "Select notes to duplicate"); return}
 	notes, first, last := selected_notes(e)
 	if len(notes) == 0 {return}
-	grid := snap_ticks(e)
-	shift := ((last - first + grid - 1) / grid) * grid
-	if paste_phrase(e, notes, first + shift) {show_cursor(e, first + shift, notes[0].key)}
+	next := snap_advance(roll_snap(e), first, last)
+	if paste_phrase(e, notes, next) {show_cursor(e, next, notes[0].key)}
 }
 
 roll_mutation :: proc(e: ^Editor, d: Roll_Drag, remove := false, velocity := 0, to_shot := false) {
@@ -347,7 +430,7 @@ show_cursor :: proc(e: ^Editor, tick, key: int, reveal_pitch := true) {
 			v.first = f64(r.cursor) - v.span / 2
 			set_roll_window(e, v)
 		} else {
-			g.page = clamp(r.cursor / model.BAR, 0, max(0, pages(g) - roll_bars(e)))
+			g.page = clamp(r.cursor / bar_ticks(e), 0, max(0, pages(g) - roll_bars(e)))
 			reindex(g, e.current.project)
 		}
 	}
@@ -360,7 +443,7 @@ show_cursor :: proc(e: ^Editor, tick, key: int, reveal_pitch := true) {
 			e.base = clamp(r.pitch - visible / 2, 0, 128 - visible)
 		}
 	}
-	g.column = r.cursor % model.BAR / STEP
+	g.column = min(r.cursor % bar_ticks(e) / STEP, max(0, page_steps(g) - 1))
 }
 
 roll_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
@@ -390,10 +473,16 @@ roll_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 			if !event.repeat && len(r.clipboard) > 0 {
 				tick := r.cursor if r.focused else first
 				if paste_phrase(e, r.clipboard, tick) {
-					grid := snap_ticks(e)
-					span := 0
-					for n in r.clipboard {span = max(span, n.tick + (n.duration if n.duration > 0 else grid))}
-					next := tick + ((span + grid - 1) / grid) * grid
+					grid := roll_snap(e)
+					end := tick
+					for n in r.clipboard {
+						start := tick + n.tick
+						end = max(
+							end,
+							start + (n.duration if n.duration > 0 else snap_width(grid, start)),
+						)
+					}
+					next := snap_advance(grid, tick, end)
 					show_cursor(
 						e,
 						next if next < e.grid.pattern.length else tick,
@@ -433,7 +522,12 @@ roll_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 		}
 		if r.selection.count > 0 {roll_mutation(e, {}, true)} else {
 			n := [1]Phrase_Note {
-				{0, r.pitch, default_velocity(e), min(length_ticks(e), p.length - r.cursor)},
+				{
+					0,
+					r.pitch,
+					default_velocity(e),
+					min(length_ticks(e, r.cursor), p.length - r.cursor),
+				},
 			}
 			if paste_phrase(e, n[:], r.cursor) && e.device {preview(e, r.pitch)}
 		}
@@ -444,6 +538,23 @@ roll_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 		dt, dk := 0, 0
 		if key == s.K_LEFT {dt = -step}
 		if key == s.K_RIGHT {dt = step}
+		if dt != 0 && !fine {
+			grid := roll_snap(e)
+			if grid.bar % grid.step != 0 {
+				// A resize moves the right edge, a nudge moves the onset.
+				at := r.cursor
+				if shift && r.selection.count > 0 {
+					for n, i in p.notes {
+						if !has_note(&r.selection, i) {continue}
+						at = n.tick + (n.duration if n.duration > 0 else STEP)
+						break
+					}
+				}
+				slot := snap_slot(grid, at)
+				next := slot + (1 if dt > 0 else -1)
+				dt = snap_onset(grid, next) - snap_onset(grid, slot) if next >= 0 else -at
+			}
+		}
 		if key == s.K_UP {dk = 1}
 		if key == s.K_DOWN {dk = -1}
 		if modifier {dk *= 12}

@@ -96,20 +96,21 @@ watch_read :: proc(e: ^Editor, dir: string) -> bool {
 	p := e.current.project
 	if i := model.index(p.clips, v.clip); i >= 0 {select_clip(e, i)}
 	if i := model.index(p.samples, v.sample); i >= 0 {e.grid.row = i}
+	bar := model.bar_ticks(p.meter)
 	e.bars = clamp(v.bars, 1, 64)
-	e.start = clamp(v.start, 0, model.MAX_TICK / model.BAR - 64)
+	e.start = clamp(v.start, 0, model.MAX_TICK / bar - 64)
 	e.first_track = clamp(v.first_track, 0, max(0, len(p.tracks) - 1))
 	e.first_sound = clamp(v.first_sound, 0, max(0, len(p.samples) - 1))
 	e.nav = {}
 	if v.protocol == 2 {
 		if v.timeline.first >= 0 &&
 		   v.timeline.first <= model.MAX_TICK &&
-		   v.timeline.span >= model.BAR &&
+		   v.timeline.span >= f64(bar) &&
 		   v.timeline.span <= model.MAX_TICK {
 			set_timeline(e, v.timeline)
 		}
 		e.roll.zoom = clamp(v.roll_zoom, 0, 2)
-		e.grid.column = clamp(v.column, 0, STEPS - 1)
+		e.grid.column = clamp(v.column, 0, bar / STEP - 1)
 		if v.editor >= 0 && v.editor <= int(View.Mixer) {
 			e.view = View(v.editor)
 			e.space.view = e.view
@@ -129,8 +130,8 @@ watch_read :: proc(e: ^Editor, dir: string) -> bool {
 		e.visible_keys = clamp(v.visible_keys, 0, 128)
 		if v.piano.first >= 0 &&
 		   v.piano.first <= model.MAX_TICK &&
-		   v.piano.span >= model.PPQ &&
-		   v.piano.span <= 4 * model.BAR {
+		   v.piano.span >= f64(min(model.PPQ, model.beat_ticks(p.meter))) &&
+		   v.piano.span <= f64(4 * bar) {
 			set_roll_window(e, v.piano)
 		}
 		sec := v.section
@@ -145,6 +146,7 @@ watch_read :: proc(e: ^Editor, dir: string) -> bool {
 		reindex(&e.grid, p)
 		limit_page(e)
 	}
+	e.grid.column = min(e.grid.column, max(0, page_steps(&e.grid) - 1))
 	e.roll.center = false
 	e.base = clamp(v.base, 0, 127)
 	if v.protocol == 2 {
@@ -186,6 +188,7 @@ watch_can_switch :: proc(e: ^Editor, protocol: string) -> bool {
 	   e.space.naming ||
 	   e.browser.searching ||
 	   e.browser.worker != nil ||
+	   e.signature.open ||
 	   e.midi.menu ||
 	   e.midi.input.active ||
 	   e.menu ||

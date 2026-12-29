@@ -7,6 +7,8 @@ import "core:strings"
 import "core:testing"
 import s "vendor:sdl3"
 
+STEPS :: model.BAR / STEP // Common time fixtures.
+
 @(test)
 step_boundaries :: proc(t: ^testing.T) {
 	// Exhaust every onset across a full and a partial bar, including

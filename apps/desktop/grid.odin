@@ -4,8 +4,7 @@ import "../../src/model"
 import "core:encoding/json"
 import "core:fmt"
 
-STEPS :: 16
-STEP :: model.BAR / STEPS
+STEP :: model.PPQ / 4
 SIDE :: 232
 TITLE_HEIGHT :: 28 when ODIN_OS == .Linux else 0
 TOOLBAR :: 28 when ODIN_OS == .Darwin else 36
@@ -28,23 +27,50 @@ Grid :: struct {
 	clip:                                 ^model.Clip,
 	track:                                ^model.Track,
 	pattern:                              ^model.Pattern,
-	rows:                                 [dynamic][STEPS]Step_Hit,
+	meter:                                model.Meter,
+	rows:                                 [dynamic][model.MAX_BAR_STEPS]Step_Hit,
+}
+
+project_meter :: proc(e: ^Editor) -> model.Meter {
+	if e.current == nil || e.current.project == nil {return e.grid.meter}
+	return e.current.project.meter
+}
+
+bar_ticks :: proc(e: ^Editor) -> int {return model.bar_ticks(project_meter(e))}
+beat_ticks :: proc(e: ^Editor) -> int {return model.beat_ticks(project_meter(e))}
+
+page_tick :: proc(g: ^Grid) -> int {return g.page * model.bar_ticks(g.meter)}
+
+// A final, short page keeps the same cell spacing. Only steps with an
+// onset inside the pattern accept focus, scrubbing or a paint gesture.
+page_steps :: proc(g: ^Grid) -> int {
+	if g.pattern == nil {return 0}
+	bar := model.bar_ticks(g.meter)
+	return (clamp(g.pattern.length - g.page * bar, 0, bar) + STEP - 1) / STEP
 }
 
 pages :: proc(g: ^Grid) -> int {
 	if g.pattern == nil {return 0}
-	return (g.pattern.length + model.BAR - 1) / model.BAR
+	bar := model.bar_ticks(g.meter)
+	return (g.pattern.length + bar - 1) / bar
 }
 
 // Nearest legal onset in the note's own bar. Midpoints round forward.
 // A pickup in the last half-step stays on this page, even in a partial bar.
-step_column :: proc(tick, length: int) -> int {
-	at := tick % model.BAR
-	last := min(model.BAR, length - (tick - at)) - 1
+step_column :: proc(tick, length: int, bar := model.BAR) -> int {
+	at := tick % bar
+	last := min(bar, length - (tick - at)) - 1
 	return min((at + STEP / 2) / STEP, last / STEP)
 }
 
 reindex :: proc(g: ^Grid, p: ^model.Project) {
+	bar := model.bar_ticks(p.meter)
+	if g.pattern != nil && g.meter != p.meter {
+		// A signature change moves bar lines, not the selected onset.
+		at := page_tick(g) + g.column * STEP
+		g.page, g.column = at / bar, at % bar / STEP
+	}
+	g.meter = p.meter
 	g.clip, g.pattern, g.track = nil, nil, nil
 	if len(p.clips) > 0 {
 		g.clip_index = clamp(g.clip_index, 0, len(p.clips) - 1)
@@ -57,6 +83,7 @@ reindex :: proc(g: ^Grid, p: ^model.Project) {
 		}
 	}
 	g.page = clamp(g.page, 0, max(0, pages(g) - 1))
+	g.column = clamp(g.column, 0, max(0, page_steps(g) - 1))
 	g.row = clamp(g.row, 0, max(0, len(p.samples) - 1))
 	// Once per snapshot or page change, never once per visible cell.
 	resize(&g.rows, len(p.samples))
@@ -64,12 +91,12 @@ reindex :: proc(g: ^Grid, p: ^model.Project) {
 	if g.pattern == nil {return}
 	indices := make(map[string]int, len(p.samples), context.temp_allocator)
 	for sample, i in p.samples {indices[sample.id] = i}
-	first := model.BAR * g.page
-	last := min(first + model.BAR, g.pattern.length)
+	first := bar * g.page
+	last := min(first + bar, g.pattern.length)
 	for &note in g.pattern.notes {
 		if note.tick < first || note.tick >= last {continue}
 		if i, ok := indices[note.sample]; ok {
-			hit := &g.rows[i][step_column(note.tick, g.pattern.length)]
+			hit := &g.rows[i][step_column(note.tick, g.pattern.length, bar)]
 			hit.under, hit.top = hit.top, &note
 			hit.count += 1
 		}
@@ -89,11 +116,21 @@ inside :: proc(b: Box, x, y: int) -> bool {
 	return b.x <= x && x < b.x + b.w && b.y <= y && y < b.y + b.h
 }
 
-cell :: proc(width, column, y, height: int) -> Box {
+cell :: proc(width, column, y, height: int, meter: model.Meter = {}) -> Box {
 	span := width - PAD - LEFT
-	x := LEFT + span * column / STEPS
-	next := LEFT + span * (column + 1) / STEPS
-	return {x + (3 if column % 4 == 0 else 1), y, next - x - (5 if column % 4 == 0 else 2), height}
+	count := model.bar_ticks(meter) / STEP
+	x := LEFT + span * column / count
+	next := LEFT + span * (column + 1) / count
+	w := next - x
+	if w < 9 {return {x, y, max(1, w - 1), height}}
+	accent := column % (model.beat_ticks(meter) / STEP) == 0 && w >= 16
+	return {x + (3 if accent else 1), y, w - (5 if accent else 2), height}
+}
+
+// Invert the same floor projection used by cell(), even on odd widths.
+step_at :: proc(g: ^Grid, x, width: int) -> int {
+	count := model.bar_ticks(g.meter) / STEP
+	return clamp(((x + 1) * count - 1) / max(1, width), 0, max(0, page_steps(g) - 1))
 }
 
 // Editor requests live only until the end of the UI frame.
@@ -119,7 +156,8 @@ fresh_id :: proc(items: []$T, prefix: string, revision: int) -> string {
 // A nonzero velocity sets an absolute value instead of toggling the note.
 note_edit :: proc(g: ^Grid, s: ^Snapshot, velocity: int, fallback := 108) -> string {
 	if g.pattern == nil || len(g.rows) == 0 {return ""}
-	at := model.BAR * g.page + g.column * STEP
+	if g.column < 0 || g.column >= page_steps(g) {return ""}
+	at := page_tick(g) + g.column * STEP
 	if at >= g.pattern.length {return ""}
 	note := g.rows[g.row][g.column].top
 	if note != nil && velocity == 0 {

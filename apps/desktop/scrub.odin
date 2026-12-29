@@ -71,9 +71,9 @@ scrub_to :: proc(c: ^Canvas, e: ^Editor) {
 	if d.action.seek == .Piano || d.action.seek == .Steps {
 		if e.grid.clip == nil {return}
 		if d.action.seek == .Steps {
-			step := min(15, local * 16 / width)
+			step := step_at(&e.grid, local, width)
 			view = {
-				first = f64(e.grid.page * model.BAR + step * STEP),
+				first = f64(page_tick(&e.grid) + step * STEP),
 			}
 		} else {
 			view = roll_window(e)

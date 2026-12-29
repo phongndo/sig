@@ -1,6 +1,5 @@
 package main
 
-import "../../src/model"
 import pref "../../src/preferences"
 import ws "../../src/workspace"
 import "core:math"
@@ -57,13 +56,13 @@ default_velocity :: proc(e: ^Editor) -> int {
 clip_grid :: proc(e: ^Editor) -> int {
 	switch pref.get(&e.settings.current, "clip_snap") {
 	case "bar":
-		return model.BAR
+		return bar_ticks(e)
 	case "step":
 		return STEP
 	case "off":
 		return 1
 	}
-	return model.PPQ
+	return beat_ticks(e)
 }
 
 // Page only on crossing a bar boundary, leaving manual scrolling possible.
@@ -71,7 +70,7 @@ clip_grid :: proc(e: ^Editor) -> int {
 follow_position :: proc(e: ^Editor) {
 	st := &e.settings
 	if !st.current.follow_playhead || !transport_running(&e.rt) {st.initialized = false; return}
-	bar := e.tick / model.BAR
+	bar := e.tick / bar_ticks(e)
 	if !st.initialized || bar != st.last_bar {
 		if e.drag.action.op == .None && !st.active && e.bars > 0 {follow_timeline(e, bar)}
 		st.last_bar = bar
@@ -127,6 +126,7 @@ settings_waiting :: proc(e: ^Editor) -> bool {
 	return(
 		transport_running(&e.rt) ||
 		e.swap.active ||
+		e.signature.open ||
 		e.midi.menu ||
 		e.browser.audition ||
 		(e.browser.worker != nil && e.browser.job.path != "") ||

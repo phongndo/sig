@@ -26,13 +26,14 @@ Navigation :: struct {
 timeline_window :: proc(e: ^Editor) -> Time_Window {
 	if e.nav.timeline.span > 0 {return e.nav.timeline}
 	bars := e.bars if e.bars > 0 else 8
-	return {f64(e.start * model.BAR), f64(bars * model.BAR)}
+	bar := bar_ticks(e)
+	return {f64(e.start * bar), f64(bars * bar)}
 }
 
 // Small projects have room for writing beyond the end. Long projects can
 // always fit from tick zero through the end of their last clip.
 timeline_limit :: proc(e: ^Editor) -> f64 {
-	return f64(max(64 * model.BAR, e.arranged_ticks))
+	return f64(max(64 * bar_ticks(e), e.arranged_ticks))
 }
 
 initial_timeline :: proc(e: ^Editor) {
@@ -73,7 +74,7 @@ fit_timeline :: proc(e: ^Editor, selection_only: bool) -> bool {
 	}
 	if target.last <= target.first {return false}
 	length := f64(target.last - target.first)
-	span := max(f64(model.BAR), length)
+	span := max(f64(bar_ticks(e)), length)
 	first := f64(target.first) - (span - length) * 0.5
 	set_timeline(e, {first, span})
 	e.nav.hold_follow = s.GetTicks() + 550
@@ -82,13 +83,13 @@ fit_timeline :: proc(e: ^Editor, selection_only: bool) -> bool {
 
 // Space labels by powers of two, anchored to the first bar of the project.
 // The maximum project spans over 260,000 bars. Iterate visible marks only.
-ruler_density :: proc(view: Time_Window, width: int) -> (minor, major: int) {
+ruler_density :: proc(view: Time_Window, width: int, bar := model.BAR) -> (minor, major: int) {
 	span := clamp(view.span, 1, model.MAX_TICK)
-	pixels := f64(max(width, 1)) * model.BAR / span
+	pixels := f64(max(width, 1) * bar) / span
 	minor = 1
 	for f64(minor) * pixels < 10 {minor *= 2}
 	major = minor
-	label_width := 54 if view.first + view.span >= 9999 * model.BAR else 36
+	label_width := 54 if view.first + view.span >= f64(9999 * bar) else 36
 	for f64(major) * pixels < f64(label_width) {major *= 2}
 	return
 }
@@ -96,7 +97,7 @@ ruler_density :: proc(view: Time_Window, width: int) -> (minor, major: int) {
 roll_window :: proc(e: ^Editor) -> Time_Window {
 	if e.nav.piano.span > 0 {return e.nav.piano}
 	bars := min(1 << uint(e.roll.zoom), max(1, pages(&e.grid)))
-	return {f64(e.grid.page * model.BAR), f64(bars * model.BAR)}
+	return {f64(page_tick(&e.grid)), f64(bars * bar_ticks(e))}
 }
 
 // Intersect integral onsets with the half-open time window.
@@ -143,16 +144,27 @@ set_timeline :: proc(
 	scale: f64 = 1,
 	pan: f64 = 0,
 ) {
-	e.nav.timeline = zoomed(view, anchor, scale, pan, model.BAR, timeline_limit(e), model.MAX_TICK)
+	bar := bar_ticks(e)
+	e.nav.timeline = zoomed(view, anchor, scale, pan, f64(bar), timeline_limit(e), model.MAX_TICK)
 	// Preserve whole-bar navigation and watch handoff for legacy callers.
-	e.start = int(e.nav.timeline.first) / model.BAR
-	e.bars = int(math.ceil(e.nav.timeline.span / model.BAR))
+	e.start = int(e.nav.timeline.first) / bar
+	e.bars = int(math.ceil(e.nav.timeline.span / f64(bar)))
 }
 
 timeline_to :: proc(e: ^Editor, tick: int) {
 	view := timeline_window(e)
 	view.first = f64(tick)
 	set_timeline(e, view)
+}
+
+// A partial page remains aligned with its bar. Zooming into a short
+// pattern must not let the visible window slide entirely past its end.
+last_roll_origin :: proc(e: ^Editor, span: f64) -> f64 {
+	g := &e.grid
+	if g.pattern == nil {return 0}
+	bar := bar_ticks(e)
+	end := pages(g) * bar
+	return max(0, min(f64(end) - span, max(f64(end - bar), f64(g.pattern.length) - span)))
 }
 
 set_roll_window :: proc(
@@ -163,9 +175,19 @@ set_roll_window :: proc(
 	pan: f64 = 0,
 ) {
 	g := &e.grid
-	extent := f64(max(1, pages(g)) * model.BAR)
-	e.nav.piano = zoomed(view, anchor, scale, pan, model.PPQ, min(4 * model.BAR, extent), extent)
-	page := int(e.nav.piano.first) / model.BAR
+	bar := bar_ticks(e)
+	extent := f64(max(1, pages(g)) * bar)
+	e.nav.piano = zoomed(
+		view,
+		anchor,
+		scale,
+		pan,
+		f64(min(model.PPQ, beat_ticks(e))),
+		min(f64(4 * bar), extent),
+		extent,
+	)
+	e.nav.piano.first = min(e.nav.piano.first, last_roll_origin(e, e.nav.piano.span))
+	page := int(e.nav.piano.first) / bar
 	if page != g.page {g.page = page; reindex(g, e.current.project)}
 }
 
@@ -182,7 +204,7 @@ follow_timeline :: proc(e: ^Editor, bar: int) {
 	   e.tick >= e.arranged_ticks &&
 	   v.first + v.span >= f64(e.arranged_ticks) {return}
 	if f64(e.tick) < v.first || f64(e.tick) >= v.first + v.span {
-		timeline_to(e, bar * model.BAR)
+		timeline_to(e, bar * bar_ticks(e))
 	}
 }
 
@@ -203,6 +225,7 @@ navigation_overlay :: proc(e: ^Editor) -> bool {
 		e.settings.active ||
 		e.plugin.active ||
 		e.menu ||
+		e.signature.open ||
 		e.midi.menu ||
 		e.palette.active ||
 		e.space.colors.active ||

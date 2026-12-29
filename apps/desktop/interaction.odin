@@ -96,6 +96,10 @@ help :: proc(a: Action) -> string {
 		return "Choose timing for the piano roll"
 	case .Preview, .Key:
 		return "Audition one shot   ·   Select this sample for editing"
+	case .Signature:
+		return(
+			"Time signature    ·    Enter beats / unit or use arrow keys    ·    Enter applies    ·    Esc closes" \
+		)
 	case .Tempo:
 		return "Drag vertically or scroll to adjust tempo"
 	case .Record:
@@ -214,7 +218,7 @@ press :: proc(
 		   a.row < 0 ||
 		   a.row >= len(g.rows) ||
 		   a.col < 0 ||
-		   a.col >= STEPS {return}
+		   a.col >= page_steps(g) {return}
 		if g.row != a.row {reset_selection(e)}
 		g.row, g.column = a.row, a.col
 		note := g.rows[a.row][a.col].top
@@ -279,7 +283,7 @@ motion :: proc(c: ^Canvas, e: ^Editor) {
 		if !current_stroke(e, &d.stroke) {cancel_drag(e); return}
 		if d.stroke.timing {
 			note := e.grid.rows[d.row][d.col].top
-			d.value = step_nudge(note, e.grid.pattern.length, dx)
+			d.value = step_nudge(note, e.grid.pattern.length, dx, bar_ticks(e))
 			return
 		}
 	}
@@ -287,13 +291,13 @@ motion :: proc(c: ^Canvas, e: ^Editor) {
 	d.moved = true
 	l := layout(c, e)
 	span := max(1, c.w - LEFT - PAD)
-	col := clamp((c.mx - LEFT) * 16 / span, 0, 15)
 	#partial switch d.action.op {
 	case .Ruler:
 		d.value = min(ruler_tick(c, e, c.mx, d.col), d.row)
 	case .NoteLevel:
 		d.value = clamp((l.bottom - 11 - c.my) * 127 / max(1, l.bottom - l.velocity - 22), 1, 127)
 	case .Toggle, .Velocity:
+		col := step_at(&e.grid, c.mx - LEFT, span)
 		st := &d.stroke
 		v := default_velocity(e)
 		if st.velocity {v = clamp((l.bottom - 11 - c.my) * 127 / (l.bottom - l.velocity - 22), 1, 127)}
@@ -403,7 +407,7 @@ release :: proc(e: ^Editor) {
 			value.tick = d.value
 			edit(e, note_cmd("note.update", n.id, g.pattern.id, n.sample, value))
 			if e.current.revision !=
-			   d.stroke.revision {g.column = step_column(value.tick, g.pattern.length)}
+			   d.stroke.revision {g.column = step_column(value.tick, g.pattern.length, bar_ticks(e))}
 		} else {
 			edit(e, stroke_commands(&e.grid, e.current, d.stroke))
 		}

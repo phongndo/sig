@@ -108,7 +108,9 @@ that rebuilds on source changes.
 
 ## Scope
 
-Version 0.3.1 is a preview. Projects use one tempo and 4/4 meter. Audio
+Version 0.3.1 is a preview. Current source adds a single
+[time signature](docs/desktop.md#time-signature) per project and writes
+[format 10](docs/project-format.md). Keep copies for older builds. Audio
 takes have a [ten-minute limit and memory budget](docs/recording-capacity.md).
 Input timing still depends on device latency. Live third-party effects and
 automatic plug-in recall remain open work. See the [verification matrix](docs/development.md#verification-matrix)

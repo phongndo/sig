@@ -205,6 +205,7 @@ run :: proc(
 				e.plugin.dragging = false
 				browser_blur(&e)
 				e.menu = false
+				e.signature = {}
 				close_commands(&e)
 				end_typing(&e)
 				cancel_drag(&e)
@@ -238,6 +239,7 @@ run :: proc(
 				if e.starter.active ||
 				   e.settings.active ||
 				   e.space.colors.active ||
+				   e.signature.open ||
 				   e.midi.menu {break}
 				plugin_close(&e)
 				dismiss_layouts(&e)

@@ -320,6 +320,7 @@ native_sync :: proc(bar: ^Native_Bar, e: ^Editor) {
 		e.starter.active ||
 		e.settings.active ||
 		e.swap.active ||
+		e.signature.open ||
 		e.midi.menu ||
 		e.plugin.active ||
 		e.space.menu ||

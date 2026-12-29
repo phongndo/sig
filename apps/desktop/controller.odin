@@ -96,6 +96,7 @@ present :: proc(e: ^Editor, slot: ^Snapshot, force: bool) {
 		len(slot.project.tracks) == 1 &&
 		len(slot.project.audio_clips) > 0
 	reset_selection(e)
+	meter_changed := model.resolved_meter(e.grid.meter) != model.resolved_meter(slot.project.meter)
 	e.current = slot
 	// The plan length excludes effect tails. Fall back to the document if
 	// the device-independent plan could not be built (e.g. missing media).
@@ -105,6 +106,10 @@ present :: proc(e: ^Editor, slot: ^Snapshot, force: bool) {
 		e.arranged_ticks = song_end(slot.project)
 	}
 	// A first take or redo in an empty project should open like the same file on disk.
+	if meter_changed {
+		e.settings.initialized = false
+		if e.nav.timeline.span > 0 {set_timeline(e, e.nav.timeline)}
+	}
 	if first_audio {initial_timeline(e)}
 	reset_marks(&e.marks, slot.project)
 	sync_clip_waves(e)
@@ -404,24 +409,7 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		roll_mutation(e, {}, to_shot = true)
 	case .Quantize:
 		if g.pattern == nil || len(g.rows) == 0 || e.view == .Mixer {return}
-		first := g.page * model.BAR
-		length, spacing := model.BAR, STEP
-		// Quantize operates on whole visible bars, keeping the grid origin musical.
-		if e.view == .Roll {length = roll_bars(e) * model.BAR; spacing = snap_ticks(e)}
-		end := min(g.pattern.length, first + length)
-		id := p.samples[g.row].id
-		eligible := false
-		for note in g.pattern.notes {
-			if note.sample == id &&
-			   note.tick >= first &&
-			   note.tick < end &&
-			   note.tick % spacing != 0 {eligible = true; break}
-		}
-		if !eligible {notice(e, "No off-grid notes for this sound in view"); return}
-		edit(e, encode(struct {
-				op, pattern, sample:                string,
-				from_tick, to_tick, grid, strength: int,
-			}{"note.quantize", g.pattern.id, id, first, end, min(end - first, spacing), a.delta}))
+		quantize_view(e, a.delta)
 	case .Record:
 		record_toggle(e)
 	case .Click:
@@ -525,7 +513,7 @@ dispatch :: proc(e: ^Editor, a: Action) {
 			if g.clip != nil {
 				first, last := visible_ticks(timeline_window(e))
 				if g.clip.tick < first ||
-				   g.clip.tick >= last {timeline_to(e, g.clip.tick / model.BAR * model.BAR)}
+				   g.clip.tick >= last {timeline_to(e, g.clip.tick / bar_ticks(e) * bar_ticks(e))}
 				reveal_track(e, model.index(e.current.project.tracks, g.clip.track))
 			}
 		}
@@ -585,6 +573,8 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		commit(e, method, encode(struct {
 				expected_revision: int,
 			}{s.revision}))
+	case .Signature:
+		signature_open(e)
 	case .Tempo:
 		tempo := clamp(p.tempo_milli + a.delta * 1000, 20_000, 400_000)
 		if tempo != p.tempo_milli {edit(e, encode(struct {
@@ -613,7 +603,7 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		reset_selection(e)
 		if e.view == .Roll && e.nav.piano.span > 0 {
 			v := roll_window(e)
-			v.first += f64(a.delta * model.BAR)
+			v.first += f64(a.delta * bar_ticks(e))
 			set_roll_window(e, v)
 		} else {
 			e.nav.piano = {}
@@ -627,8 +617,9 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		g.row = clamp(g.row + a.delta, 0, max(0, len(g.rows) - 1))
 		if e.view == .Roll {focus_pitch(e)}
 	case .Column:
-		g.column = clamp(g.column + a.delta, 0, STEPS - 1)
+		g.column = clamp(g.column + a.delta, 0, max(0, page_steps(g) - 1))
 	case .Select, .Toggle, .Velocity:
+		if a.row < 0 || a.row >= len(g.rows) || a.col < 0 || a.col >= page_steps(g) {return}
 		if g.row != a.row {reset_selection(e)}
 		g.row, g.column = a.row, a.col
 		if a.op != .Select {edit(e, note_edit(g, s, a.delta, default_velocity(e)))}
@@ -771,7 +762,7 @@ focus_pitch :: proc(e: ^Editor) {
 	id := e.current.project.samples[g.row].id
 	lo, hi := 127, 0
 	first, last := visible_ticks(roll_window(e))
-	if e.view != .Roll {first = g.page * model.BAR; last = first + model.BAR}
+	if e.view != .Roll {first = page_tick(g); last = first + bar_ticks(e)}
 	for note in g.pattern.notes {
 		if note.sample == id &&
 		   note.tick < last &&
@@ -855,6 +846,7 @@ key_event :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	if e.starter.active {starter_key(e, event); return}
 	if e.settings.active {settings_key(e, event); return}
 	if e.plugin.active {plugin_key(e, event); return}
+	if e.signature.open {signature_key(e, event); return}
 	if midi_key(e, event) {return}
 	if workspace_key(e, event) {return}
 	if e.palette.active {search_key(e, event); return}

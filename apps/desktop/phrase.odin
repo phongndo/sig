@@ -63,8 +63,8 @@ phrase_matches :: proc(
 
 @(private = "file")
 phrase_window :: proc(e: ^Editor) -> (first, last: int) {
-	first = e.grid.page * model.BAR
-	last = first + model.BAR
+	first = page_tick(&e.grid)
+	last = first + bar_ticks(e)
 	if e.view == .Roll {first, last = visible_ticks(roll_window(e))}
 	last = min(e.grid.pattern.length, last)
 	return first, last

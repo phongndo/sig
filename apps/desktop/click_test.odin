@@ -6,7 +6,7 @@ import "../../src/model"
 import "core:sync"
 import "core:testing"
 
-@(private = "file")
+@(private)
 silent_click_buffer :: proc(out: [][2]f32) -> bool {
 	for v in out {if v.x != 0 || v.y != 0 {return false}}
 	return true

@@ -48,9 +48,9 @@ begin_blank :: proc(c: ^Canvas, e: ^Editor, d: ^Drag, mod: s.Keymod, double: boo
 	}
 	if double {
 		width := max(1, c.w - LEFT - PAD)
-		tick = cell_tick(timeline_window(e), c.mx - LEFT, width, model.BAR)
+		tick = cell_tick(timeline_window(e), c.mx - LEFT, width, bar_ticks(e))
 		d.clip.mode = .Bar
-		d.clip.length = model.BAR
+		d.clip.length = bar_ticks(e)
 	}
 	d.action = {
 		op    = .Move,
@@ -172,18 +172,19 @@ finish_clip :: proc(e: ^Editor, d: Drag) {
 	}
 }
 
-clip_feedback :: proc(d: ^Drag) -> string {
+clip_feedback :: proc(d: ^Drag, meter: model.Meter) -> string {
 	g := d.clip
 	if g.audio.edge != .None {return audio_feedback(g.audio)}
 	if g.length <
 	   g.minimum {return fmt.tprintf("Would cut notes   ·   Minimum %d ticks   ·   Esc to cancel", g.minimum)}
+	bar, beat := model.bar_ticks(meter), model.beat_ticks(meter)
 	return fmt.tprintf(
 		"%s   ·   Track %d   ·   %d:%d:%03d   ·   %d ticks   ·   Esc to cancel",
 		clip_verb(g.mode),
 		d.row + 1,
-		d.value / model.BAR + 1,
-		d.value % model.BAR / model.PPQ + 1,
-		d.value % model.PPQ,
+		d.value / bar + 1,
+		d.value % bar / beat + 1,
+		d.value % beat,
 		g.length,
 	)
 }

@@ -174,12 +174,13 @@ block_value :: proc(e: ^Editor, source: blocks.Source, track: int) -> Block_Valu
 		return {text = fmt.tprint(e.current.revision), numeric = true}
 	case .Position:
 		t := e.tick
+		bar, beat := model.bar_ticks(p.meter), model.beat_ticks(p.meter)
 		return {
 			text = fmt.tprintf(
-				"%03d . %d . %02d",
-				t / model.BAR + 1,
-				t / model.PPQ % 4 + 1,
-				t / STEP % 4 + 1,
+				"%03d.%02d.%02d" if bar / beat >= 10 || t / bar >= 999 else "%03d . %d . %02d",
+				t / bar + 1,
+				t % bar / beat + 1,
+				t % beat / STEP + 1,
 			),
 			numeric = true,
 		}
@@ -245,8 +246,10 @@ block_readout :: proc(c: ^Canvas, e: ^Editor, a: ^Action, r: Box, b: ^blocks.Blo
 			// Pair counts with their own labels in adjacent columns.
 			room = 36
 			box.w = min(box.w, width + room)
-		case .Tempo, .TrackGain, .Position:
+		case .Tempo, .TrackGain:
 			room = 69
+		case .Position:
+			room = 96
 		}
 		width = min(width, box.w - room)
 	}

@@ -81,25 +81,52 @@ detail :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		roll_ruler(c, e, l, a)
 		piano(c, e, l, a)
 		velocity(c, e, l, a)
+		pattern_edge(c, l, roll_x(c, e, g.pattern.length))
 		return
 	}
 	label(c, {SIDE + 18, y + 48, 118, 30}, "SOUND", c.theme.soft, .Small)
-	active := (e.tick - g.clip.tick - g.page * model.BAR)
-	step := active / STEP if active >= 0 && active < model.BAR else -1
-	for col in 0 ..< 16 {
-		b := cell(c.w, col, y + 48, 30)
-		color: u32 = c.theme.fg if col % 4 == 0 else c.theme.soft
-		if col ==
-		   step {color = c.theme.playhead; fill(c, {b.x, b.y + b.h - 2, b.w, 2}, c.theme.playhead)}
-		label(c, b, fmt.tprintf("%02d", col + 1), color, .Small, true)
+	bar, beat := bar_ticks(e), beat_ticks(e) / STEP
+	first, columns := page_tick(g), page_steps(g)
+	active := e.tick - g.clip.tick - first
+	step := active / STEP if active >= 0 && active < min(bar, g.pattern.length - first) else -1
+	// Thin labels in powers of two on dense meters. The actual cells
+	// and scrub targets stay at sixteenth-note resolution.
+	stride := 1
+	for stride * max(1, c.w - LEFT - PAD) < 21 * (bar / STEP) {stride *= 2}
+	for col in 0 ..< columns {
+		b := cell(c.w, col, y + 48, 30, g.meter)
+		color: u32 = c.theme.fg if col % beat == 0 else c.theme.soft
+		if col == step {
+			color = c.theme.playhead
+			fill(c, {b.x, b.y + b.h - 2, b.w, 2}, c.theme.playhead)
+		}
+		if col % stride == 0 {
+			title := b
+			if stride > 1 {title.w = min(c.w - PAD - b.x, 21)}
+			label(c, title, fmt.tprintf("%02d", col + 1), color, .Small, stride == 1)
+		}
 		if over(c, b) {a^ = {
 				op    = .Seek,
 				seek  = .Steps,
-				delta = g.clip.tick + g.page * model.BAR + col * STEP,
+				delta = g.clip.tick + first + col * STEP,
 			}}
 	}
 	steps(c, e, l, a, step)
 	velocity(c, e, l, a)
+	if columns < bar / STEP {
+		pattern_edge(c, l, LEFT + (c.w - PAD - LEFT) * columns / (bar / STEP))
+	}
+}
+
+// Show the inactive tail instead of stretching the final notes to fill
+// a partial bar. Keep the ruler and the velocity lane on the same edge.
+pattern_edge :: proc(c: ^Canvas, l: Layout, x: int) {
+	w := c.w - PAD - x
+	if w <= 0 || x < LEFT {return}
+	top := l.pad_top - 30
+	fill(c, {x, top, c.w - x, l.bottom - top}, c.theme.bg)
+	fill(c, {x, top + 7, 1, l.bottom - top - 7}, c.theme.rule)
+	if w >= 75 {label(c, {x + 7, top, w - 7, 30}, "Pattern end", c.theme.soft, .Small)}
 }
 
 // All three views of a step (pad, velocity and hint) use one hit. A paint
@@ -119,7 +146,7 @@ step_view :: proc(e: ^Editor, row, col: int) -> Step_View {
 		if painting &&
 		   !st.erase &&
 		   !st.velocity &&
-		   e.grid.page * model.BAR + col * STEP < e.grid.pattern.length {
+		   page_tick(&e.grid) + col * STEP < e.grid.pattern.length {
 			return {velocity = st.values[col], count = 1}
 		}
 		return {}
@@ -128,10 +155,10 @@ step_view :: proc(e: ^Editor, row, col: int) -> Step_View {
 	if painting && st.velocity {v = st.values[col]}
 	if st.timing && row == st.row && col == e.drag.col {
 		tick = e.drag.value
-		target := step_column(tick, e.grid.pattern.length)
-		return {n, v, hit.count, tick % model.BAR - target * STEP}
+		target := step_column(tick, e.grid.pattern.length, bar_ticks(e))
+		return {n, v, hit.count, tick % bar_ticks(e) - target * STEP}
 	}
-	return {n, v, hit.count, tick - (e.grid.page * model.BAR + col * STEP)}
+	return {n, v, hit.count, tick - (page_tick(&e.grid) + col * STEP)}
 }
 
 current_velocity :: proc(e: ^Editor, row, col: int) -> int {
@@ -163,8 +190,8 @@ step_hint :: proc(e: ^Editor, a: Action) -> string {
 
 step_drag_hint :: proc(e: ^Editor) -> string {
 	d := &e.drag
-	col := step_column(d.value, e.grid.pattern.length)
-	offset := d.value % model.BAR - STEP * col
+	col := step_column(d.value, e.grid.pattern.length, bar_ticks(e))
+	offset := d.value % bar_ticks(e) - STEP * col
 	delta := d.value - d.initial
 	unit := "tick" if abs(delta) == 1 else "ticks"
 	return fmt.tprintf(
@@ -177,8 +204,13 @@ step_drag_hint :: proc(e: ^Editor) -> string {
 }
 
 step_mark :: proc(c: ^Canvas, pad: Box, base, col: u32, v: Step_View) {
-	mark := inset(pad, 2)
 	ink := tint(c.theme.dim, col, 68)
+	if pad.w < 8 {
+		h := max(2, (pad.h - 4) * v.velocity / 127)
+		fill(c, {pad.x, pad.y + pad.h - 2 - h, pad.w, h}, ink)
+		return
+	}
+	mark := inset(pad, 2)
 	fill(c, mark, tint(base, ink, 12 + v.velocity * 33 / 127))
 	fill(c, {mark.x, mark.y, 2, mark.h}, ink)
 	if mark.w > 8 {
@@ -211,6 +243,7 @@ steps :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action, step: int) {
 				delta = 1,
 			}}
 	}
+	beat, columns := beat_ticks(e) / STEP, page_steps(g)
 	for i in g.first ..< min(len(g.rows), g.first + visible) {
 		y := l.pad_top + (i - g.first) * l.pad_height
 		b := Box{SIDE, y, GUTTER, l.pad_height}
@@ -234,10 +267,11 @@ steps :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action, step: int) {
 			.Body,
 		)
 		listen_lane(c, e, a, i, b)
-		for j in 0 ..< 16 {
-			pad := cell(c.w, j, y + 1, l.pad_height - 2)
+		for j in 0 ..< columns {
+			pad := cell(c.w, j, y + 1, l.pad_height - 2, g.meter)
 			v := step_view(e, i, j)
-			base: u32 = c.theme.panel if j / 4 % 2 == 0 else tint(c.theme.panel, c.theme.focus, 45)
+			base: u32 =
+				c.theme.panel if j / beat % 2 == 0 else tint(c.theme.panel, c.theme.focus, 45)
 			if active {base = tint(base, c.theme.fg, 4)}
 			if j == step {base = tint(base, c.theme.playhead, 10)}
 			hot := over(c, pad)
@@ -253,7 +287,7 @@ steps :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action, step: int) {
 			if v.velocity > 0 {step_mark(c, pad, base, col, v)}
 			if e.drag.stroke.timing &&
 			   i == e.drag.row &&
-			   j == step_column(e.drag.value, g.pattern.length) {
+			   j == step_column(e.drag.value, g.pattern.length, bar_ticks(e)) {
 				outline(c, pad, c.theme.accent)
 			} else if active && j == g.column {outline(c, pad, c.theme.fg)}
 
@@ -289,8 +323,8 @@ velocity :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		label(c, {SIDE + 18, y + 54, GUTTER - 20, 22}, caption, c.theme.soft, .Small)
 	}
 	if e.view == .Roll {piano_levels(c, e, l, a, col); return}
-	for j in 0 ..< 16 {
-		b := cell(c.w, j, y + 11, h - 22)
+	for j in 0 ..< page_steps(&e.grid) {
+		b := cell(c.w, j, y + 11, h - 22, e.grid.meter)
 		v := current_velocity(e, e.grid.row, j)
 		fill(c, {b.x, b.y + b.h - 1, b.w, 1}, c.theme.hover)
 		if over(c, b) {
@@ -304,9 +338,9 @@ velocity :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		}
 		if v == 0 {continue}
 		height := max(2, v * b.h / 127)
-		fill(c, {b.x + 3, b.y + b.h - height, 2, height}, col)
-		fill(c, {b.x, b.y + b.h - height - 2, 8, 4}, col)
-		fill(c, {b.x + 5, b.y + b.h - height, b.w - 5, 1}, tint(c.theme.bg, col, 28))
+		fill(c, {b.x + min(3, (b.w - 1) / 2), b.y + b.h - height, min(2, b.w), height}, col)
+		fill(c, {b.x, b.y + b.h - height - 2, min(8, b.w), 4}, col)
+		if b.w > 5 {fill(c, {b.x + 5, b.y + b.h - height, b.w - 5, 1}, tint(c.theme.bg, col, 28))}
 		if b.w >=
 		   40 {label(c, {b.x + 12, b.y + b.h - height - 10, b.w - 14, 20}, fmt.tprint(v), c.theme.dim, .Small)}
 	}
@@ -394,28 +428,32 @@ guides :: proc(c: ^Canvas, e: ^Editor, l: Layout, rows: Row_Window) {
 		}
 	}
 }
-// Fan notes at a shared onset into separate handles. Index by tick so
-// performed notes between steps remain visible and independently editable.
+// Fan coincident onsets out from their projected pixel. Bound the scratch
+// by window width rather than allocating by ticks in four long bars.
 piano_levels :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action, color: u32) {
 	g := &e.grid
 	id := e.current.project.samples[g.row].id
 	view := roll_window(e)
 	start, last := visible_ticks(view)
 	ticks := last - start
-	total, seen: [4 * model.BAR]u16
-	for note in g.pattern.notes {
-		at := note.tick - start
-		if note.sample == id && at >= 0 && at < ticks {total[at] += 1}
-	}
 	span, h := c.w - LEFT - PAD, l.bottom - l.velocity - 22
+	if span < 1 || ticks < 1 {return}
+	right := min(c.w - PAD, roll_x(c, e, g.pattern.length))
+	total, seen: [16 << 10]u16
+	for note in g.pattern.notes {
+		if note.sample == id && note.tick >= start && note.tick < last {
+			total[min(len(total) - 1, time_x(view, note.tick, span))] += 1
+		}
+	}
 	for n, i in g.pattern.notes {
-		at := n.tick - start
-		if n.sample != id || at < 0 || at >= ticks {continue}
+		if n.sample != id || n.tick < start || n.tick >= last {continue}
+		origin := time_x(view, n.tick, span)
+		at := min(len(total) - 1, origin)
 		w := clamp((span * snap_ticks(e) / ticks - 4) / int(total[at]), 3, 20)
-		x := LEFT + time_x(view, n.tick, span) + 3 + int(seen[at]) * w
+		x := max(LEFT, min(LEFT + origin + 3, right - 3)) + int(seen[at]) * w
 		seen[at] += 1
-		if x >= c.w - PAD {continue}
-		b := Box{x, l.velocity + 11, min(w, c.w - PAD - x), h}
+		if x >= right {continue}
+		b := Box{x, l.velocity + 11, min(w, right - x), h}
 		active := e.drag.action.op == .NoteLevel && e.drag.action.row == i
 		value := e.drag.value if active else n.velocity
 		if over(c, b) {a^ = {

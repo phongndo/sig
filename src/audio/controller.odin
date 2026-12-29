@@ -51,8 +51,8 @@ empty_controller_bank: Controller_Bank
 
 // Zero-value real-time MIDI controller player.
 // Thread ownership:
-//   - MIDI hardware thread (single writer): controller_push
-//   - Control/UI thread: bind_controller, controller_panic, next_performance, destroy_controller
+//   - MIDI hardware thread (single writer): controller_route, controller_push_at or controller_push
+//   - Control/UI thread: bind_controller, controller_handoff, controller_panic, next_performance, destroy_controller
 //   - Audio thread (single consumer/mixer): controller_mix
 Controller :: struct {
 	// Control-thread-owned sample banks (reused only when borrows == 0).
@@ -62,12 +62,15 @@ Controller :: struct {
 	// Control -> Audio atomic handoff.
 	pending:       ^Controller_Bank,
 	panic_flag:    bool,
+	route_epoch:   u32,
 
 	// MIDI hardware thread -> Audio SPSC event ring (power-of-two capacity).
-	events:        [CONTROLLER_EVENT_CAP]u32,
+	events:        [CONTROLLER_EVENT_CAP]struct {
+		msg, epoch: u32,
+	},
 	event_write:   u32,
 	event_read:    u32,
-	overflow:      bool,
+	overflow:      u64, // epoch + 1, zero when clear
 
 	// Audio -> UI SPSC capture ring (power-of-two capacity).
 	perf:          [CONTROLLER_CAPTURE_CAP]Performance,
@@ -76,6 +79,7 @@ Controller :: struct {
 
 	// Audio-thread-only playback state.
 	active:        ^Controller_Bank,
+	active_epoch:  u32,
 	voices:        [CONTROLLER_VOICES]Controller_Voice,
 	active_voices: int,
 	sustain:       [16]bool,
@@ -167,14 +171,31 @@ publish_controller_bank :: proc(p: ^Controller, bank: ^Controller_Bank) {
 // Single-writer MIDI hardware thread entry point. PortMidi short message layout:
 // status in low byte, data1 << 8, data2/velocity << 16; msg == 0 triggers global panic.
 controller_push :: proc "contextless" (p: ^Controller, msg: u32) {
+	controller_push_at(p, msg, controller_route(p))
+}
+
+// The producer may be interrupted after choosing the sampler but before
+// publishing a note. Its release could then go to another instrument.
+controller_route :: proc "contextless" (p: ^Controller) -> u32 {
+	if p == nil {return 0}
+	return sync.atomic_load(&p.route_epoch)
+}
+
+// UI thread, once the other instrument owns MIDI. Release sampler voices
+// at the next block without flushing notes played after routing back.
+controller_handoff :: proc(p: ^Controller) {
+	if p != nil {sync.atomic_add(&p.route_epoch, 1)}
+}
+
+controller_push_at :: proc "contextless" (p: ^Controller, msg, epoch: u32) {
 	if p == nil {return}
 	w := sync.atomic_load(&p.event_write)
 	r := sync.atomic_load(&p.event_read)
 	if w - r >= CONTROLLER_EVENT_CAP {
-		sync.atomic_store(&p.overflow, true)
+		sync.atomic_store(&p.overflow, u64(epoch) + 1)
 		return
 	}
-	p.events[w & (CONTROLLER_EVENT_CAP - 1)] = msg
+	p.events[w & (CONTROLLER_EVENT_CAP - 1)] = {msg, epoch}
 	sync.atomic_store(&p.event_write, w + 1)
 }
 
@@ -233,15 +254,22 @@ controller_mix :: proc "contextless" (
 	}
 
 	// 2. Check overflow or control-thread panic before draining stale bursts.
-	overflowed := sync.atomic_load(&p.overflow) && sync.atomic_exchange(&p.overflow, false)
+	overflow := sync.atomic_load(&p.overflow)
+	if overflow != 0 {overflow = sync.atomic_exchange(&p.overflow, 0)}
 	panicked := sync.atomic_load(&p.panic_flag) && sync.atomic_exchange(&p.panic_flag, false)
+	// Read head first. A newer route's events must never be drained against
+	// an older epoch. Only the single producer writes the stamped messages.
+	w := sync.atomic_load(&p.event_write)
+	epoch := sync.atomic_load(&p.route_epoch)
+	changed := epoch != p.active_epoch
+	p.active_epoch = epoch
+	overflowed := overflow == u64(epoch) + 1
 	if overflowed || panicked {
-		w := sync.atomic_load(&p.event_write)
 		sync.atomic_store(&p.event_read, w)
 		controller_panic_all(p, frame, clock, playing, overflowed)
 	} else {
+		if changed {controller_panic_all(p, frame, clock, playing, overflow != 0)}
 		// Bounded drain of at most CONTROLLER_EVENT_CAP messages.
-		w := sync.atomic_load(&p.event_write)
 		r := sync.atomic_load(&p.event_read)
 		avail := w - r
 		if avail > CONTROLLER_EVENT_CAP {
@@ -249,8 +277,8 @@ controller_mix :: proc "contextless" (
 			controller_panic_all(p, frame, clock, playing, true)
 		} else if avail > 0 {
 			for i := u32(0); i < avail; i += 1 {
-				msg := p.events[(r + i) & (CONTROLLER_EVENT_CAP - 1)]
-				controller_handle_msg(p, msg, frame, clock, playing)
+				ev := p.events[(r + i) & (CONTROLLER_EVENT_CAP - 1)]
+				if ev.epoch == epoch {controller_handle_msg(p, ev.msg, frame, clock, playing)}
 			}
 			sync.atomic_store(&p.event_read, r + avail)
 		}

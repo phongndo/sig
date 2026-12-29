@@ -158,7 +158,11 @@ Note velocity, note-off timing and sustain pedal releases enter the
 commit them to a new track. Notes follow the transport during playback.
 With playback stopped, timing follows elapsed audio frames. Incoming events
 start at processing block boundaries. Driver latency is uncompensated.
-The instrument supports 32 live MIDI voices.
+The sampler supports 32 live MIDI voices. Starting a live plug-in releases
+existing sampler notes and sustain at a block boundary. Events carry a
+route generation so a late key-down from the previous sampler route cannot
+sound after the switch. Stopping the plug-in returns new notes to the
+sampler. If an input queue overflows, play the affected notes again.
 
 In the chooser use **Panic** (P) to release held notes or **Input off** (O)
 to disconnect. **Rescan** (R) is available with the input off. Changing

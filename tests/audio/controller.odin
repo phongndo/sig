@@ -452,6 +452,66 @@ controller_sustain_cc_and_panic :: proc(t: ^testing.T) {
 }
 
 @(test)
+controller_route_handoff :: proc(t: ^testing.T) {
+	root, ok := make_controller_bundle(t)
+	if !ok {return}
+	defer {
+		os.remove_all(root)
+		delete(root)
+	}
+	c: audio.Controller
+	defer audio.destroy_controller(&c)
+	testing.expect_value(t, audio.bind_controller(&c, root, "tone", 48000, 128, 1024), "")
+	buf: [512][2]f32
+	events: [8]audio.Performance
+	// The last epoch is valid, including for queue overflow recovery.
+	c.route_epoch, c.active_epoch = 0xffffffff, 0xffffffff
+	audio.controller_push(&c, midi_cc(0, 64, 127))
+	audio.controller_push(&c, midi_note_on(0, 60, 100))
+	audio.controller_push(&c, midi_note_off(0, 60))
+	testing.expect(t, audio.controller_mix(&c, buf[:], 0, false))
+	testing.expect(t, c.sustain[0] && c.active_voices == 1)
+	testing.expect_value(t, drain_perf(&c, events[:]), 1)
+
+	// The producer chose the sampler, then stalled. The UI connects the
+	// instrument and audio releases the sustained note before it resumes.
+	old := audio.controller_route(&c)
+	audio.controller_handoff(&c)
+	audio.controller_mix(&c, buf[:], 512, true)
+	testing.expect(t, !c.sustain[0] && c.active_voices == 0)
+	testing.expect_value(t, drain_perf(&c, events[:]), 1)
+	testing.expect(t, events[0].key == -1 && events[0].frame == 512)
+	audio.controller_push_at(&c, midi_note_on(1, 61, 100), old)
+	buf = {}
+	testing.expect(t, !audio.controller_mix(&c, buf[:], 1024, true))
+	testing.expect_value(t, drain_perf(&c, events[:]), 0)
+
+	// Switch away and back between callbacks. Old queued notes and an
+	// in-flight all-notes-off must leave the fresh note untouched.
+	route := audio.controller_route(&c)
+	audio.controller_push(&c, midi_note_on(1, 62, 100))
+	audio.controller_handoff(&c)
+	audio.controller_push_at(&c, 0, route)
+	audio.controller_push(&c, midi_note_on(2, 65, 100))
+	testing.expect(t, audio.controller_mix(&c, buf[:], 1536, true))
+	testing.expect_value(t, drain_perf(&c, events[:]), 2)
+	testing.expect(t, events[0].key == -1 && events[1].key == 65 && c.active_voices == 1)
+
+	// An overflow already in flight from the old epoch cannot suppress a
+	// fresh note. Genuine overflow still releases everything, then recovers.
+	for _ in 0 ..< audio.CONTROLLER_EVENT_CAP {audio.controller_push(&c, midi_cc(2, 1, 0))}
+	audio.controller_push_at(&c, 0, old)
+	testing.expect(t, audio.controller_mix(&c, buf[:], 2048, true))
+	testing.expect_value(t, drain_perf(&c, events[:]), 0)
+	for _ in 0 ..< audio.CONTROLLER_EVENT_CAP + 1 {audio.controller_push(&c, midi_cc(2, 1, 0))}
+	audio.controller_mix(&c, buf[:], 2560, true)
+	testing.expect_value(t, drain_perf(&c, events[:]), 1)
+	testing.expect(t, events[0].dropped && c.active_voices == 0)
+	audio.controller_push(&c, midi_note_on(2, 67, 100))
+	testing.expect(t, audio.controller_mix(&c, buf[:], 3072, true))
+}
+
+@(test)
 controller_backpressure_and_tempo :: proc(t: ^testing.T) {
 	c: audio.Controller
 	defer audio.destroy_controller(&c)

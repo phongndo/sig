@@ -297,10 +297,10 @@ monitor_update :: proc(e: ^Editor) -> bool {
 	if phase != .Playing {return false}
 	refresh := !m.ready
 	if !m.ready {
-		audio.controller_panic(e.rt.controller)
 		bridge.connect(&m.job.armed.input, p)
 		publish(&e.rt, m.job.armed)
 		bridge.connect(&e.rt.monitor, p)
+		audio.controller_handoff(e.rt.controller)
 		m.ready = true
 	}
 	if b.parameter_serial != m.serial {
@@ -316,7 +316,8 @@ monitor_update :: proc(e: ^Editor) -> bool {
 	dropped := sync.atomic_load(&p.dropped)
 	if dropped != m.dropped {
 		m.dropped = dropped
-		m.held = {}
+		// The child may already have recovered and accepted newer keys.
+		// Keep physical bindings until key-up so their releases still arrive.
 		notice(&b.status, "Live input overflow · released all notes", true)
 		refresh = true
 	}

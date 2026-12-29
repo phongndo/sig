@@ -190,3 +190,127 @@ scroll_surface_comparison :: proc(t: ^testing.T) {
 	navigation_wheel(&c, &e, ev, {}, .Momentum)
 	testing.expect(t, !e.palette.browsing && e.palette.viewport.offset == 0)
 }
+
+// SDL on Windows and Wayland reports 120ths of a detent in x/y, with
+// no gesture phase. The integer fields need not agree with each packet.
+@(test)
+scroll_unphased_surface :: proc(t: ^testing.T) {
+	e := new(Editor)
+	defer free(e)
+	samples: [40]model.Sample
+	e.current = &e.slots[0]
+	e.current.project = &model.Project{tempo_milli = 120000, samples = samples[:]}
+	reindex(&e.grid, e.current.project)
+	defer delete(e.grid.rows)
+	c := Canvas {
+		w = 1060,
+		h = 680,
+	}
+	g := &e.space.geometry
+	g.group_count = 1
+	group := &g.groups[0]
+	group.rect, group.active = {0, HEADER, 1000, 600}, .Sequencer
+	ev := s.MouseWheelEvent {
+		mouse_x = 120,
+		mouse_y = 210,
+		y       = -15.0 / 120,
+	}
+	// WM_MOUSEHWHEEL and XInput2 can interleave single-axis events.
+	for _ in 0 ..< 8 {
+		navigation_wheel(&c, e, ev, {})
+		horizontal := ev
+		horizontal.x, horizontal.y = 0.125, 0
+		navigation_wheel(&c, e, horizontal, {})
+	}
+	testing.expect_value(t, e.grid.row, 1)
+	group.active = .Custom1
+	e.space.block_limit[0] = 400
+	for _ in 0 ..< 8 {navigation_wheel(&c, e, ev, {})}
+	testing.expect_value(t, e.space.block_scroll[0], 24)
+	names: [32]string
+	e.space.menu, e.space.names = true, names[:]
+	for _ in 0 ..< 8 {navigation_wheel(&c, e, ev, {})}
+	testing.expect_value(t, e.space.scroll, 1)
+	e.space.menu = false
+
+	// Capture any attempted writes without creating a project or worker.
+	e.writes.job = &Edit_Job{}
+	b := tempo_box()
+	ev.mouse_x, ev.mouse_y = f32(b.x + 1), f32(b.y + 1)
+	navigation_wheel(&c, e, ev, {})
+	ev.y = -1
+	navigation_wheel(&c, e, ev, {})
+	testing.expect_value(t, e.writes.count, 0)
+	// A separate mouse can still adjust BPM with an actual detent.
+	ev.which = 2
+	navigation_wheel(&c, e, ev, {})
+	testing.expect_value(t, e.writes.count, 1)
+	testing.expect_value(t, e.writes.queue[0].action.op, Operation.Tempo)
+}
+
+@(test)
+scroll_unphased_boundaries :: proc(t: ^testing.T) {
+	e := new(Editor)
+	defer free(e)
+	c: Canvas
+	names: [32]string
+	e.space.menu, e.space.names = true, names[:]
+	first := &e.space.scroll
+	// Supply deterministic dispatch times, including a clock reset.
+	add :: proc(c: ^Canvas, e: ^Editor, dy: f32, now: u64, device: s.MouseID = 0) {
+		ev := s.MouseWheelEvent {
+			which = device,
+			y     = dy,
+		}
+		wheel_begin(c, ev, .Wheel, {}, now)
+		panel_scroll(c, e, 1 if dy > 0 else -1, f64(dy))
+	}
+	add(&c, e, -0.5, 100)
+	add(&c, e, -0.5, 281)
+	add(&c, e, -0.5, 100)
+	add(&c, e, -0.5, 103, 1)
+	testing.expect_value(t, first^, 0)
+	// Integral packets inside the same burst count without consuming
+	// or resetting the partial detent. Exactly 180 ms still counts.
+	add(&c, e, -1, 110, 1)
+	add(&c, e, -0.5, 290, 1)
+	testing.expect_value(t, first^, 2)
+	add(&c, e, -0.75, 291, 1)
+	wheel_keyboard(&c, &e.palette)
+	add(&c, e, -0.25, 292, 1)
+	testing.expect_value(t, first^, 2)
+	// An AppKit tail cannot inherit an unphased surface identity.
+	testing.expect(t, !wheel_begin(&c, {}, .Momentum, {}, 293))
+	// Pressing against an edge discards outward pressure immediately.
+	add(&c, e, 2.75, 294, 1)
+	testing.expect_value(t, first^, 0)
+	add(&c, e, -1, 295, 1)
+	testing.expect_value(t, first^, 1)
+	// Crossing a panel or passing through a control without a target
+	// ends the old remainder. Even an intervening mouse click clears it.
+	add(&c, e, -0.75, 300, 1)
+	e.space.menu = false
+	wheel_begin(&c, {which = 1, y = -0.25}, .Wheel, {}, 301)
+	e.space.menu = true
+	add(&c, e, -0.25, 302, 1)
+	testing.expect_value(t, first^, 1)
+	c.wheel = {}
+	add(&c, e, -0.75, 303, 1)
+	testing.expect_value(t, first^, 1)
+	// A classic detent on a fresh device retains the one-step path.
+	add(&c, e, -1, 304, 2)
+	testing.expect_value(t, first^, 2)
+
+	// Fine 120th-unit packets count in either direction. The final
+	// step should land exactly even though SDL represents them in f32.
+	for n in ([6]int{3, 8, 15, 24, 60, 120}) {
+		c.wheel = {}
+		for sign in ([2]int{-1, 1}) {
+			start := first^
+			for i in 0 ..< n {
+				add(&c, e, f32(sign) / f32(n), 500 + u64(i + (n if sign > 0 else 0)))
+				testing.expect_value(t, first^, start - sign * int(i == n - 1))
+			}
+		}
+	}
+}

@@ -166,6 +166,12 @@ motion as part of the same gesture. If an initial whole unit and a
 fraction arrive in the same direction before anything moves on screen,
 both count. A reversal starts at the last visible position. When SDL
 provides device IDs this applies only to the wheel or pad that started it.
+With fine-resolution wheels in the sequencer or workspace menu,
+fractions add up to one row per detent. Lua panels use 24 points per
+detent. A whole unit in a recent fractional burst over BPM leaves tempo
+alone. SDL can report a shared device ID and cannot always distinguish
+an isolated whole unit from a physical wheel notch.
+
 Drag the scrollbar for fine control, or click its rail to jump and keep
 dragging. Assigning a shortcut keeps a fully visible command in place.
 At high display densities, a list can move one physical pixel at a time.

@@ -1,5 +1,6 @@
 package main
 
+import "core:math"
 import s "vendor:sdl3"
 
 // Only the private AppKit events carry these tags in integer_y. Mouse
@@ -15,8 +16,10 @@ Wheel_Gesture :: struct {
 	phase:    Wheel_Phase,
 	device:   u32,
 	owner:    uintptr, // identity only, never dereferenced across events
+	previous: uintptr, // last discrete surface in an unphased burst
 	x, y:     int,
 	mod:      s.Keymod,
+	missed_y: bool,
 	fraction: f64,
 	last:     u64, // time of last unphased sample, zero for phased contact
 }
@@ -47,8 +50,25 @@ wheel_begin :: proc(
 	g := &c.wheel
 	switch phase {
 	case .Wheel:
-		g^ = {
-			device = u32(ev.which),
+		// SDL exposes fractional detents without a gesture phase on
+		// Windows and Linux. Use the same local clock as list scrolling.
+		// Each packet gets a fresh hit test, even during a burst.
+		stamp := max(1, now)
+		same :=
+			g.phase == .Wheel &&
+			g.device == u32(ev.which) &&
+			g.last != 0 &&
+			stamp >= g.last &&
+			stamp - g.last <= 180
+		if !same {
+			g^ = {}
+			g.device = u32(ev.which)
+		}
+		if same || ev.x != math.trunc(ev.x) || ev.y != math.trunc(ev.y) {
+			// An intervening vertical packet elsewhere ends the remainder.
+			// Preserve it across horizontal-only events on Win32 and XI2.
+			if g.missed_y {g.previous, g.fraction = 0, 0}
+			g.missed_y, g.last = ev.y != 0, stamp
 		}
 	case .Contact:
 		if ev.integer_y == SCROLL_CANCELLED {g^ = {}; return false}
@@ -134,9 +154,22 @@ grip_wheel :: proc(c: ^Canvas, e: ^Editor, mod: s.Keymod, interrupted: uintptr) 
 // Discrete controls advance by a row only after a row of finger travel.
 // A custom panel uses one-point steps. Discard pressure against a bound
 // immediately so reversing the scroll direction responds without a delay.
-surface_steps :: proc(g: ^Wheel_Gesture, first: ^int, dy: f64, step, limit: int) -> int {
+surface_steps :: proc(
+	g: ^Wheel_Gesture,
+	first: ^int,
+	dy: f64,
+	step, limit: int,
+	detent := 1,
+) -> int {
 	if !wheel_claim(g, uintptr(first)) {return 0}
-	g.fraction += clamp(dy * 10 / f64(max(1, step)), -4096, 4096)
+	delta := dy * 10 / f64(max(1, step))
+	if g.phase == .Wheel {
+		// A fraction belongs only to consecutive samples on this control.
+		if g.previous != uintptr(first) {g.fraction = 0}
+		g.previous, g.missed_y = uintptr(first), false
+		delta = dy * f64(detent)
+	}
+	g.fraction += clamp(delta, -4096, 4096)
 	rows := int(stable_tick(g.fraction))
 	g.fraction -= f64(rows)
 	next := clamp(first^ - rows, 0, max(0, limit))

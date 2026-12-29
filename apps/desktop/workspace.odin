@@ -965,29 +965,29 @@ panel_scroll :: proc(c: ^Canvas, e: ^Editor, direction: int, dy: f64 = 0, dx: f6
 	if e.plugin.active {plugin_scroll(c, e, dir, dy); return}
 	st := &e.space
 	if st.colors.active || picker_open(e) {return}
+	precise := c.wheel.phase != .Wheel || c.wheel.last != 0
 	if st.menu {
 		n := 0
 		for name in st.names {if name != pref.CURRENT {n += 1}}
 		limit := max(0, n - workspace_page_size(st))
-		if c.wheel.phase != .Wheel {dir = surface_steps(&c.wheel, &st.scroll, dy, 26, limit)}
+		if precise {dir = surface_steps(&c.wheel, &st.scroll, dy, 26, limit)}
 		st.scroll = clamp(st.scroll - dir, 0, limit)
 		return
 	}
 	if e.palette.active || e.menu || c.my < HEADER {
 		// A precise packet can be a fraction of a point. Never translate a
 		// brush or momentum across the toolbar into a saved tempo edit.
-		if c.wheel.phase == .Wheel && dy == f64(int(dy)) {wheel(c, e, dir)}
+		if !precise && dy == f64(int(dy)) {wheel(c, e, dir)}
 		return
 	}
 	if idx, ok := ws.group_at(&st.geometry, c.mx, c.my); ok {
 		group := &st.geometry.groups[idx]
-		precise := c.wheel.phase != .Wheel
 		if precise && c.my < group.rect.y + TABS {return}
 		#partial switch group.active {
 		case .Custom1 ..= .Custom8:
 			i, _ := ws.custom_index(group.active)
 			delta := 24 * dir
-			if precise {delta = surface_steps(&c.wheel, &st.block_scroll[i], dy, 1, st.block_limit[i])}
+			if precise {delta = surface_steps(&c.wheel, &st.block_scroll[i], dy, 1, st.block_limit[i], detent = 24)}
 			st.block_scroll[i] = clamp(st.block_scroll[i] - delta, 0, st.block_limit[i])
 		case .Arrangement:
 			if !precise {dispatch(e, {op = .TrackPage, delta = -dir})}

@@ -16,12 +16,12 @@ def wav(path, count):
         return reader.readframes(count)
 
 
-def impulse(path, count=24):
+def impulse(path, count=24, rate=48000):
     data = bytearray(4 * count)
     for frame in range(0, count, 311):
         struct.pack_into("<hh", data, 4 * frame, 10000 + frame % 50, -5000)
     with wave.open(str(path), "wb") as out:
-        out.setparams((2, 2, 48000, count, "NONE", ""))
+        out.setparams((2, 2, rate, count, "NONE", ""))
         out.writeframes(data)
 
 
@@ -153,8 +153,38 @@ def take(root):
     assert "elapsed" not in json.dumps(json.loads((song / "project.json").read_bytes()))
 
 
+def frame_placement(root):
+    song = root / "Placed.sigproj"
+    cli("new", song)
+    scope = ("--project", song)
+    cli(*scope, "tempo", 20)
+    cli(*scope, "tempo", 400, "--tick", 960)
+    sample = root / "short.wav"
+    load = (*scope, "audio", "import", sample, "--expected-revision")
+
+    # A 48-frame pickup is shorter than a tick at song zero, but fits
+    # six ticks here. Start one frame before the first fast tick ends.
+    impulse(sample, 48)
+    receipt = cli(*load, 2, "--start-frame", 144007)
+    assert receipt["start_tick"] == 960 and receipt["start_frame"] == 144007
+    out = root / "pickup.wav"
+    cli(*scope, "render", "--output", out, "--rate", 48000)
+    samples = wav(out, 144055)
+    assert not any(samples[: 144007 * 4]) and any(samples[144007 * 4 : 144008 * 4])
+
+    # Frame placement uses the file rate. Matching tick and frame
+    # positions must produce identical nominal lengths and anchors.
+    impulse(sample, 22050, 44100)
+    cli(*load, 3, "--start-tick", 960)
+    cli(*load, 4, "--start-frame", 132300)
+    p = json.loads((song / "project.json").read_bytes())["project"]
+    assert [pat["length"] for pat in p["patterns"]] == [6, 3200, 3200]
+    assert [clip["tick"] for clip in p["clips"]] == [960, 960, 960]
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="sig tempo ") as folder:
         transactions(Path(folder))
         take(Path(folder))
+        frame_placement(Path(folder))
     print("Tempo maps, CLI and MCP edits, impulse positions and recording anchor checks passed")

@@ -126,8 +126,6 @@ import_recording :: proc(
 	pcm, encoded, err := inspect_recording(&r, source, budget)
 	if err != "" {return {}, err}
 	clock := model.clock(&s.project)
-	ticks := model.recording_ticks(at, pcm.frames, clock, pcm.rate)
-	if ticks < 1 {return {}, "recording is shorter than one tick"}
 	// Start in the source clock. A late-recording correction can hide
 	// pre-roll before zero, but must never rewrite or truncate the asset.
 	start, exact := obj["start_frame"].(i64)
@@ -140,7 +138,12 @@ import_recording :: proc(
 			return {}, "recording ends outside timeline"
 		}
 		trim = max(0, -from)
+		at = model.tick_at_frame(max(0, from), clock, pcm.rate)
 	}
+	// The pattern and initial trim need the clock at placement, even
+	// when Clip_Align will subsequently recover a sub-tick frame offset.
+	ticks := model.recording_ticks(at, pcm.frames, clock, pcm.rate)
+	if ticks < 1 {return {}, "recording is shorter than one tick"}
 	b := batch
 	if !existing {track = id}
 	ops := [?]session.Command {
@@ -154,10 +157,7 @@ import_recording :: proc(
 		session.Clip_Align{id, max(0, from)},
 	}
 	b.commands = ops[:len(ops) - 1]
-	if exact {
-		b.commands = ops[:]
-		at = model.tick_at_frame(max(0, from), clock, pcm.rate)
-	}
+	if exact {b.commands = ops[:]}
 	// Only the optional first command creates a strip. Layer the new
 	// clip without disturbing existing sends, gain or automation.
 	if existing {b.commands = b.commands[1:]}

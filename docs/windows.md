@@ -63,6 +63,10 @@ the unprivileged Windows runner for one day. Use only release-ready files
 here. The workflow does not publish a release. Optionally stage the
 standalone `tests/files` executable with its own asset ID and SHA-256 to
 exercise NTFS directory handles and writer exclusion on the same machine.
+Build that test-only `build/windows-x64/files.exe` separately with
+`nix develop .#windows -c python3 tools/windows.py link-files`. Verify both
+digests against your local files. Remove the test executable from the
+draft before publishing the end-user archives.
 
 ## Build locally with MSVC
 
@@ -237,9 +241,13 @@ snapshots and CLAP and VST3 fixture checks above. The Hyperhouse render
 contained 2,119,719 stereo frames. Its reported peak and RMS matched
 the macOS render. This check compares summary levels and length only.
 
-Run the native **test** command above in Windows to check the MSVC build,
-NTFS and named pipes. These remain unverified on a Windows installation.
-The hidden snapshot uses SDL's software driver and skips native menus.
+The 0.3.1 portable ZIP ran on a hosted Windows Server 2025 runner. The
+native smoke test verified first launch, settings replacement, a Unicode
+directory, project locking, the visible editor and menus, named pipes,
+CLI and MCP changes and reopening. The hidden snapshots use SDL's
+software renderer. The runner uses offline output. Still to verify
+are a build with MSVC, consumer Windows 10 and 11 desktops, physical
+interfaces and controllers, and third-party plug-in collections.
 For a manual check, open the visible editor and invoke File and Edit actions
 once each by mouse, Alt mnemonic and keyboard shortcut. Verify a single
 history change per edit, and that modal dialogs block unrelated commands.

@@ -77,6 +77,8 @@ testing on a machine without a Nix store.
   rejects x86_64-darwin, so no Intel Mac flake output is advertised.
 - Both Windows x64 apps cross-link on Apple silicon with the pinned
   `nix develop .#windows` shell. Wine on x86-64 Linux exercised project
-  creation, a stereo WAV render and hidden editor snapshots. Native MSVC,
-  NTFS behavior, menus and devices still need Windows verification.
+  creation, a stereo WAV render and hidden editor snapshots. The hosted
+  Windows Server 2025 runner tested the portable pair with offline audio,
+  including settings, the visible editor, menus and named pipes. Native
+  MSVC builds and physical devices still need verification.
   See [Windows builds and checks](windows.md).

@@ -184,6 +184,51 @@ def cross_marker(stage):
     return marker
 
 
+def link_files(zig):
+    """Build the standalone NTFS tests for the native release runner."""
+    OUTPUT.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=OUTPUT) as work:
+        stage = Path(work)
+        obj, exe = stage / "files.obj", stage / "files.exe"
+        run(
+            "odin",
+            "test",
+            "tests/files",
+            TARGET,
+            "-build-mode:obj",
+            "-use-single-module",
+            "-define:ODIN_TEST_THREADS=1",
+            "-vet",
+            f"-path-prefix-map:{ROOT}=.",
+            f"-path-prefix-map:{vendor_root().parent}=odin",
+            f"-out:{obj}",
+        )
+        # The testing runner needs the Windows synchronization API set.
+        definition = stage / "sync.def"
+        definition.write_text(
+            "LIBRARY api-ms-win-core-synch-l1-2-0.dll\nEXPORTS\n WakeByAddressSingle\n WakeByAddressAll\n",
+            encoding="ascii",
+        )
+        lib = stage / "sync.lib"
+        run("llvm-dlltool", "-m", "i386:x86-64", "-d", definition, "-l", lib)
+        run(
+            zig,
+            "build-exe",
+            *GNU_FLAGS,
+            lib,
+            "-municode",
+            "--subsystem",
+            "console",
+            "--stack",
+            str(STACK),
+            cross_marker(stage),
+            obj,
+            f"-femit-bin={exe}",
+        )
+        check_pe(exe, CONSOLE)
+        exe.replace(OUTPUT / exe.name)
+
+
 def link_fixtures(zig, destination=FIXTURES):
     """Test-only modules stay separate from the distributable files."""
     run(zig, "version")
@@ -606,7 +651,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
-        choices=("check", "build", "test", "smoke", "link-cli", "link-pair", "link-fixtures"),
+        choices=(
+            "check",
+            "build",
+            "test",
+            "smoke",
+            "link-cli",
+            "link-pair",
+            "link-fixtures",
+            "link-files",
+        ),
     )
     parser.add_argument("--zig", default="zig", help="Zig binary for cross-linking")
     parser.add_argument(
@@ -627,6 +681,8 @@ def main():
     run("odin", "version")
     if args.command == "check":
         check()
+    elif args.command == "link-files":
+        link_files(args.zig)
     elif args.command == "link-fixtures":
         link_fixtures(args.zig)
     elif args.command in ("link-cli", "link-pair"):

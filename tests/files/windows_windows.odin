@@ -411,7 +411,7 @@ windows_unicode_streaming_publish_replace_and_no_overwrite :: proc(t: ^testing.T
 }
 
 @(test)
-windows_descriptor_relative_rename_and_stem_child_ops :: proc(t: ^testing.T) {
+windows_stem_child_ops :: proc(t: ^testing.T) {
 	a: vm.Arena
 	defer vm.arena_destroy(&a)
 	context.allocator = vm.arena_allocator(&a)
@@ -470,7 +470,20 @@ windows_descriptor_relative_rename_and_stem_child_ops :: proc(t: ^testing.T) {
 	files.remove_empty_child(parent_fd, "stems_out")
 	testing.expect(t, !os.exists(fmt.aprintf("%s\\stems_out", tmp)))
 
-	// Descriptor-relative tracking across live rename swap (single open handle on live).
+}
+
+// Hold a writer on the project alone. A separate writer lock on its parent
+// would prevent MoveFileExW from creating the target name on NTFS.
+@(test)
+windows_descriptor_relative_rename :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+	tmp, err := os.mkdir_temp("", "sig-win-swap-*", context.allocator)
+	testing.expect(t, err == nil)
+	if err != nil {return}
+	defer os.remove_all(tmp)
+
 	live := fmt.aprintf("%s\\live.sigproj", tmp)
 	moved := fmt.aprintf("%s\\moved.sigproj", tmp)
 	replacement := fmt.aprintf("%s\\replacement.sigproj", tmp)
@@ -490,8 +503,12 @@ windows_descriptor_relative_rename_and_stem_child_ops :: proc(t: ^testing.T) {
 	defer files.close(live_fd)
 	testing.expect(t, files.matches(live_fd, live))
 
-	testing.expect(t, os.rename(live, moved) == nil)
-	testing.expect(t, os.rename(replacement, live) == nil)
+	move_err := os.rename(live, moved)
+	testing.expect_value(t, move_err, os.ERROR_NONE)
+	if move_err != nil {return}
+	swap_err := os.rename(replacement, live)
+	testing.expect_value(t, swap_err, os.ERROR_NONE)
+	if swap_err != nil {return}
 
 	testing.expect(t, !files.matches(live_fd, live))
 	testing.expect(t, files.matches(live_fd, moved))

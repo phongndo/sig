@@ -69,8 +69,12 @@ desktop_midi_interchange :: proc(t: ^testing.T) {
 	defer delete(exported)
 
 	name := strings.trim_prefix(rel, "renders/")
-	dup_args := fmt.tprintf(`{"output":"%s","expected_revision":%d}`, name, e.current.revision)
+	dup_args := encode(struct {
+		output:            string,
+		expected_revision: int,
+	}{name, e.current.revision})
 	testing.expect(t, !request(&e, "midi_export", dup_args))
+	testing.expect_value(t, string(e.hint[:e.hint_size]), "file exists or cannot publish file")
 	if after, aerr := os.read_entire_file(mid_path, context.allocator); aerr == nil {
 		defer delete(after)
 		testing.expect(t, bytes.equal(exported, after))

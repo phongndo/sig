@@ -164,31 +164,20 @@ transport_response_roundtrip_and_untrusted_rejected :: proc(t: ^testing.T) {
 	testing.expect_value(t, d3, "")
 	testing.expect_value(t, got_fail, fail_resp)
 
-	valid_state := `{"tick":0,"frame":0,"playing":false,"range":null,"looping":false,"sample_rate":48000,"duration_ticks":3840,"device":"CoreAudio"}`
+	valid_state :: `{"tick":0,"frame":0,"playing":false,"range":null,"looping":false,"sample_rate":48000,"duration_ticks":3840,"device":"CoreAudio"}`
+	valid_response :=
+		`{"version":1,"request_id":"r","revision":0,"ok":true,"state":` + valid_state + "}"
+	_, accepted := ipc.decode_response(transmute([]byte)valid_response)
+	testing.expect_value(t, accepted, "")
 	bad := []string {
 		"",
 		"{",
-		fmt.aprintf(
-			`{"version":2,"request_id":"r","revision":0,"ok":true,"state":%s}`,
-			valid_state,
-		),
-		fmt.aprintf(
-			`{"version":1,"request_id":"r","revision":0,"ok":true,"ok":true,"state":%s}`,
-			valid_state,
-		),
+		`{"version":2,"request_id":"r","revision":0,"ok":true,"state":` + valid_state + "}",
+		`{"version":1,"request_id":"r","revision":0,"ok":true,"ok":true,"state":` + valid_state + "}",
 		`{"version":1,"request_id":"r","revision":0,"ok":true}`,
-		fmt.aprintf(
-			`{"version":1,"request_id":"r","revision":0,"ok":true,"error":"boom","state":%s}`,
-			valid_state,
-		),
-		fmt.aprintf(
-			`{"version":1,"request_id":"r","revision":0,"ok":true,"extra":1,"state":%s}`,
-			valid_state,
-		),
-		fmt.aprintf(
-			`{"version":1,"request_id":"r","revision":-1,"ok":true,"state":%s}`,
-			valid_state,
-		),
+		`{"version":1,"request_id":"r","revision":0,"ok":true,"error":"boom","state":` + valid_state + "}",
+		`{"version":1,"request_id":"r","revision":0,"ok":true,"extra":1,"state":` + valid_state + "}",
+		`{"version":1,"request_id":"r","revision":-1,"ok":true,"state":` + valid_state + "}",
 		`{"version":1,"request_id":"r","revision":0,"ok":false}`,
 		`{"version":1,"request_id":"r","revision":0,"ok":false,"error":""}`,
 		`{"version":1,"request_id":"r","revision":0,"ok":false,"error":"bad\nerr"}`,

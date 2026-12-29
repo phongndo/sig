@@ -32,6 +32,22 @@ def exercise(root):
     cli(*p, "mixer", "bus", "kit", "--id", "drums")
     cli(*p, "mixer", "send", "bass", "drums", "--gain", "-9")
     cli(*p, "track", "set-channel", "kit", "10")
+    pattern = cli(*p, "query", "patterns", "--limit", "1")["items"][0]["id"]
+    cli(
+        *p,
+        "expression",
+        "insert",
+        pattern,
+        "wheel",
+        "--kind",
+        "mod",
+        "--phase",
+        "before",
+        "--tick",
+        "5",
+        "--value",
+        "75",
+    )
     cli(*p, "automation", "set", "drums", "pan", "0:-1", "960:1")
     edit = cli(
         *p,
@@ -99,6 +115,8 @@ def exercise(root):
     cli("template", "new", "My setup", "Blank")
     blank = json.loads((root / "Blank.sigproj" / "project.json").read_bytes())["project"]
     assert len(expected["automation"]) == 1 and blank["automation"] == []
+    assert expected["patterns"][0]["expression"][0]["id"] == "wheel"
+    assert not any(p.get("expression") for p in blank["patterns"])
     for key in ("tracks", "samples", "effects", "routes", "tempo_milli"):
         assert blank[key] == expected[key]
     assert all(clip["track"] != "drums" and clip["tick"] == 0 for clip in blank["clips"])

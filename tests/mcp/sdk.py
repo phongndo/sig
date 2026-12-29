@@ -296,6 +296,38 @@ async def exercise(root):
         (part,) = draft.structured_content["parts"]
         assert part["channel"] == 1 and part["export_channel"] == 16 and part["channel_mismatch"]
 
+        # Use a separate channel to avoid the existing layered track.
+        note.write_bytes(
+            bytes.fromhex(
+                "4d546864 00000006 0000 0001 0060 4d54726b 00000010 00b10140 00913c5a 60813c00 00ff2f00"
+            )
+        )
+        args = dict(path=note.name, instrument="midi", expression=True, expected_revision=6)
+        validator.validate(args)
+        assert not validator.is_valid(dict(args, expression=1))
+        assert (await client.call_tool("sig_midi_import", dict(args, expression="true"))).is_error
+        result = (await client.call_tool("sig_midi_import", args)).structured_content
+        check_import.validate(result)
+        assert result["expression_events"] == 1 and result["revision"] == 7
+        pattern = result["parts"][0]["pattern"]
+        request = dict(kind="expression", pattern=pattern, expected_revision=7)
+        values = (await client.call_tool("sig_query", request)).structured_content
+        event = dict(pattern=pattern, id="e0", kind="mod", value=64, tick=0, phase="before")
+        assert values["items"] == [dict(event, index=0)]
+        cmd = dict(event, op="expression.update", value=17)
+        edits = dict(version=1, expected_revision=7, commands=[cmd])
+        diff = await client.call_tool("sig_diff", dict(edits=edits))
+        (changed,) = diff.structured_content["items"]
+        assert changed["kind"] == "expression" and changed["pattern"] == pattern
+        assert dict(changed["before"], pattern=pattern) == event
+        assert dict(changed["after"], pattern=pattern) == dict(event, value=17)
+        assert not (await client.call_tool("sig_apply", edits)).is_error
+        args = dict(output="wheel.mid", notes_only=True, expected_revision=8)
+        assert not (await client.call_tool("sig_midi_export", args)).is_error
+        assert (
+            bytes.fromhex("00b10111 00913c5a") in (project / "renders" / "wheel.mid").read_bytes()
+        )
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="sig-sdk-") as tmp:

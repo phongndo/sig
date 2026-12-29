@@ -392,8 +392,122 @@ def full_parts(root):
     assert [part["channel"] for part in cli(*load)["parts"]] == list(range(1, 17)) * 8
 
 
+def expressive_part(root):
+    # Independent format-0 fixture. Channel 3, 480 PPQ. Bend between
+    # release and attack at tick 96. The pedal remains down at EOT.
+    source = root / "Wheel.mid"
+    source.write_bytes(
+        format_zero(
+            bytes.fromhex("""
+        00 b20119 00 e25562 00 923c60 00 d218
+        30 b2407f 30 823c00 00 e20040 00 924068
+        30 824000 30 ff2f00
+    """)
+        )
+    )
+    project = root / "Touch.sigproj"
+    cli("new", project)
+    cmd = ("--project", project)
+    manifest = project / "project.json"
+    load = (*cmd, "midi", "import", source, "--instrument", "midi", "--muted")
+    plain = cli(*load)
+    assert "expression_events" not in plain
+    assert [n["duration"] for n in cli(*cmd, "query", "notes")["items"]] == [384, 192]
+    cli(*cmd, "undo")
+    original = manifest.read_bytes()
+    draft = cli(*load, "--expression", "--dry-run")
+    assert manifest.read_bytes() == original
+    made = cli(*load, "--expression", "--expected-revision", 2)
+    assert draft["parts"] == made["parts"]
+    (part,) = made["parts"]
+    pattern = part["pattern"]
+    assert made["expression_events"] == part["expression_events"] == 6
+    assert [n["duration"] for n in cli(*cmd, "query", "notes")["items"]] == [192, 96]
+    query = (*cmd, "query", "expression", "--pattern", pattern)
+    rows = cli(*query, "--expected-revision", 3)["items"]
+    assert [e["id"] for e in rows] == [f"e{i}" for i in range(6)]
+    assert [(e["tick"], e["kind"], e["value"], e["phase"]) for e in rows] == [
+        (0, "mod", 25, "before"),
+        (0, "bend", 12629, "before"),
+        (0, "pressure", 24, "after"),
+        (96, "sustain", 127, "before"),
+        (192, "bend", 8192, "attack"),
+        (384, "sustain", 0, "before"),
+    ]
+    page = cli(*query, "--start-tick", 96, "--end-tick", 384, "--offset", 1, "--limit", 1)
+    assert page["total"] == 2 and page["items"] == rows[4:5]
+    dest = root / "Wire.mid"
+    cli(*cmd, "midi", "export", "--output", dest)
+    # The release stays at tick 192. Neutralize the two non-neutral
+    # controllers at the padded end, 3456 ticks (VLQ 9b 00) after EOT.
+    assert parts(dest.read_bytes()).endswith(
+        bytes.fromhex("""
+        00 b20119 00 e25562 00 923c60 00 d218
+        60 b2407f 60 823c00 00 e20040 00 924068
+        60 824000 60 b24000 9b00 b20100 00 d200 00 ff2f00
+    """)
+    )
+
+    # Refuse ambiguous controller routing in both preview and commit.
+    prior = manifest.read_bytes()
+    for flags in [(), ("--track", part["track"], "--dry-run")]:
+        cli(*load, "--expression", *flags, exit_code=2)
+    assert manifest.read_bytes() == prior
+    edit = (*cmd, "expression")
+    flags = ("--tick", 3840, "--kind", "bend", "--phase", "after", "--value", 0)
+    cli(*edit, "insert", pattern, "end", *flags)
+    cli(*cmd, "pattern", "clone", pattern, "second")
+    cli(*edit, "update", "second", "e1", *flags)
+    cli(*edit, "remove", "second", "e0")
+    assert cli(*query)["items"][:6] == rows
+    clone = cli(*cmd, "query", "expression", "--pattern", "second")["items"]
+    assert clone[0]["id"] == "e1" and clone[0]["value"] == 0
+    cli(*cmd, "undo")
+    assert cli(*cmd, "query", "expression", "--pattern", "second")["items"][0] == dict(
+        rows[0], pattern="second"
+    )
+    cli(*cmd, "redo")
+    assert cli(*cmd, "query", "expression", "--pattern", "second")["items"] == clone
+    stored = manifest.read_bytes()
+    event = dict(
+        op="expression.update",
+        pattern=pattern,
+        id="e1",
+        kind="pressure",
+        phase="before",
+        tick=1,
+        value=64,
+    )
+    for issue in [
+        dict(value=True),
+        dict(value=128),
+        dict(value="1"),
+        dict(value=-1),
+        dict(tick=3841),
+        dict(phase="on"),
+        dict(kind="cc"),
+        dict(id="unknown"),
+    ]:
+        cmds = [dict(op="expression.remove", pattern=pattern, id="e0"), dict(event, **issue)]
+        cli(*cmd, "apply", "--stdin", data=json.dumps(batch(cmds)).encode(), exit_code=2)
+    assert manifest.read_bytes() == stored
+    for issue in [
+        dict(value=16384),
+        dict(tick=-1),
+        dict(id="e0"),
+        dict(kind=None),
+        dict(phase="play"),
+    ]:
+        disk = json.loads(stored)
+        disk["undo"][-1]["project"]["patterns"][0]["expression"][1].update(issue)
+        manifest.write_text(json.dumps(disk))
+        cli(*cmd, "inspect", exit_code=1)
+    manifest.write_bytes(stored)
+
+
 with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     root = Path(name)
+    expressive_part(root)
     score = root / "Idea 1.mid"
     common = dict(numerator=4, denominator=4)
     seven = dict(numerator=7, denominator=8)

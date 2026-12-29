@@ -22,7 +22,9 @@ h_notes :: proc(prefix: string, n: int) -> []model.Note {
 }
 
 @(private = "file")
-h_pat :: proc(id: string, notes: []model.Note) -> model.Pattern {return {id, id, model.BAR, notes}}
+h_pat :: proc(id: string, notes: []model.Note) -> model.Pattern {
+	return {id, id, model.BAR, notes, nil}
+}
 
 @(private = "file")
 h_proj :: proc(pats: ..model.Pattern) -> model.Project {
@@ -275,7 +277,7 @@ history_store_roundtrip_10k_16 :: proc(t: ^testing.T) {
 	mpath := fmt.aprintf("%s/project.json", root)
 	testing.expect_value(t, store.create(root, "Dense"), "")
 
-	pat := model.Pattern{"lane", "Lane", 16 * model.BAR, h_notes("n", 10000)}
+	pat := model.Pattern{"lane", "Lane", 16 * model.BAR, h_notes("n", 10000), nil}
 	s := session.State{session.SCHEMA, 1, h_proj(pat), nil, nil, "seed", ""}
 	Edit :: struct {
 		idx, prev_vel, new_vel, prev_dur, new_dur: int,

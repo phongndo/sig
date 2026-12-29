@@ -40,6 +40,10 @@ sig mcp --project New.sigproj --allow-new --import-dir ./incoming
   take without doubling playback. Only the new clips are muted. The
   default is `false`. Other options include `tick`, `adopt_tempo`,
   `adopt_meter`, `request_id`, `expected_revision` and `dry_run`.
+  Use `expression: true` for CC1, CC64, pitch bend and channel pressure
+  with physical key releases. Each part and the whole receipt include
+  `expression_events` in this mode. The default import bakes sustain into
+  durations instead. Sig checks the full file before filtering.
   Preview with `dry_run` and inspect `parts` to choose a file track and
   channel. `source_track` counts all file tracks from 1 including the
   conductor. `channel` is 1–16. Filter on either or both. With one part
@@ -75,6 +79,15 @@ read assignments. The `sig_apply` command
 `{"op":"track.midi_channel","id":"drums","channel":10}` changes the export
 channel for all parts on a track. Use 1–16 or 0 to clear the assignment.
 Unassigned tracks export on channel 1.
+
+Read `sig_query` kind `expression` with optional `pattern`, `start_tick`
+and exclusive `end_tick`. The `expression` field of `patterns` counts events.
+`sig_schema.expression` reports phases, limits and per-kind maximum values.
+Within `sig_apply`, `expression.insert` and `expression.update` take all
+six fields. For example, use
+`{"op":"expression.insert","pattern":"lead","id":"up","kind":"bend","tick":960,"phase":"attack","value":10240}`.
+`expression.remove` needs only the pattern and event IDs. MIDI export
+includes these controls automatically. See [ordering and channel limits](commands.md#edit-midi-expression).
 
 The default `sig_midi_export` tool accepts `output` such as `take.mid`
 and optional `one_shot_ticks`, `expected_revision` and `notes_only`.

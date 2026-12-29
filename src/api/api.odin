@@ -111,6 +111,7 @@ arguments :: proc(obj: json.Object, allowed: ..string) -> string {
 		case "dry_run",
 		     "notes_only",
 		     "muted",
+		     "expression",
 		     "adopt_tempo",
 		     "adopt_meter",
 		     "whole_pattern",
@@ -281,6 +282,7 @@ call_object :: proc(
 			"expected_revision",
 			"dry_run",
 			"muted",
+			"expression",
 			"adopt_tempo",
 			"adopt_meter",
 			"request_id",
@@ -382,6 +384,7 @@ call_object :: proc(
 			commands:              Schemas,
 			sound_kinds:           [2]string,
 			note_transforms:       Transform_Schema,
+			expression:            Expression_Schema,
 			effects:               Effect_Schema,
 			automation:            Automation_Schema,
 			queries:               map[string]Query_Schema,
@@ -392,6 +395,7 @@ call_object :: proc(
 			schemas(),
 			{model.SOUND_KEYS, model.SOUND_MIDI},
 			transform_schema(),
+			expression_schema(),
 			effect_schema(),
 			automation_schema(),
 			query_schema(),
@@ -635,6 +639,11 @@ mutate :: proc(
 		proposal, work := s^, b
 		work.dry_run = false
 		err = apply_edits(fd, &proposal, work, imported)
+		// An opt-in import must be representable on the requested channels.
+		// Validate the same bounded merge used by export, even for dry runs.
+		if err == "" && midi_receipt.expression_events != nil {
+			_, _, err = midi.encode(&proposal.project, model.PPQ / 4, true)
+		}
 		if err == "" && !b.dry_run {s^ = proposal}
 	}
 	if err != "" {return failure("invalid", err, r, request_id)}

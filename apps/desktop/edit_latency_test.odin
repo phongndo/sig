@@ -25,7 +25,7 @@ depth_fixture :: proc(e: ^Editor) {
 	notes := make([]model.Note, 10000)
 	for &n, i in notes {n = {fmt.aprintf("n%d", i), "pulse", (i / 16) * 96, 60, 80, 0}}
 	disk.project.tracks = []model.Track{{id = "main", name = "Main", gain_db = -24}}
-	disk.project.patterns = []model.Pattern{{"lane", "Lane", len(notes) * 6, notes}}
+	disk.project.patterns = []model.Pattern{{"lane", "Lane", len(notes) * 6, notes, nil}}
 	disk.project.clips = []model.Clip{{"clip", "main", "lane", 0, false}}
 	disk.project.samples = []model.Sample{{"pulse", "Pulse", 0, 0, ""}}
 	bytes, err := json.marshal(disk)

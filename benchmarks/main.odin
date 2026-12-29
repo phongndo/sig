@@ -43,7 +43,7 @@ project :: proc(count: int) -> session.State {
 		pan     = 0,
 	}
 	p.patterns = make([]model.Pattern, 1)
-	p.patterns[0] = {"lane", "Lane", count * 6, make([]model.Note, count)}
+	p.patterns[0] = {"lane", "Lane", count * 6, make([]model.Note, count), nil}
 	for &n, i in p.patterns[0].notes {
 		// Consecutive groups of 16 start together every 96 ticks (50 ms).
 		n = {fmt.aprintf("n%d", i), "pulse", (i / 16) * 96, 60, 80, 0}

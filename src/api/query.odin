@@ -21,6 +21,7 @@ Query_Kind :: enum {
 	Effects,
 	Presets,
 	Automation,
+	Expression,
 }
 
 @(private = "file")
@@ -57,6 +58,8 @@ Query_Field :: enum {
 	Parameter,
 	Value,
 	Shape,
+	Phase,
+	Expression,
 	Track_Name,
 	Pattern_Name,
 	Audio,
@@ -121,7 +124,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 	if !kind_ok {
 		return failure(
 			"invalid",
-			"expected kind: tracks, patterns, clips, notes, samples, routes, effects, presets or automation",
+			"expected kind: tracks, patterns, clips, notes, expression, samples, routes, effects, presets or automation",
 			r,
 		)
 	}
@@ -163,8 +166,12 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 			)
 		}
 	}
-	if has_pattern && kind != .Clips && kind != .Notes {
-		return failure("invalid", "pattern filter is only supported for clips and notes", r)
+	if has_pattern && kind != .Clips && kind != .Notes && kind != .Expression {
+		return failure(
+			"invalid",
+			"pattern filter is only supported for clips, notes and expression",
+			r,
+		)
 	}
 	if has_track &&
 	   kind != .Clips &&
@@ -184,17 +191,21 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 	if has_sample && kind != .Notes {
 		return failure("invalid", "sample filter is only supported for notes", r)
 	}
-	if (has_start || has_end) && kind != .Clips && kind != .Notes && kind != .Automation {
+	if (has_start || has_end) &&
+	   kind != .Clips &&
+	   kind != .Notes &&
+	   kind != .Automation &&
+	   kind != .Expression {
 		return failure(
 			"invalid",
-			"tick range filters are only supported for clips, notes and automation",
+			"tick range filters are only supported for clips, notes, expression and automation",
 			r,
 		)
 	}
 	if has_start && (start_tick < 0 || start_tick > model.MAX_TICK) {
 		return failure("invalid", "start_tick outside timeline", r)
 	}
-	last_end := model.MAX_TICK + int(kind == .Automation)
+	last_end := model.MAX_TICK + int(kind == .Automation || kind == .Expression)
 	if has_end && (end_tick < 1 || end_tick > last_end) {
 		return failure("invalid", fmt.aprintf("end_tick must be 1..%d", last_end), r)
 	}
@@ -295,6 +306,8 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 						row[key] = i64(pat.length)
 					case .Notes:
 						row[key] = i64(len(pat.notes))
+					case .Expression:
+						row[key] = i64(len(pat.expression))
 					case .Clips:
 						row[key] = i64(clip_counts[pat.id])
 					}
@@ -398,6 +411,40 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 			total += 1
 		}
 
+	case .Expression:
+		for &pat in p.patterns {
+			if has_pattern && pat.id != pattern_id {continue}
+			for &event, idx in pat.expression {
+				if event.tick < start_tick || has_end && event.tick >= end_tick {continue}
+				if has_search &&
+				   !query_contains_fold(event.id, search) &&
+				   !query_contains_fold(event.kind, search) {continue}
+				if total >= offset && len(items) < limit {
+					row := make(json.Object, len(field_ids))
+					for f, i in field_ids {
+						key := field_names[i]
+						#partial switch f {
+						case .Pattern:
+							row[key] = pat.id
+						case .Id:
+							row[key] = event.id
+						case .Tick:
+							row[key] = i64(event.tick)
+						case .Kind:
+							row[key] = event.kind
+						case .Value:
+							row[key] = i64(event.value)
+						case .Phase:
+							row[key] = event.phase
+						case .Index:
+							row[key] = i64(idx)
+						}
+					}
+					append(&items, row)
+				}
+				total += 1
+			}
+		}
 	case .Notes:
 		first_pat := pattern_idx if pattern_idx >= 0 else 0
 		last_pat := pattern_idx + 1 if pattern_idx >= 0 else len(p.patterns)
@@ -602,6 +649,7 @@ QUERY_NAMES := [Query_Kind]string {
 	.Routes     = "routes",
 	.Effects    = "effects",
 	.Automation = "automation",
+	.Expression = "expression",
 	.Presets    = "presets",
 }
 
@@ -667,6 +715,7 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		{"length", .Length},
 		{"notes", .Notes},
 		{"clips", .Clips},
+		{"expression", .Expression},
 	}
 	@(static) sample_specs := [?]Query_Field_Spec {
 		{"id", .Id},
@@ -687,6 +736,15 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		{"track_name", .Track_Name},
 		{"pattern_name", .Pattern_Name},
 		{"audio", .Audio},
+	}
+	@(static) expression_specs := [?]Query_Field_Spec {
+		{"pattern", .Pattern},
+		{"id", .Id},
+		{"tick", .Tick},
+		{"kind", .Kind},
+		{"value", .Value},
+		{"phase", .Phase},
+		{"index", .Index},
 	}
 	@(static) note_specs := [?]Query_Field_Spec {
 		{"pattern", .Pattern},
@@ -743,6 +801,8 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		return clip_specs[:], 6
 	case .Notes:
 		return note_specs[:], 7
+	case .Expression:
+		return expression_specs[:], len(expression_specs)
 	case .Effects:
 		return effect_specs[:], len(effect_specs)
 	case .Presets:

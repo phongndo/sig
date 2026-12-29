@@ -33,10 +33,51 @@ export_channel :: proc(track: Track) -> int {
 }
 
 Pattern :: struct {
-	id, name: string,
-	length:   int,
-	notes:    []Note,
+	id, name:   string,
+	length:     int,
+	notes:      []Note,
+	expression: []Expression_Event `json:",omitempty"`,
 }
+
+// Controller identity and tie order belong to the pattern, like notes.
+// The destination track supplies the channel at each placement.
+Expression_Event :: struct {
+	id, kind, phase: string,
+	tick, value:     int,
+}
+
+MAX_EXPRESSION_EVENTS :: 4096
+
+// Interleave with note-offs (1) and note-ons (3). At adjacent clip
+// boundaries finish the earlier placement before starting the next.
+expression_order :: proc(phase: string) -> int {
+	switch phase {
+	case "before":
+		return 0
+	case "attack":
+		return 2
+	case "after":
+		return 4
+	}
+	return -1
+}
+
+expression_neutral :: proc(kind: string) -> int {
+	return 8192 if kind == "bend" else 0
+}
+
+valid_expression :: proc(e: Expression_Event) -> bool {
+	if e.tick < 0 || e.tick > MAX_TICK || e.value < 0 {return false}
+	if expression_order(e.phase) < 0 {return false}
+	switch e.kind {
+	case "bend":
+		return e.value <= 16383
+	case "sustain", "mod", "pressure":
+		return e.value <= 127
+	}
+	return false
+}
+
 Note :: struct {
 	id, sample:          string,
 	tick, key, velocity: int,

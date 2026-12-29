@@ -42,6 +42,7 @@ Diff_Value :: union {
 	Diff_Project,
 	Diff_Pattern,
 	model.Note,
+	model.Expression_Event,
 	model.Track,
 	model.Sample,
 	model.Route,
@@ -253,12 +254,16 @@ project_diff :: proc(p, q: ^model.Project, offset, limit: int) -> Diff {
 	diff_rows(&d, "clip", p.clips, q.clips)
 	diff_rows(&d, "audio_clip", p.audio_clips, q.audio_clips)
 	for pat in p.patterns {
-		if model.index(q.patterns, pat.id) < 0 {diff_rows(&d, "note", pat.notes, nil, pat.id)}
+		if model.index(q.patterns, pat.id) < 0 {
+			diff_rows(&d, "note", pat.notes, nil, pat.id)
+			diff_rows(&d, "expression", pat.expression, nil, pat.id)
+		}
 	}
 	for pat in q.patterns {
-		old: []model.Note
-		if i := model.index(p.patterns, pat.id); i >= 0 {old = p.patterns[i].notes}
-		diff_rows(&d, "note", old, pat.notes, pat.id)
+		old: model.Pattern
+		if i := model.index(p.patterns, pat.id); i >= 0 {old = p.patterns[i]}
+		diff_rows(&d, "note", old.notes, pat.notes, pat.id)
+		diff_rows(&d, "expression", old.expression, pat.expression, pat.id)
 	}
 	return d
 }

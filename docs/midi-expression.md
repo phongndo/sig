@@ -28,9 +28,11 @@ take without notes produces only a WAV. A take that exceeds the
 [controller budget](played-notes.md#limits-and-ownership) keeps the notes
 and audio with a warning.
 
-Import the MIDI companion into Sig to edit the notes. Sig's sampler
-skips wheel and pressure messages. Use the original MIDI file to edit
-those gestures in another sequencer.
+Import the MIDI companion into Sig to edit the notes. Use
+[`--expression`](commands.md#edit-midi-expression) to edit wheel and
+pressure messages for export when each source channel with gestures also
+contains notes and the file fits the project limits. Sig's sampler
+plays the note gates and skips the gestures.
 
 ## Which instruments respond
 

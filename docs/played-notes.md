@@ -35,9 +35,11 @@ that frame. Other tracks retain release-before-attack ordering at equal
 ticks. The final track length includes trailing silence.
 
 **Importing into Sig** brings the notes back on the project's 960 PPQ
-grid, with sustain already included in their durations. Sig skips these
-controller messages on import. Retain the original MIDI file to edit the
-controllers in a sequencer that supports them.
+grid, with sustain already included in their durations. The default import
+skips controllers. Use [`--expression`](commands.md#edit-midi-expression)
+to edit supported gestures on note-bearing channels within the 4,096-event
+project limit. Keep the original file for the finer timing and larger
+controller budget, including gestures on channels without notes.
 
 ## Reading a take
 

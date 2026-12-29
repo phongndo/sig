@@ -1,20 +1,20 @@
 [
   {
     "name": "sig_query",
-    "description": "Filter and page entities. Discover columns via sig_schema. In tracks, midi_channel is 0 (unassigned) or 1–16. In samples, kind is keys-v1, midi or the empty string for a WAV. Use clips for the arrangement and notes for a pattern. Clip ranges test overlap in arrangement ticks. Note ranges test onset in pattern ticks. Inclusive key or velocity filters require notes and a pattern. Automation ranges test individual points in arrangement ticks. Presets contain metadata only, with no paths or state blobs. The end is exclusive.",
+    "description": "Filter and page entities. Discover columns via sig_schema. In tracks, midi_channel is 0 (unassigned) or 1–16. In samples, kind is keys-v1, midi or the empty string for a WAV. Use clips for the arrangement and notes for a pattern. Clip ranges test overlap in arrangement ticks. Note and expression ranges use pattern ticks. Expression includes phase, value and insertion index. Inclusive key or velocity filters require notes and a pattern. Automation ranges test individual points in arrangement ticks. Presets contain metadata only, with no paths or state blobs. The end is exclusive.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "kind": {
           "type": "string",
-          "enum": ["tracks", "patterns", "clips", "notes", "samples", "routes", "effects", "automation", "presets"]
+          "enum": ["tracks", "patterns", "clips", "notes", "expression", "samples", "routes", "effects", "automation", "presets"]
         },
         "fields": {
           "type": "string",
           "minLength": 1,
           "description": "Comma-separated column names without spaces. For clips try id,track_name,pattern_name,tick,end_tick,audio. Audio contains source frame bounds and fades for edited recordings, otherwise null."
         },
-        "pattern": {"type": "string", "description": "Filter clips or notes by pattern ID."},
+        "pattern": {"type": "string", "description": "Filter clips, notes or expression by pattern ID."},
         "track": {
           "type": "string",
           "description": "Filter clips, routes, effects, presets or automation by track ID. For master effects use @master."
@@ -31,7 +31,7 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 1000000001,
-          "description": "Exclusive, use 1000000001 only for automation."
+          "description": "Exclusive, use 1000000001 only for expression or automation."
         },
         "expected_revision": {"type": "integer", "minimum": 0},
         "offset": {"type": "integer", "minimum": 0, "default": 0},
@@ -57,7 +57,7 @@
         "error": {"type": "object"},
         "kind": {
           "type": "string",
-          "enum": ["tracks", "patterns", "clips", "notes", "samples", "routes", "effects", "automation", "presets"]
+          "enum": ["tracks", "patterns", "clips", "notes", "expression", "samples", "routes", "effects", "automation", "presets"]
         },
         "fields": {"type": "array", "items": {"type": "string"}},
         "items": {"type": "array", "items": {"type": "object"}}
@@ -152,13 +152,13 @@
   },
   {
     "name": "sig_schema",
-    "description": "Discover sig_query fields and defaults by kind, sig_apply operations and field types, sound_kinds, note_transforms modes and limits, automation point shapes and limits, effect parameters, units, ranges, defaults, impulses and chain rules.",
+    "description": "Discover sig_query fields and defaults by kind, sig_apply operations and field types, sound_kinds, note_transforms modes and limits, expression phases and limits, automation point shapes and limits, effect parameters, units, ranges, defaults, impulses and chain rules.",
     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
     "annotations": {"readOnlyHint": true, "openWorldHint": false}
   },
   {
     "name": "sig_apply",
-    "description": "Validate and commit one atomic edit batch. Use dry_run to preview and expected_revision to guard against concurrent edits. Discover command fields with sig_schema. track.midi_channel takes id and channel (1–16 or 0 to clear). note.patch needs pattern and id plus at least one of sample, tick, key, velocity, duration. It preserves omitted fields. note.transform selects explicit IDs and note.phrase selects onsets by range in a pattern. sound.create uses id, name and kind (keys-v1 or midi). automation.set replaces a whole lane of absolute tick/value/shape points. automation.splice replaces only points in [start_tick,end_tick). Supply [] to erase points.",
+    "description": "Validate and commit one atomic edit batch. Use dry_run to preview and expected_revision to guard against concurrent edits. Discover command fields with sig_schema. track.midi_channel takes id and channel (1–16 or 0 to clear). expression.insert and expression.update take pattern, id, tick, kind, value and phase. note.patch needs pattern and id plus at least one of sample, tick, key, velocity, duration. It preserves omitted fields. note.transform selects explicit IDs and note.phrase selects onsets by range in a pattern. sound.create uses id, name and kind (keys-v1 or midi). automation.set replaces a whole lane of absolute tick/value/shape points. automation.splice replaces only points in [start_tick,end_tick). Supply [] to erase points.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -268,7 +268,8 @@
                   "pattern",
                   "clip",
                   "audio_clip",
-                  "note"
+                  "note",
+                  "expression"
                 ]
               },
               "change": {"type": "string", "enum": ["added", "removed", "updated", "moved"]},
@@ -384,7 +385,7 @@
   },
   {
     "name": "sig_midi_export",
-    "description": "Write all arranged notes, including muted parts, as a new Standard MIDI file in renders. Projects with recording clips require notes_only. Track MIDI channels apply to every part. Unassigned tracks export on channel 1. One-shot length defaults to a sixteenth. Reports resolved overlaps.",
+    "description": "Write all arranged notes and expression, including muted parts, as a new Standard MIDI file in renders. Projects with recording clips require notes_only. Track MIDI channels apply to every part. Unassigned tracks export on channel 1. One-shot length defaults to a sixteenth. Reports resolved overlaps.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -432,6 +433,11 @@
           "description": "Mute all imported clips to keep editable notes alongside an audio take without doubling playback.",
           "default": false
         },
+        "expression": {
+          "type": "boolean",
+          "default": false,
+          "description": "Preserve pedal (CC64), modulation (CC1), bend and pressure with original key releases for MIDI export. Requires notes on the same source track/channel, a unique output channel per sound and non-overlapping placements."
+        },
         "adopt_tempo": {"type": "boolean"},
         "adopt_meter": {"type": "boolean"},
         "dry_run": {"type": "boolean"},
@@ -453,6 +459,7 @@
         "sample": {"type": "string", "minLength": 1},
         "tracks": {"type": "integer", "minimum": 1, "maximum": 128},
         "notes": {"type": "integer", "minimum": 1, "maximum": 32768},
+        "expression_events": {"type": "integer", "minimum": 0, "maximum": 4096},
         "source_parts": {"type": "integer", "minimum": 1, "maximum": 128},
         "source_ppq": {"type": "integer", "minimum": 1, "maximum": 32767},
         "source_end_tick": {
@@ -474,6 +481,7 @@
               "channel": {"type": "integer", "minimum": 1, "maximum": 16},
               "export_channel": {"type": "integer", "minimum": 1, "maximum": 16},
               "channel_mismatch": {"type": "boolean"},
+              "expression_events": {"type": "integer", "minimum": 0, "maximum": 4096},
               "notes": {"type": "integer", "minimum": 1, "maximum": 32768},
               "name": {"type": "string", "minLength": 1},
               "track": {"type": "string", "minLength": 1},

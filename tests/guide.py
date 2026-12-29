@@ -121,6 +121,7 @@ def main():
         ("project.tempo", "tempo"),
         ("project.meter", "meter"),
         ("track.midi_channel", "track"),
+        ("expression.update", "expression"),
         ("parameter.set", "effect"),
         ("note.transform", "note"),
         ("clip.fade", "clip"),

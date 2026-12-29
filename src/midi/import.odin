@@ -44,7 +44,9 @@
 //   output (track, channel) lanes, >32768 notes, >131072 events, overflowing
 //   VLQs, or ticks exceeding model.MAX_TICK.
 //
-// Validated and ignored (no musical effect in Sig's model):
+// With expression=true the controller stream carries CC1, CC64, pitch bend
+// and channel pressure. Preserve key gates instead of baking CC64 into them.
+// Otherwise validated and ignored (no musical effect in Sig's model):
 // - Polyphonic key pressure (0xA0), program change (0xC0), channel pressure
 //   (0xD0), pitch bend (0xE0), Control Changes other than CC64/120/121/123,
 //   SysEx (0xF0/0xF7), SMPTE Offset meta (FF 54, length 5 validated), Channel
@@ -53,8 +55,10 @@ package midi
 
 import "../model"
 import be "core:encoding/endian"
+import "core:fmt"
 import "core:mem"
 import vm "core:mem/virtual"
+import "core:slice"
 import "core:strings"
 import "core:unicode/utf8"
 
@@ -75,6 +79,7 @@ Track :: struct {
 	channel:      int, // 0..15 (0-based MIDI channel; 9 is GM percussion)
 	notes:        []Note,
 	source_track: int, // 0-based MTrk chunk index
+	expression:   []model.Expression_Event,
 }
 
 Song :: struct {
@@ -108,6 +113,7 @@ Imp_Channel :: struct {
 	notes:         [dynamic]Imp_Voice,
 	held, pedaled: [128]Imp_Queue,
 	sustain_down:  bool,
+	expression:    Imp_Expression,
 }
 
 @(private = "file")
@@ -116,6 +122,7 @@ Imp_Staged_Track :: struct {
 	channel:      int,
 	source_track: int,
 	notes:        []Imp_Voice,
+	expression:   []model.Expression_Event,
 }
 
 @(private = "file")
@@ -127,7 +134,7 @@ Imp_Tempo :: struct {
 }
 
 // Decode a Standard MIDI File (format 0 or 1, metrical PPQ) into a Song.
-decode :: proc(data: []byte) -> (Song, string) {
+decode :: proc(data: []byte, expression := false) -> (Song, string) {
 	if len(data) > IMPORT_MAX_BYTES {
 		return {}, "MIDI file exceeds 1 MiB limit"
 	}
@@ -181,6 +188,7 @@ decode :: proc(data: []byte) -> (Song, string) {
 	song_name := ""
 	total_notes := 0
 	total_events := 0
+	expression_count := 0
 	max_end_tick := 0
 	pos := 14
 
@@ -257,6 +265,23 @@ decode :: proc(data: []byte) -> (Song, string) {
 						return {}, "trailing data after MIDI End of Track"
 					}
 					ended = true
+					if expression {
+						for &channel in channels {
+							// Release an open pedal at the file end even when the new
+							// placement will be padded out to a whole bar.
+							if channel.expression.values[0] >= 64 {
+								if why := imp_expression(
+									&channel.expression,
+									&expression_count,
+									cur_sig,
+									0xB0,
+									64,
+									0,
+									temp,
+								); why != "" {return {}, why}
+							}
+						}
+					}
 					if cur_sig > max_end_tick {
 						max_end_tick = cur_sig
 					}
@@ -364,6 +389,17 @@ decode :: proc(data: []byte) -> (Song, string) {
 			msg := status & 0xF0
 			ch := int(status & 0x0F)
 
+			if expression && msg == 0xD0 {
+				if why := imp_expression(
+					&channels[ch].expression,
+					&expression_count,
+					cur_sig,
+					msg,
+					data1,
+					0,
+					temp,
+				); why != "" {return {}, why}
+			}
 			if msg == 0xC0 || msg == 0xD0 {
 				continue
 			}
@@ -377,6 +413,17 @@ decode :: proc(data: []byte) -> (Song, string) {
 				return {}, "invalid MIDI data byte"
 			}
 
+			if expression {
+				if why := imp_expression(
+					&channels[ch].expression,
+					&expression_count,
+					cur_sig,
+					msg,
+					data1,
+					data2,
+					temp,
+				); why != "" {return {}, why}
+			}
 			switch msg {
 			case 0x80:
 				end_sig, err := imp_note_off(&channels[ch], data1, raw_tick, source_ppq)
@@ -422,6 +469,7 @@ decode :: proc(data: []byte) -> (Song, string) {
 			case 0xB0:
 				switch data1 {
 				case 64:
+					if expression {continue}
 					end_sig, err := imp_sustain(&channels[ch], data2 >= 64, raw_tick, source_ppq)
 					if err != "" {
 						return {}, err
@@ -467,6 +515,8 @@ decode :: proc(data: []byte) -> (Song, string) {
 		}
 		for ch in 0 ..< 16 {
 			if len(channels[ch].notes) == 0 {
+				if len(channels[ch].expression.events) >
+				   0 {return {}, "expression requires notes in the same source track and channel"}
 				continue
 			}
 			if len(staged) >= IMPORT_MAX_PARTS {
@@ -479,6 +529,7 @@ decode :: proc(data: []byte) -> (Song, string) {
 					channel = ch,
 					source_track = track_idx,
 					notes = channels[ch].notes[:],
+					expression = channels[ch].expression.events[:],
 				},
 			)
 		}
@@ -508,7 +559,10 @@ decode :: proc(data: []byte) -> (Song, string) {
 			if len(st.name) > 0 {
 				name = strings.clone(st.name)
 			}
+			events := slice.clone(st.expression)
+			for &e, j in events {e.id = fmt.aprintf("e%d", j)}
 			out_tracks[i] = Track {
+				expression   = events,
 				name         = name,
 				channel      = st.channel,
 				notes        = notes,

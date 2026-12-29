@@ -26,9 +26,9 @@ large_note_diff :: proc(t: ^testing.T) {
 	}
 	s := session.create("Many")
 	s.project.samples = []model.Sample{{id = "hit", name = "Hit"}}
-	s.project.patterns = []model.Pattern{{"p", "Pattern", model.BAR, notes[1:]}}
+	s.project.patterns = []model.Pattern{{"p", "Pattern", model.BAR, notes[1:], nil}}
 	prev := s.project
-	prev.patterns = []model.Pattern{{"p", "Pattern", model.BAR, notes}}
+	prev.patterns = []model.Pattern{{"p", "Pattern", model.BAR, notes, nil}}
 	s.revision = 42
 	s.undo = []session.Snapshot{{prev, "cli", "first"}}
 	if !testing.expect_value(t, store.save(root, &s), "") {return}

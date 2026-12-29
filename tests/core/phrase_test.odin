@@ -11,7 +11,7 @@ import "core:time"
 @(private = "file")
 phrase_state :: proc(notes: []model.Note) -> session.State {
 	s := session.create("Phrase")
-	s.project.patterns = slice.clone([]model.Pattern{{"p", "Roll", 16 * model.BAR, notes}})
+	s.project.patterns = slice.clone([]model.Pattern{{"p", "Roll", 16 * model.BAR, notes, nil}})
 	s.project.samples = slice.clone(
 		[]model.Sample {
 			{id = "a", name = "A", kind = model.SOUND_KEYS},

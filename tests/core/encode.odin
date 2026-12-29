@@ -75,8 +75,8 @@ encode_differential_empty_and_all_fields :: proc(t: ^testing.T) {
 		tempo_milli = 128500,
 		tracks      = tracks,
 		patterns    = []model.Pattern {
-			{"p0", "Main\t\"A\"\\B", model.BAR, notes},
-			{"p1", "Empty", 2 * model.BAR, nil},
+			{"p0", "Main\t\"A\"\\B", model.BAR, notes, {{"e1", "bend", "attack", 0, 8192}}},
+			{"p1", "Empty", 2 * model.BAR, nil, nil},
 		},
 		clips       = clips,
 		samples     = samples,
@@ -96,8 +96,8 @@ encode_differential_empty_and_all_fields :: proc(t: ^testing.T) {
 			tempo_milli = 120000,
 			tracks = tracks[:2],
 			patterns = []model.Pattern {
-				{"p0", "Main", model.BAR, notes[1:2]},
-				{"p1", "Empty", 2 * model.BAR, []model.Note{}},
+				{"p0", "Main", model.BAR, notes[1:2], nil},
+				{"p1", "Empty", 2 * model.BAR, []model.Note{}, nil},
 			},
 			clips = nil,
 			samples = samples[:1],
@@ -147,7 +147,7 @@ encode_differential_10k_compressed :: proc(t: ^testing.T) {
 			name = "Dense 10k",
 			tempo_milli = 128000,
 			tracks = []model.Track{{"t1", "Drums", -3.25, 0.125, false, true, 0, 0}},
-			patterns = []model.Pattern{{"lane", "Lane", 16 * model.BAR, notes}},
+			patterns = []model.Pattern{{"lane", "Lane", 16 * model.BAR, notes, nil}},
 			clips = []model.Clip{{"c1", "t1", "lane", 0, true}},
 			samples = []model.Sample{{"kick", "Kick", 32, 512, ""}},
 		},
@@ -232,11 +232,17 @@ encode_caps_and_errors :: proc(t: ^testing.T) {
 		t,
 		{
 			schema = session.SCHEMA,
-			project = {patterns = []model.Pattern{{"p", "P", model.BAR, over_notes}}},
+			project = {patterns = []model.Pattern{{"p", "P", model.BAR, over_notes, nil}}},
 		},
 		"notes > container cap",
 	)
 
+	over_controls := make([]model.Expression_Event, model.MAX_EXPRESSION_EVENTS + 1)
+	reject_no_alloc(
+		t,
+		{schema = session.SCHEMA, project = {patterns = {{expression = over_controls}}}},
+		"expression > event cap",
+	)
 	over_undo := make([]store.Disk_Snapshot, store.MAX_ENCODE_CONTAINERS + 1)
 	reject_no_alloc(t, {schema = session.SCHEMA, undo = over_undo}, "undo > container cap")
 

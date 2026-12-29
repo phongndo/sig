@@ -25,8 +25,8 @@ manifest :: proc(data: []byte) -> bool {
 
 @(private)
 Manifest_State :: struct {
-	schema, oldest, newest: int,
-	automation_points:      int,
+	schema, oldest, newest:               int,
+	automation_points, expression_events: int,
 }
 
 @(private)
@@ -57,6 +57,10 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 		for count := 1;; count += 1 {
 			if elem == model.Plugin_Preset && count > model.MAX_PLUGIN_PRESETS {return false}
 			if elem == model.Automation_Lane && count > 2 * model.MAX_ITEMS {return false}
+			if elem == model.Expression_Event {
+				ms.expression_events += 1
+				if ms.expression_events > model.MAX_EXPRESSION_EVENTS {return false}
+			}
 			if elem == model.Automation_Point {
 				ms.automation_points += 1
 				if count > model.MAX_LANE_POINTS ||
@@ -70,7 +74,7 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 		}
 	}
 	if v.kind != .Open_Brace {return false}
-	if id == model.Project {ms.automation_points = 0}
+	if id == model.Project {ms.automation_points, ms.expression_events = 0, 0}
 	names := reflect.struct_field_names(id)
 	types := reflect.struct_field_types(id)
 	count := len(names)
@@ -200,6 +204,15 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 	}
 	since: int
 	switch id {
+	case model.Pattern:
+		if seen == all {
+			ms.oldest = max(ms.oldest, 14)
+			return true
+		}
+		for name, i in names {
+			if name == "expression" {all &~= u64(1) << uint(i)}
+		}
+		return seen == all
 	case model.Track:
 		// Assignments are optional only from v14 onward. If present, the
 		// rest of the track must have the full shape, including in history.

@@ -29,7 +29,8 @@ platform data. A blank bundle has this logical content.
 }
 ```
 
-Sample `kind` and track `midi_channel` are optional. Other fields are required exactly once.
+Sample `kind`, track `midi_channel` and pattern `expression` are optional.
+Other fields are required exactly once.
 Use literal ASCII keys. Unknown
 fields, nulls, quoted numeric values and unsupported schemas are rejected.
 The reader checks the manifest shape against the declared value types
@@ -52,7 +53,7 @@ these defaults for fields absent from older schemas.
 | 11 | Project `automation` | Empty array, static fader and pan |
 | 12 | Project `plugin_presets` | Empty array, no saved plug-in sounds |
 | 13 | Optional sample `kind` | Empty string, backed by WAV |
-| 14 | Optional track `midi_channel` | 0, unassigned |
+| 14 | Optional track `midi_channel` and pattern `expression` | 0, unassigned, and no controller events |
 
 Only a successful write upgrades the manifest to schema 14. Keep a copy
 before editing if you need to reopen a project with an older binary.
@@ -62,6 +63,14 @@ unassigned and exports as channel 1. Values 1–16 select the MIDI channel
 for all notes placed on that track, including linked patterns and muted
 clips. A new track created by MIDI import inherits its source channel.
 Channel assignment leaves audio routing and input monitoring unchanged.
+
+A pattern's optional `expression` array stores controller events. Each
+snapshot permits 4,096 events across all patterns. The writer omits empty
+arrays. Each event has a pattern-local `id`, integer `tick` from zero
+through pattern length, `kind`, integer `value` and `phase`. See the
+[MIDI expression table](commands.md#edit-midi-expression) for ranges and
+ordering. Preserve array order for simultaneous events with equal phase.
+History stores these rows directly, independently of note reuse.
 
 ## Saved plug-in sounds
 
@@ -108,7 +117,7 @@ toggle a lane without invalidating the gain bound.
 | Entity | Fields and semantics |
 | --- | --- |
 | Track | `id`, `name`, `gain_db` from −120 to +12, `pan` from −1 left to +1 right, booleans `muted` and `solo`, `output_gain_db` from −120 to 0 for the primary output, `midi_channel` from 0 to 16 |
-| Pattern | `id`, `name`, `length` in ticks, `notes` in stable insertion order |
+| Pattern | `id`, `name`, `length` in ticks, `notes` and optional `expression` in stable insertion order |
 | Note | `id`, `sample`, `tick` from zero up to but excluding pattern length, `key` 0–127, `velocity` 1–127, `duration` in ticks, 0 for one-shot, positive up to `length - tick` for held notes |
 | Clip | `id`, `track`, `pattern`, `tick` as absolute start, boolean `muted`. Spans the pattern once unless an audio range specifies the duration |
 | Audio clip | [Source range and fades](linear.md) for a clip by `id`. Sorted by ID. Source sample, rate and frame count identify the expected media |

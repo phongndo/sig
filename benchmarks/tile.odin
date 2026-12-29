@@ -37,7 +37,7 @@ tile_plan :: proc(
 			notes[j] = {fmt.aprintf("n%d", j), "pulse", 0, 60, 100, 0}
 		}
 		pid := fmt.aprintf("p%d", i)
-		pats[i] = {pid, pid, length_ticks, notes[from:to]}
+		pats[i] = {pid, pid, length_ticks, notes[from:to], nil}
 		clips[i] = {fmt.aprintf("c%d", i), tr[i].id, pid, 0, false}
 	}
 	samples := make([]model.Sample, 1)

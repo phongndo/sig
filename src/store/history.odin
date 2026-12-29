@@ -112,8 +112,11 @@ check_lengths :: proc(
 		if len(fx.parameters) > 8 {return {}, "project entity limit exceeded"}
 	}
 	lengths: Lengths
-	total := 0
+	total, events := 0, 0
 	for pat, i in p.patterns {
+		if len(pat.expression) >
+		   model.MAX_EXPRESSION_EVENTS - events {return {}, "too many MIDI expression events"}
+		events += len(pat.expression)
 		if model.index(p.patterns[:i], pat.id) >= 0 {return {}, "duplicate pattern ID"}
 		if len(pat.notes) > model.MAX_NOTES - total {return {}, "too many notes"}
 		lengths[i] = len(pat.notes)

@@ -84,6 +84,11 @@ detach_project :: proc(p: ^model.Project) -> model.Project {
 	}
 	for &pat in result.patterns {
 		pat.id, pat.name = strings.clone(pat.id), strings.clone(pat.name)
+		pat.expression = slice.clone(pat.expression)
+		for &e in pat.expression {
+			e.id, e.kind, e.phase =
+				strings.clone(e.id), strings.clone(e.kind), strings.clone(e.phase)
+		}
 		pat.notes = slice.clone(pat.notes)
 		for &n in pat.notes {n.id, n.sample = strings.clone(n.id), strings.clone(n.sample)}
 	}

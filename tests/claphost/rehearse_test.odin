@@ -74,8 +74,9 @@ rehearsal_song :: proc(t: ^testing.T, root: string) -> []byte {
 					{"e", "lane", 7, 64, 127, 50},
 					{"d", "other", 0, 62, 127, 161},
 				},
+				nil,
 			},
-			{"q", "Backing", 1, {{"drum", "pulse", 0, 60, 127, 0}}},
+			{"q", "Backing", 1, {{"drum", "pulse", 0, 60, 127, 0}}, nil},
 		},
 		clips       = {
 			{"c", "lead", "p", 322, false},
@@ -161,7 +162,7 @@ rehearsal_reference :: proc(
 	}
 	p.patterns = []model.Pattern {
 		p.patterns[1],
-		{"test", "Reference", 483, {{"on", "oracle", 0, 60, 127, 0}}},
+		{"test", "Reference", 483, {{"on", "oracle", 0, 60, 127, 0}}, nil},
 	}
 	p.clips = []model.Clip {
 		{"a", "lead", "test", 0, false},
@@ -177,7 +178,7 @@ rehearsal_reference :: proc(
 	return out
 }
 
-@(private = "file")
+@(private)
 rehearsal_direct :: proc(
 	t: ^testing.T,
 	p: ^model.Project,
@@ -272,7 +273,7 @@ finite_midi_rehearsal :: proc(t: ^testing.T) {
 	}
 }
 
-@(private = "file")
+@(private)
 Rehearse_Case :: enum {
 	Play,
 	Stop,
@@ -281,7 +282,7 @@ Rehearse_Case :: enum {
 	Meter,
 }
 
-@(private = "file")
+@(private)
 rehearsal_child :: proc(
 	t: ^testing.T,
 	cli, root, expected, kind, path, id: string,
@@ -406,7 +407,7 @@ rehearsal_limits :: proc(t: ^testing.T) {
 		meter       = {5, 8},
 		tracks      = {{id = "lead"}, {id = "bus"}},
 		samples     = {{id = "lane", kind = model.SOUND_MIDI}},
-		patterns    = {{"p", "Part", 2, notes[:1]}},
+		patterns    = {{"p", "Part", 2, notes[:1], nil}},
 		clips       = {{"c", "lead", "p", 0, true}},
 	}
 	check :: proc(t: ^testing.T, p: ^model.Project, want: string) {

@@ -25,7 +25,7 @@ MAX_ENCODE_CONTAINERS :: 140_000
 #assert(offset_of(model.Automation_Lane, bypassed) < offset_of(model.Automation_Lane, points))
 #assert(offset_of(model.Automation_Point, tick) < offset_of(model.Automation_Point, value))
 #assert(offset_of(model.Automation_Point, value) < offset_of(model.Automation_Point, shape))
-#assert(intrinsics.type_struct_field_count(model.Pattern) == 4)
+#assert(intrinsics.type_struct_field_count(model.Pattern) == 5)
 #assert(intrinsics.type_struct_field_count(model.Note) == 6)
 #assert(intrinsics.type_struct_field_count(model.Effect) == 6)
 #assert(intrinsics.type_struct_field_count(model.Parameter) == 2)
@@ -151,7 +151,18 @@ preflight_project :: proc(p: ^model.Project, containers, min_bytes, est: ^int) -
 			len(fx.parameters) * 48,
 		)
 	}
+	events := 0
 	for &pat in p.patterns {
+		if len(pat.expression) > 0 {
+			if !add_cap(&events, len(pat.expression), model.MAX_EXPRESSION_EVENTS) {return false}
+			if !add_cap(containers, 1 + len(pat.expression), MAX_ENCODE_CONTAINERS) {return false}
+			for &event in pat.expression {
+				for text in ([3]string{event.id, event.kind, event.phase}) {
+					if !add_cap(min_bytes, len(text), MAX_ENCODE_BYTES) {return false}
+				}
+			}
+			add_clamped(est, 16 + len(pat.expression) * 84)
+		}
 		if !add_cap(containers, len(pat.notes), MAX_ENCODE_CONTAINERS) {return false}
 		if !add_cap(min_bytes, len(pat.id), MAX_ENCODE_BYTES) {return false}
 		if !add_cap(min_bytes, len(pat.name), MAX_ENCODE_BYTES) {return false}
@@ -368,6 +379,10 @@ write_project :: proc(e: ^Encoder, p: ^model.Project) {
 		write_int(e, pat.length)
 		write_raw(e, `,"notes":`)
 		write_notes(e, pat.notes)
+		if len(pat.expression) > 0 {
+			write_raw(e, `,"expression":`)
+			write_json(e, pat.expression)
+		}
 		write_byte(e, '}')
 		if !e.ok {return}
 	}

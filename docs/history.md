@@ -98,16 +98,17 @@ Other kinds use their project IDs, with these details.
   shape changes in place appear as updates.
 - A `pattern` lists its ID, name and length. Every `note` is a separate
   item keyed by pattern and note ID, even when an entire pattern is
-  created or removed. Note ticks are relative to that pattern.
+  created or removed. Each `expression` item uses the same convention
+  with its own controller event ID. Both use pattern-relative ticks.
 - A `clip` uses absolute project ticks. The optional `audio_clip` entry
   with the same ID describes the [source interval and fades](linear.md)
   in frames. A `sample` describes the asset by ID, name and loop points.
   Audio files and rendered samples are outside the comparison.
 
 Rows follow project, track, sample, route, effect, automation lane, point,
-pattern, clip, audio clip and note order. Each collection lists removals in source order, then
-changes in destination order. Notes are grouped by pattern, with removed
-patterns first. Indices are zero-based within each collection or note lane.
+pattern, clip, audio clip, note and expression order. Each collection lists removals in source order, then
+changes in destination order. Notes and expression are grouped by pattern,
+with removed patterns first. Indices are zero-based within each collection.
 A move reports a change in relative order among otherwise unchanged rows.
 An insertion at the front of a large pattern therefore needs only one row.
 

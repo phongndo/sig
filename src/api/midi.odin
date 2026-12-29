@@ -25,7 +25,8 @@ read_midi :: proc(options: json.Object, origin: string, grants: Grants) -> (midi
 		data, err = files.read(path, midi.IMPORT_MAX_BYTES)
 	}
 	if err != "" {return {}, err}
-	return midi.decode(data)
+	expression, _ := options["expression"].(bool)
+	return midi.decode(data, expression)
 }
 
 // Allocate one sound for the whole file, even when the decoder separates
@@ -42,7 +43,22 @@ midi_sound :: proc(s: ^session.State, kind: string) -> session.Sound_Create {
 }
 
 @(private)
+Expression_Schema :: struct {
+	max_events: int,
+	phases:     [3]string,
+	max_value:  struct {
+		sustain, mod, pressure, bend: int,
+	},
+}
+
+@(private)
+expression_schema :: proc() -> Expression_Schema {
+	return {model.MAX_EXPRESSION_EVENTS, {"before", "attack", "after"}, {127, 127, 127, 16383}}
+}
+
+@(private)
 MIDI_Part :: struct {
+	expression_events:                  Maybe(int) `json:",omitempty"`,
 	source_track, channel, notes:       int,
 	export_channel:                     int,
 	channel_mismatch:                   bool,
@@ -60,6 +76,7 @@ MIDI_Import :: struct {
 	sample:                                    string `json:",omitempty"`,
 	source_ppq, source_end_tick, source_parts: int,
 	parts:                                     []MIDI_Part,
+	expression_events:                         Maybe(int) `json:",omitempty"`,
 }
 
 // Convert a score to the same typed transaction as hand-entered notes.
@@ -93,12 +110,14 @@ arrange_midi :: proc(
 	target_index := model.index(p.tracks, target)
 	if reuse && target_index < 0 {return nil, nil, {}, "unknown destination track"}
 	lanes := make([dynamic]midi.Track, 0, len(song.tracks))
-	total := 0
+	total, events, streams := 0, 0, 0
 	for lane in song.tracks {
 		if source > 0 && source != lane.source_track + 1 {continue}
 		if channel > 0 && channel != lane.channel + 1 {continue}
 		append(&lanes, lane)
 		total += len(lane.notes)
+		events += len(lane.expression)
+		if len(lane.expression) > 0 {streams += 1}
 	}
 	if len(lanes) == 0 {return nil, nil, {}, "no notes match that MIDI track and channel"}
 	if reuse && len(lanes) != 1 {
@@ -123,7 +142,7 @@ arrange_midi :: proc(
 	bars := (end + bar - 1) / bar
 	if at >
 	   model.MAX_TICK - bars * bar {return nil, nil, {}, "imported MIDI exceeds project timeline"}
-	commands := make([dynamic]session.Command, 0, size)
+	commands := make([dynamic]session.Command, 0, size + streams)
 	notes := make([dynamic]session.Note_Insert, 0, total)
 	receipt = {
 		source_ppq         = song.source_ppq,
@@ -135,6 +154,8 @@ arrange_midi :: proc(
 		notes              = total,
 		parts              = make([]MIDI_Part, len(lanes)),
 	}
+	expression, _ := options["expression"].(bool)
+	if expression {receipt.expression_events = events}
 	if provision {
 		sound := midi_sound(s, kind)
 		append(&commands, sound)
@@ -186,6 +207,11 @@ arrange_midi :: proc(
 			pattern          = id,
 			clip             = id,
 			sample           = sample,
+		}
+		if expression {
+			receipt.parts[index].expression_events = len(lane.expression)
+			if len(lane.expression) >
+			   0 {append(&commands, session.Expression_Import{id, lane.expression})}
 		}
 		for note, i in lane.notes {
 			append(

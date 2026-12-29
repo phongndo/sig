@@ -959,3 +959,45 @@ dense_fifo_and_pedal :: proc(t: ^testing.T) {
 	testing.expect_value(t, got[N], midi.Note{N / 2, 0, 90, 30})
 	testing.expect_value(t, got[N + 1], midi.Note{N / 2 + 10, 127, 100, 50})
 }
+
+@(test)
+expression_import_ties_and_limits :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+
+	// Interleaved attacks and releases within a tie group cannot be
+	// represented by one of the three phases, even after rounding.
+	for body in ([][]byte {
+			{0, 0x90, 60, 120, 0, 0xd0, 1, 0, 0x90, 63, 100, 1, 0xff, 47, 0},
+			{0, 0x90, 60, 120, 0, 63, 100, 1, 0x80, 60, 0, 0, 0xb0, 64, 100, 0, 0x80, 63, 0, 1, 0xff, 47, 0},
+			{0, 0x90, 60, 120, 1, 0xe0, 1, 2, 1, 0x90, 64, 120, 127, 0xff, 47, 0},
+			{0, 0xb1, 1, 64, 0, 0x90, 60, 100, 127, 0xff, 47, 0}, // controller-only channel
+		}) {
+		data := imp_build_smf(0, 32767, {body})
+		_, why := midi.decode(data, true)
+		testing.expect(t, why != "")
+		_, legacy := midi.decode(data)
+		testing.expect_value(t, legacy, "")
+	}
+	// An unfinished pedal needs space for the EOT cleanup as well.
+	buf := make([dynamic]byte)
+	imp_put_note_on(&buf, 0, 1, 60, 90)
+	for i in 0 ..< model.MAX_EXPRESSION_EVENTS - 2 {imp_put_cc(&buf, 1, 1, 1, byte(i % 128))}
+	imp_put_cc(&buf, 1, 1, 64, 100)
+	imp_put_note_off(&buf, 1, 1, 60, 0)
+	at := len(buf)
+	imp_put_eot(&buf, 2)
+	song, ok := midi.decode(imp_build_smf(0, 960, {buf[:]}), true)
+	if !testing.expect_value(t, ok, "") {return}
+	events := song.tracks[0].expression
+	if !testing.expect_value(t, len(events), model.MAX_EXPRESSION_EVENTS) {return}
+	last := events[len(events) - 1]
+	testing.expect(t, last.kind == "sustain" && last.value == 0 && last.tick == song.end_tick)
+	testing.expect_value(t, song.tracks[0].notes[0].duration, song.end_tick - 2)
+	resize(&buf, at)
+	imp_put_cc(&buf, 1, 1, 1, 60)
+	imp_put_eot(&buf, 1)
+	_, err := midi.decode(imp_build_smf(0, 960, {buf[:]}), true)
+	testing.expect(t, err != "")
+}

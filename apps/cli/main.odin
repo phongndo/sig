@@ -23,7 +23,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
           [--offset N] [--limit N]                     (default 64, max 512)
   watch [--after N] [--after-id HEX] [--limit N] [--timeout-ms MS]
                                  Report the current or next committed revisions
-  query tracks|patterns|clips|notes|samples|routes|effects|automation|presets
+  query tracks|patterns|clips|notes|expression|samples|routes|effects|automation|presets
         [--fields LIST] [--search TEXT] [--parameter gain_db|pan]
         [--pattern ID] [--track ID] [--sample ID] [--start-tick N] [--end-tick N]
         [--min-key N] [--max-key N] [--min-velocity N] [--max-velocity N]
@@ -77,9 +77,11 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   sample score CLIP (--sample ID | --whole-pattern) --output FILE
   sample freeze CLIP FILE.wav (--sample ID | --whole-pattern) --id ID --expected-revision N
   sample loop ID START END       Sustain between WAV frames, 0 0 disables
-  midi import FILE.mid (--sample ID | --instrument keys-v1|midi) [--tick N] [--muted]
+  midi import FILE.mid (--sample ID | --instrument keys-v1|midi) [--tick N] [--muted] [--expression]
         [--source-track N] [--channel N] [--track ID] [--adopt-tempo] [--adopt-meter] [--dry-run]
   midi export --output FILE.mid [--notes-only] [--one-shot-ticks N]
+  expression insert|update PATTERN ID --kind KIND --tick N --value N --phase before|attack|after
+  expression remove PATTERN ID
   note insert PATTERN ID --sample ID --tick N [--key 60] [--velocity 127] [--duration TICKS]
   note update PATTERN ID --sample ID --tick N [--key 60] [--velocity 127] [--duration TICKS]
   note patch PATTERN ID [--sample ID] [--tick N] [--key N] [--velocity N] [--duration TICKS]
@@ -192,6 +194,7 @@ run :: proc(args: []string) -> int {
 		     "dry-run",
 		     "allow-new",
 		     "muted",
+		     "expression",
 		     "notes-only",
 		     "linear",
 		     "adopt-tempo",
@@ -220,6 +223,8 @@ run :: proc(args: []string) -> int {
 		     "one-shot-ticks",
 		     "expected-revision",
 		     "kind",
+		     "phase",
+		     "value",
 		     "style",
 		     "fields",
 		     "search",
@@ -296,6 +301,7 @@ run :: proc(args: []string) -> int {
 			     "key",
 			     "velocity",
 			     "duration",
+			     "value",
 			     "one-shot-ticks",
 			     "expected-revision":
 				n, ok := strconv.parse_int(v, 10)
@@ -737,7 +743,7 @@ run :: proc(args: []string) -> int {
 		}
 		batch["commands"] = json.Array{options}
 		options, method = batch, "apply"
-	case "track", "pattern", "note", "clip", "sound":
+	case "track", "pattern", "note", "clip", "sound", "expression":
 		if n < 3 || "id" in options {return usage(machine, "expected an action and positional ID")}
 		batch := edit_batch(&options)
 		id := pos[2]
@@ -808,6 +814,10 @@ run :: proc(args: []string) -> int {
 				for entry in strings.split(raw, ",") {append(&ids, entry)}
 				options["ids"] = ids
 			}
+		case "expression.insert", "expression.update", "expression.remove":
+			if n != 4 ||
+			   "pattern" in options {return usage(machine, "expected pattern and expression IDs")}
+			options["pattern"], options["id"] = id, pos[3]
 		case "note.insert", "note.update", "note.patch", "note.remove", "note.duration":
 			if n != 4 ||
 			   "pattern" in options {return usage(machine, "expected pattern and note IDs")}
@@ -966,6 +976,9 @@ execute :: proc(root, method: string, args: []byte, machine: bool) -> int {
 			"part" if parts == 1 else "parts",
 			obj["revision"].(i64),
 		)
+		if count, preserved := obj["expression_events"].(i64); preserved {
+			fmt.printf("Expression   %d events · key releases preserved for MIDI export\n", count)
+		}
 		if id, made := obj["sample"].(string); made {fmt.printf("Sound ID   %s\n", id)}
 		for part in obj["parts"].(json.Array) {
 			row := part.(json.Object)

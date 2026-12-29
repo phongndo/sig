@@ -160,6 +160,10 @@ Command :: union {
 	Pattern_Rename,
 	Pattern_Resize,
 	Pattern_Remove,
+	Expression_Insert,
+	Expression_Update,
+	Expression_Remove,
+	Expression_Import,
 	Note_Insert,
 	Note_Update,
 	Note_Patch,
@@ -272,27 +276,29 @@ travel :: proc(s: ^State, redo: bool, expected: Maybe(int), origin: string) -> s
 // Clone the editable arrays once per transaction. Tombstones keep note
 // indices stable across a batch. Compaction preserves tie order.
 Lane :: struct {
-	notes: [dynamic]model.Note,
-	by_id: map[string]int,
+	notes:      [dynamic]model.Note,
+	expression: [dynamic]model.Expression_Event,
+	by_id:      map[string]int,
 }
 Draft :: struct {
-	tempo:            int,
-	meter:            model.Meter,
-	tracks:           [dynamic]model.Track,
-	patterns:         [dynamic]model.Pattern,
-	clips:            [dynamic]model.Clip,
-	samples:          [dynamic]model.Sample,
-	routes:           [dynamic]model.Route,
-	effects:          [dynamic]model.Effect,
-	automation:       [dynamic]model.Automation_Lane,
-	plugin_presets:   [dynamic]model.Plugin_Preset,
-	submitted_points: int,
-	curve_buffers:    map[Curve_Key][]model.Automation_Point,
-	lanes:            map[string]^Lane,
-	allocated_notes:  int,
-	scanned_notes:    int,
-	audio:            map[string]model.Audio_Clip,
-	lookup:           Recording_Lookup,
+	tempo:                int,
+	meter:                model.Meter,
+	tracks:               [dynamic]model.Track,
+	patterns:             [dynamic]model.Pattern,
+	clips:                [dynamic]model.Clip,
+	samples:              [dynamic]model.Sample,
+	routes:               [dynamic]model.Route,
+	effects:              [dynamic]model.Effect,
+	automation:           [dynamic]model.Automation_Lane,
+	plugin_presets:       [dynamic]model.Plugin_Preset,
+	submitted_points:     int,
+	curve_buffers:        map[Curve_Key][]model.Automation_Point,
+	lanes:                map[string]^Lane,
+	allocated_notes:      int,
+	allocated_expression: int,
+	scanned_notes:        int,
+	audio:                map[string]model.Audio_Clip,
+	lookup:               Recording_Lookup,
 }
 
 add_lane :: proc(d: ^Draft, id: string, notes: []model.Note) -> bool {
@@ -341,6 +347,7 @@ apply :: proc(
 	for a in p.audio_clips {d.audio[a.id] = a}
 	for pat in p.patterns {
 		if !add_lane(&d, pat.id, pat.notes) {return "too many notes"}
+		if why := copy_expression(&d, pat.id, pat.expression); why != "" {return why}
 	}
 	for cmd, i in b.commands {
 		if err := edit(&d, cmd); err != "" {return fmt.aprintf("commands[%d]: %s", i, err)}
@@ -369,6 +376,7 @@ apply :: proc(
 			if n.id != "" {l.notes[end] = n; end += 1}
 		}
 		pat.notes = l.notes[:end]
+		pat.expression = l.expression[:]
 	}
 	regions := make([]model.Audio_Clip, len(d.audio))
 	count := 0
@@ -493,7 +501,10 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 	case Pattern_Clone:
 		i := model.index(d.patterns[:], c.source)
 		if i < 0 {return "unknown source pattern"}
-		return new_pattern(d, c.id, c.name, d.patterns[i].length, d.lanes[c.source].notes[:])
+		lane := d.lanes[c.source]
+		if why := new_pattern(d, c.id, c.name, d.patterns[i].length, lane.notes[:]);
+		   why != "" {return why}
+		return copy_expression(d, c.id, lane.expression[:])
 	case Pattern_Rename:
 		i := model.index(d.patterns[:], c.id)
 		if i < 0 {return "unknown pattern"}
@@ -516,6 +527,18 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		if i < 0 {return "unknown pattern"}
 		delete_key(&d.lanes, c.id)
 		ordered_remove(&d.patterns, i)
+	case Expression_Import:
+		return copy_expression(d, c.pattern, c.events)
+	case Expression_Insert, Expression_Update:
+		e, insert := cmd.(Expression_Insert)
+		if !insert {e = Expression_Insert(cmd.(Expression_Update))}
+		return set_expression(d, e, insert)
+	case Expression_Remove:
+		l := d.lanes[c.pattern]
+		if l == nil {return "unknown pattern"}
+		i := model.index(l.expression[:], c.id)
+		if i < 0 {return "unknown expression event"}
+		ordered_remove(&l.expression, i)
 	case Note_Insert, Note_Update:
 		n, insert := cmd.(Note_Insert)
 		if !insert {n = Note_Insert(cmd.(Note_Update))}

@@ -41,7 +41,7 @@ song :: proc(t: ^testing.T, root: string, frames: int) -> []byte {
 		meter       = {7, 8},
 		tracks      = []model.Track{{id = "src", name = "Source"}},
 		samples     = []model.Sample{{id = "src", name = "Pulse"}},
-		patterns    = []model.Pattern{{"p", "Note", 1, {{"n", "src", 0, 60, 127, 0}}}},
+		patterns    = []model.Pattern{{"p", "Note", 1, {{"n", "src", 0, 60, 127, 0}}, nil}},
 		clips       = []model.Clip{{"c", "src", "p", 0, false}},
 		effects     = []model.Effect{{id = "guard", kind = "limiter"}},
 	}

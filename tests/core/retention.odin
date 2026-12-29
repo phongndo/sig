@@ -63,6 +63,12 @@ r_collect_project_ptrs :: proc(out: ^[dynamic]rawptr, p: ^model.Project) {
 	for pat in p.patterns {
 		r_add_str(out, pat.id)
 		r_add_str(out, pat.name)
+		r_add_slice(out, pat.expression)
+		for e in pat.expression {
+			r_add_str(out, e.id)
+			r_add_str(out, e.kind)
+			r_add_str(out, e.phase)
+		}
 		r_add_slice(out, pat.notes)
 		for n in pat.notes {
 			r_add_str(out, n.id)
@@ -221,6 +227,7 @@ r_seed_rich_project :: proc(t: ^testing.T, root: string, note_count: int) {
 		session.Sound_Create{"lead", "Lead", model.SOUND_KEYS},
 		session.Sample_Loop{"kick", 32, 256},
 		session.Pattern_Create{"lane", "MainLane", 4},
+		session.Expression_Insert{"lane", "wheel", "bend", "attack", 120, 9200},
 		session.Pattern_Create{"tiny", "TinyPat", 1},
 		session.Clip_Insert{"c1", "drums", "lane", 0, nil},
 		session.Clip_Insert{"c2", "bass", "tiny", model.BAR, true},

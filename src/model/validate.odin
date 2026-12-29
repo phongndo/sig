@@ -89,11 +89,21 @@ validate :: proc(p: ^Project) -> string {
 			s.loop_end,
 		) {return "expected a loop of at least 32 source frames or 0,0 to disable"}
 	}
-	count := 0
+	count, events := 0, 0
 	for pattern in p.patterns {
 		if !valid_name(pattern.name) ||
 		   pattern.length < 1 ||
 		   pattern.length > MAX_TICK {return "invalid pattern name or length"}
+		if len(pattern.expression) > 0 {
+			events += len(pattern.expression)
+			if events > MAX_EXPRESSION_EVENTS {return "too many MIDI expression events"}
+			if !unique(pattern.expression) {return "invalid or duplicate expression ID"}
+			for e in pattern.expression {
+				if !valid_expression(e) ||
+				   e.tick >
+					   pattern.length {return "invalid expression event or tick outside pattern"}
+			}
+		}
 		count += len(pattern.notes)
 		if count > MAX_NOTES {return "too many notes"}
 		if !unique(pattern.notes) {return "invalid or duplicate note ID"}

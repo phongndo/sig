@@ -123,6 +123,8 @@ See [the document contract](project-format.md) for ranges and units.
 | pattern.clone | id, name, source |
 | pattern.rename | id, name |
 | pattern.resize | id, length (ticks) |
+| expression.insert, expression.update | pattern, id, kind, tick, value, phase (see [MIDI expression](#edit-midi-expression)) |
+| expression.remove | pattern, id |
 | note.insert, note.update | pattern, id, sample, tick, key, velocity, optional duration |
 | note.patch | pattern, id, at least one of sample, tick, key, velocity, duration |
 | note.transform | pattern, ids (string array), mode, amount, optional end_tick for legato |
@@ -680,10 +682,11 @@ is the original division. `source_end_tick` is the full file end in Sig's
 960 PPQ time, before bar padding or placement.
 
 Sig reads format 0 and 1 files in PPQ time with a single signature and
-constant tempo. It rounds absolute events to 960 PPQ, incorporates sustain pedal
-into durations, and assigns at least one tick to each note. Pitch bend,
-pressure, program changes, other expression and external instruments are
-not reproduced. The reader accepts up to 1 MiB, 131,072 events, 129
+constant tempo. It rounds absolute events to 960 PPQ and assigns at least
+one tick to each note. The default import bakes pedal sustain into note
+durations and skips the controllers. Use [`--expression`](#edit-midi-expression)
+to keep key releases and four controller types for export.
+The reader accepts up to 1 MiB, 131,072 events, 129
 source tracks including the conductor, 128 populated parts and 32,768 notes.
 Project limits still apply, including 32,768 notes across all patterns. The receipt's
 `commands` count includes one insert per note and can exceed 4,096 for
@@ -700,14 +703,70 @@ track. The conductor ends at the last placed pattern edge, preserving
 leading and trailing rests including empty or muted placements. Skipped
 recordings do not extend this time. Each populated track and sample pair
 exports as one part on the assigned track channel, including muted music.
-Parts can share a channel. Programs and controllers are omitted. A one-shot
+Parts without expression can share a channel. Programs are omitted. A one-shot
 uses a sixteenth by default, bounded by the pattern end. Use 1–3840 ticks
 to change that. Simultaneous same-pitch notes on the same part merge at
 maximum velocity and length. Later retriggers trim the preceding note.
 The response counts these resolutions in `overlaps`. The export limit
-is 131,072 expanded notes. Large exports can exceed the import limits.
+is 262,144 expanded events, counting two per note plus controllers and
+resets. Large exports can exceed the import limits.
 WAVs, routing, gain, effects and exact pattern
 linkage remain in Sig. MIDI interchange is intentionally lossy.
+
+## Edit MIDI expression
+
+Use `--expression` when preparing a performance for MIDI export. This keeps
+physical key releases, so pedaled chords may sound shorter on Sig's
+built-in instruments. They play the gates and ignore the controller stream.
+
+```sh
+sig midi import solo.mid --instrument midi --expression --dry-run --json
+sig midi import solo.mid --instrument midi --expression
+sig query expression --pattern midi-1-1 --start-tick 0 --end-tick 960
+sig expression insert midi-1-1 wheel --kind mod --tick 480 --value 56 --phase before
+sig expression update midi-1-1 wheel --kind mod --tick 510 --value 72 --phase before
+sig midi export --output expressive.mid
+sig expression remove midi-1-1 wheel
+```
+
+Use the pattern ID in your receipt. The receipt and each selected
+part report `expression_events`. The command count includes one extra
+operation per pattern with expression.
+
+| Kind | MIDI message | Values |
+| --- | --- | --- |
+| `sustain` | Damper pedal, CC64 | 0–127, down from 64 |
+| `mod` | Modulation wheel, CC1 | 0–127 |
+| `pressure` | Channel pressure | 0–127 |
+| `bend` | Pitch bend | 0–16,383, center 8,192 |
+
+Ticks are pattern-relative, including the endpoint. At each tick Sig
+orders `before` controllers, note releases, `attack` controllers, note
+attacks, then `after` controllers. Tied controllers in one phase keep
+insertion order. An update replaces the full event without changing its ID
+or order. Query rows use insertion order and include the zero-based `index`.
+Moving a clip moves its events. Linked clips share edits. Clones have
+independent events. Note-only transforms leave controllers in place.
+
+Export includes stored expression, even for muted parts or `--notes-only`.
+An open pedal closes at the source track end during import. At each clip
+end Sig resets any remaining non-neutral controllers after the old
+releases and before the next placement's attacks. The receiving
+instrument sets the pitch bend range.
+
+- Each controller-bearing file track and channel must contain notes.
+  Sig checks the whole source before filtering. It rejects controllers
+  interleaved between simultaneous attacks or between simultaneous releases
+  when 960 PPQ and the three phases cannot preserve that order.
+- Give an expressive track a channel of its own, use one sound on it and
+  keep expressive clips clear of other musical clips on that channel.
+  Each placed pattern with expression needs at least one note. Sig checks
+  these conditions on expressive import and export. If later edits create
+  a conflict, change the channel, separate the placements or remove
+  the events before exporting.
+- The source and project each allow 4,096 expression events, including
+  import cleanup. Program changes, polyphonic key pressure, other controller
+  curves, SysEx and plug-in state are outside this interchange format.
 
 ## User settings
 

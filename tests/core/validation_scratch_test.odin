@@ -21,6 +21,7 @@ validation_scratch :: proc(t: ^testing.T) {
 				"Source",
 				model.PPQ,
 				[]model.Note{{id = "n", sample = "s", key = 60, velocity = 100}},
+				nil,
 			},
 		},
 		clips          = []model.Clip{{id = "c", track = "a", pattern = "p"}},
@@ -86,7 +87,7 @@ dense_validation_scratch :: proc(t: ^testing.T) {
 		name        = "Take",
 		tempo_milli = 120000,
 		samples     = samples,
-		patterns    = []model.Pattern{{"p", "Part", len(notes), notes}},
+		patterns    = []model.Pattern{{"p", "Part", len(notes), notes, nil}},
 	}
 
 	for i in 0 ..< 3 {

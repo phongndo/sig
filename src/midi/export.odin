@@ -70,7 +70,7 @@ Lane_Span :: struct {
 //        that later onset's tick; each truncation adds 1 warning.
 //     3. Touching notes (prev.end == next.start) are not overlaps (0 warnings).
 // - At equal ticks, all Note Offs precede all Note Ons, then ascending key.
-// - Bounds: at most MAX_EVENTS (262144) expanded MIDI note events (131072
+// - Bounds: at most MAX_EVENTS (262144) expanded note and controller events (131072
 //   scheduled notes) and SMF 28-bit delta times (<= 268435455 ticks).
 encode :: proc(
 	p: ^model.Project,
@@ -206,6 +206,17 @@ encode :: proc(
 		i = j
 	}
 
+	streams, problem := expression_streams(
+		p,
+		clips,
+		track_index,
+		pattern_index,
+		spans[:],
+		MAX_EVENTS - 2 * raw_notes,
+		temp,
+	)
+	if problem != "" {return nil, 0, problem}
+
 	ntrks := 1 + len(spans)
 	if ntrks > 0xFFFF {
 		return nil, 0, "MIDI track count exceeds SMF 16-bit limit"
@@ -265,15 +276,8 @@ encode :: proc(
 		}
 		slice.sort_by(evs, compare_midi_event)
 
-		prev_tick := 0
-		for ev in evs {
-			delta := ev.tick - prev_tick
-			if !append_vlq(&buf, delta) {
-				return nil, 0, "MIDI delta time exceeds SMF 28-bit limit (268435455 ticks)"
-			}
-			status: byte = 0x90 if ev.kind == EVENT_NOTE_ON else 0x80
-			append(&buf, status | channel, ev.key, ev.velocity)
-			prev_tick = ev.tick
+		if !write_events(&buf, evs, streams[channel][:], channel) {
+			return nil, 0, "MIDI delta time exceeds SMF 28-bit limit (268435455 ticks)"
 		}
 
 		if !end_track(&buf, body_start) {

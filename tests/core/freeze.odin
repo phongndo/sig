@@ -157,7 +157,7 @@ freeze_dense_lane :: proc(t: ^testing.T) {
 	// Leave two other notes in source order, including the usual trigger ID.
 	notes[0] = {"freeze", "pad", 17, 54, 76, 19}
 	notes[4098] = {"pad", "pad", 0, 57, 79, 0}
-	p.patterns = {{"p", "Part", model.MAX_NOTES, notes}}
+	p.patterns = {{"p", "Part", model.MAX_NOTES, notes, nil}}
 	data, why := api.score_bytes(p, 0, "a", "", true)
 	if !testing.expect(
 		t,

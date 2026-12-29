@@ -231,6 +231,26 @@ encode_caps_and_errors :: proc(t: ^testing.T) {
 	over_undo := make([]store.Disk_Snapshot, store.MAX_ENCODE_CONTAINERS + 1)
 	reject_no_alloc(t, {schema = session.SCHEMA, undo = over_undo}, "undo > container cap")
 
+	// Exercise the encoder alone with empty snapshots as cheap padding.
+	// State plus head use 12 containers. Each snapshot adds 11, including
+	// the project meter and the reuse array. Fill the remainder with rows.
+	n :: (store.MAX_ENCODE_CONTAINERS - 12) / 11
+	pad :: store.MAX_ENCODE_CONTAINERS - 12 - n * 11
+	boundary := store.Disk_State {
+		schema = session.SCHEMA,
+		undo   = over_undo[:n / 2],
+		redo   = over_undo[n / 2:n],
+	}
+	boundary.redo[0].reuse = make([]store.Reuse, pad)
+	bytes, ok := store.encode(boundary)
+	if !testing.expect(t, ok && wire.safe(bytes)) {return}
+	// No string in this synthetic input contains a brace or bracket.
+	count := 0
+	for c in bytes {if c == '{' || c == '[' {count += 1}}
+	testing.expect_value(t, count, store.MAX_ENCODE_CONTAINERS)
+	boundary.project.tracks = []model.Track{{}}
+	reject_no_alloc(t, boundary, "one container over budget across both stacks")
+
 	huge_str := strings.repeat("a", store.MAX_ENCODE_BYTES + 1)
 	reject_no_alloc(t, {schema = session.SCHEMA, origin = huge_str}, "origin > byte cap")
 	reject_no_alloc(

@@ -367,6 +367,7 @@ history_trim_both_stacks_keeps_receipt :: proc(t: ^testing.T) {
 	too_large.tempo_milli = session.MAX_REVISION + 1
 	before, after := head, head
 	before.tempo_milli, after.tempo_milli = 119000, 121000
+	before.meter, after.meter = {7, 8}, {3, 4}
 	for keep in ([2]bool{false, true}) {
 		s := session.State {
 			schema   = session.SCHEMA,
@@ -388,7 +389,9 @@ history_trim_both_stacks_keeps_receipt :: proc(t: ^testing.T) {
 		testing.expect_value(t, h_json(loaded^), h_json(s))
 		testing.expect_value(t, session.travel(loaded, false, nil, "undo"), "")
 		testing.expect_value(t, loaded.project.tempo_milli, 119000)
+		testing.expect_value(t, loaded.project.meter, before.meter)
 		for _ in 0 ..< 2 {testing.expect_value(t, session.travel(loaded, true, nil, "redo"), "")}
 		testing.expect_value(t, loaded.project.tempo_milli, 121000)
+		testing.expect_value(t, loaded.project.meter, after.meter)
 	}
 }

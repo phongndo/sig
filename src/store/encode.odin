@@ -69,13 +69,15 @@ add_clamped :: proc(acc: ^int, delta: int) {
 
 @(private = "file")
 preflight_project :: proc(p: ^model.Project, containers, min_bytes, est: ^int) -> bool {
-	if !add_cap(containers, 8, MAX_ENCODE_CONTAINERS) {return false}
+	// Every head and snapshot has a project object, seven arrays and a meter object.
+	if !add_cap(containers, 9, MAX_ENCODE_CONTAINERS) {return false}
 	if !add_cap(containers, len(p.audio_clips), MAX_ENCODE_CONTAINERS) {return false}
 	add_clamped(est, len(p.audio_clips) * 240)
 	if !add_cap(containers, len(p.tracks), MAX_ENCODE_CONTAINERS) {return false}
 	if !add_cap(containers, len(p.clips), MAX_ENCODE_CONTAINERS) {return false}
 	if !add_cap(containers, len(p.samples), MAX_ENCODE_CONTAINERS) {return false}
 	if !add_cap(containers, len(p.routes), MAX_ENCODE_CONTAINERS) {return false}
+	// Each effect and pattern also owns a parameters or notes array.
 	if !add_cap(containers, len(p.effects), MAX_ENCODE_CONTAINERS) {return false}
 	if !add_cap(containers, len(p.effects), MAX_ENCODE_CONTAINERS) {return false}
 	if !add_cap(containers, len(p.patterns), MAX_ENCODE_CONTAINERS) {return false}
@@ -115,13 +117,14 @@ preflight_project :: proc(p: ^model.Project, containers, min_bytes, est: ^int) -
 
 @(private = "file")
 preflight_encode :: proc(d: ^Disk_State) -> (int, bool) {
-	containers := 3
+	containers := 3 // State object and both history arrays.
 	min_bytes := 0
 	if !add_cap(&min_bytes, len(d.origin), MAX_ENCODE_BYTES) {return 0, false}
 	if !add_cap(&min_bytes, len(d.request_id), MAX_ENCODE_BYTES) {return 0, false}
 	est := 256 + len(d.origin) + len(d.request_id)
 	if !preflight_project(&d.project, &containers, &min_bytes, &est) {return 0, false}
 	for stack in ([2][]Disk_Snapshot{d.undo, d.redo}) {
+		// Each snapshot contributes its own object and reuse array.
 		if !add_cap(&containers, len(stack), MAX_ENCODE_CONTAINERS) {return 0, false}
 		if !add_cap(&containers, len(stack), MAX_ENCODE_CONTAINERS) {return 0, false}
 		for &snap in stack {

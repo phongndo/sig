@@ -29,19 +29,57 @@ tempo_instrument_clock :: proc(t: ^testing.T) {
 		testing.expect_value(t, h.tempo_span(c, sample - 1, 48000, 128), 1)
 		testing.expect_value(t, h.tempo_span(c, sample, 48000, 128), 128)
 	}
+	changes := [][2]u32 {
+		{3, 9 << 16 | 16},
+		{4, 15 << 16 | 4},
+		{7, 13 << 16 | 16},
+		{5280, 9 << 16 | 8},
+	}
+	grid, valid := h.instrument_meters({13, 8}, changes)
+	if !testing.expect(t, valid) {return}
+	changes[0] = {4, 9 << 16 | 16}
+	_, repeated := h.instrument_meters({13, 8}, changes)
+	changes[0] = {3, 9 << 16 | 3}
+	_, malformed := h.instrument_meters({13, 8}, changes)
+	testing.expect(t, !repeated && !malformed && model.valid_meters(grid))
+	for sample in ([?]int{75, 125, 275, 62675, 105735, 213735}) {
+		testing.expect_value(t, h.tempo_span(c, sample - 1, 48000, 128, grid), 1)
+	}
+	testing.expect_value(t, h.tempo_span(c, 75, 48000, 128, grid), 50)
+	// At 400 BPM and 8 kHz, a tick spans 5/4 frames. An entire map
+	// of one-tick pickups must progress by one or two frames per call.
+	dense := make([][2]u32, model.MAX_METER_POINTS + 1)
+	for &point, i in dense {point = {u32(i + 1), u32(3 + i % 2) << 16 | 4}}
+	_, overflow := h.instrument_meters({4, 4}, dense)
+	testing.expect(t, !overflow)
+	tiny, accepted := h.instrument_meters({4, 4}, dense[:model.MAX_METER_POINTS])
+	if !testing.expect(t, accepted) {return}
+	frame := 0
+	for i in 1 ..= model.MAX_METER_POINTS {
+		frame += h.tempo_span({base_milli = 400000}, frame, 8000, 1024, tiny)
+		if !testing.expect_value(t, frame, (5 * i + 2) / 4) {return}
+	}
 }
 
 // A live child receives the map once. The tempo change hits the same
 // frame as CC1. The loop and change then recur mid-block. No device I/O.
 @(private = "file")
-tempo_child :: proc(t: ^testing.T, root, kind, path, id: string, bar_loop := false) {
+tempo_child :: proc(
+	t: ^testing.T,
+	root, kind, path, id: string,
+	bar_loop := false,
+	mixed := false,
+) {
 	cli, ok := os.lookup_env("SIG_LISTEN_TEST_CLI", context.allocator)
 	if !ok || cli == "" {return}
+	meters: [][2]u32
+	if mixed {meters = {{3, 9 << 16 | 16}, {4, 15 << 16 | 4}, {7, 13 << 16 | 16}, {5280, 9 << 16 | 8}}}
 	region, created := m.create(
 		128,
 		120000,
 		{{10, 0.25}},
-		meter = {11, 8},
+		meter = {13 if mixed else 11, 8},
+		meters = meters,
 		tempos = {{3, 60000}, {7, 150000}, {5280, 120000}},
 	)
 	if !testing.expect(t, created) {return}
@@ -83,7 +121,7 @@ tempo_child :: proc(t: ^testing.T, root, kind, path, id: string, bar_loop := fal
 }
 
 @(private = "file")
-tempo_rehearsal :: proc(t: ^testing.T, root, kind, path, id: string) {
+tempo_rehearsal :: proc(t: ^testing.T, root, kind, path, id: string, mixed := false) {
 	p := model.Project {
 		name         = "Song",
 		meter        = {11, 8},
@@ -106,10 +144,16 @@ tempo_rehearsal :: proc(t: ^testing.T, root, kind, path, id: string) {
 		},
 		clips        = {{"c", "lead", "p", 0, false}},
 	}
+	if mixed {
+		p.meter = {13, 8}
+		p.meter_points = {{3, 9, 16, 0}, {4, 15, 4, 0}, {7, 13, 16, 0}, {5280, 9, 8, 0}}
+		testing.expect(t, model.index_meters(model.meter_map(&p)))
+	}
 	testing.expect(t, model.index_tempos(model.clock(&p)))
 	s, issue := h.plan_rehearsal(&p, root, "lead", "m", 48000)
 	if !testing.expect_value(t, issue, "") {return}
 	p.tempo_points[0].tempo_milli = 0
+	if mixed {p.meter_points[0].numerator = 1}
 	inst, why := h.open(kind, path, id, live = true)
 	if !testing.expect_value(t, why, "") {return}
 	defer h.close(inst)
@@ -166,6 +210,8 @@ tempo_native_clock :: proc(t: ^testing.T) {
 		tempo_rehearsal(t, root, kind, fh.path, id)
 		tempo_child(t, root, kind, fh.path, id)
 		tempo_child(t, root, kind, fh.path, id, bar_loop = true)
+		tempo_rehearsal(t, root, kind, fh.path, id, mixed = true)
+		tempo_child(t, root, kind, fh.path, id, bar_loop = true, mixed = true)
 	}
 	invalid := `{"version":3,"tempo_milli":120000,"tempo_points":[{"tick":7,"tempo_milli":80000},{"tick":3,"tempo_milli":60000}]}`
 	testing.expect(t, os.write_entire_file(score, transmute([]byte)invalid) == nil)

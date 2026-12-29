@@ -111,11 +111,14 @@ track_position :: proc(project: ^model.Project, rate: int) -> Position {
 	// A listener can outlive the source document.
 	timeline := model.clock(project)
 	if len(timeline.points) > 0 {timeline.points = slice.clone(timeline.points)}
+	grid := model.meter_map(project)
+	if len(grid.points) > 0 {grid.points = slice.clone(grid.points)}
 	return {
 		tempo_milli = project.tempo_milli,
 		timeline = timeline,
+		grid = grid,
 		tempo = f64(project.tempo_milli) / 1000,
-		meter = project.meter,
+		meter = grid.base,
 		rate = f64(rate),
 	}
 }
@@ -279,6 +282,7 @@ stage_bounce :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
 			int(origin.frame) + pos,
 			src.rate,
 			min(BLOCK_FRAMES, total - pos),
+			origin.grid,
 		)
 		// Cut before the entire group containing the first excess event.
 		// The preflight above guarantees forward progress even on a chord.

@@ -42,6 +42,10 @@ stream_instrument :: proc(p: ^m.Page, format, path, id, state, staged: string) -
 	   n_points > len(p.tempos) {return "Invalid instrument tempo map"}
 	timeline, valid := host.instrument_clock(p.tempo_milli, p.tempos[:n_points])
 	if !valid {return "Invalid instrument tempo map"}
+	n_meters := p.meter_count
+	if n_meters < 0 || n_meters > len(p.meters) {return "Invalid instrument meter map"}
+	grid, valid_grid := host.instrument_meters(meter, p.meters[:n_meters])
+	if !valid_grid {return "Invalid instrument meter map"}
 	inst, reason := host.open(format, path, id, state, live = true)
 	if reason != "" {return reason}
 	defer host.close(inst)
@@ -53,7 +57,7 @@ stream_instrument :: proc(p: ^m.Page, format, path, id, state, staged: string) -
 	if why := host.prepare_live(inst, m.RATE, m.BLOCK, initial[:n]); why != "" {return why}
 	if inst.latency > m.RATE * 10 {return "Instrument delay exceeds ten seconds"}
 	sync.atomic_store(&p.progress, 1)
-	if why := instrument_blocks(p, inst, meter, timeline); why != "" {return why}
+	if why := instrument_blocks(p, inst, grid, timeline); why != "" {return why}
 	if !p.capture {return ""}
 	count := p.final_count
 	if count < 0 || count > len(initial) {return "Invalid saved instrument controls"}
@@ -65,7 +69,7 @@ stream_instrument :: proc(p: ^m.Page, format, path, id, state, staged: string) -
 instrument_blocks :: proc(
 	p: ^m.Page,
 	inst: ^host.Instance,
-	meter: [2]int,
+	grid: host.Song_Meter,
 	timeline: host.Song_Clock,
 ) -> string {
 	keys: m.Keys
@@ -134,7 +138,7 @@ instrument_blocks :: proc(
 			changes[:n],
 			frame,
 			timeline,
-			meter,
+			grid,
 			motion,
 		); why != "" {return why}
 		if frame == 0 {sync.atomic_store(&p.latency, u32(inst.latency))}
@@ -163,7 +167,7 @@ instrument_spans :: proc(
 	changes: []host.Setting,
 	frame: int,
 	timeline: host.Song_Clock,
-	meter: [2]int,
+	grid: host.Song_Meter,
 	motion: m.Motion,
 ) -> string {
 	s := motion
@@ -171,7 +175,7 @@ instrument_spans :: proc(
 	for at := 0; at < m.BLOCK; {
 		n := m.BLOCK - at
 		if s.playing {
-			n = host.tempo_span(timeline, s.frame, m.RATE, min(n, s.end - s.frame))
+			n = host.tempo_span(timeline, s.frame, m.RATE, min(n, s.end - s.frame), grid)
 		}
 		if n <= 0 {return "Invalid live transport position"}
 		last := first
@@ -181,7 +185,7 @@ instrument_spans :: proc(
 		}
 		song := host.Song_Time {
 			frame   = s.frame,
-			meter   = meter,
+			meter   = {grid.base.numerator, grid.base.denominator},
 			playing = s.playing,
 		}
 		if s.loop {song.cycle = {s.start, s.end}}
@@ -199,6 +203,7 @@ instrument_spans :: proc(
 			f64(timeline.base_milli) / 1000,
 			song,
 			timeline,
+			grid,
 		); why != "" {return why}
 		at += n
 		first = last

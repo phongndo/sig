@@ -15,13 +15,14 @@ Clip_Score :: struct {
 	notes:                           []Score_Note,
 	meter:                           Meter,
 	tempo_points:                    []Tempo_Point `json:",omitempty"`,
+	meter_points:                    []Meter_Point `json:",omitempty"`,
 }
 
 MAX_SCORE_NOTES :: MAX_NOTES
 MAX_SCORE_BYTES :: 4 << 20
 
 validate_score :: proc(s: ^Clip_Score) -> string {
-	if (s.version < 1 || s.version > 3) ||
+	if (s.version < 1 || s.version > 4) ||
 	   s.revision < 0 ||
 	   !valid_id(s.clip) ||
 	   s.whole_pattern != (s.sample == "") ||
@@ -32,8 +33,14 @@ validate_score :: proc(s: ^Clip_Score) -> string {
 	if (s.version == 1 && s.meter != {}) || (s.version >= 2 && !valid_meter(s.meter)) {
 		return "invalid score time signature"
 	}
-	if (s.version == 3) != (len(s.tempo_points) > 0) ||
-	   (s.version == 3 && !valid_clock({s.tempo_milli, s.tempo_points})) {
+	// Version 4 always carries meter changes. Its tempo may be constant.
+	if (s.version == 4) != (len(s.meter_points) > 0) ||
+	   (s.version == 4 && !valid_meters({s.meter, s.meter_points})) {
+		return "invalid score meter map"
+	}
+	if (s.version < 3 && len(s.tempo_points) > 0) ||
+	   (s.version == 3 && len(s.tempo_points) == 0) ||
+	   (len(s.tempo_points) > 0 && !valid_clock({s.tempo_milli, s.tempo_points})) {
 		return "invalid score tempo map"
 	}
 	if s.tempo_milli < 20_000 ||
@@ -92,6 +99,12 @@ clip_score :: proc(
 		s.version = 3
 		s.tempo_points = make([]Tempo_Point, len(p.tempo_points))
 		copy(s.tempo_points, p.tempo_points)
+	}
+	if len(p.meter_points) > 0 {
+		if !valid_meters(meter_map(p)) {return {}, "invalid score meter map"}
+		s.version = 4
+		s.meter_points = make([]Meter_Point, len(p.meter_points))
+		copy(s.meter_points, p.meter_points)
 	}
 	notes := make([]Score_Note, min(len(pattern.notes), MAX_SCORE_NOTES))
 	count := 0

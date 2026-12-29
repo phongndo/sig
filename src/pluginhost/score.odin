@@ -31,6 +31,9 @@ read_score :: proc(
 	}
 	tempo := model.Clock{score.tempo_milli, score.tempo_points}
 	if !model.index_tempos(tempo) {return {}, nil, 0, "invalid score tempo map"}
+	if !model.index_meters(
+		{score.meter, score.meter_points},
+	) {return {}, nil, 0, "invalid score meter map"}
 	if why = model.validate_score(&score); why != "" {return {}, nil, 0, why}
 	first := model.frame(score.start_tick, tempo, rate)
 	frames = model.frame(score.start_tick + score.length, tempo, rate) - first
@@ -64,6 +67,9 @@ Position :: struct {
 	meter:                   model.Meter,
 	start_tick, tempo_milli: int,
 	timeline:                model.Clock,
+	grid:                    model.Meter_Map,
+	bar_number:              int, // zero-based
+	bar_start:               f64, // quarters from project zero
 }
 
 @(private)
@@ -76,6 +82,7 @@ score_position :: proc(score: ^model.Clip_Score, rate: int) -> Position {
 		start_tick = score.start_tick,
 		tempo_milli = score.tempo_milli,
 		timeline = tempo,
+		grid = {score.meter, score.meter_points},
 		frame = i64(model.frame(score.start_tick, tempo, rate)),
 		beat = f64(score.start_tick) / model.PPQ,
 		rate = f64(rate),
@@ -91,8 +98,21 @@ at_frame :: proc(origin: Position, offset: int) -> Position {
 	pos.frame += i64(offset)
 	pos.continuous = pos.frame
 	pos.meter = model.resolved_meter(origin.meter)
-	if len(origin.timeline.points) > 0 {
-		pos.beat, pos.tempo = mapped_time(origin.timeline, int(pos.frame), int(pos.rate))
+	if len(origin.timeline.points) > 0 || len(origin.grid.points) > 0 {
+		tick: int
+		pos.beat, pos.tempo, tick = mapped_time(origin.timeline, int(pos.frame), int(pos.rate))
+		if len(origin.grid.points) > 0 {
+			bar := model.bar_at(origin.grid, tick)
+			pos.meter, pos.bar_number = bar.meter, bar.number - 1
+			pos.bar_start = f64(bar.start) / model.PPQ
+			if tick == model.MAX_TICK {
+				// Tails can ring past the last editable tick.
+				width := f64(model.bar_ticks(bar.meter)) / model.PPQ
+				extra := int((pos.beat - pos.bar_start) / width)
+				pos.bar_number += extra
+				pos.bar_start += f64(extra) * width
+			}
+		}
 	} else if origin.tempo_milli == 0 {
 		pos.beat += f64(offset) * pos.tempo / (60 * pos.rate)
 	} else {
@@ -112,6 +132,10 @@ clap_transport :: proc(pos: Position) -> clap.Event_Transport {
 	quarters := i64(math.round(pos.beat * FACTOR))
 	bar_length := i64(pos.meter.numerator) * 4 * FACTOR / i64(pos.meter.denominator)
 	bar := quarters / bar_length
+	start := bar * bar_length
+	if len(pos.grid.points) > 0 {
+		bar, start = i64(pos.bar_number), i64(math.round(pos.bar_start * FACTOR))
+	}
 	clock := clap.Event_Transport {
 		header = {size = size_of(clap.Event_Transport), type = clap.EVENT_TRANSPORT},
 		// tempo, beats and seconds timelines, time signature, playing
@@ -119,7 +143,7 @@ clap_transport :: proc(pos: Position) -> clap.Event_Transport {
 		song_pos_beats = quarters,
 		song_pos_seconds = i64(math.round(f64(pos.frame) * FACTOR / pos.rate)),
 		bar_number = i32(bar),
-		bar_start = bar * bar_length,
+		bar_start = start,
 		tempo = pos.tempo,
 		tsig_num = u16(pos.meter.numerator),
 		tsig_denom = u16(pos.meter.denominator),
@@ -137,8 +161,8 @@ clap_transport :: proc(pos: Position) -> clap.Event_Transport {
 
 @(private)
 beat_at :: proc(pos: Position, frame: int) -> f64 {
-	if len(pos.timeline.points) > 0 {
-		beat, _ := mapped_time(pos.timeline, frame, int(pos.rate))
+	if len(pos.timeline.points) > 0 || len(pos.grid.points) > 0 {
+		beat, _, _ := mapped_time(pos.timeline, frame, int(pos.rate))
 		return beat
 	}
 	// The project tempo is integral in milli-BPM. Form one ratio so

@@ -107,7 +107,7 @@ prepare_listener :: proc(
 listen_native :: proc(s: ^Listener, limit: int, settings: []Setting) -> (int, string) {
 	n := limit
 	if s.score == nil || s.pos < s.score.length {
-		n = tempo_span(s.clock.timeline, s.pos, int(s.clock.rate), n)
+		n = tempo_span(s.clock.timeline, s.pos, int(s.clock.rate), n, s.clock.grid)
 	}
 	inst := s.inst
 	packet: []Event

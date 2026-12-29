@@ -83,8 +83,10 @@ A separate process runs one instrument at 48 kHz. It sends the project
 tempo, meter, play state and song position to the plug-in. While paused
 or counting in, the song position stays put and the instrument keeps
 processing keys, pedals and releases. The worker splits its 128-frame
-blocks exactly at a loop wrap or the end of playback. A seek affects
-the next unrendered audio. Frames already in the queue still play out.
+blocks at tempo and time signature changes, loop wraps and the end of
+playback. Changes take effect on the first sample at that position.
+A seek affects the next unrendered audio. Frames already in the queue
+still play out.
 
 Sig checks the plug-in delay again after the first processing call,
 before publishing any audio or recording a take. A VST3 requesting a
@@ -554,9 +556,15 @@ sig --project Song.sigproj undo
 Replace `--sample pluck` with `--whole-pattern` in both project commands to
 render every lane. A version 2 JSON score contains `version`, `revision`,
 `clip`, `sample`, `whole_pattern`, `tempo_milli`, `meter`, `start_tick`, `length`
-and `notes`. The meter is the project signature, for example
+and `notes`. The meter is the starting signature, for example
 `{"numerator":7,"denominator":8}`. Version 1 scores omit the meter and
-still bounce in 4/4. Each note has tick, duration, key and velocity.
+still bounce in 4/4. Version 3 adds `tempo_points`. Version 4 includes
+`meter_points` and, if the tempo changes, `tempo_points` too. Each list
+holds up to 4,096 changes in ascending project tick order, including
+changes before the clip. A meter change contains `tick`, `numerator`
+and `denominator`. A tempo change contains `tick` and `tempo_milli`.
+
+Each note has a clip-relative tick, duration, key and velocity.
 The score uses 960 ticks per quarter, 1–32,768 notes and at most 4 MiB.
 It contains no paths or plug-in settings. Audio clips have no instrument
 score. Their sample triggers represent recorded audio.
@@ -620,6 +628,8 @@ before trying again.
   inactive. Both hosts send the score tempo, time signature, absolute
   position and start of the current bar. Musical positions count quarter
   notes from the start of the project, so a bar of 7/8 spans 3.5 quarters.
+  Each time signature change starts a new bar and can shorten the previous
+  one. Both hosts report the actual downbeat position even after a pickup.
   CLAP also receives a zero-based bar number. Standalone notes and WAV
   bounces start at zero in 4/4 at 120 BPM. A plug-in requiring
   additional host services, messages, UI or a loaded library may fail or

@@ -133,6 +133,7 @@ plan_rehearsal :: proc(
 ) {
 	if project == nil {return nil, "Missing project"}
 	if !model.valid_clock(model.clock(project)) {return nil, "Invalid project tempo map"}
+	if !model.valid_meters(model.meter_map(project)) {return nil, "Invalid project meter map"}
 	if expected, ok := expected_meter.?; ok {
 		meter := model.resolved_meter(project.meter)
 		if meter.numerator != expected[0] ||

@@ -318,7 +318,7 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 	clock_fields :: 1 << 17 | 1 << 9 | 1 << 10 | 1 << 11 | 1 << 13
 	if clock.flags & clock_fields != clock_fields {return 1}
 	playing := clock.flags & 2 != 0
-	mapped := clock.numerator == 11 && rate == 48000
+	mapped := fixture.mapped_signature(int(clock.numerator)) && rate == 48000
 	delayed := armed && fixture.listening(&timing, clock.tempo)
 	scheduled :=
 		armed &&
@@ -326,8 +326,7 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 		clock.denominator == 8 &&
 		(clock.tempo == 100 || clock.tempo == 120)
 	if mapped {
-		if clock.denominator != 8 ||
-		   armed && clock.continuous_frame != frame ||
+		if armed && clock.continuous_frame != frame ||
 		   !fixture.tempo_map(
 				   frame,
 				   clock.project_frame,
@@ -339,6 +338,8 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 				   clock.cycle_end,
 				   playing,
 				   clock.flags & 4 != 0,
+				   int(clock.numerator),
+				   int(clock.denominator),
 			   ) {return 1}
 		scheduled = armed && clock.flags & 4 == 0
 	} else if armed {
@@ -446,13 +447,18 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 			event: v.Event
 			if ev.get(list, index, &event) != 0 ||
 			   event.offset < at ||
-			   event.offset >= data.frames ||
-			   abs(
-				   event.beat -
-				   beat -
-				   (f64(event.offset) * clock.tempo / (60 * rate) if playing else 0),
-			   ) >
-				   1e-9 {return 1}
+			   event.offset >= data.frames {return 1}
+			expected := beat
+			if playing {
+				if mapped && clock.tempo == 128 {
+					// All events in the fractional pickup score are on ticks.
+					f := clock.project_frame + i64(event.offset)
+					expected = f64((16 * f + 7) / 375) / 960
+				} else {
+					expected += f64(event.offset) * clock.tempo / (60 * rate)
+				}
+			}
+			if abs(event.beat - expected) > 1e-9 {return 1}
 			for at < event.offset {
 				out[0][at] = velocity
 				at += 1

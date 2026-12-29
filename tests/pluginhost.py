@@ -325,13 +325,54 @@ def lane_print(root, kind, path, tone_id):
     assert "10 minutes" in result["error"]["message"] and not bad.exists()
 
 
-def tempo_song(root, kind, path, tone_id):
+def meter_score(folder, kind, path, tone_id, doc):
+    # A v4 score can use a constant tempo. At 128 BPM one tick lasts
+    # 375/16 frames. Tick 1 is frame 23 and tick 9 is frame 211. At
+    # tick 3 a release and 511 attacks land on a one-tick bar together.
+    src, out = folder / "chord.json", folder / "chord.wav"
+    notes = [dict(tick=1, duration=1, key=65, velocity=127)]
+    notes += [dict(tick=2, duration=1, key=60, velocity=127)] * 511
+    score = dict(doc, tempo_milli=128000, length=8, notes=notes)
+    del score["tempo_points"]
+    cmd = [
+        kind,
+        "bounce",
+        path,
+        "--plugin-id",
+        tone_id,
+        "--set",
+        "10=0.001953125",
+        "--score",
+        src,
+        "--rate",
+        "48000",
+        "--output",
+        out,
+    ]
+    points = score["meter_points"]
+    for bad in (
+        dict(doc, version=3),
+        dict(score, meter_points=[]),
+        dict(score, meter_points=[points[0], points[0]]),
+        dict(score, meter_points=[dict(points[0], denominator=3)]),
+        dict(score, meter_points=[dict(points[0], tick=i + 1) for i in range(4097)]),
+    ):
+        src.write_text(json.dumps(bad))
+        run(*cmd, code=1)
+        assert not out.exists()
+    src.write_text(json.dumps(score))
+    run(*cmd)
+    amplitudes = [0] * 24 + [64] * 23 + [32704] * 24 + [0] * 117
+    assert read(out, 48000, 188) == [(v, -v // 2) for v in amplitudes]
+
+
+def tempo_song(root, kind, path, tone_id, *, mixed=False):
     from query import mcp
 
-    # At 48 kHz this reserved 11/8 fixture checks the host's meter, beat,
+    # At 48 kHz these reserved fixtures check the host's meter, beat,
     # bar position and tempo on every call. Both processors delay by 512
     # frames, longer than the first two spans together, and add 3 silent frames.
-    folder = root / f"Mapped {kind}"
+    folder = root / f"Mixed {kind}" if mixed else root / f"Mapped {kind}"
     folder.mkdir()
     project = folder / "Song.sigproj"
     run("new", project)
@@ -367,8 +408,15 @@ def tempo_song(root, kind, path, tone_id):
         call("preset", "import", state, "--id", preset)
 
     points = [dict(tick=t, tempo_milli=b) for t, b in [(3, 60000), (7, 150000), (5280, 120000)]]
-    meter = dict(numerator=11, denominator=8)
+    meter = dict(numerator=13 if mixed else 11, denominator=8)
+    changes = []
+    if mixed:
+        changes = [
+            dict(tick=t, numerator=n, denominator=d)
+            for t, n, d in [(3, 9, 16), (4, 15, 4), (7, 13, 16), (5280, 9, 8)]
+        ]
     rev = edit(
+        *[dict(op="meter.set", **item) for item in changes],
         dict(op="project.meter", **meter),
         dict(op="project.tempo", tempo_milli=120000),
         *(dict(op="tempo.set", **point) for point in points),
@@ -392,7 +440,12 @@ def tempo_song(root, kind, path, tone_id):
     score, part = folder / "part.json", folder / "part.wav"
     call("sample", "score", "a", "--sample", "m", "--output", score)
     doc = json.loads(score.read_bytes())
-    assert doc["version"] == 3 and doc["meter"] == meter and doc["tempo_points"] == points
+    assert doc["meter"] == meter and doc["tempo_points"] == points
+    if mixed:
+        assert doc["version"] == 4 and doc["meter_points"] == changes
+        meter_score(folder, kind, path, tone_id, doc)
+    else:
+        assert doc["version"] == 3 and "meter_points" not in doc
     bounce = [kind, "bounce", path]
     report = call(
         *bounce, "--preset", "soft", "--score", score, "--rate", "48000", "--output", part
@@ -439,10 +492,15 @@ def tempo_song(root, kind, path, tone_id):
             assert overview[table][0]["state"] == state
 
     status("ready")
-    for change in (
-        dict(op="tempo.remove", tick=7),
-        dict(note(67, 2, 5), op="note.update"),
-    ):
+    edits = (
+        [dict(op="meter.remove", tick=4)]
+        if mixed
+        else [
+            dict(op="tempo.remove", tick=7),
+            dict(note(67, 2, 5), op="note.update"),
+        ]
+    )
+    for change in edits:
         edit(change)
         status("stale")
         rejected = folder / "rejected.wav"
@@ -1125,6 +1183,7 @@ def exercise(root, kind, path):
     track_print(root, kind, path, tone_id)
     lane_print(root, kind, path, tone_id)
     tempo_song(root, kind, path, tone_id)
+    tempo_song(root, kind, path, tone_id, mixed=True)
     short_mix(root, kind, path)
     initial_timing(root, kind, path, tone_id)
     dense_scores(root, kind, path, tone_id)

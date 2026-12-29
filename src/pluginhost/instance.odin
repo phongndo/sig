@@ -338,6 +338,20 @@ process :: proc(
 				}
 			}
 		}
+		bar_start := -1.0
+		if len(pos.grid.points) > 0 {
+			bar_start = pos.bar_start
+			// Quantized note edges must agree with the block clock even
+			// when a tick falls between samples. Reuse the beat for ties.
+			beat, offset := pos.beat, i32(0)
+			for &note in notes[:n] {
+				if !pos.paused && note.offset != offset {
+					offset = note.offset
+					beat = beat_at(pos, int(pos.frame) + int(offset))
+				}
+				note.beat = beat
+			}
+		}
 		p.transport.tempo = pos.tempo
 		p.transport.numerator = i32(pos.meter.numerator)
 		p.transport.denominator = i32(pos.meter.denominator)
@@ -348,7 +362,16 @@ process :: proc(
 		p.transport.flags &~= 1 << 1 | 1 << 2 | 1 << 12
 		if !pos.paused {p.transport.flags |= 1 << 1}
 		if pos.cycle[1] > pos.cycle[0] {p.transport.flags |= 1 << 2 | 1 << 12}
-		ok := vst.process(p, input, output, notes[:n], pos.beat, settings, inst.vst_midi[:mapped])
+		ok := vst.process(
+			p,
+			input,
+			output,
+			notes[:n],
+			pos.beat,
+			settings,
+			inst.vst_midi[:mapped],
+			bar_start,
+		)
 		if !ok && inst.live {
 			inst.live_error = .VST3_Restart if vst.reopen_requested(p) else .VST3_Process
 		}

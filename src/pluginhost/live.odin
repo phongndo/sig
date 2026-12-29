@@ -174,11 +174,13 @@ process_instrument :: proc(
 	tempo: f64,
 	song: Song_Time,
 	timeline: Song_Clock = {},
+	grid: Song_Meter = {},
 ) -> string {
 	clock := song
 	origin := Position {
 		tempo    = tempo,
 		timeline = timeline,
+		grid     = grid,
 	}
 	if !process_live_at(inst, input, output, events, settings, frame, origin, &clock) {
 		return "Invalid instrument" if inst == nil else live_error_message(inst.live_error)
@@ -241,15 +243,16 @@ process_live_at :: proc(
 		return reject_live(inst, .Bad_Block)
 	}
 	offset := frame
-	if song != nil && len(origin.timeline.points) > 0 {
+	mapped := len(origin.timeline.points) > 0 || len(origin.grid.points) > 0
+	if song != nil && mapped {
 		offset = song.frame
 	}
 	pos := at_frame(origin, offset)
 	if song != nil {
 		pos.continuous = i64(frame)
 		pos.frame = i64(song.frame)
-		if len(origin.timeline.points) == 0 {pos.beat = beat_at(pos, song.frame)}
-		pos.meter = {song.meter[0], song.meter[1]}
+		if !mapped {pos.beat = beat_at(pos, song.frame)}
+		if len(origin.grid.points) == 0 {pos.meter = {song.meter[0], song.meter[1]}}
 		pos.paused = !song.playing
 		pos.cycle = song.cycle
 	}

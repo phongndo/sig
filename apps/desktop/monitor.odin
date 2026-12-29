@@ -216,6 +216,12 @@ monitor_start_or_stop :: proc(e: ^Editor, audition: bool) {
 		tempos = make([][2]u32, len(points), context.temp_allocator)
 		for p, i in points {tempos[i] = {u32(p.tick), u32(p.tempo_milli)}}
 	}
+	#assert(bridge.MAX_METERS == model.MAX_METER_POINTS)
+	meters: [][2]u32
+	if changes := e.current.project.meter_points; !audition && len(changes) > 0 {
+		meters = make([][2]u32, len(changes), context.temp_allocator)
+		for p, i in changes {meters[i] = {u32(p.tick), u32(p.numerator) << 16 | u32(p.denominator)}}
+	}
 	region, ok := bridge.create(
 		size,
 		e.current.project.tempo_milli,
@@ -223,6 +229,7 @@ monitor_start_or_stop :: proc(e: ^Editor, audition: bool) {
 		audition,
 		{meter.numerator, meter.denominator},
 		tempos,
+		meters,
 	)
 	if !ok {
 		notice(&b.status, "Cannot prepare plug-in audio", true)

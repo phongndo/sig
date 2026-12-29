@@ -195,6 +195,7 @@ process :: proc(
 	beat := -1.0,
 	settings: []Setting = nil,
 	midi: []Midi_Event = nil,
+	bar_start := -1.0,
 ) -> bool {
 	if inst == nil ||
 	   !inst.processing ||
@@ -211,9 +212,13 @@ process :: proc(
 	t := &inst.transport
 	beats_per_frame := t.tempo / (60 * t.rate)
 	t.beat = beat if beat >= 0 else f64(t.project_frame) * beats_per_frame
-	// VST3 reports both musical positions in quarters, even in e.g. 7/8.
-	quarters_per_bar := f64(t.numerator) * 4 / f64(t.denominator)
-	t.bar = f64(i64(t.beat / quarters_per_bar)) * quarters_per_bar
+	// VST3 reports both musical positions in quarters. A supplied bar
+	// start and note positions come from the host's indexed mixed grid.
+	t.bar = bar_start
+	if bar_start < 0 {
+		quarters_per_bar := f64(t.numerator) * 4 / f64(t.denominator)
+		t.bar = f64(i64(t.beat / quarters_per_bar)) * quarters_per_bar
+	}
 	t.flags |= 1 << 11
 	// The song clock holds during monitoring at rest. Continuous DSP
 	// sample time still advances through pauses, loops and seeks.
@@ -222,7 +227,7 @@ process :: proc(
 		if e.offset < 0 ||
 		   int(e.offset) >= n ||
 		   (i > 0 && e.offset < events[i - 1].offset) {return false}
-		e.beat = t.beat + f64(e.offset) * beats_per_frame
+		if bar_start < 0 {e.beat = t.beat + f64(e.offset) * beats_per_frame}
 	}
 	for e, i in midi {
 		if e.offset < 0 ||

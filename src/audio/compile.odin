@@ -61,6 +61,7 @@ compile_plan :: proc(
 	#assert(METER_TRACKS == model.MAX_ITEMS)
 	#assert(MAX_ROUTE_EDGES == model.MAX_ROUTES)
 	if len(p.tracks) > METER_TRACKS {return nil, "too many tracks"}
+	if len(p.automation) > 2 * len(p.tracks) {return nil, "too many automation lanes"}
 	mask, listen_err := listen_mask(p, listen, temp)
 	if listen_err != "" {return nil, listen_err}
 	mix_tracks := p.tracks
@@ -69,6 +70,10 @@ compile_plan :: proc(
 		for &track in mix_tracks {track.solo = track.id == listen.bus}
 	}
 	routed := input >= 0 || len(p.routes) > 0
+	automated := false
+	for lane in p.automation {
+		if !lane.bypassed {automated = true; routed = true; break}
+	}
 	for t in mix_tracks {if t.output_gain_db != 0 {routed = true; break}}
 	if len(p.effects) > 0 {
 		if why := model.validate_effects(p.tracks, p.samples, p.effects);
@@ -78,10 +83,13 @@ compile_plan :: proc(
 		}
 	}
 	topo: model.Topology
+	max_db: [METER_TRACKS]f64
 	if routed {
 		rerr: string
-		topo, rerr = model.compile_routing(mix_tracks, p.routes)
+		topo, rerr = model.compile_routing(mix_tracks, p.routes, p.automation, &max_db)
 		if rerr != "" {return nil, rerr}
+	} else if len(p.automation) > 0 {
+		if why := model.validate_automation(p); why != "" {return nil, why}
 	}
 	tracks := make(map[string]^model.Track, len(p.tracks), temp)
 	any_solo := false
@@ -277,6 +285,8 @@ compile_plan :: proc(
 	}
 	if routed {
 		rt := new(Routing)
+		if automated {rt.automation = compile_automation(p, rate)}
+		rt.max_db = max_db
 		rt.live_row = input + 1
 		// Sample-specific mutes do not address the live input. An
 		// exclusive sample solo excludes it, even on the same track.
@@ -291,6 +301,7 @@ compile_plan :: proc(
 		rt.to_master = topo.to_master
 		for track, i in mix_tracks {
 			rt.master_gain[i] = f32(math.pow(10.0, track.output_gain_db / 20.0))
+			rt.max_gain[i] = f32(math.pow(10.0, max_db[i] / 20.0))
 		}
 		rt.bus_active = topo.bus_active
 		if topo.edge_count > 0 {
@@ -364,7 +375,7 @@ compile_plan :: proc(
 // Post-fader stereo linear balance for track gain in dB and pan in [-1, 1].
 balance :: proc(gain_db, pan: f64) -> [2]f32 {
 	gain := math.pow(10.0, gain_db / 20)
-	return {f32(gain * min(1.0, 1 - pan)), f32(gain * min(1.0, 1 + pan))}
+	return linear_balance(gain, pan)
 }
 
 @(private)

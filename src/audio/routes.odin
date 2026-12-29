@@ -21,6 +21,9 @@ Routing :: struct {
 	edge_len:     [METER_TRACKS]int,
 	to_master:    [METER_TRACKS]bool,
 	master_gain:  [METER_TRACKS]f32,
+	max_db:       [METER_TRACKS]f64,
+	max_gain:     [METER_TRACKS]f32,
+	automation:   []Fader_Curves,
 	bus_active:   [METER_TRACKS]bool,
 	links:        []Route_Link,
 }
@@ -140,6 +143,7 @@ run_routed_core :: proc "contextless" (
 			reset_cursor(cursor, plan.voices)
 		}
 		n := min(len(output) - at, TILE_CAP)
+		first_frame := cursor.frame
 		when !continuous {n = min(n, limit - cursor.frame)}
 		stop := cursor.frame + n
 		when continuous {
@@ -235,23 +239,42 @@ run_routed_core :: proc "contextless" (
 				}
 			}
 
-			// Apply track/bus fader & pan (or live ramping preview balance).
-			when live {
-				if u == preview_track {
-					if levels.mix.pos < levels.mix.total {
-						for &s, j in buf {
-							s *= mix_eval(&levels.mix, levels.mix.pos + j + 1)
-						}
-					} else {
-						bal := levels.mix.target
-						for &s in buf {s *= bal}
+			// A row's first output is delayed by its own rack and any
+			// incoming latency. Neither an envelope nor a preview ramp
+			// should advance through this silent prefix.
+			preview: ^Mix_Preview
+			when live {if u == preview_track {preview = &levels.mix}}
+			if len(rt.automation) > 0 && rt.automation[u].active {
+				start, skip := first_frame, 0
+				window: Region
+				hold := false
+				when continuous {hold = !feed.playing}
+				when aligned {
+					elapsed := d.clock - timing.output[u]
+					skip = clamp(-elapsed, 0, n)
+					if !hold {
+						window = cursor.inserts.window
+						// At reset first_wrap = window.end - audible,
+						// including a negative offset on an unlooped seek.
+						origin := window.end - d.first_wrap
+						start = origin + max(0, elapsed)
 					}
-				} else {
-					bal := plan.balances[u]
-					for &s in buf {s *= bal}
 				}
+				apply_curves(
+					&rt.automation[u],
+					buf[skip:],
+					start,
+					window,
+					plan.frames,
+					hold,
+					preview,
+				)
+			} else if preview != nil && preview.pos < preview.total {
+				skip := 0
+				when aligned {skip = clamp(timing.output[u] - d.clock, 0, n)}
+				for &s, j in buf[skip:] {s *= mix_eval(preview, preview.pos + j + 1)}
 			} else {
-				bal := plan.balances[u]
+				bal := preview.target if preview != nil else plan.balances[u]
 				for &s in buf {s *= bal}
 			}
 
@@ -319,7 +342,9 @@ run_routed_core :: proc "contextless" (
 
 		when live {
 			if preview_track >= 0 {
-				advance_mix(&levels.mix, n)
+				elapsed := n
+				when aligned {elapsed -= clamp(timing.output[preview_track] - d.clock, 0, n)}
+				advance_mix(&levels.mix, elapsed)
 				if !levels.mix.active {preview_track = -1}
 			}
 		}

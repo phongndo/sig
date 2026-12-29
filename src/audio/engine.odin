@@ -242,14 +242,17 @@ TILE :: 64
 
 @(private)
 Mix_Preview :: struct {
-	active:    bool,
-	returning: bool,
-	track:     int,
-	start:     [2]f32,
-	target:    [2]f32,
-	current:   [2]f32,
-	pos:       int,
-	total:     int,
+	curved:               bool,
+	axis:                 Fader_Axis,
+	weight_start, weight: f32,
+	active:               bool,
+	returning:            bool,
+	track:                int,
+	start:                [2]f32,
+	target:               [2]f32,
+	current:              [2]f32,
+	pos:                  int,
+	total:                int,
 }
 
 Levels :: struct {
@@ -265,9 +268,21 @@ reset_mix :: proc "contextless" (levels: ^Levels) {
 	levels.mix = {}
 }
 
-// Configure per-block live gain/pan preview on one track (track < 0 ramps back
-// to the plan's baked balance). Repeating an identical target never restarts the ramp.
+// Preview an explicit stereo balance. A negative track ramps back to the
+// plan. For a single control that leaves the other curve moving, use
+// mix_target and preview_target. Repeating a target keeps its ramp.
 preview_mix :: proc "contextless" (levels: ^Levels, plan: ^Plan, track: int, target: [2]f32) {
+	set_preview(levels, plan, track, target, .Stereo)
+}
+
+@(private)
+set_preview :: proc "contextless" (
+	levels: ^Levels,
+	plan: ^Plan,
+	track: int,
+	input: [2]f32,
+	axis: Fader_Axis,
+) {
 	if levels == nil {return}
 	if plan == nil {
 		levels.mix = {}
@@ -276,8 +291,24 @@ preview_mix :: proc "contextless" (levels: ^Levels, plan: ^Plan, track: int, tar
 	m := &levels.mix
 	ramp := taper_frames(plan.rate)
 	// Reject invalid, non-finite or above +60 dB targets by ramping back.
-	valid_target := target.x >= 0 && target.x <= 1000 && target.y >= 0 && target.y <= 1000
-	if track < 0 || track >= plan.tracks || !valid_target {
+	ok := track >= 0 && track < plan.tracks
+	target := input
+	switch axis {
+	case .Pan:
+		ok = ok && target.x >= -1 && target.x <= 1
+	case .Gain, .Stereo:
+		ok = ok && target.x >= 0 && target.x <= 1000 && target.y >= 0 && target.y <= 1000
+		if ok && plan.routing != nil {
+			limit := plan.routing.max_gain[track]
+			peak := max(target.x, target.y)
+			if peak > limit {target *= limit / peak}
+		}
+	}
+	if (ok && automated_row(plan, track)) || (!ok && m.curved) {
+		preview_curves(m, track, target, axis, ok, ramp)
+		return
+	}
+	if !ok {
 		if !m.active {return}
 		if m.track < 0 || m.track >= plan.tracks {
 			m^ = {}
@@ -297,6 +328,7 @@ preview_mix :: proc "contextless" (levels: ^Levels, plan: ^Plan, track: int, tar
 		return
 	}
 
+	if m.curved {m^ = {}}
 	baked := plan.balances[track]
 	if m.active && m.track == track {
 		if !m.returning && m.target == target {return}
@@ -348,6 +380,7 @@ advance_mix :: proc "contextless" (m: ^Mix_Preview, frames: int) {
 	if m.pos < m.total {
 		m.pos = min(m.total, m.pos + frames)
 		m.current = mix_eval(m, m.pos)
+		if m.curved {m.weight = curve_weight(m, m.pos)}
 	}
 	if m.returning && m.pos >= m.total {
 		m^ = {}

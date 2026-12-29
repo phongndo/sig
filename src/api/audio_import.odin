@@ -88,7 +88,8 @@ import_recording :: proc(
 	name, _ := obj["name"].(string)
 	requested, _ := obj["id"].(string)
 	track, existing := obj["track"].(string)
-	if existing && model.index(s.project.tracks, track) < 0 {return {}, "unknown destination track"}
+	if existing &&
+	   model.index(s.project.tracks, track) < 0 {return {}, "unknown destination track"}
 	at := number(obj, "start_tick", 0)
 	if source == "" {return {}, "recording path required"}
 	if at >= model.MAX_TICK {return {}, "start_tick outside timeline"}
@@ -112,6 +113,13 @@ import_recording :: proc(
 	}
 	if why != "" {return {}, why}
 	defer files.close_reader(&r)
+	// Auto-placement must import the recording that was published, even if
+	// someone replaces its path with a valid WAV before the editor polls.
+	if expected := grants.take_stamp; expected != nil {
+		if actual, ok := files.reader_stamp(&r); !ok || actual != expected^ {
+			return {}, "recorded WAV changed before placement"
+		}
+	}
 	pcm, encoded, err := inspect_recording(&r, source, budget)
 	if err != "" {return {}, err}
 	ticks := model.tick_at_frame(pcm.frames, s.project.tempo_milli, pcm.rate)
@@ -155,7 +163,8 @@ import_recording :: proc(
 	cache.sources[id] = pcm
 	if why = session.apply(s, b, {recording_info, &cache}); why != "" {return {}, why}
 	leaf := fmt.aprintf("%s.wav", id)
-	if why = publish_recording(&r, pcm, encoded, assets, leaf, budget); why != "" {return {}, why}
+	if why = publish_recording(&r, pcm, encoded, assets, leaf, budget, grants.take_stamp);
+	   why != "" {return {}, why}
 	return {
 			ok = true,
 			revision = s.revision,

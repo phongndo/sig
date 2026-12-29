@@ -41,6 +41,7 @@ Capture_Clock :: struct {
 @(private)
 Capture_Job :: struct {
 	clock:                          Capture_Clock,
+	stamp:                          files.Reader_Stamp, // read only after done
 	instrument:                     ^Snapshot, // pinned armed slot, nil for device capture
 	transcript:                     ^bridge.Transcript,
 	score:                          Take_Score, // immutable after done
@@ -402,14 +403,17 @@ capture_save :: proc(
 	if !files.rewind_writer(&writer) || !files.write(&writer, header[:]) {
 		return "Cannot finish the WAV header"
 	}
-	if msg := files.commit(&writer); msg != "" {return msg}
-	if !files.matches(root, j.root) || !files.matches(dir, fmt.tprintf("%s/recordings", j.root)) {
-		return "Recordings folder moved. The take was saved in the original folder."
-	}
-	j.published = true
+	size := len(header) + frames * capture_width(j.choice.channel) * size_of(i16)
+	j.stamp, why = files.commit_stamped(&writer, j.leaf, size)
+	if why != "" {return why}
 	// Publish the WAV first. A failed or empty score never blocks audio
 	// placement. Both leaves are exclusive in the same pinned directory.
 	if j.instrument != nil {j.score = save_take_score(j, dir, frames)}
+	if !files.matches(root, j.root) || !files.matches(dir, fmt.tprintf("%s/recordings", j.root)) {
+		return "Recordings folder moved. The take was saved in the original folder."
+	}
+	if j.stamp == {} {return "Cannot verify the saved WAV. Check the recordings folder."}
+	j.published = true
 	if sync.atomic_load(
 		&j.overrun,
 	) {return "Recording buffer overflow. Saved audio up to the dropout."}

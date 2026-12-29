@@ -102,8 +102,11 @@ Sig never substitutes the default input for an unavailable selection.
 Sig saves 48 kHz, 16-bit PCM under `recordings/Take-*.wav` in the project
 folder. A take stops after ten minutes. Once the WAV is complete, Sig tries
 to add it to the arrangement as a new track. A project edit during the take
-can cause a revision conflict. Drag the WAV onto the timeline to add it
-manually. The WAV survives both undo and [capacity limits](recording-capacity.md).
+can cause a revision conflict. Sig also checks the identity of the saved
+WAV before and after copying its contents. If the WAV was replaced or
+the filesystem cannot identify it, automatic placement stops. Check the
+original, then drag it onto the timeline to add it manually. The WAV
+survives both undo and [capacity limits](recording-capacity.md).
 
 If the input disconnects, changes route or fills the recording buffer, Sig
 stops and reports the interruption. When there are complete frames and the

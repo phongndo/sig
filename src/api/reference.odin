@@ -135,12 +135,14 @@ publish_recording :: proc(
 	dir: files.Directory,
 	leaf: string,
 	budget: int,
+	expected: ^files.Reader_Stamp = nil,
 ) -> string {
 	copied: audio.PCM
 	err: string
 	if encoded.kind == .Wave {
-		copied, err = audio.copy_project_wave(r, dir, leaf, budget)
+		copied, err = audio.copy_project_wave(r, dir, leaf, budget, expected)
 	} else {
+		if expected != nil {return "expected a recorded WAV"}
 		err = recording.publish(r, encoded, dir, leaf)
 	}
 	if err != "" {return err}

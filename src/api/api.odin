@@ -127,6 +127,7 @@ Grants :: struct {
 	transport:    bool,
 	// Borrowed from the trusted desktop host for a single call.
 	preset_state: []byte,
+	take_stamp:   ^files.Reader_Stamp,
 }
 
 parse_object :: proc(args: []byte) -> (json.Object, string) {

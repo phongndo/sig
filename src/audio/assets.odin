@@ -45,6 +45,7 @@ copy_project_wave :: proc(
 	dir: files.Directory,
 	leaf: string,
 	remaining: int,
+	expected: ^files.Reader_Stamp = nil,
 ) -> (
 	PCM,
 	string,
@@ -60,6 +61,13 @@ copy_project_wave :: proc(
 		data := block[:min(len(block), r.size - at)]
 		if !files.read_exact(r, at, data) ||
 		   !files.write(&out, data) {return {}, "cannot copy WAV"}
+	}
+	// Re-check the open source after its last read, while the destination
+	// is still private. Never publish a replacement as a recorded take.
+	if expected != nil {
+		if actual, valid := files.reader_stamp(r); !valid || actual != expected^ {
+			return {}, "recorded WAV changed during placement"
+		}
 	}
 	if why = files.commit(&out); why != "" {return {}, why}
 	ok := false

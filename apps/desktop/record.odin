@@ -2,6 +2,7 @@ package main
 
 import "../../src/api"
 import "../../src/audio"
+import "../../src/files"
 import "../../src/model"
 import "core:encoding/json"
 import "core:fmt"
@@ -34,6 +35,7 @@ Placement :: struct {
 	listen:            Listen_State,
 	tick, start_frame: int,
 	from_device:       bool,
+	stamp:             files.Reader_Stamp,
 	track:             Mixer_Id,
 	receipt:           api.Commit,
 	status:            Report,
@@ -144,6 +146,7 @@ placement_worker :: proc(j: ^Placement) {
 		strings.clone(encode(args)),
 		&j.receipt,
 		&j.base.validated,
+		{take_stamp = &j.stamp if j.from_device else nil},
 	) {return}
 	s.validated = j.receipt.validated
 	compile_snapshot(j.root, s, j.receipt.state, &j.listen)
@@ -169,6 +172,7 @@ placement_start :: proc(
 	tick := 0,
 	from_device := false,
 	start_frame := 0,
+	stamp := files.Reader_Stamp{},
 ) {
 	r := &e.recorder
 	j := new(Placement)
@@ -176,7 +180,7 @@ placement_start :: proc(
 	j.base, j.tick, j.from_device = r.base, tick, from_device
 	j.track = r.track
 	if from_device {
-		j.start_frame = start_frame
+		j.start_frame, j.stamp = start_frame, stamp
 		j.tick = model.tick_at_frame(max(0, start_frame), r.base.project.tempo_milli, RATE)
 	}
 	j.result = snapshot_slot(e)
@@ -326,12 +330,13 @@ record_poll :: proc(e: ^Editor, now: u64, closing := false) -> bool {
 		} else {
 			// Start a placement only after capture has published a complete RIFF.
 			path := strings.clone(v.path, context.temp_allocator)
+			stamp := r.input.job.stamp
 			capture_close(&r.input)
 			r.view = {
 				frames    = v.frames,
 				finishing = true,
 			}
-			placement_start(e, path, from_device = true, start_frame = start)
+			placement_start(e, path, from_device = true, start_frame = start, stamp = stamp)
 			if closing && r.job != nil {placement_finish(e, true)}
 		}
 		return true

@@ -16,6 +16,9 @@ Played_Note :: struct {
 
 Performance :: struct {
 	notes:                        []Played_Note,
+	gestures:                     []Played_Gesture,
+	edges:                        [][2]u16, // note on/off order, present only with gestures
+	expression_lost:              bool,
 	start_frame, frames, latency: int, // timeline anchor, captured length, plug-in delay
 }
 
@@ -25,7 +28,10 @@ Key_State :: struct {
 	pitch, velocity, channel: u8,
 }
 
-Played_Keys :: [MAX_VOICES]Key_State
+Played_Keys :: struct {
+	held:   [MAX_VOICES]Key_State,
+	wheels: Wheels_State,
+}
 
 @(private)
 Played_Event :: struct {
@@ -37,7 +43,8 @@ Played_Event :: struct {
 Played_Block :: struct {
 	stamp:  u32,
 	count:  u16,
-	before: Played_Keys,
+	before: [MAX_VOICES]Key_State,
+	wheels: Wheel_Block,
 	events: [MAX_NOTES]Played_Event,
 }
 
@@ -46,30 +53,38 @@ Played_Block :: struct {
 
 // Worker only, after the processor accepts the block and before p.write.
 // Store the pre-block keys for a punch-in partway through this block.
-publish_played :: proc "contextless" (p: ^Page, keys: ^Played_Keys, head: u32, notes: []Note) {
+publish_played :: proc "contextless" (
+	p: ^Page,
+	keys: ^Played_Keys,
+	head: u32,
+	notes: []Note,
+	controls: []Gesture = nil,
+) {
 	b := &p.played[(head & (CAPACITY - 1)) / BLOCK]
-	b.stamp, b.count, b.before = head + 1, u16(len(notes)), keys^
+	b.stamp, b.count, b.before = head + 1, u16(len(notes)), keys.held
+	publish_gestures(&b.wheels, &keys.wheels, controls)
 	for v, i in notes {
 		key := Key_State{u8(v.pitch), u8(v.velocity), u8(v.channel)}
 		b.events[i] = {u8(v.offset), u8(v.id), key}
-		keys[v.id] = key if v.velocity > 0 else Key_State{}
+		keys.held[v.id] = key if v.velocity > 0 else Key_State{}
 	}
 }
 
 // Editor-private. The consumer is the only writer until it retires.
 // No metadata error affects the audio or grants access outside this buffer.
 Transcript :: struct {
-	notes:  [MAX_PLAYED_NOTES]Played_Note,
-	count:  int,
-	held:   Played_Keys,
-	active: [TYPING_CHANNEL + 1][2]u64,
-	index:  [MAX_VOICES]int,
-	block:  Played_Block,
-	next:   int,
-	read:   u32,
-	take:   Performance,
-	issue:  string,
-	sealed: bool,
+	notes:      [MAX_PLAYED_NOTES]Played_Note,
+	count:      int,
+	held:       [MAX_VOICES]Key_State,
+	expression: ^Expression_Take,
+	active:     [TYPING_CHANNEL + 1][2]u64,
+	index:      [MAX_VOICES]int,
+	block:      Played_Block,
+	next:       int,
+	read:       u32,
+	take:       Performance,
+	issue:      string,
+	sealed:     bool,
 }
 
 @(private)
@@ -87,6 +102,9 @@ start_played :: proc "contextless" (t: ^Transcript, id, frame: int, clipped: boo
 	}
 	k := t.held[id]
 	t.index[id] = t.count
+	if x := t.expression; x != nil {
+		x.edges[t.count] = {1 if clipped else u16(3 + 2 * t.next), 0}
+	}
 	t.notes[t.count] = {
 		start_frame   = u32(frame),
 		pitch         = k.pitch,
@@ -132,6 +150,7 @@ apply_played :: proc "contextless" (t: ^Transcript, event: Played_Event, frame: 
 			n := &t.notes[t.index[id]]
 			n.duration_frames = u32(frame) - n.start_frame
 			n.clipped_end = false
+			if x := t.expression; x != nil {x.edges[t.index[id]][1] = u16(3 + 2 * t.next)}
 		}
 	}
 	return true
@@ -161,6 +180,7 @@ open_played_block :: proc "contextless" (t: ^Transcript, p: ^Page, inside: int) 
 	b^ = p.played[(t.read & (CAPACITY - 1)) / BLOCK]
 	if b.stamp != t.read - u32(inside) + 1 || b.count > MAX_NOTES {return false}
 	t.next = 0
+	if !t.take.expression_lost && !read_gestures(t, inside) {t.take.expression_lost = true}
 	if t.take.frames > 0 {return t.held == b.before}
 	t.held = b.before
 	for k in t.held {
@@ -218,11 +238,12 @@ finish_performance :: proc(t: ^Transcript, start_frame, frames: int) {
 	if t.issue == "" {
 		t.take.start_frame, t.take.frames = start_frame, frames
 		n := 0
-		for v in t.notes[:t.count] {
+		for v, i in t.notes[:t.count] {
 			if int(v.start_frame) >= frames {break}
 			// A carried note ending exactly at punch-in never sounded here.
 			if v.clipped_start && !v.clipped_end && v.duration_frames == 0 {continue}
 			t.notes[n] = v
+			if x := t.expression; x != nil && i != n {x.edges[n] = x.edges[i]}
 			remaining := u32(frames) - v.start_frame
 			if v.clipped_end || v.duration_frames >= remaining {
 				t.notes[n].duration_frames, t.notes[n].clipped_end = remaining, true
@@ -230,6 +251,7 @@ finish_performance :: proc(t: ^Transcript, start_frame, frames: int) {
 			n += 1
 		}
 		t.take.notes = t.notes[:n]
+		finish_gestures(t)
 	}
 	sync.atomic_store(&t.sealed, true)
 }

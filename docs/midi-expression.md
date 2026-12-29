@@ -13,11 +13,24 @@ on that channel can affect them too. The built-in sampler ignores these
 three messages. Polyphonic aftertouch, MPE, MIDI 2.0 and MIDI learn
 are outside this path.
 
-**Keep the stereo WAV for the performance you heard.** The accompanying
-MIDI file is a note transcript. It preserves note timing, channels,
-velocity and sustain-adjusted durations. It omits wheel and pressure
-movements. They do not create project automation or update Sig's
-parameter sliders.
+## Recording a performance
+
+**Keep the stereo WAV for the sound you heard.** The matching MIDI file
+includes the notes with sustain-adjusted durations, pitch bend, CC1 and
+channel pressure. Sig records what it sent to the host. A plug-in can
+ignore a message or map it to a parameter. The file contains no preset,
+bend-range setting or plug-in parameter automation.
+
+You can move a wheel during count-in and hold it over the downbeat. Sig
+writes its starting value before the first recorded note. If the take has
+notes, it also keeps controller messages on channels without notes. A
+take without notes produces only a WAV. A take that exceeds the
+[controller budget](played-notes.md#limits-and-ownership) keeps the notes
+and audio with a warning.
+
+Import the MIDI companion into Sig to edit the notes. Sig's sampler
+skips wheel and pressure messages. Use the original MIDI file to edit
+those gestures in another sequencer.
 
 ## Which instruments respond
 

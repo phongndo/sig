@@ -29,6 +29,7 @@ Take_Path :: enum {
 	WAV,
 	Held,
 	Dense,
+	Expression,
 	Handoff,
 }
 
@@ -83,10 +84,14 @@ measure_take :: proc(t: ^testing.T, n: int, mode: Take_Path) {
 		events[2 * i] = {0, 60, 90, i, 2}
 		events[2 * i + 1] = {0, 60, 0, i, 2}
 	}
+	dense := mode == .Dense || mode == .Expression
+	wheels: [bridge.PACKET_GESTURES]bridge.Gesture
+	for &g, i in wheels {g = {0, 0, 0xd2 | (u32(i % 128) << 8)}}
+	controls := wheels[:] if mode == .Expression else nil
 	keys: bridge.Played_Keys
 	for at := 0; at < bridge.CAPACITY; at += bridge.BLOCK {
-		count := len(events) if mode == .Dense else int(at == 0)
-		bridge.publish_played(page, &keys, u32(at), events[:count])
+		count := len(events) if dense else int(at == 0)
+		bridge.publish_played(page, &keys, u32(at), events[:count], controls)
 	}
 	page.write = bridge.CAPACITY
 	publish(rt, slots[0])
@@ -94,14 +99,17 @@ measure_take :: proc(t: ^testing.T, n: int, mode: Take_Path) {
 	device_output(rt, got[:bridge.BLOCK]) // settle the input ramp
 	if !testing.expect(t, rt.playing) {return}
 	job := new(Capture_Job)
-	armed := mode == .WAV || mode == .Held || mode == .Dense
+	armed := mode == .WAV || mode == .Held || dense
 	if armed {
 		job.instrument = slots[0]
 		job.clock = {
 			anchor = &rt.click.anchor,
 			tempo  = project.tempo_milli,
 		}
-		if mode != .WAV {job.transcript = new(bridge.Transcript)}
+		if mode != .WAV {
+			job.transcript = new(bridge.Transcript)
+			job.transcript.expression = new(bridge.Expression_Take)
+		}
 		slots[0].tap.current = job
 	}
 
@@ -114,7 +122,13 @@ measure_take :: proc(t: ^testing.T, n: int, mode: Take_Path) {
 		// the capture ring and transcript. No disk thread is needed.
 		page.read = FIRST
 		job.produced = 0
-		if job.transcript != nil {job.transcript^ = {}}
+		if job.transcript != nil {
+			x := job.transcript.expression
+			x.count = 0
+			job.transcript^ = {
+				expression = x,
+			}
+		}
 		start_frame := rt.cursor.frame % slots[0].plan.length
 		packets := min((bridge.CAPACITY - FIRST) / n, len(elapsed) - i)
 		for k in 0 ..< packets {
@@ -160,7 +174,11 @@ measure_take :: proc(t: ^testing.T, n: int, mode: Take_Path) {
 			bridge.finish_performance(job.transcript, job.start_frame, frames)
 			take, why := instrument_job_performance(job)
 			if !testing.expect_value(t, why, "") {return}
-			expected := frames if mode == .Dense else 1
+			if !testing.expect(
+				t,
+				!take.expression_lost && (len(take.gestures) > 0) == (mode == .Expression),
+			) {return}
+			expected := frames if dense else 1
 			if !testing.expect_value(t, len(take.notes), expected) {return}
 			for note, j in take.notes {
 				held := mode == .Held

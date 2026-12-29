@@ -38,7 +38,7 @@ push :: proc "contextless" (p: ^Page, queue: ^Commands, msg: u32, stamp_ms := u3
 	// Reserve room for all voice releases and pedal-up behind a flood.
 	// The worker neutralizes touched controllers on this overrun. It
 	// needs no extra slot and never releases a key for a lost gesture.
-	if depth >= EVENTS - MAX_VOICES - 1 && queue == &p.midi && controller(msg) >= 0 {
+	if depth >= MIDI_WHEEL_SLOTS && queue == &p.midi && controller(msg) >= 0 {
 		sync.atomic_add(&p.dropped, 1)
 		return false
 	}

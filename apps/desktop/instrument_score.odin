@@ -2,10 +2,14 @@ package main
 
 import "../../src/files"
 import smf "../../src/midi"
+import bridge "../../src/monitor"
 import "core:fmt"
 import vm "core:mem/virtual"
 import "core:os"
 import "core:strings"
+
+#assert(bridge.MAX_PLAYED_GESTURES == smf.MAX_PLAYED_GESTURES)
+#assert(bridge.MAX_PLAYED_NOTES == smf.MAX_PLAYED_NOTES)
 
 Take_Score :: struct {
 	notes: int,
@@ -13,6 +17,7 @@ Take_Score :: struct {
 		None,
 		Invalid,
 		Write,
+		Notes_Only,
 	},
 }
 
@@ -30,10 +35,34 @@ save_take_score :: proc(j: ^Capture_Job, dir: files.Directory, frames: int) -> T
 	for n, i in take.notes {
 		notes[i] = {n.start_frame, n.duration_frames, n.pitch, n.velocity, n.channel}
 	}
-	data, err := smf.export_performance(notes, frames, RATE, j.clock.tempo, j.clock.meter)
+	expression := smf.Expression {
+		edges = take.edges,
+	}
+	expression.gestures = make([]smf.Played_Gesture, len(take.gestures))
+	for g, i in take.gestures {
+		expression.gestures[i] = {g.frame, g.order, g.status, g.first, g.second}
+	}
+	result := Take_Score {
+		notes = len(notes),
+	}
+	if take.expression_lost {result.issue = .Notes_Only}
+	data, err := smf.export_performance(
+		notes,
+		frames,
+		RATE,
+		j.clock.tempo,
+		j.clock.meter,
+		expression,
+	)
+	if err != "" && len(expression.gestures) > 0 {
+		// Mirroring channel 1 onto Typing can exceed the SMF budget.
+		// A controller failure must never cost the player their notes.
+		data, err = smf.export_performance(notes, frames, RATE, j.clock.tempo, j.clock.meter)
+		result.issue = .Notes_Only
+	}
 	if err != "" {return {issue = .Invalid}}
 	if files.publish_leaf(dir, score_leaf(j.leaf), data) != "" {return {issue = .Write}}
-	return {notes = len(notes)}
+	return result
 }
 
 @(private)
@@ -56,6 +85,8 @@ instrument_receipt :: proc(e: ^Editor, j: ^Placement, name: string) {
 				score_leaf(leaf),
 			)
 		}
+	case .Notes_Only:
+		message = "WAV and notes saved   ·   MIDI expression omitted"
 	case .Invalid:
 		message = "Audio saved   ·   The note data was incomplete. No MIDI file written."
 	case .Write:

@@ -2,6 +2,7 @@ package monitor
 
 // CLAP has 512 event slots including 64 simultaneous parameter changes.
 MAX_LIVE_EVENTS :: 512 - MAX_CHANGES
+MIDI_WHEEL_SLOTS :: EVENTS - MAX_VOICES - 1
 
 // The note transcript stays separate. "before" is the insertion index
 // among notes and preserves the hardware order even at equal offsets.

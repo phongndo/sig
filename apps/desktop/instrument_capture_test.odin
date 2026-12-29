@@ -29,7 +29,7 @@ instrument_wait :: proc(t: ^testing.T, c: ^Capture, done := false) -> bool {
 // inserts, backing impulses and an independent summed track.
 @(test)
 instrument_capture_audio :: proc(t: ^testing.T) {
-	for mode in ([?]string{"playing", "parked", "underrun", "disconnect", "shutdown", "invalid"}) {
+	for mode in ([?]string{"playing", "parked", "underrun", "disconnect", "shutdown", "invalid", "expression", "bad-wheel", "no-gates"}) {
 		a: vm.Arena
 		defer vm.arena_destroy(&a)
 		context.allocator = vm.arena_allocator(&a)
@@ -65,9 +65,18 @@ instrument_capture_audio :: proc(t: ^testing.T) {
 			if first == 0 {
 				events = []bridge.Note{{0, 60, 80, 0, 3}, {0, 60, 0, 18, 3}, {0, 65, 77, 127, 16}}
 			}
-			bridge.publish_played(page, &keys, u32(first), events)
+			controls: []bridge.Gesture
+			if first == 0 && (mode == "expression" || mode == "bad-wheel") {
+				controls = []bridge.Gesture{{0, 0, 0x4f01b3}, {1, 9, 0x0027d3}}
+			}
+			if first == 0 && mode == "no-gates" {
+				events = nil
+				controls = []bridge.Gesture{{0, 7, 0x4000e3}}
+			}
+			bridge.publish_played(page, &keys, u32(first), events, controls)
 		}
 		if mode == "invalid" {page.played[0].count = bridge.MAX_NOTES + 1}
+		if mode == "bad-wheel" {page.played[0].wheels.events[0].first = 64}
 		page.write = u32(n)
 		if !testing.expect_value(t, instrument_capture_begin(&c, root, rt, slot), "") {return}
 		if !instrument_wait(t, &c) {return}
@@ -115,6 +124,9 @@ instrument_capture_audio :: proc(t: ^testing.T) {
 			take, issue := instrument_performance(&c)
 			if mode == "invalid" {
 				testing.expect(t, issue != "" && len(take.notes) == 0)
+			} else if mode == "no-gates" {
+				testing.expect(t, issue == "" && len(take.notes) == 0 && len(take.gestures) == 1)
+				testing.expect(t, c.job.score == {} && !os.exists(score_leaf(path)))
 			} else {
 				if !testing.expect_value(t, issue, "") ||
 				   !testing.expect_value(t, len(take.notes), 2) {return}
@@ -132,6 +144,32 @@ instrument_capture_audio :: proc(t: ^testing.T) {
 					take.notes[1],
 					bridge.Played_Note{127, u32(n - 127), 65, 77, 16, false, true},
 				)
+			}
+			if mode == "expression" || mode == "bad-wheel" {
+				mid, read_err := files.read(score_leaf(path), 1 << 16)
+				if !testing.expect(t, read_err == "" && c.job.score.notes == 2) {return}
+				testing.expect(t, strings.contains(string(mid), "\x00\x93\x3c\x50"))
+				if mode == "expression" {
+					testing.expect(t, c.job.score.issue == .None && !take.expression_lost)
+					testing.expect(
+						t,
+						strings.contains(
+							string(mid),
+							"\x00\xb3\x01\x4f\x00\x93\x3c\x50\x09\xd3\x27",
+						),
+					)
+				} else {
+					testing.expect(t, c.job.score.issue == .Notes_Only && take.expression_lost)
+					e := new(Editor)
+					e.recorder.score = c.job.score
+					instrument_receipt(e, &Placement{path = path}, "Keys")
+					testing.expect(
+						t,
+						e.report.error &&
+						strings.contains(string(e.report.hint[:e.report.hint_size]), "expression"),
+					)
+					testing.expect(t, !strings.contains(string(mid), "\xd3\x27"))
+				}
 			}
 			capture_close(&c)
 		}
@@ -263,4 +301,51 @@ instrument_endpoint_change :: proc(t: ^testing.T) {
 		process(&e.rt, out[:])
 		for v in out {if !testing.expect(t, v == {}) {return}}
 	}
+}
+
+// Even a valid transcript can overflow the SMF budget when channel 1 is
+// also needed on a separate Typing track. Retry only the notes on disk.
+@(test)
+instrument_typing_mirror_budget :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+	root, err := os.mkdir_temp("", "sig-mirror-*", context.allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer os.remove_all(root)
+	dir, why := files.open_dir(root)
+	if !testing.expect_value(t, why, "") {return}
+	defer files.close(dir)
+	j := new(Capture_Job)
+	j.clock.tempo, j.leaf = 120000, "mirror.wav"
+	j.transcript = new(bridge.Transcript)
+	j.transcript.expression = new(bridge.Expression_Take)
+	page := new(bridge.Page)
+	port := bridge.Port {
+		current = page,
+	}
+	keys: bridge.Played_Keys
+	wheels: [bridge.BLOCK]bridge.Gesture
+	for &g, i in wheels {g = {0, i, 0x35d0}}
+	out: [bridge.BLOCK][2]f32
+	for _ in 0 ..= bridge.MAX_PLAYED_GESTURES / (2 * bridge.BLOCK) {
+		notes: []bridge.Note
+		if page.write == 0 {notes = {{0, 60, 90, 127, 0}, {1, 61, 91, 127, 16}}}
+		bridge.publish_played(page, &keys, page.write, notes, wheels[:])
+		page.write += bridge.BLOCK
+		bridge.mix(&port, out[:], 1, transcript = j.transcript)
+	}
+	frames := int(page.read)
+	bridge.finish_performance(j.transcript, 0, frames)
+	take, issue := instrument_job_performance(j)
+	if !testing.expect(t, issue == "" && len(take.gestures) == frames) {return}
+	score := save_take_score(j, dir, frames)
+	testing.expect(t, score.issue == .Notes_Only && score.notes == 2)
+	data, problem := files.read_child(root, "mirror.mid", 1024)
+	if !testing.expect_value(t, problem, "") {return}
+	testing.expect(
+		t,
+		strings.contains(string(data), "\x90\x3c\x5a") &&
+		strings.contains(string(data), "\x91\x3d\x5b"),
+	)
 }

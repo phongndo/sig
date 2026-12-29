@@ -18,7 +18,7 @@ EVENTS :: 128
 
 // Version + layout size reject a stale CLI from another build.
 @(private)
-SIGNATURE :: u64(0x5349474d_00000006)
+SIGNATURE :: u64(0x5349474d_00000007)
 @(private)
 PREFIX :: "sig-p-"
 

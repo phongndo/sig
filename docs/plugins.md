@@ -142,10 +142,16 @@ plug-in drops out, Sig ends the take at the gap and reports the saved
 prefix. Recover the WAV manually if the project changed during the take.
 
 If you played notes, the matching **.mid** file contains the
-[performed gates and velocities](played-notes.md). Import it onto a
-chosen sound to edit the notes. It is independent of the audio clip.
-It carries no preset or parameter moves. Save the preset separately
-to recall the sound. A failed note export never discards a valid WAV.
+[performed gates and velocities](played-notes.md). The controller stream
+can include [pitch bend, CC1 and channel pressure](midi-expression.md).
+Save the preset separately to recall the sound. A failed MIDI export
+never discards a valid WAV.
+
+To edit the notes, select a sampler sound and drop the MIDI file while
+holding **Option** or **Alt**. The part arrives muted. Assign another
+sound with **S**, then press **M** to unmute the clip. The new part is
+independent of the recording. Sig's MIDI importer reads notes and
+sustain. Keep the original file for wheel and pressure movements.
 
 ### Reuse a sound
 

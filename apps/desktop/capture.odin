@@ -86,6 +86,7 @@ capture_launch :: proc(
 		sync.atomic_add(&instrument.borrows, 1)
 		// A missing transcript must not prevent a stereo recording.
 		job.transcript, _ = new(bridge.Transcript)
+		if job.transcript != nil {job.transcript.expression, _ = new(bridge.Expression_Take)}
 	}
 	job.root = strings.clone(root)
 	job.leaf = fmt.aprintf("Take-%d.wav", time.to_unix_nanoseconds(time.now()))
@@ -131,7 +132,10 @@ capture_close :: proc(c: ^Capture) {
 		thread.destroy(c.worker)
 	}
 	if slot := c.job.instrument; slot != nil {sync.atomic_sub(&slot.borrows, 1)}
-	if c.job.transcript != nil {free(c.job.transcript)}
+	if c.job.transcript != nil {
+		if c.job.transcript.expression != nil {free(c.job.transcript.expression)}
+		free(c.job.transcript)
+	}
 	delete(c.job.root)
 	delete(c.job.leaf)
 	delete(c.job.path)

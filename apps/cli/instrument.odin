@@ -90,7 +90,8 @@ instrument_blocks :: proc(p: ^m.Page, inst: ^host.Instance) -> string {
 			continue
 		}
 		count := m.notes(&keys, p, &notes)
-		packet := instrument_events(notes[:count], m.gestures(&keys), &events)
+		gestures := m.gestures(&keys)
+		packet := instrument_events(notes[:count], gestures, &events)
 		n := m.drain_controls(p, &values)
 		for v, i in values[:n] {changes[i] = {v.id, v.value}}
 		if !host.process_live(inst, input, output, packet, changes[:n], frame, tempo) {
@@ -98,7 +99,7 @@ instrument_blocks :: proc(p: ^m.Page, inst: ^host.Instance) -> string {
 		}
 		// Capacity is a multiple of the block size. The block cannot straddle
 		// the end even when a counter wraps.
-		m.publish_played(p, &keys_at_head, head, notes[:count])
+		m.publish_played(p, &keys_at_head, head, notes[:count], gestures)
 		at := head & (m.CAPACITY - 1)
 		for &dest, i in p.samples[at:at + m.BLOCK] {
 			dest = {samples[0][i], samples[1][i]}

@@ -306,7 +306,7 @@ instrument_page_layout :: proc(t: ^testing.T) {
 	defer m.close(&parent)
 	p := parent.page
 	signature := p.signature
-	p.signature = 0x5349474d_00000004
+	p.signature = 0x5349474d_00000006
 	old, attached := m.attach(m.name(&parent))
 	if attached {m.close(&old)}
 	testing.expect(t, !attached)

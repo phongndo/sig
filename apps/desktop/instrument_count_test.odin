@@ -71,9 +71,16 @@ instrument_count_split :: proc(t: ^testing.T) {
 			for int(page.write) < int(page.read) + len(out) {
 				at := int(page.write)
 				events: []bridge.Note
-				if at ==
-				   0 {events = []bridge.Note{{0, 48, 80, 0, 2}, {0, 48, 0, 24, 2}, {1, 69, 78, 25, 2}}}
-				bridge.publish_played(page, &keys, page.write, events)
+				gestures: []bridge.Gesture
+				if at == 0 {
+					events = []bridge.Note {
+						{0, 48, 80, 0, 2},
+						{0, 48, 0, 24, 2},
+						{1, 69, 78, 25, 2},
+					}
+					gestures = []bridge.Gesture{{1, 4, 0x4512e2}, {3, 32, 0x4318e2}}
+				}
+				bridge.publish_played(page, &keys, page.write, events, gestures)
 				for i in 0 ..< bridge.BLOCK {
 					sample: f32 = 0.5 if at + i >= downbeat else -0.25
 					page.samples[(at + i) % bridge.CAPACITY] = {sample, -sample}
@@ -93,6 +100,8 @@ instrument_count_split :: proc(t: ^testing.T) {
 		testing.expect_value(t, rt.playing, backing)
 		take, msg := instrument_performance(&c)
 		if !testing.expect(t, msg == "" && len(take.notes) == 1, msg) {return}
+		if !testing.expect(t, len(take.gestures) == 1 && !take.expression_lost) {return}
+		testing.expect_value(t, take.gestures[0], bridge.Played_Gesture{0, 0, 0xe2, 24, 67})
 		n := take.notes[0]
 		testing.expect(
 			t,

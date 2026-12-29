@@ -150,6 +150,7 @@ hot += Path("src/monitor/stream.odin").read_text()
 hot += Path("src/monitor/notes.odin").read_text()
 hot += Path("src/monitor/expression.odin").read_text()
 hot += Path("src/monitor/performance.odin").read_text()
+hot += Path("src/monitor/played_expression.odin").read_text()
 capture = Path("apps/desktop/capture.odin").read_text()
 hot += capture[capture.index("capture_data :: proc") : capture.index("capture_drain :: proc")]
 instrument = Path("apps/desktop/instrument_capture.odin").read_text()

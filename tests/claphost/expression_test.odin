@@ -127,6 +127,7 @@ controller_child :: proc(t: ^testing.T, kind, path, id: string) {
 		if !testing.expect_value(t, x[0], levels[i / 48]) {return}
 	}
 	transcript := new(m.Transcript)
+	transcript.expression = new(m.Expression_Take)
 	discard: [256][2]f32
 	m.mix(&port, discard[:], 1, transcript = transcript)
 	m.finish_performance(transcript, 0, 256)
@@ -134,4 +135,13 @@ controller_child :: proc(t: ^testing.T, kind, path, id: string) {
 	if !testing.expect_value(t, problem, "") ||
 	   !testing.expect_value(t, len(take.notes), 1) {return}
 	testing.expect_value(t, take.notes[0], m.Played_Note{0, 240, 60, 127, 15, false, false})
+	// These are the input messages sent to the host, before VST mapping.
+	expected := [?]m.Played_Gesture {
+		{48, 4, 0xbf, 1, 127},
+		{96, 4, 0xef, 0, 64},
+		{144, 2, 0xdf, 0, 0},
+		{192, 2, 0xbf, 1, 127},
+	}
+	if !testing.expect(t, !take.expression_lost && len(take.gestures) == len(expected)) {return}
+	for g, i in take.gestures {testing.expect_value(t, g, expected[i])}
 }

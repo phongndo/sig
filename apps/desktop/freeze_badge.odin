@@ -132,11 +132,12 @@ show_freeze :: proc(e: ^Editor, a: Action) {
 	}
 	if g.clip != &p.clips[clip] || g.row != row {
 		select_and_reveal_clip(e, clip)
+		reset_selection(e)
+		e.nav.piano = {}
 		g.row = row
 		bar := bar_ticks(e)
 		tick := note.tick if note != nil else 0
-		g.page = tick / bar
-		if g.page > 0 {reindex(g, p)}
+		if page := tick / bar; g.page != page {g.page = page; reindex(g, p)}
 		g.column = step_column(tick, g.pattern.length, bar)
 		focus_pitch(e)
 		// The midpoint of very wide voicings may be an empty octave.

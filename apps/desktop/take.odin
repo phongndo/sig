@@ -656,7 +656,7 @@ take_saved :: proc(t: ^Take, through: u64) {
 take_done :: proc(e: ^Editor, count: int) {
 	select_clip(e, len(e.current.project.clips) - 1)
 	reveal_track(e, len(e.current.project.tracks) - 1)
-	timeline_to(e, e.grid.clip.tick / bar_ticks(e) * bar_ticks(e))
+	timeline_reveal(e, e.grid.clip.tick)
 	e.view = .Roll
 	notice(e, fmt.tprintf("Kept %d notes   ·   Undo to remove", count))
 }

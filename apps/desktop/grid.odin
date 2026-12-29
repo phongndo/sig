@@ -3,6 +3,7 @@ package main
 import "../../src/model"
 import "core:encoding/json"
 import "core:fmt"
+import "core:slice"
 
 STEP :: model.PPQ / 4
 SIDE :: 232
@@ -37,8 +38,21 @@ project_meter :: proc(e: ^Editor) -> model.Meter {
 	return e.current.project.meter
 }
 
-bar_ticks :: proc(e: ^Editor) -> int {return model.bar_ticks(project_meter(e))}
-beat_ticks :: proc(e: ^Editor) -> int {return model.beat_ticks(project_meter(e))}
+// A reusable pattern has no conductor. Use its placement's starting
+// signature for every page, even when the song changes meter inside it.
+// A blank editor uses the nominal opening meter until it has a placement.
+clip_meter :: proc(p: ^model.Project, index: int) -> model.Meter {
+	m := model.meter_map(p)
+	if index < 0 || index >= len(p.clips) {return m.base}
+	return model.meter_at(m, p.clips[index].tick)
+}
+
+pattern_meter :: proc(e: ^Editor) -> model.Meter {
+	return e.grid.meter if e.grid.clip != nil else project_meter(e)
+}
+
+bar_ticks :: proc(e: ^Editor) -> int {return model.bar_ticks(pattern_meter(e))}
+beat_ticks :: proc(e: ^Editor) -> int {return model.beat_ticks(pattern_meter(e))}
 
 page_tick :: proc(g: ^Grid) -> int {return g.page * model.bar_ticks(g.meter)}
 
@@ -66,16 +80,17 @@ step_column :: proc(tick, length: int, bar := model.BAR) -> int {
 
 reindex :: proc(g: ^Grid, p: ^model.Project) {
 	g.epoch += 1
-	bar := model.bar_ticks(p.meter)
-	if g.pattern != nil && g.meter != p.meter {
+	if len(p.clips) > 0 {g.clip_index = clamp(g.clip_index, 0, len(p.clips) - 1)}
+	meter := clip_meter(p, g.clip_index)
+	bar := model.bar_ticks(meter)
+	if g.pattern != nil && g.meter != meter {
 		// A signature change moves bar lines, not the selected onset.
 		at := page_tick(g) + g.column * STEP
 		g.page, g.column = at / bar, at % bar / STEP
 	}
-	g.meter = p.meter
+	g.meter = meter
 	g.clip, g.pattern, g.track = nil, nil, nil
 	if len(p.clips) > 0 {
-		g.clip_index = clamp(g.clip_index, 0, len(p.clips) - 1)
 		g.clip = &p.clips[g.clip_index]
 		for &pattern in p.patterns {
 			if pattern.id == g.clip.pattern {g.pattern = &pattern; break}
@@ -182,4 +197,63 @@ note_edit :: proc(g: ^Grid, s: ^Snapshot, velocity: int, fallback := 108) -> str
 		key,
 		velocity if velocity != 0 else fallback,
 	})
+}
+
+// A pointer or a pending wheel packet belongs to the placement that was
+// drawn. In particular, two linked clips can share a pattern and page but
+// have different snap slots and pad counts.
+cancel_pattern_gesture :: proc(e: ^Editor, regrid := true) {
+	#partial switch e.drag.action.op {
+	case .Toggle, .Velocity, .Pitch, .ResizeNote, .ControlPoint, .NoteLevel:
+		cancel_drag(e)
+	case .Seek:
+		if e.drag.action.seek == .Piano || e.drag.action.seek == .Steps {cancel_drag(e)}
+	}
+	e.roll.menu = .Closed
+	if !regrid {return}
+	// A hidden roll must not override the reindexed pad position.
+	if e.view != .Roll {e.nav.piano = {}}
+	e.nav.pending.changed -= {.Roll}
+	if e.nav.target == .Roll {e.nav.pinching = false}
+}
+
+// Only retain a note index set when its clip, lane and complete note order
+// still agree. Check the old snapshot before any of its slices can retire.
+prepare_pattern_change :: proc(e: ^Editor, p: ^model.Project, meter_changed: bool) {
+	g := &e.grid
+	same :=
+		g.clip != nil &&
+		g.pattern != nil &&
+		g.clip_index >= 0 &&
+		g.clip_index < len(p.clips) &&
+		g.clip.id == p.clips[g.clip_index].id &&
+		g.pattern.id == p.clips[g.clip_index].pattern
+	cancel_pattern_gesture(e, !same || g.meter != clip_meter(p, g.clip_index))
+	if same &&
+	   (meter_changed || g.clip.tick != p.clips[g.clip_index].tick) &&
+	   (e.roll.focused || e.roll.selection.count > 0) {
+		old := e.current.project
+		i := model.index(p.patterns, g.pattern.id)
+		if g.row >= 0 &&
+		   g.row < len(old.samples) &&
+		   g.row < len(p.samples) &&
+		   old.samples[g.row].id == p.samples[g.row].id &&
+		   i >= 0 &&
+		   g.pattern.length == p.patterns[i].length &&
+		   slice.equal(g.pattern.notes, p.patterns[i].notes) {return}
+	}
+	reset_selection(e)
+}
+
+// Keep a visible cursor in view across a change of page size. Don't
+// undo a deliberate pan away from it when another client edits the map.
+reindex_pattern :: proc(e: ^Editor) {
+	reveal := e.roll.focused && e.view == .Roll
+	if reveal {
+		first, last := visible_ticks(roll_window(e))
+		reveal = e.roll.cursor >= first && e.roll.cursor < last
+	}
+	reindex(&e.grid, e.current.project)
+	limit_page(e)
+	if reveal {show_cursor(e, e.roll.cursor, e.roll.pitch, false)}
 }

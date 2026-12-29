@@ -10,7 +10,8 @@ import "core:strings"
 Edit_Intent :: struct {
 	action:                        Action,
 	target, pattern, sample, note: Mixer_Id,
-	page, bar:                     int,
+	page:                          int,
+	meter:                         model.Meter,
 	paint:                         [model.MAX_BAR_STEPS]int,
 	stroke, erase, toggle:         bool,
 	pitch:                         Phrase_Note,
@@ -39,7 +40,7 @@ step_intent :: proc(e: ^Editor, a: Action) -> Edit_Intent {
 		pattern = mix_id(g.pattern.id),
 		sample = mix_id(e.current.project.samples[a.row].id),
 		page = g.page,
-		bar = bar_ticks(e),
+		meter = g.meter,
 	}
 }
 
@@ -102,7 +103,7 @@ resume_one :: proc(e: ^Editor, queued: Edit_Intent) -> bool {
 		if i < 0 ||
 		   row < 0 ||
 		   p.clips[i].pattern != listen_id(&q.pattern) ||
-		   bar_ticks(e) != q.bar {return false}
+		   clip_meter(p, i) != q.meter {return false}
 		if a.op == .Pitch || a.op == .NoteLevel {
 			return resume_note(e, &q, row)
 		}

@@ -119,8 +119,8 @@ present :: proc(e: ^Editor, slot: ^Snapshot, force: bool, armed: ^Snapshot = nil
 		len(e.current.project.clips) == 0 &&
 		len(slot.project.tracks) == 1 &&
 		len(slot.project.audio_clips) > 0
-	reset_selection(e)
 	meter_changed := arrangement_meter_change(e, slot.project)
+	prepare_pattern_change(e, slot.project, meter_changed)
 	e.takes.count = 0
 	index_blends(e, slot.project)
 	e.current = slot
@@ -144,8 +144,7 @@ present :: proc(e: ^Editor, slot: ^Snapshot, force: bool, armed: ^Snapshot = nil
 	reset_marks(&e.marks, slot.project)
 	sync_clip_waves(e)
 	listen_prune(e)
-	reindex(&e.grid, slot.project)
-	limit_page(e)
+	reindex_pattern(e)
 	if slot.plan == nil || slot.plan.length == 0 {transport_stop(&e.rt)}
 	if cut := selection(&e.rt); cut.last > e.arranged_ticks {clear_section(&e.rt)}
 	// A completed live take may already have a compiled armed variant.
@@ -882,13 +881,23 @@ select_clip :: proc(e: ^Editor, index: int) {
 	if e.takes.count > 0 && take_member(e, index) < 0 {clear_takes(e)}
 	p := e.current.project
 	g := &e.grid
-	reset_selection(e)
+	linked :=
+		g.pattern != nil &&
+		index >= 0 &&
+		index < len(p.clips) &&
+		g.pattern.id == p.clips[index].pattern &&
+		g.meter != clip_meter(p, index)
+	cancel_pattern_gesture(e)
+	if !linked {
+		reset_selection(e)
+		e.nav.piano = {}
+		g.page = 0
+		g.pattern = nil
+	}
 	g.clip_index = index
-	e.nav.piano = {}
-	g.page = 0
-	reindex(g, p)
+	reindex_pattern(e)
 	if e.automation.open && g.track != nil {automation_track(e, model.index(p.tracks, g.track.id))}
-	if g.pattern == nil {return}
+	if linked || g.pattern == nil {return}
 	if len(g.pattern.notes) > 0 {g.row = max(0, model.index(p.samples, g.pattern.notes[0].sample))}
 	focus_pitch(e)
 }

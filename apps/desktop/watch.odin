@@ -96,7 +96,7 @@ watch_read :: proc(e: ^Editor, dir: string) -> bool {
 	p := e.current.project
 	if i := model.index(p.clips, v.clip); i >= 0 {select_clip(e, i)}
 	if i := model.index(p.samples, v.sample); i >= 0 {e.grid.row = i}
-	bar := model.bar_ticks(p.meter)
+	bar := bar_ticks(e)
 	e.bars = clamp(v.bars, 1, 64)
 	e.start = clamp(v.start, 0, max(0, arrangement_bar(e, model.MAX_TICK).number - 65))
 	e.first_track = clamp(v.first_track, 0, max(0, len(p.tracks) - 1))
@@ -130,7 +130,7 @@ watch_read :: proc(e: ^Editor, dir: string) -> bool {
 		e.visible_keys = clamp(v.visible_keys, 0, 128)
 		if v.piano.first >= 0 &&
 		   v.piano.first <= model.MAX_TICK &&
-		   v.piano.span >= f64(min(model.PPQ, model.beat_ticks(p.meter))) &&
+		   v.piano.span >= f64(min(model.PPQ, beat_ticks(e))) &&
 		   v.piano.span <= f64(4 * bar) {
 			set_roll_window(e, v.piano)
 		}

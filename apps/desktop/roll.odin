@@ -1,5 +1,5 @@
 // A roll acts on the selected sample in one pattern. Selections are indices
-// into one immutable revision and are cleared when replacing that revision.
+// into one pattern. Reusing them across a meter edit requires identical notes.
 // The clipboard owns only notes' numerical values, so it can outlive a project.
 package main
 

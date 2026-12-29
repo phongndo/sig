@@ -37,7 +37,18 @@ detail :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	xx := max(start, x - 196)
 	if x - xx > 54 {
 		fill(c, {xx, 12, 8, 8}, pat_color)
-		label(c, {xx + 14, 0, x - xx - 20, TABS}, g.pattern.name, c.theme.fg, .Bold)
+		title := Box{xx + 14, 0, x - xx - 20, TABS}
+		if len(e.current.project.meter_points) > 0 && title.w >= 112 {
+			// The transport shows the signature at the playhead. This grid
+			// belongs to the clip, regardless of where playback is now.
+			title.w -= 72
+			m := g.meter
+			text := fmt.tprintf("Grid  %d/%d", m.numerator, m.denominator)
+			label(c, {x - 73, 0, 68, TABS}, text, c.theme.dim, .Small, true)
+			fitted_label(c, title, g.pattern.name, c.theme.fg, .Bold)
+		} else {
+			label(c, title, g.pattern.name, c.theme.fg, .Bold)
+		}
 	}
 	if xx > start + 124 && e.view == .Steps {
 		b := Box{xx - 123, 4, 112, 24}

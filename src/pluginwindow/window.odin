@@ -107,12 +107,24 @@ edit :: proc(p: ^m.Page, format, path, id, output, input: string) -> (bool, stri
 	if why != "" {return false, why}
 	defer host.close(e.instance)
 	if sync.atomic_load(&p.stop) {return false, ""}
+	// Plug-ins can resize or close their editor while attaching.
+	// Service those requests before the first visible frame.
+	if closed, problem := host.service_editor(&e, 0); closed || problem != "" {
+		return false, problem
+	}
+	if sync.atomic_load(&p.stop) {return false, ""}
 	s.SetWindowTitle(
 		window,
 		fmt.ctprintf("%s · Use edits in Sig to keep changes", e.instance.info.name),
 	)
 	when !FIXTURE {
 		if !s.ShowWindow(window) {return false, "cannot show plug-in window"}
+	} else {
+		// Both synthetic editors request this size while attaching.
+		w, h: i32
+		if !s.GetWindowSize(window, &w, &h) || w != 512 || h != 256 {
+			return false, "incorrect initial fixture window size"
+		}
 	}
 	sync.atomic_store(&p.window, .Shown)
 	heart := sync.atomic_load(&p.heart)

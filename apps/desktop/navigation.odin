@@ -15,12 +15,53 @@ Time_Window :: struct {
 
 Navigation :: struct {
 	timeline, piano: Time_Window,
+	pending:         Time_Motion,
 	tracks, keys:    Row_Axis,
 	pinching:        bool,
 	target:          ws.Panel,
 	anchor:          f64,
 	hold_follow:     u64,
 	step_height:     int,
+}
+
+// Wheel and pinch packets can share an event pump with a press. Keep
+// the original projections until draw consumes them. A zero span is a
+// real state (the editor still follows whole bars or pages).
+Time_Motion :: struct {
+	timeline, piano:           Time_Window,
+	start, bars, page, column: int,
+	changed:                   bit_set[ws.Panel],
+}
+
+@(private)
+gesture_time :: proc(e: ^Editor, p: ws.Panel, anchor, scale, pan: f64) {
+	m := &e.nav.pending
+	if p not_in m.changed {
+		if p == .Arrangement {
+			m.timeline, m.start, m.bars = e.nav.timeline, e.start, e.bars
+		} else {
+			m.piano, m.page, m.column = e.nav.piano, e.grid.page, e.grid.column
+		}
+		m.changed += {p}
+	}
+	navigate_time(e, p, anchor, scale, pan)
+}
+
+// Restore the displayed grid, including the step hit index if panning
+// crossed into another piano page. A short last page can clamp the cursor.
+restore_time :: proc(e: ^Editor, p: ws.Panel) {
+	m := &e.nav.pending
+	if p not_in m.changed {return}
+	m.changed -= {p}
+	if p == .Arrangement {
+		e.nav.timeline, e.start, e.bars = m.timeline, m.start, m.bars
+	} else {
+		e.nav.piano, e.grid.column = m.piano, m.column
+		if e.grid.page != m.page {
+			e.grid.page = m.page
+			reindex(&e.grid, e.current.project)
+		}
+	}
 }
 
 timeline_window :: proc(e: ^Editor) -> Time_Window {
@@ -316,7 +357,7 @@ navigation_wheel :: proc(
 	owner := &n.tracks if p == .Arrangement else &n.keys
 	if !wheel_claim(g, uintptr(owner)) {return}
 	if mod & (s.KMOD_CTRL | s.KMOD_GUI) != {} {
-		if dy != 0 {navigate_time(e, p, f64(x) / f64(w), math.pow(2.0, clamp(dy, -24, 24) / 4), 0)}
+		if dy != 0 {gesture_time(e, p, f64(x) / f64(w), math.pow(2.0, clamp(dy, -24, 24) / 4), 0)}
 		return
 	}
 	// Use SDL's precise signed values, including the OS natural-scroll
@@ -326,7 +367,7 @@ navigation_wheel :: proc(
 		dy = 0
 	}
 	pan_step := 48.0 if phase == .Wheel else 10.0
-	if dx != 0 {navigate_time(e, p, 0, 1, pan_step * dx / f64(w))}
+	if dx != 0 {gesture_time(e, p, 0, 1, pan_step * dx / f64(w))}
 	wheel_rows(e, p, dy, now, phase != .Wheel, g.device)
 }
 
@@ -345,7 +386,7 @@ navigation_pinch :: proc(c: ^Canvas, e: ^Editor, event: s.PinchFingerEvent) {
 	if !n.pinching || event.type != .PINCH_UPDATE {return}
 	if !e.space.geometry.visible[n.target] || navigation_overlay(e) {navigation_cancel(e); return}
 	if event.scale > 0 && !math.is_inf(event.scale) {
-		navigate_time(e, n.target, n.anchor, f64(event.scale), 0)
+		gesture_time(e, n.target, n.anchor, f64(event.scale), 0)
 	}
 }
 

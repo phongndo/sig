@@ -117,7 +117,10 @@ panel. A fresh contact holds a moving list at its last displayed
 position, even if you rest two fingers and lift them without swiping.
 Any movement on that first touch counts immediately. A key, click or
 pinch cancels the glide. A click on a moving command uses its last
-displayed position. If you switch to the keyboard, an earlier pointer
+displayed position. The same rule applies when you grab a clip, a piano
+note or the ruler during a horizontal pan or pinch. An incoming scroll
+packet cannot move a different clip under that press.
+If you switch to the keyboard, an earlier pointer
 event cannot override an arrow key or a new search in the same frame.
 Precise scrolling over BPM leaves the
 tempo alone. Drag the BPM number to change it. In a list, each mouse wheel

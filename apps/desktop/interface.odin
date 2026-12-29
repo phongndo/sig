@@ -442,7 +442,15 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	p := e.current.project
 	e.frame = display_frame(e)
 	e.tick = frame_to_tick(e.frame, p.tempo_milli)
-	follow_position(e)
+	// Hit-test the press before playhead follow can page the display.
+	// Once captured, the drag itself suppresses follow as usual.
+	if c.pressed && e.drag.action.op == .None {
+		restore_time(e, .Arrangement)
+		restore_time(e, .Roll)
+	} else {
+		follow_position(e)
+	}
+	e.nav.pending = {}
 	update_levels(e, time.tick_now())
 	// Header, tiled workspace and footer cover the entire frame.
 	header(c, e, &a)

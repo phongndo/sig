@@ -209,8 +209,10 @@ run :: proc(
 				   event.type == .WINDOW_RESIZED ||
 				   event.type == .WINDOW_MOVED {last_input = s.GetTicks()}
 			}
-			if event.type == bar.event &&
-			   bar.event != .FIRST {invoke_menu(&e, int(event.user.code))}
+			if event.type == bar.event && bar.event != .FIRST {
+				e.nav.pending = {}
+				invoke_menu(&e, int(event.user.code))
+			}
 			scrolling = event.type == .MOUSE_WHEEL
 			when ODIN_OS == .Darwin {
 				if c.chrome.precise != 0 &&
@@ -271,6 +273,7 @@ run :: proc(
 				_ = monitor_key(&e, event.key.key, 0, false)
 				end_typing_note(&e, event.key.key)
 			case .KEY_DOWN:
+				e.nav.pending = {}
 				wheel_keyboard(&c, &e.palette)
 				key_event(&e, event.key)
 			case .TEXT_INPUT:
@@ -382,6 +385,7 @@ run :: proc(
 		   dark != prev_dark {sync_native_appearance(&c, dark); prev_dark = dark}
 		native_sync(&bar, &e)
 		visible := resize_canvas(&c)
+		if !visible {e.nav.pending = {}}
 		submit, presented: i64
 		if visible {
 			c.secondary = button == 3

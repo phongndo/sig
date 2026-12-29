@@ -1,6 +1,8 @@
 package main
 
+import "../../src/audio"
 import "../../src/model"
+import ws "../../src/workspace"
 import "core:fmt"
 import "core:os"
 import "core:testing"
@@ -305,4 +307,137 @@ navigation_mixed_detent_samples :: proc(t: ^testing.T) {
 	wheel_rows(e, .Arrangement, 1, 400, false)
 	testing.expect_value(t, tracks.motion.offset, 2 * f64(tracks.step))
 	testing.expect_value(t, tracks.motion.goal, f64(tracks.step))
+}
+
+// The real loop can dequeue motion and a click before either is drawn.
+// The first draw resolves the hit, panel_press captures it, and a second
+// draw presents feedback. Only the last presented time window is hittable.
+@(test)
+time_grip :: proc(t: ^testing.T) {
+	s.SetHintWithPriority(s.HINT_VIDEO_DRIVER, "dummy", .OVERRIDE)
+	s.SetHintWithPriority(s.HINT_RENDER_DRIVER, "software", .OVERRIDE)
+	if !testing.expect(t, s.Init({.VIDEO}), string(s.GetError())) {return}
+	defer s.Quit()
+	if !testing.expect(t, ttf.Init()) {return}
+	defer ttf.Quit()
+	c: Canvas
+	defer close_canvas(&c)
+	if !testing.expect(t, open_canvas(&c, true)) {return}
+	for scale in 1 ..= 2 {
+		if !testing.expect(t, configure_snapshot(&c, GUTTER + 960 + PAD, 680, scale)) {return}
+		e := new(Editor)
+		defer free(e)
+		row_fixture(e)
+		defer delete(e.grid.rows)
+		p := e.current.project
+		p.clips[1].track, p.clips[1].tick = "0", model.BAR
+		e.space.ready = true
+		e.space.tree = ws.single(.Arrangement)
+		e.space.focus = .Arrangement
+		e.view, e.space.view = .Steps, .Steps
+		c.mx, c.my = GUTTER + 105, LANES + 12
+		c.pressed = false
+		c.wheel = {}
+		before := draw(&c, e)
+		if !testing.expect(t, before.op == .Move && before.col == 0 && !before.grip) {return}
+		ev := s.MouseWheelEvent {
+			mouse_x   = f32(c.mx),
+			mouse_y   = f32(c.my),
+			x         = 3.2,
+			integer_y = SCROLL_BEGAN,
+		}
+		navigation_wheel(&c, e, ev, {}, .Contact)
+		testing.expect(t, abs(timeline_window(e).first - 1024) < 0.001)
+		c.wheel = {}
+		c.pressed = true
+		hit := draw(&c, e)
+		testing.expect_value(t, hit.col, 0)
+		testing.expect_value(t, timeline_window(e).first, 0.0)
+		panel_press(&c, e, hit, false, false, {})
+		c.mx += 30
+		panel_motion(&c, e)
+		testing.expect(t, e.drag.action.col == 0 && e.drag.value == model.PPQ)
+		cancel_drag(e)
+		c.pressed = false
+
+		// A packet already painted stays put. Interrupting momentum only
+		// discards the extra motion waiting for this frame.
+		ev.x = 3
+		navigation_wheel(&c, e, ev, {}, .Contact)
+		draw(&c, e)
+		shown := timeline_window(e)
+		testing.expect_value(t, shown.first, 960.0)
+		navigation_wheel(&c, e, ev, {}, .Momentum)
+		ev.x = 0
+		navigation_wheel(&c, e, ev, {}, .Contact)
+		testing.expect_value(t, timeline_window(e), shown)
+
+		// Pinching and chorded wheel zoom keep the anchor fixed. A press
+		// between packets and presentation still captures the previous zoom.
+		ev.y = 4
+		navigation_wheel(&c, e, ev, s.KMOD_CTRL)
+		testing.expect_value(t, time_at(timeline_window(e), 105, 960), time_at(shown, 105, 960))
+		draw(&c, e)
+		zoom := timeline_window(e)
+		testing.expect_value(t, zoom.span, shown.span / 2)
+		navigation_pinch(&c, e, {type = .PINCH_BEGIN})
+		navigation_pinch(&c, e, {type = .PINCH_UPDATE, scale = 2})
+		navigation_pinch(&c, e, {type = .PINCH_END})
+		testing.expect_value(t, timeline_window(e).span, zoom.span / 2)
+
+		// Playback follow must not move the ruler on the hit-test frame.
+		// Both the initial scrub and subsequent movement use the visible scale.
+		e.current.plan = new(audio.Plan)
+		defer free(e.current.plan)
+		e.current.plan.length = 12 * RATE
+		e.settings.current.follow_playhead = true
+		transport_play(&e.rt)
+		e.nav.hold_follow = 0
+		c.mx, c.my = GUTTER + 145, LANES - 12
+		c.pressed = true
+		ruler := draw(&c, e)
+		testing.expect_value(t, timeline_window(e), zoom)
+		if !testing.expect(t, ruler.op == .Ruler) {return}
+		panel_press(&c, e, ruler, false, false, {})
+		testing.expect_value(t, window_head(zoom, display_frame(e), p.tempo_milli, 960), 145)
+		c.mx += 30
+		navigation_wheel(&c, e, ev, s.KMOD_GUI)
+		panel_motion(&c, e)
+		testing.expect_value(t, window_head(zoom, display_frame(e), p.tempo_milli, 960), 175)
+		cancel_drag(e)
+		transport_stop(&e.rt)
+		c.pressed = false
+
+		// Piano wheel input crossing into a new page also rebuilds the
+		// step editor. Neither editor may hit a different note on press.
+		e.space.tree = ws.single(.Roll)
+		e.space.focus, e.view, e.space.view = .Roll, .Roll, .Roll
+		p.patterns[0].length = 2 * model.BAR
+		notes := p.patterns[0].notes
+		notes[0].tick, notes[0].duration = model.BAR - 96, 96
+		notes[1].tick, notes[1].duration, notes[1].key = model.BAR, STEP, 68
+		reindex(&e.grid, p)
+		set_roll_window(e, {model.BAR - 96, 960})
+		draw(&c, e)
+		box := note_box(e, notes[0].tick, 68, 96)
+		c.mx, c.my = GUTTER + 40, HEADER + box.y + box.h / 2
+		before = draw(&c, e)
+		if !testing.expect(t, before.op == .Pitch && before.delta == 0) {return}
+		ev = {
+			mouse_x = f32(c.mx),
+			mouse_y = f32(c.my),
+			y       = -2.5,
+		}
+		navigation_wheel(&c, e, ev, s.KMOD_SHIFT)
+		testing.expect(t, e.grid.page == 1 && e.grid.rows[0][0].top == &notes[1])
+		c.wheel = {}
+		c.pressed = true
+		hit = draw(&c, e)
+		testing.expect_value(t, hit.delta, 0)
+		testing.expect(t, e.grid.page == 0 && e.grid.rows[0][15].top == &notes[0])
+		panel_press(&c, e, hit, false, false, {})
+		testing.expect(t, e.drag.roll.mode == .Move && e.drag.roll.anchor == model.BAR - 96)
+		cancel_drag(e)
+		c.pressed = false
+	}
 }

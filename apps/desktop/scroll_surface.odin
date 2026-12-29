@@ -99,8 +99,9 @@ grip_wheel :: proc(c: ^Canvas, e: ^Editor, mod: s.Keymod, interrupted: uintptr) 
 	} else if e.plugin.active {
 		r = plugin_pointer_rows(c, &e.plugin)
 	} else if panel, _, _, ok := navigation_target(c, e); ok {
-		if mod & (s.KMOD_SHIFT | s.KMOD_GUI | s.KMOD_CTRL) != {} {return}
 		axis := &e.nav.tracks if panel == .Arrangement else &e.nav.keys
+		if interrupted == uintptr(axis) {restore_time(e, panel)}
+		if mod & (s.KMOD_SHIFT | s.KMOD_GUI | s.KMOD_CTRL) != {} {return}
 		if axis.motion.goal != axis.motion.offset ||
 		   interrupted == uintptr(axis) {stop_row_axis(e, axis)}
 		return

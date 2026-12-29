@@ -106,7 +106,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'git init failed' }
           git fetch --quiet --depth=1 "$repo.git" $env:GITHUB_SHA
           if ($LASTEXITCODE) { throw 'Cannot fetch verification scripts' }
-          git checkout --quiet FETCH_HEAD -- tools/windows.py tools/release_windows.py tests/windows_desktop.py
+          git checkout --quiet FETCH_HEAD -- tools/windows.py tools/release_windows.py tests/windows_desktop.py tests/release_contract.py
           if ($LASTEXITCODE) { throw 'Missing verification scripts' }
           python -B tools/release_windows.py --verify $zip
           if ($LASTEXITCODE) { throw 'Archive smoke test failed' }

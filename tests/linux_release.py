@@ -7,6 +7,8 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from release_contract import verify_release
+
 LOADER = "/lib64/ld-linux-x86-64.so.2"
 SYSTEM = {
     Path(LOADER).name,
@@ -73,6 +75,7 @@ def test(archive, dest, loader=None, library_path=None):
         subprocess.run(cmd, env=env, cwd=dest, timeout=60, check=True)
     assert wav.stat().st_size > 44
     assert png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    verify_release(sig, dest, env)
 
 
 if __name__ == "__main__":

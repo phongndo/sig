@@ -10,6 +10,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from release_contract import verify_release
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from release_windows import unpack
 
@@ -255,6 +257,7 @@ def main():
                 Path(env[key]).mkdir(parents=True)
         try:
             exercise(folder, root, env, args.wine)
+            verify_release(folder / "sig.exe", root, env, args.wine)
         finally:
             if args.wine and (root / "prefix").is_dir():
                 subprocess.run(["wineserver", "-k"], env=env, timeout=10)

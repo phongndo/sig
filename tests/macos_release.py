@@ -10,6 +10,8 @@ import wave
 import zipfile
 from pathlib import Path
 
+from release_contract import verify_release
+
 
 def inspect(path, frameworks):
     data = path.read_bytes()
@@ -92,6 +94,7 @@ def test(archive, source, dest):
         assert any(audio.readframes(48000))
     run(editor, project, "--snapshot", png)
     assert png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    verify_release(sig, home, env)
     print(f"Sig {version}: signed arm64 app, CLI, audio, editor and source archives verified")
 
 

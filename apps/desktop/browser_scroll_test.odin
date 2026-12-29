@@ -239,10 +239,14 @@ list_viewports :: proc(t: ^testing.T) {
 		a = {}
 		draw_shortcuts(&c, &e, b, &a)
 		testing.expect(t, a.op == .None)
-		settings_wheel(&c, &e, -0.5, 112)
+		// The first packet above used SDL's uptime. Continue on the same
+		// timeline so the later detents never overlap its 180 ms fine burst
+		// just because another test took longer to run.
+		stamp := max(c.wheel.last, s.GetTicks())
+		settings_wheel(&c, &e, -0.5, stamp + 1)
 		offset := r.v.offset
 		c.my = r.view.y + 2
-		settings_wheel(&c, &e, -1, s.GetTicks() + 600)
+		settings_wheel(&c, &e, -1, stamp + 600)
 		testing.expect(t, lists_animating(&e) && r.v.offset == offset)
 		shortcut_panel_key(&e, {key = s.K_END})
 		draw_shortcuts(&c, &e, b, &a)
@@ -253,9 +257,9 @@ list_viewports :: proc(t: ^testing.T) {
 		// Resume arrow navigation on the page we scrolled to. A queued
 		// unpainted packet must not move the starting row for that key.
 		c.my = r.view.y + 1
-		settings_wheel(&c, &e, 1000.5, 990)
+		settings_wheel(&c, &e, 1000.5, stamp + 990)
 		draw_shortcuts(&c, &e, b, &a)
-		settings_wheel(&c, &e, -8.5, 991)
+		settings_wheel(&c, &e, -8.5, stamp + 991)
 		shortcut_panel_key(&e, {key = s.K_UP})
 		draw_shortcuts(&c, &e, b, &a)
 		testing.expect(t, panel.selected == panel.visible - 1 && r.v.offset == 0)
@@ -264,15 +268,15 @@ list_viewports :: proc(t: ^testing.T) {
 		e.midi.devices = devices[:]
 		r = settings_rows(&e, b)
 		c.my = r.view.y + 1
-		settings_wheel(&c, &e, -0.5, 200)
+		settings_wheel(&c, &e, -0.5, stamp + 1200)
 		a = {}
 		settings_midi(&c, &e, b, &a)
 		testing.expect(t, a == settings_option(.Input, -1))
 		// Repeated mouse detents can also advance between the displayed
 		// frame and a press. The disconnected row must stay under it.
 		at = r.v.offset
-		settings_wheel(&c, &e, -1, 800)
-		settings_wheel(&c, &e, -1, 890)
+		settings_wheel(&c, &e, -1, stamp + 1800)
+		settings_wheel(&c, &e, -1, stamp + 1890)
 		testing.expect(t, r.v.offset > 28 && lists_animating(&e))
 		c.pressed, a = true, {}
 		settings_midi(&c, &e, b, &a)

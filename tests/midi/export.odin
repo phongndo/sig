@@ -960,6 +960,67 @@ conductor_carries_placed_rests :: proc(t: ^testing.T) {
 }
 
 @(test)
+conductor_tempo_map :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+	p := base_project()
+	p.meter = {7, 8}
+	p.tempo_points = []model.Tempo_Point {
+		{tick = 1, tempo_milli = 20_000},
+		{tick = 961, tempo_milli = 400_000},
+		{tick = 962, tempo_milli = 140_000},
+		{tick = model.MAX_TICK - 1, tempo_milli = 140_000},
+	}
+	if !testing.expect(t, model.index_tempos(model.clock(&p))) {return}
+	for pass in 0 ..< 2 {
+		raw, _, err := midi.encode(&p, 100)
+		if !testing.expect_value(t, err, "") {return}
+		smf, why := parse_smf(raw)
+		if !testing.expect_value(t, why, "") {return}
+		e := smf.tracks[0].events
+		testing.expect_value(t, e[2].tick, 0)
+		testing.expect_value(t, e[2].kind, SMF_Event_Kind.Meta_Time_Sig)
+		testing.expect_value(t, e[3].delta, 1)
+		testing.expect_value(t, e[3].tempo_us, u32(3_000_000))
+		testing.expect_value(t, e[4].delta, 960)
+		testing.expect_value(t, e[4].tempo_us, u32(150_000))
+		testing.expect_value(t, e[5].delta, 1)
+		testing.expect_value(t, e[5].tempo_us, u32(428_571))
+		last := e[len(e) - 1]
+		testing.expect_value(t, last.kind, SMF_Event_Kind.Meta_End_Of_Track)
+		if pass == 0 {
+			testing.expect_value(t, len(e), 11)
+			testing.expect_value(t, e[9].tick, model.MAX_TICK - 1)
+			testing.expect_value(t, e[9].tempo_us, u32(428_571))
+			testing.expect_value(t, last.delta, 0)
+		} else {
+			testing.expect_value(t, last.delta, model.BAR - 962)
+		}
+		s, problem := midi.decode(raw)
+		if !testing.expect_value(t, problem, "") {return}
+		testing.expect(t, slice.equal(s.tempo_points, p.tempo_points))
+		testing.expect_value(t, s.meter, p.meter)
+		testing.expect_value(t, s.tracks[0].notes[0].duration, 100)
+		p.tempo_points = p.tempo_points[:3]
+	}
+
+	p.tempo_points = make([]model.Tempo_Point, model.MAX_TEMPO_POINTS)
+	for &pt, i in p.tempo_points {
+		pt = {
+			tick        = i + 1,
+			tempo_milli = 100_000 + i,
+		}
+	}
+	if !testing.expect(t, model.index_tempos(model.clock(&p))) {return}
+	raw, _, why := midi.encode(&p, 100)
+	if !testing.expect_value(t, why, "") {return}
+	s, issue := midi.decode(raw)
+	if !testing.expect_value(t, issue, "") {return}
+	testing.expect(t, slice.equal(s.tempo_points, p.tempo_points))
+}
+
+@(test)
 long_scores_vlq_and_bounds :: proc(t: ^testing.T) {
 	a: vm.Arena
 	defer vm.arena_destroy(&a)

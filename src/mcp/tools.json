@@ -450,7 +450,7 @@
   },
   {
     "name": "sig_midi_export",
-    "description": "Write all arranged notes and expression, including muted parts, as a new Standard MIDI file in renders. Projects with recording clips require notes_only. Track MIDI channels apply to every part. Unassigned tracks export on channel 1. One-shot length defaults to a sixteenth. Reports resolved overlaps.",
+    "description": "Write all arranged notes and expression, including muted parts, as a new Standard MIDI file in renders. Projects with recording clips require notes_only. Track MIDI channels apply to every part. Unassigned tracks export on channel 1. One-shot length defaults to a sixteenth. Reports resolved overlaps and tempo_changes. The conductor includes all project tempo changes.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -469,7 +469,7 @@
   },
   {
     "name": "sig_midi_import",
-    "description": "Import the notes of a .mid file from the host's MIDI directory. Choose sample for an existing ID or instrument to create one sound for the whole file and return its sample ID. Set adopt_tempo and adopt_meter independently to change the whole project. Returns source_tempo_milli, source_meter, source_ppq, source_end_tick in Sig ticks, source_parts count and parts with source track, channel, note count, name and destination IDs. New tracks inherit the source channel. Existing tracks keep their assignment. Each part reports export_channel and channel_mismatch. Dry-run returns the same IDs for an unchanged source and project revision.",
+    "description": "Import the notes of a .mid file from the host's MIDI directory. Choose sample for an existing ID or instrument to create one sound for the whole file and return its sample ID. Set adopt_tempo and adopt_meter independently to change the whole project. Adopting a map with changes requires tick zero and replaces the entire map. Returns source_tempo_milli, source_tempo_changes, source_meter, source_ppq, source_end_tick in Sig ticks, source_parts count and parts with source track, channel, note count, name and destination IDs. New tracks inherit the source channel. Existing tracks keep their assignment. Each part reports export_channel and channel_mismatch. Dry-run returns the same IDs for an unchanged source and project revision.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -534,6 +534,7 @@
           "description": "End of the full source in 960 PPQ ticks before bar padding."
         },
         "source_tempo_milli": {"type": "integer", "minimum": 20000, "maximum": 400000},
+        "source_tempo_changes": {"type": "integer", "minimum": 0, "maximum": 4096},
         "source_meter": {"type": "object"},
         "parts": {
           "type": "array",
@@ -582,6 +583,7 @@
           "source_ppq",
           "source_end_tick",
           "source_tempo_milli",
+          "source_tempo_changes",
           "source_meter",
           "parts"
         ]

@@ -854,7 +854,11 @@ is the original division. `source_end_tick` is the full file end in Sig's
 960 PPQ time, before bar padding or placement.
 
 Sig reads format 0 and 1 files in PPQ time with a single signature and
-constant tempo. It rounds absolute events to 960 PPQ and assigns at least
+a [tempo map](midi-tempo.md). Adopting a map replaces the existing one,
+including clearing all changes when adopting a constant tempo. A file with
+tempo changes must start at tick zero to use `--adopt-tempo`. Its receipt
+counts changes after tick zero in `source_tempo_changes`. By default, Sig
+keeps the destination clock. It rounds events to 960 PPQ and assigns at least
 one tick to each note. The default import bakes pedal sustain into note
 durations and skips the controllers. Use [`--expression`](#edit-midi-expression)
 to keep key releases and four controller types for export.
@@ -871,7 +875,8 @@ as a recording. This mode reports `skipped_audio_clips` in JSON and writes
 no file if there are no placed notes.
 
 Export writes format 1 at 960 PPQ with tempo and meter on the conductor
-track. The conductor ends at the last placed pattern edge, preserving
+track. The conductor ends at the last placed pattern edge or the last
+change of tempo, whichever is later. This preserves
 leading and trailing rests including empty or muted placements. Skipped
 recordings do not extend this time. Each populated track and sample pair
 exports as one part on the assigned track channel, including muted music.

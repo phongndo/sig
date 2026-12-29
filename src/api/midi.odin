@@ -72,6 +72,7 @@ MIDI_Import :: struct {
 	dry_run:                                   bool,
 	request_id, origin:                        string,
 	tracks, notes, source_tempo_milli:         int,
+	source_tempo_changes:                      int,
 	source_meter:                              model.Meter,
 	sample:                                    string `json:",omitempty"`,
 	source_ppq, source_end_tick, source_parts: int,
@@ -131,6 +132,12 @@ arrange_midi :: proc(
 	for pattern in p.patterns {remaining -= len(pattern.notes)}
 	if total > remaining {return nil, nil, {}, "too many notes"}
 	at := number(options, "tick", 0)
+	if adopt_tempo && at != 0 && len(song.tempo_points) != 0 {
+		return nil,
+			nil,
+			{},
+			"Adopting a MIDI tempo map requires tick 0. Keep project tempo to import at an offset."
+	}
 	end := song.end_tick
 	for track in song.tracks {
 		for n in track.notes {end = max(end, n.tick + max(1, n.duration))}
@@ -145,14 +152,15 @@ arrange_midi :: proc(
 	commands := make([dynamic]session.Command, 0, size + streams)
 	notes := make([dynamic]session.Note_Insert, 0, total)
 	receipt = {
-		source_ppq         = song.source_ppq,
-		source_end_tick    = song.end_tick,
-		source_parts       = len(song.tracks),
-		source_meter       = song.meter,
-		source_tempo_milli = song.tempo_milli,
-		tracks             = len(lanes),
-		notes              = total,
-		parts              = make([]MIDI_Part, len(lanes)),
+		source_ppq           = song.source_ppq,
+		source_end_tick      = song.end_tick,
+		source_parts         = len(song.tracks),
+		source_meter         = song.meter,
+		source_tempo_milli   = song.tempo_milli,
+		source_tempo_changes = len(song.tempo_points),
+		tracks               = len(lanes),
+		notes                = total,
+		parts                = make([]MIDI_Part, len(lanes)),
 	}
 	expression, _ := options["expression"].(bool)
 	if expression {receipt.expression_events = events}
@@ -161,7 +169,7 @@ arrange_midi :: proc(
 		append(&commands, sound)
 		sample, receipt.sample = sound.id, sound.id
 	}
-	if adopt_tempo {append(&commands, session.Tempo{song.tempo_milli})}
+	if adopt_tempo {append(&commands, session.Tempo_Import{song.tempo_milli, song.tempo_points})}
 	if adopt_meter {append(&commands, session.Meter{song.meter.numerator, song.meter.denominator})}
 	seq := 0
 	for lane, index in lanes {
@@ -269,10 +277,10 @@ write_midi :: proc(
 	skipped: Maybe(int)
 	if notes_only {skipped = len(p.audio_clips)}
 	return reply(struct {
-		ok:                   bool,
-		revision:             int,
-		output:               string,
-		bytes, overlaps, ppq: int,
-		skipped_audio_clips:  Maybe(int) `json:",omitempty"`,
-	}{true, revision, output, len(bytes), overlaps, midi.PPQ, skipped})
+		ok:                                  bool,
+		revision:                            int,
+		output:                              string,
+		bytes, overlaps, ppq, tempo_changes: int,
+		skipped_audio_clips:                 Maybe(int) `json:",omitempty"`,
+	}{true, revision, output, len(bytes), overlaps, midi.PPQ, len(p.tempo_points), skipped})
 }

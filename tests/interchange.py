@@ -195,6 +195,95 @@ def format_one(*chunks):
     )
 
 
+def tempo_map(root):
+    # Three quarters in 6/8 at 100, 120 and 60 BPM. The first change arrives
+    # in the second chunk, before the note ends. Both tracks declare tick 960.
+    source = root / "Clock.mid"
+    source.write_bytes(
+        format_one(
+            bytes.fromhex("00 ff5804 06032408 00 ff5103 0927c0 8740 ff5103 0f4240 8360 ff2f00"),
+            bytes.fromhex(
+                "8170 9f3c55 8170 ff5103 07a120 8360 ff5103 0f4240 8360 8f3c00 00 ff2f00"
+            ),
+        )
+    )
+    expected = [
+        dict(tick=0, tempo_milli=100000, frame_48k=0),
+        dict(tick=960, tempo_milli=120000, frame_48k=28800),
+        dict(tick=1920, tempo_milli=60000, frame_48k=52800),
+    ]
+    project = root / "Tempo.sigproj"
+    manifest = project / "project.json"
+    cli("new", project)
+    cmd = ("--project", project)
+    cli(*cmd, "tempo", 90, "--tick", 10)
+    query = (*cmd, "query", "tempos")
+    original = cli(*query)["items"]
+    assert [row["tick"] for row in original] == [0, 10]
+    load = (*cmd, "midi", "import", source, "--instrument", "keys-v1", "--source-track", 2)
+    before = manifest.read_bytes()
+    draft = cli(*load, "--adopt-tempo", "--adopt-meter", "--dry-run")
+    assert draft["source_tempo_changes"] == 2 and draft["source_tempo_milli"] == 100000
+    assert draft["commands"] == 8  # The entire tempo map is a single edit.
+    invalid = cli(*load, "--adopt-tempo", "--tick", 1, exit_code=2)
+    assert "tick 0" in invalid["error"]["message"]
+    conflict = root / "Conflict.mid"
+    conflict.write_bytes(
+        source.read_bytes().replace(bytes.fromhex("0f4240"), bytes.fromhex("0f4241"), 1)
+    )
+    cli(*cmd, "midi", "import", conflict, "--instrument", "midi", exit_code=2)
+    assert manifest.read_bytes() == before
+
+    shifted = cli(*load, "--tick", 55)
+    assert shifted["source_tempo_changes"] == 2 and cli(*query)["items"] == original
+    assert cli(*cmd, "inspect")["clips"][0]["tick"] == 55
+    cli(*cmd, "undo")
+    adopted = cli(*load, "--adopt-tempo", "--adopt-meter")
+    assert adopted["commands"] == 8 and cli(*query)["items"] == expected
+    assert cli(*cmd, "inspect")["tempo_changes"] == 2
+    note = cli(*cmd, "query", "notes")["items"][0]
+    assert (note["tick"], note["duration"]) == (480, 2400)
+    # 6/8 spanning quarters at 100, 120 and 60 BPM. The first note
+    # enters halfway through the first quarter on the adopted clock.
+    wav = root / "Conductor.wav"
+    cli(*cmd, "render", "--start-tick", 0, "--end-tick", 2880, "--output", wav)
+    pcm = read_pcm(wav, 28800 + 24000 + 48000)
+    assert not any(pcm[: 2 * 14400]) and any(pcm[2 * 14400 : 2 * 14416])
+    cli(*cmd, "undo")
+    assert cli(*query)["items"] == original and cli(*cmd, "inspect")["clips"] == []
+    cli(*cmd, "redo")
+    assert cli(*query)["items"] == expected
+    out = root / "ClockOut.mid"
+    assert cli(*cmd, "midi", "export", "--output", out)["tempo_changes"] == 2
+    conductor = out.read_bytes()
+    end = 22 + struct.unpack_from(">I", conductor, 18)[0]
+    assert conductor[22:end].endswith(
+        bytes.fromhex(
+            "00 ff5103 0927c0 00 ff5804 06030c08 8740 ff5103 07a120 8740 ff5103 0f4240 8740 ff2f00"
+        )
+    )
+
+    restored = root / "Restore.sigproj"
+    cli("new", restored)
+    args = dict(path=out.name, instrument="keys-v1", adopt_tempo=True, adopt_meter=True)
+    bad, good = mcp_exchange(
+        restored,
+        mcp_tool(1, "midi_import", tick=1, **args),
+        mcp_tool(2, "midi_import", expected_revision=0, **args),
+        grants=("--midi-dir", root),
+    )
+    assert "tick 0" in mcp_content(bad, ok=False)["error"]["message"]
+    assert mcp_content(good)["source_tempo_changes"] == 2
+    assert cli("--project", restored, "query", "tempos")["items"] == expected
+
+    # Adopting a file with only tick zero must clear every existing point.
+    source.write_bytes(melody())
+    single = cli(*cmd, "midi", "import", source, "--instrument", "midi", "--adopt-tempo")
+    assert single["source_tempo_changes"] == 0 and cli(*query)["items"] == expected[:1]
+    cli(*cmd, "undo")
+    assert cli(*query)["items"] == expected
+
+
 def select_parts(root, sample):
     # Four bars in 6/8 at 80 BPM. Two channels on track 2, channel 2 also on track 3.
     score = root / "Band.mid"
@@ -507,6 +596,7 @@ def expressive_part(root):
 
 with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     root = Path(name)
+    tempo_map(root)
     expressive_part(root)
     score = root / "Idea 1.mid"
     common = dict(numerator=4, denominator=4)
@@ -823,4 +913,4 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     assert cli(*target, "redo")["revision"] == 4
     assert json.loads(path.read_bytes())["project"] == head
     assert cli(*target, "inspect")["clip_count"] == 16
-print("MIDI meter, duration, pedal, placement, muted clips, dense takes and MCP grants passed")
+print("MIDI tempo maps, meter, duration, pedal, placement, dense takes and MCP grants passed")

@@ -55,7 +55,8 @@ Lane_Span :: struct {
 //   min(one_shot_ticks, pattern.length - note.tick).
 // - Track 0 is the conductor track: UTF-8 sequence name (project name), Set
 //   Tempo (60_000_000_000 / tempo_milli rounded half-up), project time signature,
-//   and End of Track at the last placed pattern edge, including empty bars.
+//   the full step map, then End of Track at the later of the last placed
+//   pattern edge (including empty bars) and the last tempo change.
 // - Emits one musical track per active (arrangement track, sample) combination,
 //   ordered by (track index, sample index). Use the track MIDI channel,
 //   falling back to channel 1 for unassigned and legacy tracks.
@@ -226,7 +227,7 @@ encode :: proc(
 	track_names := build_track_names(p, spans[:], temp)
 
 	// Encode SMF into a single scratch buffer, then copy once to context.allocator.
-	est_bytes := 64 + len(p.name) + len(spans) * 64 + len(resolved) * 14
+	est_bytes := 64 + len(p.tempo_points) * 10 + len(p.name) + len(spans) * 64 + len(resolved) * 14
 	buf := make([dynamic]byte, 0, est_bytes, temp)
 
 	if why := append_conductor(
@@ -237,6 +238,7 @@ encode :: proc(
 		tempo_us(p.tempo_milli),
 		p.meter,
 		end_tick,
+		p.tempo_points,
 	); why != "" {
 		return nil, 0, why
 	}
@@ -349,6 +351,24 @@ tempo_us :: proc(tempo_milli: int) -> i64 {
 	return (i64(60_000_000_000) + i64(tempo_milli) / 2) / i64(tempo_milli)
 }
 
+@(private)
+append_tempo :: proc(buf: ^[dynamic]byte, delta: int, us: i64) -> bool {
+	payload := [3]byte{byte(us >> 16), byte(us >> 8), byte(us)}
+	return append_meta(buf, delta, 0x51, payload[:])
+}
+
+// Advance across a long rest with empty text events (at most three
+// per song), leaving the final 28-bit delta for the actual event.
+@(private)
+conductor_delta :: proc(buf: ^[dynamic]byte, ticks: int) -> int {
+	gap := ticks
+	for gap > MAX_VLQ {
+		if !append_meta(buf, MAX_VLQ, 0x01, nil) {return -1}
+		gap -= MAX_VLQ
+	}
+	return gap
+}
+
 // Format 1 header and conductor for both projects and recorded performances.
 @(private)
 append_conductor :: proc(
@@ -358,6 +378,7 @@ append_conductor :: proc(
 	us_per_quarter: i64,
 	meter: model.Meter,
 	end_tick := 0,
+	points: []model.Tempo_Point = nil,
 ) -> string {
 	header: [14]byte
 	copy(header[0:4], "MThd")
@@ -371,14 +392,7 @@ append_conductor :: proc(
 	if !append_meta(buf, 0, 0x03, transmute([]byte)name) {
 		return "failed to encode project name"
 	}
-	tempo_payload := [3]byte {
-		byte((us_per_quarter >> 16) & 0xFF),
-		byte((us_per_quarter >> 8) & 0xFF),
-		byte(us_per_quarter & 0xFF),
-	}
-	if !append_meta(buf, 0, 0x51, tempo_payload[:]) {
-		return "failed to encode tempo"
-	}
+	if !append_tempo(buf, 0, us_per_quarter) {return "failed to encode tempo"}
 	// FF 58 uses a base-two exponent for the denominator. One click
 	// per notated beat, 24 clocks and eight 32nd notes per quarter.
 	m := model.resolved_meter(meter)
@@ -388,14 +402,15 @@ append_conductor :: proc(
 	if !append_meta(buf, 0, 0x58, time_sig[:]) {
 		return "failed to encode time signature"
 	}
-	// The conductor has no events after tick zero. Preserve long rests
-	// without introducing a new failure for songs longer than one VLQ.
-	// Each empty text event advances by MAX_VLQ (at most three per song).
-	gap := end_tick
-	for gap > MAX_VLQ {
-		if !append_meta(buf, MAX_VLQ, 0x01, nil) {return "failed to encode conductor rest"}
-		gap -= MAX_VLQ
+	tick := 0
+	for point in points {
+		delta := conductor_delta(buf, point.tick - tick)
+		if !append_tempo(buf, delta, tempo_us(point.tempo_milli)) {
+			return "failed to encode tempo change"
+		}
+		tick = point.tick
 	}
+	gap := conductor_delta(buf, max(0, end_tick - tick))
 	if !end_track(buf, body_start, gap) {
 		return "conductor track exceeds SMF chunk size limit"
 	}

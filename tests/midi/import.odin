@@ -539,35 +539,35 @@ import_tempo_and_meter_validation :: proc(t: ^testing.T) {
 		s, err := midi.decode(imp_build_smf(0, 960, [][]byte{tr[:]}))
 		testing.expect_value(t, err, "")
 		testing.expect_value(t, s.tempo_milli, tc[1])
+		if !testing.expect_value(t, len(s.tempo_points), 1) {return}
+		testing.expect_value(t, s.tempo_points[0].tempo_milli, tc[1])
 	}
 
-	// Changing tempo cases -> all must fail with explicit error.
-	// 1. Tick 0 = 120 BPM, tick 480 = 140 BPM.
-	t_change := make([dynamic]byte)
-	imp_put_tempo(&t_change, 0, 500_000)
-	imp_put_tempo(&t_change, 480, 428_571)
-	imp_put_eot(&t_change, 0)
-	_, err := midi.decode(imp_build_smf(0, 960, [][]byte{t_change[:]}))
-	testing.expect(t, strings.contains(err, "tempo"))
+	// Tick 480 switches to 140 BPM after the implicit or explicit opening.
+	for explicit in ([2]bool{true, false}) {
+		tr := make([dynamic]byte)
+		if explicit {imp_put_tempo(&tr, 0, 600_000)}
+		imp_put_tempo(&tr, 480, 428_571)
+		imp_put_eot(&tr, 0)
+		s, err := midi.decode(imp_build_smf(0, 960, {tr[:]}))
+		if !testing.expect_value(t, err, "") {return}
+		testing.expect_value(t, s.tempo_milli, 100_000 if explicit else 120_000)
+		if !testing.expect_value(t, len(s.tempo_points), 1) {return}
+		testing.expect_value(t, s.tempo_points[0].tick, 480)
+		testing.expect_value(t, s.tempo_points[0].tempo_milli, 140_000)
+	}
 
-	// 2. Implicit tick-0 120 BPM, then tick 480 = 100 BPM.
-	t_late := make([dynamic]byte)
-	imp_put_tempo(&t_late, 480, 600_000)
-	imp_put_eot(&t_late, 0)
-	_, err = midi.decode(imp_build_smf(0, 960, [][]byte{t_late[:]}))
-	testing.expect(t, strings.contains(err, "tempo"))
-
-	// 3. Conflicting tick-0 tempos across two tracks.
+	// Conflicting tick-0 tempos across two tracks.
 	ta := make([dynamic]byte)
 	imp_put_tempo(&ta, 0, 500_000)
 	imp_put_eot(&ta, 0)
 	tb := make([dynamic]byte)
 	imp_put_tempo(&tb, 0, 400_000)
 	imp_put_eot(&tb, 0)
-	_, err = midi.decode(imp_build_smf(1, 960, [][]byte{ta[:], tb[:]}))
+	_, err := midi.decode(imp_build_smf(1, 960, [][]byte{ta[:], tb[:]}))
 	testing.expect(t, strings.contains(err, "tempo"))
 
-	// 4. Out-of-range tempos: 0 us, <20 BPM (19.999 BPM = 3_000_076 us, 10 BPM), >400 BPM.
+	// Out-of-range tempos: 0 us, <20 BPM (19.999 BPM = 3_000_076 us, 10 BPM), >400 BPM.
 	for bad_us in ([]u32{0, 3_000_076, 6_000_000, 149_999, 120_000}) {
 		tr := make([dynamic]byte)
 		imp_put_tempo(&tr, 0, bad_us)
@@ -593,6 +593,72 @@ import_tempo_and_meter_validation :: proc(t: ^testing.T) {
 	imp_put_eot(&m_change, 0)
 	_, err = midi.decode(imp_build_smf(0, 960, [][]byte{m_change[:]}))
 	testing.expect(t, strings.contains(err, "changing time signature"))
+}
+
+@(test)
+import_tempo_chunks :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+
+	// Format 1. Changes can arrive out of order, once per track. Convert
+	// absolute 1920 PPQ ticks half up, just as for the note endpoints.
+	a_track, b_track := make([dynamic]byte), make([dynamic]byte)
+	imp_put_tempo(&a_track, 1919, 1_000_000)
+	imp_put_tempo(&a_track, 1920, 750_000)
+	imp_put_eot(&a_track)
+	imp_put_tempo(&b_track, 0, 600_000)
+	imp_put_note_on(&b_track, 0, 0, 60, 90)
+	imp_put_tempo(&b_track, 959, 500_000)
+	imp_put_tempo(&b_track, 961, 1_000_000)
+	imp_put_note_off(&b_track, 1919, 0, 60, 0)
+	imp_put_eot(&b_track)
+	for swap in ([2]bool{true, false}) {
+		parts := [][]byte{a_track[:], b_track[:]}
+		if swap {parts[0], parts[1] = parts[1], parts[0]}
+		s, err := midi.decode(imp_build_smf(1, 1920, parts))
+		if !testing.expect_value(t, err, "") {return}
+		c := model.Clock{s.tempo_milli, s.tempo_points}
+		testing.expect(t, model.valid_clock(c))
+		testing.expect_value(t, len(c.points), 3)
+		testing.expect_value(t, model.tempo_at(c, 479), 100_000)
+		testing.expect_value(t, model.tempo_at(c, 480), 120_000)
+		testing.expect_value(t, model.tempo_at(c, 960), 60_000)
+		testing.expect_value(t, model.tempo_at(c, 1920), 80_000)
+		testing.expect_value(t, model.frame(1920, c, 48000), 74_400)
+		testing.expect_value(t, s.tracks[0].notes[0].duration, 1920)
+	}
+
+	// Reject different µs values even when their milli-BPM rounds equal.
+	// Include a collision with the implicit default tempo at the origin.
+	for pair in ([][2]u32{{33, 0}, {33, 1}, {1, 0}}) {
+		tr := make([dynamic]byte)
+		imp_put_tempo(&tr, pair[0], 1_000_000)
+		if pair[0] > 1 {imp_put_tempo(&tr, pair[1], 1_000_001)}
+		imp_put_eot(&tr)
+		_, err := midi.decode(imp_build_smf(0, 32767, {tr[:]}))
+		testing.expect(t, strings.contains(err, "tempo"))
+	}
+}
+
+@(test)
+import_tempo_budget :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+	tr := make([dynamic]byte)
+	for i in 0 ..= model.MAX_TEMPO_POINTS {
+		imp_put_tempo(&tr, 1, 500_000 + u32(i))
+	}
+	imp_put_eot(&tr)
+	_, err := midi.decode(imp_build_smf(0, 960, {tr[:]}))
+	testing.expect(t, strings.contains(err, "too many MIDI tempo"))
+	clear(&tr)
+	for _ in 0 ..< 3 {imp_put_cc(&tr, midi.MAX_VLQ, 0, 7, 100)}
+	imp_put_tempo(&tr, model.MAX_TICK - 3 * midi.MAX_VLQ, 600_000)
+	imp_put_eot(&tr)
+	_, err = midi.decode(imp_build_smf(0, 960, {tr[:]}))
+	testing.expect(t, strings.contains(err, "timeline"))
 }
 
 @(test)
@@ -733,6 +799,8 @@ import_rejects_malformed_and_leaks_nothing :: proc(t: ^testing.T) {
 		{0x00, 0xFF, 0x21, 0x02, 0, 0, 0x00, 0xFF, 0x2F, 0x00}, // bad midi port len
 		{0x00, 0xFF, 0x03, 0x10, 'A', 'B'}, // truncated meta payload
 		{0x00, 0xF0, 0x10, 0x01, 0x02}, // truncated SysEx
+		// Different values on the same nonzero tick, after staging the map.
+		{1, 0xFF, 0x51, 3, 7, 0xA1, 0x20, 0, 0xFF, 0x51, 3, 7, 0xA1, 0x21, 0, 0xFF, 0x2F, 0},
 		// Timeline overflow via repeated huge VLQ deltas:
 		{
 			0xFF,

@@ -27,15 +27,15 @@
 //   End of Track is reached. Physically held keys are not cut by CC64 up.
 // - Supports Sequence/Track Name (FF 03), sanitized to valid printable UTF-8
 //   <= 128 bytes (compatible with model.valid_name when non-empty).
-// - Supports constant Set Tempo (FF 51, 20..400 BPM; default 120_000 milli-BPM)
+// - Supports step tempo maps (FF 51, 20..400 BPM; default 120_000 milli-BPM)
 //   and constant Time Signature (FF 58, default 4/4 when omitted).
 //
 // Unsupported operations (explicitly rejected with an error):
 // - SMF format 2 (asynchronous multi-pattern tracks) and unknown formats.
 // - SMPTE time division (MThd division bit 15 set).
 // - Changing or conflicting time signatures and meters outside project limits.
-// - Changing or conflicting tempos (any FF 51 differing from the effective
-//   tick-0 tempo, or tempo outside 20..400 BPM).
+// - Conflicting tempos at one Sig tick, tempos outside 20..400 BPM,
+//   or more than model.MAX_TEMPO_POINTS changes after tick zero.
 // - Unknown chunk types, non-6-byte MThd headers, missing or trailing data
 //   after End of Track (FF 2F 00), invalid running status (including after
 //   meta or SysEx events), invalid system status bytes (0xF1..0xF6, 0xF8..0xFE),
@@ -83,14 +83,15 @@ Track :: struct {
 }
 
 Song :: struct {
-	tempo_milli: int, // 20_000..400_000 milli-BPM (default 120_000)
-	meter:       model.Meter, // resolved tick-zero signature (default 4/4)
-	tracks:      []Track,
-	name:        string, // optional sanitized sequence name from track 0
-	format:      int, // SMF format 0 or 1
-	source_ppq:  int, // original SMF ticks per quarter note (1..32767)
-	end_tick:    int, // max note end or track end in Sig ticks (0..model.MAX_TICK)
-	total_notes: int, // total notes across all tracks (0..IMPORT_MAX_NOTES)
+	tempo_milli:  int, // 20_000..400_000 milli-BPM (default 120_000)
+	tempo_points: []model.Tempo_Point, // indexed changes after tick zero
+	meter:        model.Meter, // resolved tick-zero signature (default 4/4)
+	tracks:       []Track,
+	name:         string, // optional sanitized sequence name from track 0
+	format:       int, // SMF format 0 or 1
+	source_ppq:   int, // original SMF ticks per quarter note (1..32767)
+	end_tick:     int, // max note end or track end in Sig ticks (0..model.MAX_TICK)
+	total_notes:  int, // total notes across all tracks (0..IMPORT_MAX_NOTES)
 }
 
 @(private = "file")
@@ -128,9 +129,7 @@ Imp_Staged_Track :: struct {
 @(private = "file")
 Imp_Tempo :: struct {
 	has_tick0: bool,
-	tick0_us:  u32,
-	has_later: bool,
-	later_us:  u32,
+	us:        map[int]u32, // Sig tick to exact microseconds, even across chunks
 }
 
 // Decode a Standard MIDI File (format 0 or 1, metrical PPQ) into a Song.
@@ -179,7 +178,9 @@ decode :: proc(data: []byte, expression := false) -> (Song, string) {
 	defer vm.arena_destroy(&scratch)
 	temp := vm.arena_allocator(&scratch)
 
-	tempo: Imp_Tempo
+	tempo := Imp_Tempo {
+		us = make(map[int]u32, temp),
+	}
 	meter, later_meter: model.Meter
 	staged := make([dynamic]Imp_Staged_Track, 0, min(ntrks, 16), temp)
 	// Keep the pitch queues off small worker stacks and reuse them for
@@ -303,7 +304,7 @@ decode :: proc(data: []byte, expression := false) -> (Song, string) {
 						return {}, "invalid Set Tempo meta event"
 					}
 					us := u32(payload[0]) << 16 | u32(payload[1]) << 8 | u32(payload[2])
-					if err := imp_record_tempo(&tempo, raw_tick, us); err != "" {
+					if err := imp_record_tempo(&tempo, cur_sig, raw_tick == 0, us); err != "" {
 						return {}, err
 					}
 				case 0x58:
@@ -540,7 +541,7 @@ decode :: proc(data: []byte, expression := false) -> (Song, string) {
 		return {}, "trailing data after MIDI tracks"
 	}
 
-	tempo_milli, terr := imp_finalize_tempo(tempo)
+	clock, terr := imp_finalize_tempo(tempo, temp)
 	if terr != "" {
 		return {}, terr
 	}
@@ -577,7 +578,8 @@ decode :: proc(data: []byte, expression := false) -> (Song, string) {
 	}
 
 	return Song {
-			tempo_milli = tempo_milli,
+			tempo_milli = clock.base_milli,
+			tempo_points = slice.clone(clock.points),
 			meter = meter,
 			tracks = out_tracks,
 			name = out_name,
@@ -634,40 +636,50 @@ imp_us_to_tempo_milli :: proc(us: u32) -> (int, bool) {
 }
 
 @(private = "file")
-imp_record_tempo :: proc(t: ^Imp_Tempo, raw_tick: i64, us: u32) -> string {
-	if us == 0 {
-		return "invalid MIDI tempo (0 us/quarter)"
-	}
+imp_record_tempo :: proc(t: ^Imp_Tempo, tick: int, at_zero: bool, us: u32) -> string {
 	if _, ok := imp_us_to_tempo_milli(us); !ok {
 		return "MIDI tempo outside supported range (20..400 BPM)"
 	}
-	if raw_tick == 0 {
-		if t.has_tick0 && t.tick0_us != us {
-			return "unsupported changing tempo in MIDI file"
-		}
-		t.has_tick0 = true
-		t.tick0_us = us
-	} else {
-		if t.has_later && t.later_us != us {
-			return "unsupported changing tempo in MIDI file"
-		}
-		t.has_later = true
-		t.later_us = us
+	if tick >= model.MAX_TICK {return "MIDI tempo change exceeds timeline limit"}
+	if at_zero {t.has_tick0 = true}
+	// Compare the exact MIDI values before conversion to milli-BPM. Even
+	// different source ticks can land on the same tick at 960 PPQ.
+	if prev, found := t.us[tick]; found {
+		if prev != us {return "conflicting MIDI tempos at the same Sig tick"}
+		return ""
 	}
+	if tick > 0 && len(t.us) - int(0 in t.us) >= model.MAX_TEMPO_POINTS {
+		return "too many MIDI tempo changes"
+	}
+	t.us[tick] = us
 	return ""
 }
 
 @(private = "file")
-imp_finalize_tempo :: proc(t: Imp_Tempo) -> (int, string) {
-	base_us := t.tick0_us if t.has_tick0 else IMPORT_DEFAULT_TEMPO_US
-	if t.has_later && t.later_us != base_us {
-		return 0, "unsupported changing tempo in MIDI file"
+imp_finalize_tempo :: proc(t: Imp_Tempo, temp: mem.Allocator) -> (model.Clock, string) {
+	// A high-PPQ change can round to zero. Only after reading every chunk
+	// can we decide whether the initial tempo is implicit.
+	base := IMPORT_DEFAULT_TEMPO_MILLI
+	if t.has_tick0 {
+		base, _ = imp_us_to_tempo_milli(t.us[0])
+	} else if us, ok := t.us[0]; ok && us != IMPORT_DEFAULT_TEMPO_US {
+		return {}, "MIDI tempo change rounds onto the implicit starting tempo"
 	}
-	milli, ok := imp_us_to_tempo_milli(base_us)
-	if !ok {
-		return 0, "MIDI tempo outside supported range (20..400 BPM)"
+	points := make([]model.Tempo_Point, len(t.us) - int(0 in t.us), temp)
+	i := 0
+	for tick, us in t.us {
+		if tick == 0 {continue}
+		milli, _ := imp_us_to_tempo_milli(us)
+		points[i] = {
+			tick        = tick,
+			tempo_milli = milli,
+		}
+		i += 1
 	}
-	return milli, ""
+	slice.sort_by(points, proc(a, b: model.Tempo_Point) -> bool {return a.tick < b.tick})
+	c := model.Clock{base, points}
+	if !model.index_tempos(c) {return {}, "invalid MIDI tempo map"}
+	return c, ""
 }
 
 @(private = "file")

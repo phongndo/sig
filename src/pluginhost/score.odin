@@ -17,7 +17,7 @@ read_score :: proc(
 	frames: int,
 	err: string,
 ) {
-	data, why := files.read(path, 64 << 10)
+	data, why := files.read(path, model.MAX_SCORE_BYTES)
 	if why != "" {return {}, nil, 0, why}
 	if !wire.safe(data) ||
 	   json.unmarshal(
@@ -49,7 +49,7 @@ read_score :: proc(
 			key     = n.key,
 		}
 	}
-	sort_events(events)
+	err = sort_events(events)
 	return
 }
 

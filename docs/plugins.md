@@ -270,12 +270,14 @@ ranges. Inspect reports the current value, default, minimum, maximum,
 writability and step. A continuous control has a zero step. Submit up to 512
 distinct writable IDs in one comma-separated `--set` argument.
 
-For an instrument, supply up to 256 notes instead of a WAV. Each event uses
+For an instrument, pass up to 32,768 notes with `--notes`. Each event uses
 `KEY:VELOCITY:START_MS:DURATION_MS` with integer fields, key 0–127, velocity
 1–127, start time from zero and positive duration. Times are absolute,
 rounded to the nearest frame. Notes use the first input port and MIDI
 channel 1. At a shared boundary note-offs precede note-ons. The default
 instrument rate is 48,000 Hz. WAV processing preserves the source rate.
+Use [a score file](#freeze-from-the-cli) for long parts that exceed your
+operating system's command-line length limit.
 
 ```sh
 sig clap bounce /path/to/Synth.clap --notes 60:100:0:400,67:80:400:350 --rate 48000 --output phrase.wav --json
@@ -462,11 +464,21 @@ render every lane. A version 2 JSON score contains `version`, `revision`,
 and `notes`. The meter is the project signature, for example
 `{"numerator":7,"denominator":8}`. Version 1 scores omit the meter and
 still bounce in 4/4. Each note has tick, duration, key and velocity.
-The score uses 960 ticks per quarter, 1–256 notes and at most 64 KiB.
-It contains no paths or plug-in settings.
+The score uses 960 ticks per quarter, 1–32,768 notes and at most 4 MiB.
+It contains no paths or plug-in settings. Audio clips have no instrument
+score. Their sample triggers represent recorded audio.
 One-shots get a 240-tick gate shortened at the pattern end. Held notes keep
 their original gates. Sig rounds absolute note boundaries to sample frames
 at the requested rate. Leading and trailing rests stay in the WAV.
+
+Both `--score` and `--notes` allow 512 note events at one sample frame,
+counting releases and attacks together. A chord of 256 notes can end on
+the same frame the next 256 begin. Sig rejects denser groups before
+loading a plug-in and reports the zero-based frame. Spread the attacks
+or releases across adjacent frames to render the part. The offline host
+sorts up to 65,536 events once and shortens processing blocks as needed
+to keep simultaneous events together in its fixed event buffers. Live
+instrument limits stay unchanged.
 
 The local API methods `clip_score` and `clip_freeze` accept the same fields
 as the project commands, using `whole_pattern` and `expected_revision`.
@@ -476,8 +488,12 @@ covering the clip plus up to ten seconds of tail within 16 MiB. The caller
 chooses the WAV, so match the clip, lane and revision to the bounce report.
 The API checks the audio format and length, and cannot establish which
 instrument or notes produced it. Audio import and clip reassignment share
-one revision and history entry under the project writer lock. If the project
-has changed, export a fresh score before trying again.
+one revision and history entry under the project writer lock. Freeze keeps
+the source pattern for other clips. The replacement needs one new trigger
+and a copy of each note on unselected lanes within the 32,768-note project
+limit. A score can still be rendered to a separate WAV when the project
+has no room for a freeze. If the project has changed, export a fresh score
+before trying again.
 
 ## Compatibility and verification
 
@@ -505,7 +521,8 @@ has changed, export a fresh score before trying again.
   or VST3 IRunLoop handlers and 64 timers. See [interface licenses](../THIRD_PARTY.md).
 - CLAP uses one stereo output and zero or one stereo input. Sig prefers
   native CLAP notes on the first note input and falls back to MIDI 1.0
-  note-on and note-off messages when supported. VST3 uses the first stereo
+  note-on and note-off messages when supported. MIDI 1.0 cannot distinguish
+  overlapping instances of the same key on one channel. VST3 uses the first stereo
   main output, optional main input and first event input. Other buses are
   inactive. Both hosts send the score tempo, time signature, absolute
   position and start of the current bar. Musical positions count quarter
@@ -527,7 +544,14 @@ has changed, export a fresh score before trying again.
   corrupt files, exact stereo and note output,
   publication failure, temporary preview, sample import, clip freeze,
   stale edits, portable reload and undo. The clip test checks every sample
-  against the expected note gates at 106 BPM and 32 kHz.
+  against the expected note gates at 106 BPM and 32 kHz. A second test
+  checks all 40,960 stereo frames of 32,768 shuffled and overlapping notes
+  in 7/8 at 400 BPM and 8 kHz, plus simultaneous event and file limits.
+  On an Apple M4 Max running macOS, the optimized CLI rendered that
+  1,927,070-byte score in a median 25.0 ms for CLAP and 26.5 ms for VST3
+  across five runs after two warmups. Each timed invocation included
+  startup, fixture loading, JSON parsing, scheduling and WAV publication.
+  These synthetic timings say little about third-party DSP costs.
   The desktop test passes selected paths directly to the dialog handler.
   Its isolated editor fixtures use dummy video and, on macOS, a detached
   NSView. They exercise resize, timers, local pipe callbacks, discard,

@@ -4,6 +4,7 @@ import "../audio"
 import "../files"
 import "../model"
 import le "core:encoding/endian"
+import "core:fmt"
 import "core:math"
 import "core:slice"
 
@@ -47,7 +48,7 @@ Report :: struct {
 // the same key on a shared boundary. Note IDs distinguish overlapping keys.
 @(private)
 schedule :: proc(notes: []Note, rate: int) -> (events: []Event, frames: int, err: string) {
-	if len(notes) > MAX_NOTES {return nil, 0, "too many notes"}
+	if len(notes) > MAX_NOTES {return nil, 0, "expected up to 32768 notes"}
 	events = make([]Event, len(notes) * 2)
 	for n, i in notes {
 		if n.key < 0 ||
@@ -75,17 +76,29 @@ schedule :: proc(notes: []Note, rate: int) -> (events: []Event, frames: int, err
 			key     = n.key,
 		}
 	}
-	sort_events(events)
+	err = sort_events(events)
 	return
 }
 
 @(private)
-sort_events :: proc(events: []Event) {
+sort_events :: proc(events: []Event) -> string {
 	slice.sort_by(events, proc(a, b: Event) -> bool {
 		if a.offset != b.offset {return a.offset < b.offset}
 		if (a.velocity == 0) != (b.velocity == 0) {return a.velocity == 0}
 		return a.note_id < b.note_id
 	})
+	// Even the final releases may enter a latency or tail block. Reject
+	// an indivisible group before loading native code or opening a writer.
+	for i in MAX_BLOCK_EVENTS ..< len(events) {
+		if events[i].offset == events[i - MAX_BLOCK_EVENTS].offset {
+			return fmt.aprintf(
+				"more than %d note events at frame %d",
+				MAX_BLOCK_EVENTS,
+				events[i].offset,
+			)
+		}
+	}
+	return ""
 }
 
 @(private)
@@ -235,6 +248,11 @@ stage_bounce :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
 	total := frames
 	for pos := 0; pos < total; {
 		n := min(BLOCK_FRAMES, total - pos)
+		// Cut before the entire group containing the first excess event.
+		// The preflight above guarantees forward progress even on a chord.
+		if len(events) > MAX_BLOCK_EVENTS {
+			n = min(n, events[MAX_BLOCK_EVENTS].offset - pos)
+		}
 		input: [2][]f32
 		if stream != nil {
 			input = {in_buf[0][:n], in_buf[1][:n]}

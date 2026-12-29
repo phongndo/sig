@@ -3,6 +3,7 @@
 import json
 import os
 import plistlib
+import random
 import shutil
 import struct
 import subprocess
@@ -533,6 +534,7 @@ def exercise(root, kind, path):
     track_print(root, kind, path, tone_id)
     short_mix(root, kind, path)
     initial_timing(root, kind, path, tone_id)
+    dense_scores(root, kind, path, tone_id)
     project_preset(root, kind, path, info)
     freeze(root, kind, path, tone_id)
     print(f"{kind} inspection, stereo WAV, timed notes, saved state and clip freeze passed")
@@ -730,6 +732,93 @@ def project_preset(root, kind, path, info):
     assert manifest.read_bytes() == before
 
 
+def dense_scores(root, kind, path, tone_id):
+    # A 7/8 score at the fastest tempo and lowest rate: 5/4 frames per tick.
+    # The pickup lands a quarter frame after the rounded project origin.
+    # One sustained voice shares the same pitch with 32767 short gates.
+    count = 32768
+    notes = [dict(tick=i, duration=1, key=60, velocity=1 + i % 126) for i in range(count - 1)]
+    random.Random(81).shuffle(notes)
+    notes.append(dict(tick=0, duration=count, key=60, velocity=1))
+    part = dict(
+        version=2,
+        revision=1,
+        whole_pattern=True,
+        clip="dense",
+        sample="",
+        tempo_milli=400000,
+        meter=dict(numerator=7, denominator=8),
+        start_tick=1,
+        length=count,
+        notes=notes,
+    )
+    score = root / f"{kind}-dense.json"
+    out = root / f"{kind}-dense.wav"
+    args = [kind, "bounce", path, "--plugin-id", tone_id, "--set", "10=0.25", "--output", out]
+    raw = json.dumps(part).encode()
+    limit = 4 << 20
+    assert 65536 < len(raw) < limit
+
+    def frame(tick):
+        return (5 * (tick + 1) + 2) // 4 - 1
+
+    expected = []
+    for tick in range(count):
+        level = 1 + (1 + tick % 126 if tick < count - 1 else 0)
+        pair = (round(8192 * level / 127), -round(4096 * level / 127))
+        expected.extend([pair] * (frame(tick + 1) - frame(tick)))
+    for data in (raw, raw.ljust(limit)):
+        score.write_bytes(data)
+        report = run(*args, "--rate", "8000", "--score", score)
+        assert report["input_frames"] == report["rendered_frames"] == 40960
+        assert read(out, 8000, 40960) == expected
+        out.unlink()
+
+    # A full buffer of attacks, then one frame with 512 releases,
+    # followed immediately by a solo gate. No release may be lost.
+    chord = [dict(tick=0, duration=1, key=60, velocity=1)] * 512
+    chord.append(dict(tick=2, duration=1, key=60, velocity=127))
+    score.write_text(json.dumps(dict(part, notes=chord, length=3)))
+    report = run(*args, "--rate", "8000", "--score", score)
+    assert report["clipped_frames"] == 2
+    assert read(out, 8000, 4) == [(32767, -16513)] * 2 + [(0, 0), (8192, -4096)]
+    out.unlink()
+
+    # 256 releases and 256 attacks meet at frame 44. The shortened first
+    # block also discovers 512 frames of latency and three frames of tail.
+    timed = ["60:1:0:1"] * 256 + ["60:2:1:1", "60:1:1:1"] * 128
+    report = run(*args, "--rate", "44001", "--notes", ",".join(timed))
+    assert report["latency_frames"] == 512 and report["tail_frames"] == 3
+    assert read(out, 44001, 91) == [
+        (round(8192 * level / 127), -round(4096 * level / 127))
+        for level in [256] * 44 + [384] * 44 + [0] * 3
+    ]
+
+    # The exact error must precede opening the absent module and touching
+    # an existing WAV, even if the only excess group is the last release.
+    before = out.read_bytes()
+    args[2] = root / "missing"
+    for events, at in (
+        (timed + ["61:2:1:1"], 44),
+        (["60:1:0:2"] * 256 + ["60:1:1:1"] * 257, 88),
+    ):
+        bad = run(*args, "--rate", "44001", "--notes", ",".join(events), code=1)
+        assert bad["error"]["message"] == f"more than 512 note events at frame {at}"
+    for data, message in (
+        (raw.ljust(limit + 1), "1..4194304 bytes"),
+        (json.dumps(dict(part, notes=notes + notes[:1])).encode(), "expected 1 to 32768 notes"),
+        (json.dumps(dict(part, notes=[notes[-1]] * 513)).encode(), "512 note events at frame 0"),
+        (
+            json.dumps(dict(part, notes=notes[:-1] + [dict(notes[-1], key=128)])).encode(),
+            "invalid score note",
+        ),
+    ):
+        score.write_bytes(data)
+        bad = run(*args, "--rate", "8000", "--score", score, code=1)
+        assert message in bad["error"]["message"], bad
+    assert out.read_bytes() == before and not list(root.glob(".sig-render-*"))
+
+
 def score_clocks(root, project, kind, synth, part, output):
     # The original v1 score omitted meter. It must still render identically.
     legacy = dict(part, version=1)
@@ -822,7 +911,6 @@ def freeze(root, kind, path, tone_id):
         b"[]",
         b"[" * 128,
         b"",
-        b"0" * 65537,
         json.dumps(dict(part, path="x")).encode(),
         json.dumps(dict(part, version=3)).encode(),
         json.dumps(dict(part, version=1, meter=dict(numerator=7, denominator=8))).encode(),
@@ -830,7 +918,6 @@ def freeze(root, kind, path, tone_id):
         json.dumps(dict(part, meter=dict(numerator=7, denominator=3))).encode(),
         json.dumps(dict(part, meter=dict(numerator=16, denominator=2))).encode(),
         json.dumps(dict(part, start_tick=10**9)).encode(),
-        json.dumps(dict(part, notes=part["notes"] * 52)).encode(),
     ]:
         bad.write_bytes(bad_data)
         run(*synth, bad, code=1)

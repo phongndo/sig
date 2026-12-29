@@ -36,10 +36,9 @@ Fixture_Slot :: struct {
 	pipe:                fixture.Pipe,
 	fd_ready:            bool,
 	window_open, update: bool,
-	held:                [256]f64,
+	gates:               fixture.Gates,
 	callback_pending:    bool,
 	soft, refuse_save:   bool,
-	note_velocity:       f64,
 	main_thread_calls:   u32,
 	host:                ^claphost.Host,
 	plugin:              claphost.Plugin,
@@ -338,8 +337,7 @@ plugin_stop_processing :: proc "c" (plugin: ^claphost.Plugin) {
 plugin_reset :: proc "c" (plugin: ^claphost.Plugin) {
 	s := slot_from_plugin(plugin)
 	if s == nil {return}
-	s.held = {}
-	s.note_velocity = 0
+	s.gates = {}
 }
 
 // Delay by a block plus one sample in offline mode. This makes a
@@ -482,33 +480,29 @@ apply_event :: proc "c" (
 		if !s.midi_only {return}
 		switch ev.data[0] & 0xf0 {
 		case 0x90:
-			s.held[ev.data[1]] = f64(ev.data[2]) / 127
-			if ev.data[0] == 0x9f && ev.data[1] == 116 {s.held[ev.data[1]] *= 0.5}
+			level := f32(ev.data[2]) / 127
+			if ev.data[0] == 0x9f && ev.data[1] == 116 {level *= 0.5}
+			fixture.set_gate(&s.gates, int(ev.data[1]), level)
 		case 0x80:
-			s.held[ev.data[1]] = 0
+			fixture.set_gate(&s.gates, int(ev.data[1]), 0)
 		}
-		s.note_velocity = 0
-		for level in s.held {s.note_velocity += level}
 	case claphost.EVENT_NOTE_ON:
 		if s.midi_only ||
 		   s.kind != .Tone_Instrument ||
 		   hdr.size < size_of(claphost.Event_Note) {return}
 		ne := (^claphost.Event_Note)(hdr)
-		if ne.note_id < 0 || ne.note_id >= len(s.held) {return}
+		if ne.note_id < 0 || ne.note_id >= len(s.gates.levels) {return}
 		// Test-only latches remembered by the live instance, never by host controls.
 		if ne.key == 113 {s.soft = true}
 		if ne.key == 114 {s.refuse_save = true}
-		s.held[ne.note_id] = ne.velocity
-		if ne.channel == 15 && ne.key == 116 {s.held[ne.note_id] *= 0.5}
-		s.note_velocity = 0
-		for level in s.held {s.note_velocity += level}
+		level := f32(ne.velocity)
+		if ne.channel == 15 && ne.key == 116 {level *= 0.5}
+		fixture.set_gate(&s.gates, int(ne.note_id), level)
 	case claphost.EVENT_NOTE_OFF, claphost.EVENT_NOTE_CHOKE:
 		if s.kind != .Tone_Instrument || hdr.size < size_of(claphost.Event_Note) {return}
 		ne := (^claphost.Event_Note)(hdr)
-		if ne.note_id >= 0 && ne.note_id < len(s.held) && s.held[ne.note_id] != 0 {
-			s.held[ne.note_id] = 0
-			s.note_velocity = 0
-			for level in s.held {s.note_velocity += level}
+		if ne.note_id >= 0 && ne.note_id < len(s.gates.levels) && s.gates.levels[ne.note_id] != 0 {
+			fixture.set_gate(&s.gates, int(ne.note_id), 0)
 			if out != nil && out.try_push != nil {
 				end_ev := claphost.Event_Note {
 					header = claphost.Event_Header {
@@ -552,8 +546,11 @@ plugin_process :: proc "c" (
 			proc_data.transport.tsig_num == 7 &&
 			fixture.listening(&s.timing, proc_data.transport.tempo)
 	fractional := s.sample_rate == 31728
+	dense :=
+		s.sample_rate == 8000 && proc_data.transport != nil && proc_data.transport.tempo == 400
 	probe :=
 		from_track ||
+		dense ||
 		fractional ||
 		s.sample_rate == 32766 ||
 		s.sample_rate == 32768 ||
@@ -572,6 +569,9 @@ plugin_process :: proc "c" (
 			if from_track {
 				tempo, origin = 100, 0
 				beat = f64(proc_data.steady_time) * tempo / (60 * s.sample_rate)
+			} else if dense {
+				tempo, origin = 400, 1
+				beat = 1.0 / 960 + f64(proc_data.steady_time) / 1200
 			} else if fractional {
 				tempo, origin = 66.1, 1824 * 30
 				beat = f64(origin + proc_data.steady_time) / 28800
@@ -640,7 +640,7 @@ plugin_process :: proc "c" (
 				out_r[frame] = in_r[frame] * g
 			}
 		case .Tone_Instrument:
-			amp := f32(s.note_velocity * s.param_value)
+			amp := f32(s.gates.sum * s.param_value)
 			if s.soft {amp *= 0.5}
 			out_l[frame] = amp
 			out_r[frame] = -0.5 * amp

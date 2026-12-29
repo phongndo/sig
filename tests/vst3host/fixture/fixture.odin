@@ -14,7 +14,7 @@ nan_id := v.uid(0xBA430105, 0x74724D0E, 0xA6ED3271, 0x9D412F71)
 nonfinite, entered, initialized, editing, active, processing, tone, fail_init: bool
 gain, velocity: f32
 soft, refuse_save: bool
-held: [256]f32
+gates: fixture.Gates
 mode, max_frames: i32
 live_origin: i64
 rate: f64
@@ -152,7 +152,7 @@ initialize :: proc "c" (self, host: rawptr) -> i32 {
 		gain = 0.5 if tone else 1
 		soft, refuse_save = false, false
 		velocity = 0
-		held = {}
+		gates = {}
 		frame = 0
 		restore_stage = 0
 		controller_synced = tone
@@ -301,6 +301,7 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 	   data.transport.continuous_frame != data.transport.project_frame {return 1}
 	clock := data.transport
 	fractional := mode == v.OFFLINE && rate == 31728
+	dense := mode == v.OFFLINE && rate == 8000 && clock.tempo == 400
 	from_track :=
 		mode == v.OFFLINE && rate == 44008 ||
 		mode == v.REALTIME &&
@@ -309,6 +310,7 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 			fixture.listening(&timing, clock.tempo)
 	probe :=
 		from_track ||
+		dense ||
 		fractional ||
 		mode == v.OFFLINE && (rate == 32766 || rate == 32768 || rate == 32770)
 	clock_fields :: 1 << 1 | 1 << 17 | 1 << 9 | 1 << 10 | 1 << 11 | 1 << 13
@@ -324,6 +326,8 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 		beat = f64(origin) * clock.tempo / (60 * rate)
 	} else if from_track {
 		if clock.tempo != 100 {return 1}
+	} else if dense {
+		origin, beat = 1, 1.0 / 960
 	} else if fractional {
 		if clock.tempo != 66.1 {return 1}
 		origin = 1824 * 30
@@ -388,14 +392,14 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 			}
 			if event.flags & 1 != u16(mode == v.REALTIME) {return 1}
 			id := event.data.on.id if event.kind == 0 else event.data.off.id
-			if id < 0 || id >= len(held) || event.kind > 1 {return 1}
+			if id < 0 || id >= len(gates.levels) || event.kind > 1 {return 1}
 			// Test-only latches remembered by the live instance, never by host controls.
 			if event.kind == 0 && event.data.on.pitch == 113 {soft = true}
 			if event.kind == 0 && event.data.on.pitch == 114 {refuse_save = true}
-			held[id] = event.data.on.velocity if event.kind == 0 else 0
-			if event.data.on.channel == 15 && event.data.on.pitch == 116 {held[id] *= 0.5}
-			velocity = 0
-			for level in held {velocity += level}
+			level := event.data.on.velocity if event.kind == 0 else 0
+			if event.data.on.channel == 15 && event.data.on.pitch == 116 {level *= 0.5}
+			fixture.set_gate(&gates, int(id), level)
+			velocity = f32(gates.sum)
 			if soft {velocity *= 0.5}
 		}
 		for at < data.frames {

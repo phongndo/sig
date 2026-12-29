@@ -11,6 +11,7 @@ import "core:encoding/json"
 import "core:fmt"
 import vm "core:mem/virtual"
 import "core:os"
+import "core:strings"
 import "core:testing"
 
 @(test)
@@ -79,7 +80,7 @@ freeze_clip :: proc(t: ^testing.T) {
 		{},
 	)
 	testing.expect(t, !ok)
-	for bad in ([]json.Object{{"whole_pattern" = true}, {"id" = "p"}, {"clip" = "missing"}, {"path" = short}, {"sample" = "missing"}}) {
+	for bad in ([]json.Object{{"whole_pattern" = true}, {"dry_run" = true}, {"id" = "p"}, {"clip" = "missing"}, {"path" = short}, {"sample" = "missing"}}) {
 		for k, v in bad {
 			prior, exists := args[k]
 			args[k] = v
@@ -134,4 +135,85 @@ freeze_clip :: proc(t: ^testing.T) {
 	p = whole.project
 	testing.expect(t, whole.revision == 4 && whole.redo_depth == 0 && p.patterns[1].length == 971)
 	testing.expect(t, len(p.patterns[1].notes) == 1 && p.patterns[1].notes[0].sample == "take")
+}
+
+@(test)
+freeze_dense_lane :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+	tmp, err := os.mkdir_temp("", "sig-dense-*", context.allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer os.remove_all(tmp)
+
+	s := session.create("Dense")
+	p := &s.project
+	p.tempo_milli = 400000
+	p.tracks = {{id = "keys", name = "Keys"}}
+	p.samples = {{id = "lead", name = "Lead"}, {id = "pad", name = "Pad"}}
+	p.clips = {{"a", "keys", "p", 0, false}, {"b", "keys", "p", 40000, false}}
+	notes := make([]model.Note, model.MAX_NOTES)
+	for &n, i in notes {n = {fmt.aprintf("n%d", i), "lead", i, 60, 64, 1}}
+	// Leave two other notes in source order, including the usual trigger ID.
+	notes[0] = {"freeze", "pad", 17, 54, 76, 19}
+	notes[4098] = {"pad", "pad", 0, 57, 79, 0}
+	p.patterns = {{"p", "Part", model.MAX_NOTES, notes}}
+	data, why := api.score_bytes(p, 0, "a", "", true)
+	if !testing.expect(
+		t,
+		why == "" && len(data) > 65536 && len(data) <= model.MAX_SCORE_BYTES,
+		why,
+	) {
+		return
+	}
+	path := fmt.aprintf("%s/Dense.wav", tmp)
+	frames := model.frame(model.MAX_NOTES, p.tempo_milli, 8000)
+	pcm := make([]byte, 44 + frames * 4)
+	h := audio.header(8000, 2, frames)
+	copy(pcm, h[:])
+	testing.expect_value(t, files.publish(path, pcm), "")
+	args := json.Object {
+		"id"                = "take",
+		"clip"              = "a",
+		"sample"            = "lead",
+		"path"              = path,
+		"expected_revision" = i64(0),
+	}
+	// The replacement needs exactly three additional project notes.
+	for room in ([2]int{0, 3}) {
+		scratch: vm.Arena
+		defer vm.arena_destroy(&scratch)
+		context.allocator = vm.arena_allocator(&scratch)
+		root := fmt.aprintf("%s/Dense%d.sigproj", tmp, room)
+		testing.expect_value(t, store.create(root, "Dense"), "")
+		p.patterns[0].notes = notes[:model.MAX_NOTES - room]
+		if !testing.expect_value(t, store.save(root, &s), "") {return}
+		reply, ok := api.call_object(root, "clip_freeze", args, "cli", {})
+		if room == 0 {
+			testing.expect(
+				t,
+				!ok && strings.contains(string(reply), "freeze would exceed 32768 project notes"),
+			)
+			testing.expect(t, !os.exists(fmt.aprintf("%s/assets/take.wav", root)))
+			unchanged, read_err := api.head(root)
+			testing.expect(t, read_err == "" && unchanged.revision == 0)
+			continue
+		}
+		if !testing.expect(t, ok, string(reply)) {return}
+		head, read_err := api.head(root)
+		if !testing.expect(
+			t,
+			read_err == "" && head.revision == 1 && head.undo_depth == 1,
+			read_err,
+		) {return}
+		q := head.project
+		testing.expect_value(t, q.clips[0].pattern, "take")
+		testing.expect_value(t, q.clips[1], p.clips[1])
+		testing.expect_value(t, len(q.patterns[0].notes), model.MAX_NOTES - room)
+		frozen := q.patterns[1].notes
+		if !testing.expect_value(t, len(frozen), 3) {return}
+		testing.expect_value(t, frozen[0], notes[0])
+		testing.expect_value(t, frozen[1], notes[4098])
+		testing.expect_value(t, frozen[2], model.Note{"n1", "take", 0, 60, 127, 0})
+	}
 }

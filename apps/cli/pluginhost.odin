@@ -133,7 +133,7 @@ plugin_command :: proc(
 		raw, _ := options["notes"].(string)
 		parts := strings.split_n(raw, ",", host.MAX_NOTES + 1)
 		if len(parts) == 0 ||
-		   len(parts) > host.MAX_NOTES {return usage(machine, "expected 1 to 256 notes")}
+		   len(parts) > host.MAX_NOTES {return usage(machine, "expected 1 to 32768 notes")}
 		req.notes = make([]host.Note, len(parts))
 		for part, i in parts {
 			fields := strings.split_n(part, ":", 5)

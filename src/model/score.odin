@@ -16,7 +16,8 @@ Clip_Score :: struct {
 	meter:                           Meter,
 }
 
-MAX_SCORE_NOTES :: 256
+MAX_SCORE_NOTES :: MAX_NOTES
+MAX_SCORE_BYTES :: 4 << 20
 
 validate_score :: proc(s: ^Clip_Score) -> string {
 	if (s.version != 1 && s.version != 2) ||
@@ -39,7 +40,7 @@ validate_score :: proc(s: ^Clip_Score) -> string {
 		return "invalid score tempo or span"
 	}
 	if len(s.notes) < 1 ||
-	   len(s.notes) > MAX_SCORE_NOTES {return "expected 1 to 256 notes in the selected part"}
+	   len(s.notes) > MAX_SCORE_NOTES {return "expected 1 to 32768 notes in the selected part"}
 	for n in s.notes {
 		if n.tick < 0 ||
 		   n.tick >= s.length ||
@@ -85,7 +86,7 @@ clip_score :: proc(
 	count := 0
 	for n in pattern.notes {
 		if !whole_pattern && n.sample != sample {continue}
-		if count >= MAX_SCORE_NOTES {return {}, "selected part exceeds 256 notes"}
+		if count >= MAX_SCORE_NOTES {return {}, "selected part exceeds 32768 notes"}
 		duration := n.duration
 		if duration == 0 {duration = min(PPQ / 4, pattern.length - n.tick)}
 		notes[count] = {n.tick, duration, n.key, n.velocity}

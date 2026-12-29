@@ -600,11 +600,11 @@ mutate :: proc(
 		score: model.Clip_Score
 		b.commands = []session.Command{session.Import{id, name}}
 		if method == "clip_freeze" {
-			b.commands, score, err = freeze_commands(s, obj, id, name)
+			b.commands, imported, score, err = freeze_commands(s, obj, id, name)
 			if err != "" {return failure("invalid", err, r)}
-			count = len(b.commands)
+			count = len(b.commands) + len(imported)
 		}
-		err = session.apply(s, b)
+		err = session.apply(s, b, imported = imported)
 		if err == "" {
 			if method == "library_use" {
 				data, err = library.read(grants.library_dir, path)

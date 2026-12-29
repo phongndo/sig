@@ -21,6 +21,7 @@ score_bytes :: proc(
 	if why != "" {return nil, why}
 	data, err := json.marshal(score)
 	if err != nil {return nil, "cannot encode clip score"}
+	if len(data) > model.MAX_SCORE_BYTES {return nil, "clip score exceeds 4 MiB"}
 	return data, ""
 }
 
@@ -42,9 +43,8 @@ write_score :: proc(p: ^model.Project, revision: int, obj: json.Object) -> ([]by
 	}{true, revision, clip, sample, output, whole})
 }
 
-// Build a single transaction under the project writer lock. Cloning keeps
-// all other references to the original pattern intact. The first replaced
-// note ID is free to reuse in the new pattern even if other lanes are dense.
+// Keep the source pattern for every other clip. Build the replacement
+// with the bounded note suffix so a long lane needs no per-note commands.
 @(private)
 freeze_commands :: proc(
 	s: ^session.State,
@@ -52,6 +52,7 @@ freeze_commands :: proc(
 	id, name: string,
 ) -> (
 	[]session.Command,
+	[]session.Note_Insert,
 	model.Clip_Score,
 	string,
 ) {
@@ -60,33 +61,47 @@ freeze_commands :: proc(
 	whole, _ := obj["whole_pattern"].(bool)
 	p := &s.project
 	score, why := model.clip_score(p, s.revision, clip, sample, whole)
-	if why != "" {return nil, {}, why}
+	if why != "" {return nil, nil, {}, why}
 	c := p.clips[model.index(p.clips, clip)]
 	pattern := p.patterns[model.index(p.patterns, c.pattern)]
-	ops := make([dynamic]session.Command, 0, len(score.notes) + 5)
-	append(&ops, session.Import{id, name})
-	note_id := ""
-	if whole {
-		append(
-			&ops,
-			session.Pattern_Create{id, name, 1},
-			session.Pattern_Resize{id, pattern.length},
-		)
-		note_id = "freeze"
-	} else {
-		append(&ops, session.Pattern_Clone{id, name, pattern.id})
+	retained := len(pattern.notes) - len(score.notes)
+	room := model.MAX_NOTES
+	for pat in p.patterns {room -= len(pat.notes)}
+	if retained + 1 > room {
+		return nil,
+			nil,
+			{},
+			"freeze would exceed 32768 project notes including the original pattern"
+	}
+	ops := make([]session.Command, 4)
+	ops[0] = session.Import{id, name}
+	ops[1] = session.Pattern_Create{id, name, 1}
+	ops[2] = session.Pattern_Resize{id, pattern.length}
+	ops[3] = session.Clip_Assign{clip, id}
+	notes := make([]session.Note_Insert, retained + 1)
+	note_id := "freeze"
+	if !whole {
+		// Preserve lane order and reuse the first replaced ID. Even a
+		// retained note called "freeze" cannot collide with this trigger.
+		note_id = ""
+		i := 0
 		for n in pattern.notes {
-			if n.sample != sample {continue}
-			if note_id == "" {note_id = n.id}
-			append(&ops, session.Note_Remove{id, n.id})
+			if n.sample == sample {
+				if note_id == "" {note_id = n.id}
+				continue
+			}
+			notes[i] = {id, n.id, n.sample, n.tick, n.key, n.velocity, n.duration}
+			i += 1
 		}
 	}
-	append(
-		&ops,
-		session.Note_Insert{pattern = id, id = note_id, sample = id, key = 60, velocity = 127},
-		session.Clip_Assign{clip, id},
-	)
-	return ops[:], score, ""
+	notes[retained] = {
+		pattern  = id,
+		id       = note_id,
+		sample   = id,
+		key      = 60,
+		velocity = 127,
+	}
+	return ops, notes, score, ""
 }
 
 @(private)

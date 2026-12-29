@@ -12,6 +12,9 @@ import "core:strings"
 
 BLOCK_FRAMES :: 1024
 MAX_NOTES :: model.MAX_SCORE_NOTES
+MAX_LIVE_NOTE_IDS :: 256
+MAX_BLOCK_EVENTS :: clap.MAX_EVENTS_PER_BLOCK
+#assert(MAX_BLOCK_EVENTS == vst.MAX_MIDI_EVENTS)
 MAX_MS :: 600_000
 
 Class :: vst.Class
@@ -219,14 +222,14 @@ prepare_native :: proc(inst: ^Instance, rate, max_frames: int, overrides: []Sett
 	settings, problem := merge_controls(inst, overrides)
 	if problem != "" {return problem}
 	if p := inst.vst_instance; p != nil {
-		inst.vst_events = make([]vst.Event, MAX_NOTES * 2)
-		if inst.live && p.note_input {inst.vst_midi = make([]vst.Midi_Event, MAX_NOTES * 2)}
+		inst.vst_events = make([]vst.Event, MAX_BLOCK_EVENTS)
+		if inst.live && p.note_input {inst.vst_midi = make([]vst.Midi_Event, MAX_BLOCK_EVENTS)}
 		if why := vst.prepare(p, rate, max_frames, settings); why != "" {return why}
 		inst.latency, inst.tail = p.latency, p.tail
 		return ""
 	}
 	p := inst.clap_instance
-	inst.clap_events = make([]clap.Event, clap.MAX_EVENTS_PER_BLOCK)
+	inst.clap_events = make([]clap.Event, MAX_BLOCK_EVENTS)
 	if clap.set_render_mode(p, !inst.live) != .None {
 		if inst.live {return "CLAP plug-in does not support real-time processing"}
 		return "CLAP plug-in does not support offline rendering"
@@ -272,9 +275,8 @@ valid_controller :: proc(msg: u32) -> bool {
 }
 
 @(private)
-valid_events :: proc(events: []Event, frames, n_settings: int) -> bool {
-	if len(events) > MAX_NOTES * 2 ||
-	   len(events) + n_settings > clap.MAX_EVENTS_PER_BLOCK {return false}
+valid_events :: proc(events: []Event, frames, n_settings, id_limit: int) -> bool {
+	if len(events) + n_settings > MAX_BLOCK_EVENTS {return false}
 	for e, i in events {
 		if e.channel < 0 ||
 		   e.channel >= 16 ||
@@ -287,12 +289,12 @@ valid_events :: proc(events: []Event, frames, n_settings: int) -> bool {
 		   (i > 0 && e.offset < events[i - 1].offset) ||
 		   e.offset >= frames ||
 		   e.note_id < 0 ||
-		   e.note_id >= MAX_NOTES {return false}
+		   e.note_id >= id_limit {return false}
 	}
 	return true
 }
 
-// Planar f32, one independent pair of buffers per bus. No allocation.
+// Planar f32. The host reuses per-instance event buffers for each block.
 @(private)
 process :: proc(
 	inst: ^Instance,
@@ -301,7 +303,7 @@ process :: proc(
 	pos: Position,
 	settings: []Setting = nil,
 ) -> bool {
-	if !inst.live && !valid_events(events, len(output[0]), 0) {return false}
+	if !inst.live && !valid_events(events, len(output[0]), 0, MAX_NOTES) {return false}
 	if p := inst.vst_instance; p != nil {
 		notes := inst.vst_events
 		n, mapped := 0, 0

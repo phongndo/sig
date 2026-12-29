@@ -332,8 +332,8 @@ apply :: proc(
 	for cmd, i in b.commands {
 		if err := edit(&d, cmd); err != "" {return fmt.aprintf("commands[%d]: %s", i, err)}
 	}
-	// Only the bounded MIDI decoder supplies this suffix, never a public
-	// batch. Reuse note.insert without allocating a command union per note.
+	// Only MIDI import and clip freeze supply this bounded internal suffix.
+	// Reuse note.insert without allocating a command union per note.
 	for note, i in imported {
 		// Reserve once per new pattern. Growth would retain all intermediate
 		// note buffers and ID maps until the snapshot's arena is reset.

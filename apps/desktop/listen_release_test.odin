@@ -66,7 +66,7 @@ listen_release :: proc(t: ^testing.T) {
 		testing.expect(t, measure_width(&c, .Bold, "Bypass") <= 56)
 		testing.expect(t, measure_width(&c, .Bold, "Listen") <= 52)
 		testing.expect(t, measure_width(&c, .Small, "Ctrl R") <= 42)
-		for title in ([?]string{"Record", "Finish", "Arming", "Saving…"}) {
+		for title in ([?]string{"Record", "Finish", "Arming", "Saving…", "Cancel"}) {
 			testing.expect(t, measure_width(&c, .Bold, title) <= 58, title)
 		}
 		dispatch(&e, {op = .Plugin})

@@ -1,0 +1,119 @@
+package main
+
+import "../../src/audio"
+import "../../src/model"
+import bridge "../../src/monitor"
+import "core:math"
+import vm "core:mem/virtual"
+import "core:os"
+import "core:sync"
+import "core:testing"
+
+// Simulate a producer one block ahead. A pre-roll tap must be absent,
+// while the voice held over the downbeat starts at recorded frame zero.
+// The split is inside both the worker block and the device packet.
+@(test)
+instrument_count_split :: proc(t: ^testing.T) {
+	for backing in ([2]bool{false, true}) {
+		arena: vm.Arena
+		defer vm.arena_destroy(&arena)
+		context.allocator = vm.arena_allocator(&arena)
+		e := new(Editor)
+		root, err := os.mkdir_temp("", "sig-lead-*", context.allocator)
+		if !testing.expect(t, err == nil) {return}
+		defer os.remove_all(root)
+		p := model.Project {
+			name        = "Pickup",
+			tempo_milli = 137231,
+			meter       = {7, 8},
+			tracks      = []model.Track{{id = "live", name = "Live"}},
+		}
+		if backing {
+			p.patterns = []model.Pattern {
+				{id = "part", name = "Part", length = 2 * model.bar_ticks(p.meter)},
+			}
+			p.clips = []model.Clip{{id = "p", pattern = "part", track = "live"}}
+		}
+		slot := new(Snapshot)
+		slot.project = &p
+		slot.plan, slot.problem = audio.compile_live(&p, root, RATE, "live")
+		if !testing.expect_value(t, slot.problem, "") {return}
+		slot.seed, slot.problem = audio.prepare_cursor(slot.plan)
+		if !testing.expect_value(t, slot.problem, "") {return}
+		e.device, e.current = true, slot
+		e.settings.current.recording_count_in_bars = 2
+		rt := &e.rt
+		publish(rt, slot)
+		page := new(bridge.Page)
+		bridge.connect(&rt.monitor, page)
+		bridge.connect(&slot.input, page)
+		start := 417 if backing else 0
+		transport_seek(rt, start)
+		clock, issue := record_prepare(e)
+		if !testing.expect(
+			t,
+			issue == "" && clock.lead.count != nil && clock.lead.waiting.backing == backing,
+			issue,
+		) {return}
+		c: Capture
+		defer capture_close(&c)
+		if !testing.expect_value(
+			   t,
+			   instrument_capture_begin(&c, root, rt, slot, clock.lead),
+			   "",
+		   ) ||
+		   !instrument_wait(t, &c) {return}
+		keys: bridge.Played_Keys
+		out: [379][2]f32
+		downbeat := len(out) + int(clock.lead.waiting.left)
+		if !testing.expect(t, downbeat % len(out) != 0 && downbeat % bridge.BLOCK != 0) {return}
+		for int(page.read) <= downbeat + 512 {
+			for int(page.write) < int(page.read) + len(out) {
+				at := int(page.write)
+				events: []bridge.Note
+				if at ==
+				   0 {events = []bridge.Note{{0, 48, 80, 0, 2}, {0, 48, 0, 24, 2}, {1, 69, 78, 25, 2}}}
+				bridge.publish_played(page, &keys, page.write, events)
+				for i in 0 ..< bridge.BLOCK {
+					sample: f32 = 0.5 if at + i >= downbeat else -0.25
+					page.samples[(at + i) % bridge.CAPACITY] = {sample, -sample}
+				}
+				page.write += bridge.BLOCK
+			}
+			at := page.read
+			device_output(rt, out[:])
+			if !testing.expect(t, page.read - at == len(out)) {return}
+			if int(page.read) <= downbeat &&
+			   !testing.expect(t, sync.atomic_load(&c.job.produced) == 0) {return}
+		}
+		capture_stop(&c)
+		if !instrument_wait(t, &c, true) {return}
+		expected := int(page.read) - downbeat
+		if !testing.expect_value(t, c.job.problem, "") {return}
+		testing.expect_value(t, rt.playing, backing)
+		take, msg := instrument_performance(&c)
+		if !testing.expect(t, msg == "" && len(take.notes) == 1, msg) {return}
+		n := take.notes[0]
+		testing.expect(
+			t,
+			n.pitch == 69 &&
+			n.start_frame == 0 &&
+			int(n.duration_frames) == expected &&
+			n.clipped_start &&
+			n.clipped_end,
+		)
+		testing.expect_value(t, take.start_frame, start)
+		testing.expect_value(t, take.frames, expected)
+		wav, why := os.read_entire_file(c.job.path, context.allocator)
+		if !testing.expect(t, why == nil) {return}
+		pcm, invalid := audio.parse_wave(wav)
+		if !testing.expect(t, invalid == "" && pcm.frames == expected) {return}
+		for pair in ([^][2]i16)(raw_data(pcm.data))[:expected] {
+			if !testing.expect(
+				t,
+				pair.x == i16(math.round(0.5 * 32768 * audio.CONTROLLER_GAIN)) &&
+				pair.y == -pair.x,
+			) {return}
+		}
+	}
+}

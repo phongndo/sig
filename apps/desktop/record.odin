@@ -323,8 +323,10 @@ record_poll :: proc(e: ^Editor, now: u64, closing := false) -> bool {
 		if problem != "" || v.path == "" {
 			if problem == "" {notice(e, "Count-in cancelled")} else {
 				placement_notice(e, problem, v.path)
-				if r.instrument && e.plugin.active {e.plugin.status = e.report}
 			}
+			if r.instrument &&
+			   e.plugin.active &&
+			   !e.plugin.status.error {e.plugin.status = e.report}
 			capture_close(&r.input)
 			record_release(e)
 		} else {

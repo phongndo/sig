@@ -27,8 +27,15 @@ instrument_record_toggle :: proc(e: ^Editor) {
 		return
 	}
 	if !plugin_number_done(b) {return}
-	if why := instrument_capture_begin(&r.input, e.root, &e.rt, m.job.armed); why != "" {
+	clock, why := record_prepare(e)
+	if why != "" {
 		notice(&b.status, why, true)
+		return
+	}
+	if err := instrument_capture_begin(&r.input, e.root, &e.rt, m.job.armed, clock.lead);
+	   err != "" {
+		count_reset(&e.rt)
+		notice(&b.status, err, true)
 		return
 	}
 	record_retain(e)

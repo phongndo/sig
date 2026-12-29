@@ -165,6 +165,38 @@ plugin_test_take :: proc(t: ^testing.T, c: ^Canvas, dir, format: string) -> bool
 		t,
 		e.rt.active == first.armed && e.monitor.retiring == nil && first.base == e.current,
 	) {return false}
+	// Start another pass on the same instance, then cancel in the lead.
+	// The instrument stays playable and cancellation creates neither file.
+	e.settings.current.recording_count_in_bars = 1
+	plugin_key(e, toggle)
+	if !testing.expect(t, r.instrument && r.input.job != nil) ||
+	   !instrument_wait(t, &r.input) {return false}
+	cancelled := strings.clone(r.input.job.path, context.temp_allocator)
+	device_output(&e.rt, out[:])
+	device_output(&e.rt, out[:])
+	record_poll(e, 123456900)
+	if !testing.expect(
+		t,
+		sync.atomic_load(&e.rt.click.count.state).phase == .Counting && r.view.frames == 0,
+	) {return false}
+	if path := os.get_env("SIG_PLUGIN_COUNT_SNAPSHOT", context.temp_allocator);
+	   !blank && path != "" {
+		c.mx, c.my = 0, 0
+		draw(c, e)
+		testing.expect(t, screenshot(c, path))
+	}
+	if blank {plugin_key(e, toggle)} else {plugin_key(e, {key = s.K_SPACE})}
+	if !testing.expect(
+		t,
+		wait_placement(e) &&
+		!transport_running(&e.rt) &&
+		e.monitor.ready &&
+		e.monitor.job == first &&
+		e.current.revision == before + 1 &&
+		!os.exists(cancelled) &&
+		!os.exists(score_leaf(cancelled)),
+	) {return false}
+	if _, ok := plugin_test_level(t, e, level); !ok {return false}
 	plugin_key(e, {key = s.K_BACKSPACE})
 	if _, ok := plugin_test_level(t, e, 0); !ok {return false}
 	plugin_key(e, {key = s.K_ESCAPE})

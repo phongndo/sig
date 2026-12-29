@@ -490,6 +490,10 @@ play_block :: proc "contextless" (rt: ^Playback, out: [][2]f32, change: Transpor
 			}
 		}
 		job = instrument_tap_acquire(&active.tap)
+		if job != nil && !instrument_count_ready(job) {
+			sync.atomic_store(&active.tap.writing, false)
+			job = nil
+		}
 		first = read_instrument(active, job, rt.instrument[:min(len(out), len(rt.instrument))])
 	}
 	if fading {

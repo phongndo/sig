@@ -2,7 +2,15 @@ package main
 
 import "core:fmt"
 import "core:math"
+import "core:sync"
 import s "vendor:sdl3"
+
+@(private)
+plugin_counting :: proc(e: ^Editor) -> bool {
+	if !e.recorder.instrument {return false}
+	phase := sync.atomic_load(&e.rt.click.count.state).phase
+	return phase == .Waiting || phase == .Counting || phase == .Starting
+}
 
 @(private)
 plugin_live_toggle :: proc(e: ^Editor) {
@@ -59,6 +67,7 @@ plugin_live_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 	}
 	if event.key == s.K_SPACE {
 		if !event.repeat && !mod && e.current != nil {
+			if plugin_counting(e) {record_stop(e); return true}
 			dispatch(e, {op = .Play})
 			if e.current.plan == nil || e.current.plan.length == 0 {b.status = e.report}
 		}
@@ -138,6 +147,7 @@ plugin_live_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live: M
 			.Bold,
 		)
 		play := "Pause song" if transport_running(&e.rt) else "Play song"
+		if plugin_counting(e) {play = "Cancel"}
 		label(c, {x + 68, top.y, 109, top.h}, fmt.tprintf("Space   %s", play), c.theme.fg)
 		label(c, {x + 178, top.y, 110, top.h}, "Esc   Stop live", c.theme.dim, .Caption, true)
 	} else {
@@ -211,11 +221,17 @@ plugin_take_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live: M
 	hot := enabled && over(c, button)
 	fill(c, clock, c.theme.bg)
 	ms := v.frames * 1000 / RATE
+	count := sync.atomic_load(&e.rt.click.count.state)
+	counting := r.instrument && !stopping && count.phase == .Counting
+	if counting {
+		ms = (int(count.left) * 1000 + RATE - 1) / RATE
+		fill(c, {clock.x + 6, clock.y + 15, 6, 2}, c.theme.accent)
+	}
 	figures(
 		c,
 		{clock.x + 10, clock.y, 77, clock.h},
 		fmt.tprintf("%02d:%02d.%03d", ms / 60000, ms / 1000 % 60, ms % 1000),
-		c.theme.fg if r.instrument else c.theme.dim,
+		c.theme.accent if counting else c.theme.fg if r.instrument else c.theme.dim,
 		.Bold,
 	)
 
@@ -228,7 +244,7 @@ plugin_take_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live: M
 		if stopping {
 			title = "Saving…"
 		} else {
-			title = "Finish" if v.ready else "Arming"
+			title = "Cancel" if counting else "Finish" if v.ready else "Arming"
 			bg, text, symbol, key =
 				c.theme.fg if hot else c.theme.warn, c.theme.ink, c.theme.ink, c.theme.ink
 		}

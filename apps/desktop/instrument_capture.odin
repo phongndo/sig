@@ -23,6 +23,7 @@ instrument_capture_begin :: proc(
 	root: string,
 	rt: ^Playback,
 	slot: ^Snapshot,
+	lead := Count_Request{},
 ) -> string {
 	if c == nil || rt == nil || slot == nil || audio.live_track(slot.plan) < 0 {
 		return "Start a live instrument first"
@@ -34,6 +35,7 @@ instrument_capture_begin :: proc(
 	if sync.atomic_load(&slot.tap.current) != nil {return "Finish the current take first"}
 	plan := slot.plan
 	clock := Capture_Clock {
+		lead   = lead,
 		anchor = &rt.click.anchor,
 		before = sync.atomic_load(&rt.click.anchor.word),
 		tempo  = plan.tempo_milli,
@@ -100,6 +102,28 @@ instrument_tap_acquire :: proc "contextless" (tap: ^Instrument_Tap) -> ^Capture_
 	return j
 }
 
+// Both playback and the plug-in tap run on the same device clock.
+// device_output splits the callback exactly on the downbeat. Continue
+// consuming the live ring during count-in, but exclude that prefix from
+// both files. A note held at the split is recovered from the next block.
+@(private)
+instrument_count_ready :: proc "contextless" (j: ^Capture_Job) -> bool {
+	clock := j.clock
+	lead := clock.lead
+	if lead.count == nil {return true}
+	s := sync.atomic_load(&lead.count.state)
+	if s.generation != lead.waiting.generation {return false}
+	if s.phase == .Started {return true}
+	if s.phase == .Waiting && !sync.atomic_load(&j.stop) {
+		click_arm(clock.anchor, clock.before, lead.frame, clock.tempo, clock.meter)
+		_ = count_activate(lead)
+	} else if s.phase == .Counting {
+		// Let the disk worker distinguish long bars from a stopped device.
+		sync.atomic_store(&j.skipped, int(lead.waiting.left - s.left))
+	}
+	return false
+}
+
 // Record only the pre-mixer stereo input, after the bridge's gain and
 // ramps. Never insert the synthesized fade that conceals an underrun.
 // The first consumed sample anchors one linear take even across song EOF.
@@ -116,7 +140,7 @@ instrument_capture_write :: proc "contextless" (
 	if start == 0 && n > 0 {
 		j.start_frame = frame
 		clock := j.clock
-		if clock.anchor != nil {
+		if clock.anchor != nil && clock.lead.count == nil {
 			click_arm(clock.anchor, clock.before, frame, clock.tempo, clock.meter)
 		}
 	}

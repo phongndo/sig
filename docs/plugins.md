@@ -125,6 +125,13 @@ fader, sends and master processing stay out of the recording. These still
 apply when you play the new clip. The input never opens a microphone.
 The hardware recording offset does not apply.
 
+For a pickup, set [Count-in](inputs.md#count-in) before opening the
+instrument. From a stopped transport **Record** counts down one or two
+bars. You can play during the count. Sig starts the backing on the
+downbeat, keeps the sounding portion of held notes and omits the count
+from both files. **Cancel** or **Space** during the count leaves the instrument live
+and the project untouched. A rolling transport skips the count.
+
 The first recorded sample sets the position, even between ticks. A take
 stays linear across backing loops. It lasts up to ten minutes. Sig adds
 the WAV to the selected track in one edit, creating a track in an empty

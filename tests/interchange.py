@@ -178,7 +178,7 @@ def sample_free(root, score):
     # Reserve the next generated ID, then fill all but one sound slot.
     fill = [
         dict(op="sound.create", id=f"midi-{i}", name=f"Layer {i}", kind="midi")
-        for i in range(8, 132)
+        for i in range(8, 260)
     ]
     cli(*target, "apply", "--stdin", data=json.dumps(batch(fill)).encode())
     made = cli(*load, "--instrument", "midi")["sample"]
@@ -993,12 +993,17 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
                 velocity=i % 127 + 1,
                 duration=2,
             )
+    # Fill to the 65,536-note orchestral limit, then verify overflow is rejected atomically.
+    receipt2 = cli(*load, "--muted", "--tick", 123, "--expected-revision", 2)
+    assert receipt2["revision"] == 3 and receipt2["notes"] == 32768
+    committed2 = path.read_bytes()
     overflow = cli(*target, "midi", "import", score, "--sample", sid, exit_code=2)
     assert "too many notes" in overflow["error"]["message"]
-    assert path.read_bytes() == committed
-    assert cli(*target, "undo")["revision"] == 3
+    assert path.read_bytes() == committed2
+    assert cli(*target, "undo")["revision"] == 4
+    assert cli(*target, "undo")["revision"] == 5
     assert json.loads(path.read_bytes())["project"] == json.loads(before)["project"]
-    assert cli(*target, "redo")["revision"] == 4
+    assert cli(*target, "redo")["revision"] == 6
     assert json.loads(path.read_bytes())["project"] == head
     assert cli(*target, "inspect")["clip_count"] == 16
 print("MIDI tempo and meter maps, duration, pedal, placement, dense takes and MCP grants passed")

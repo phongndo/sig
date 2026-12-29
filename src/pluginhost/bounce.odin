@@ -53,7 +53,7 @@ Report :: struct {
 // the same key on a shared boundary. Note IDs distinguish overlapping keys.
 @(private)
 schedule :: proc(notes: []Note, rate: int) -> (events: []Event, frames: int, err: string) {
-	if len(notes) > MAX_NOTES {return nil, 0, "expected up to 32768 notes"}
+	if len(notes) > MAX_NOTES {return nil, 0, "expected up to 65536 notes"}
 	events = make([]Event, len(notes) * 2)
 	for n, i in notes {
 		if n.key < 0 ||

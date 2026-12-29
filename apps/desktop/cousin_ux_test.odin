@@ -16,11 +16,24 @@ mixer_orchestral_compact_density_and_toggle :: proc(t: ^testing.T) {
 	ml_compact := mixer_layout(1920, 120, 960, 64, 0, .Compact)
 	ml_normal := mixer_layout(1920, 120, 960, 64, 0, .Normal)
 	ml_wide := mixer_layout(1920, 120, 960, 64, 0, .Wide)
-	testing.expectf(t, ml_compact.visible >= 25, "expected >=25 compact strips on 1920px, got %d", ml_compact.visible)
-	testing.expect(t, ml_compact.visible > ml_normal.visible && ml_normal.visible > ml_wide.visible)
+	testing.expectf(
+		t,
+		ml_compact.visible >= 25,
+		"expected >=25 compact strips on 1920px, got %d",
+		ml_compact.visible,
+	)
+	testing.expect(
+		t,
+		ml_compact.visible > ml_normal.visible && ml_normal.visible > ml_wide.visible,
+	)
 	// Even with only 4 tracks, Normal density never balloons into 284px "fat" strips!
 	ml_four := mixer_layout(1920, 120, 960, 4, 0, .Normal)
-	testing.expectf(t, ml_four.strip_w <= 150, "expected non-fat strips <= 150px, got %d", ml_four.strip_w)
+	testing.expectf(
+		t,
+		ml_four.strip_w <= 150,
+		"expected non-fat strips <= 150px, got %d",
+		ml_four.strip_w,
+	)
 }
 
 @(test)
@@ -52,7 +65,10 @@ unified_convolver_ir_switch_eq_and_track_delay_ui :: proc(t: ^testing.T) {
 
 	// Insert unified Convolver -> switch IR preset in place (:studio -> :hall) without adding a 2nd insert!
 	dispatch(e, mix_button(.Insert, 1))
-	if !testing.expect(t, len(e.current.project.effects) == 1 && e.current.project.effects[0].kind == "convolver") {return}
+	if !testing.expect(
+		t,
+		len(e.current.project.effects) == 1 && e.current.project.effects[0].kind == "convolver",
+	) {return}
 	testing.expect_value(t, e.current.project.effects[0].asset, ":studio")
 	dispatch(e, mix_button(.Set_Asset, 2)) // Hall
 	testing.expect_value(t, len(e.current.project.effects), 1)
@@ -66,7 +82,11 @@ unified_convolver_ir_switch_eq_and_track_delay_ui :: proc(t: ^testing.T) {
 
 	// Set negative track delay (-80 ms) directly from the Mixer Inspector!
 	mix_write(e, mix_button(.Track_Delay, 0), -80.0)
-	testing.expect_value(t, model.track_delay_ms(e.current.project, e.current.project.tracks[0].id), -80.0)
+	testing.expect_value(
+		t,
+		model.track_delay_ms(e.current.project, e.current.project.tracks[0].id),
+		-80.0,
+	)
 }
 
 @(test)
@@ -77,8 +97,12 @@ piano_roll_strict_pattern_isolation_default :: proc(t: ^testing.T) {
 
 	e := new(Editor)
 	defer free(e)
-	p := model.Project{name = "Isolation"}
-	slot := Snapshot{project = &p}
+	p := model.Project {
+		name = "Isolation",
+	}
+	slot := Snapshot {
+		project = &p,
+	}
 	e.current = &slot
 	e.settings.current = cfg
 	e.hide_guides = !cfg.show_guides

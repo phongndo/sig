@@ -407,7 +407,12 @@ frozen_routing_matches_pcm_source :: proc(t: ^testing.T) {
 	q.freezes = nil
 	q.samples = []model.Sample{{id = "take", name = "Print"}}
 	q.patterns = []model.Pattern {
-		{id = "a", name = "WAV", length = 64, notes = []model.Note{{"n", "take", 0, 60, 127, 0, ""}}},
+		{
+			id = "a",
+			name = "WAV",
+			length = 64,
+			notes = []model.Note{{"n", "take", 0, 60, 127, 0, ""}},
+		},
 	}
 	q.clips = q.clips[:1]
 	for rate in ([3]int{44100, 48000, 96000}) {

@@ -16,7 +16,7 @@ import "core:time"
 controller_blocks :: proc(t: ^testing.T, p: ^h.Instance, start: int) {
 	samples := new([2][128]f32)
 	out := [2][]f32{samples[0][:], samples[1][:]}
-	for msg in ([]u32{0x80, 0x7f409f, 0x8001bf, 0x8040ef, 0x0100df, 0x7f07bf}) {
+	for msg in ([]u32{0x80, 0x7f409f, 0x8001bf, 0x8040ef, 0x0100df, 0x7f07cf}) {
 		testing.expect(t, !block(p, out, start, {{midi = msg}}))
 	}
 	testing.expect(t, !block(p, out, start, {{channel = 16}}))

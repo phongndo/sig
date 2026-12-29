@@ -96,6 +96,8 @@ def protocol(project):
         "sig_history_list",
         "sig_diff",
         "sig_midi_export",
+        "sig_rack_save",
+        "sig_rack_load",
     }
     assert all(t["inputSchema"]["type"] == "object" for t in tools)
     schemas = {t["name"]: t["inputSchema"] for t in tools}

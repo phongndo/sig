@@ -45,7 +45,7 @@ Fixture_Slot :: struct {
 }
 
 @(private = "file")
-MAX_SLOTS :: 16
+MAX_SLOTS :: 64
 
 @(private = "file")
 g_init_count: i32 = 0
@@ -627,8 +627,9 @@ plugin_process :: proc "c" (
 					   ) {return .Error}
 			}
 		} else if clock.flags & 16 == 0 ||
-		   clock.tsig_num != (7 if probe else 4) ||
-		   clock.tsig_denom != (8 if probe else 4) {return .Error}
+		   (!(clock.tsig_num == 5 && clock.tsig_denom == 8) &&
+				   (clock.tsig_num != (7 if probe else 4) ||
+						   clock.tsig_denom != (8 if probe else 4))) {return .Error}
 		if probe || s.sample_rate == 32000 && clock.tempo == 106 {
 			tempo := 120.0 if probe else 106.0
 			bar := 3.5 if probe else 4.0

@@ -23,12 +23,25 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
           [--offset N] [--limit N]                     (default 64, max 512)
   watch [--after N] [--after-id HEX] [--limit N] [--timeout-ms MS]
                                  Report the current or next committed revisions
-  query tracks|patterns|clips|blends|notes|expression|samples|routes|effects|automation|presets|freezes|prints|tempos|meters
-        [--fields LIST] [--search TEXT] [--parameter gain_db|pan]
+  query tracks|patterns|clips|blends|notes|expression|samples|routes|effects|automation|presets|freezes|prints|tempos|meters|track_delays|articulations|cc_fanout|macros|plugin_slots
+        [--fields LIST] [--search TEXT] [--parameter gain_db|pan|macro:ID]
         [--pattern ID] [--track ID] [--sample ID] [--start-tick N] [--end-tick N]
         [--min-key N] [--max-key N] [--min-velocity N] [--max-velocity N]
         [--offset N] [--limit N]
   plugin list [DIRECTORY]        List AU, VST3 and CLAP plugin descriptors
+  plugin render-graph --output OUT.wav [--rate HZ]
+                                 Render all persistent live VST3/CLAP slots with PDC
+  rack save TRACK --output FILE.sigrack [--name NAME]
+  rack load TRACK FILE.sigrack   Save or recall a portable track rack preset
+  articulation set TRACK ID [--name TEXT] [--channel 0..16] [--keyswitch -1..127] [--delay MS]
+  articulation remove TRACK ID   Manage per-track articulation & expression maps
+  macro set ID [--name TEXT] [--track ID] [--value 0..1] [--bipolar]
+  macro link MACRO --kind K [--track ID] [--target ID] [--param P] [--min A] [--max B] [--curve C]
+  macro unlink MACRO --kind K [--track ID] [--target ID] [--param P]
+  macro value ID 0..1 | macro remove ID
+  slot insert ID --role instrument|effect --format vst3|clap --class ID [--track ID]
+       [--name TEXT] [--module PATH] [--preset ID] [--bus N]
+  slot param ID PARAM VALUE | slot bypass ID on|off | slot remove ID
   loopback reference FILE.wav | measure TAKE.wav [--channel 1|2] [--offset N]
   reference SOURCE DEST [--bpm BPM] [--linear]   Start with WAV, MP3 or FLAC
   template list | save NAME [--setup-only] | new NAME DEST
@@ -55,6 +68,8 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   track add ID [--name TEXT]     Add a mixer track
   track rename ID NAME           Keep ID and change the label
   track set-channel ID N         Set MIDI export channel 1..16 or 0 to clear
+  track delay ID MS              Set native track delay (-500..+500 ms, auto bar-1 PDC)
+  track cc-fanout ID CC,CC,...   Auto-fan-out MIDI CCs across track articulation channels
   mixer list | mute|solo TRACK on|off | set TRACK [--gain DB] [--pan PAN]
         output TRACK DEST|@master | send TRACK DEST [--gain DB] | remove-send TRACK DEST
         bus TRACK --id ID [--name NAME]
@@ -65,7 +80,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
              splice TRACK PARAMETER --start-tick N --end-tick N [POINT ...]
              bypass TRACK PARAMETER on|off | remove TRACK PARAMETER
   effect list [TRACK|@master] | insert OWNER KIND --id ID [--asset IR] [--set K=V,...]
-         set ID --set K=V,... | bypass ID on|off | move ID INDEX | remove ID
+         set ID --set K=V,... | asset ID ASSET | bypass ID on|off | move ID INDEX | remove ID
   library list [--search TEXT] [--offset N] [--limit N]
           add FILE [--as REL] | save ID [--as REL] | use REL --id ID
   track remove ID                Remove an unused track
@@ -101,6 +116,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   note phrase PATTERN MODE --start-tick N --end-tick N [--amount N] [--sample ID]
         [--min-key N] [--max-key N] [--min-velocity N] [--max-velocity N]
   note duration PATTERN ID --duration TICKS  Zero restores one-shot playback
+  note articulation PATTERN ID ARTICULATION  Assign/clear note articulation ("" clears)
   note remove PATTERN ID
   note replace-sample PATTERN SOURCE TARGET   Change a sound on every matching note
   clip create ID --track ID --tick N --length N [--pattern ID] [--name TEXT]
@@ -220,7 +236,8 @@ run :: proc(args: []string) -> int {
 		     "pre-insert",
 		     "in-mix",
 		     "whole-pattern",
-		     "linked":
+		     "linked",
+		     "bipolar":
 			options[key] = true
 		case "project",
 		     "after",
@@ -287,7 +304,19 @@ run :: proc(args: []string) -> int {
 		     "bars",
 		     "key",
 		     "duration",
-		     "velocity":
+		     "velocity",
+		     "delay",
+		     "keyswitch",
+		     "min",
+		     "max",
+		     "curve",
+		     "role",
+		     "format",
+		     "class",
+		     "module",
+		     "bus",
+		     "target",
+		     "param":
 			i += 1
 			if i >= len(args) ||
 			   args[i] == "" ||
@@ -323,14 +352,23 @@ run :: proc(args: []string) -> int {
 			     "key",
 			     "velocity",
 			     "duration",
-			     "value",
 			     "one-shot-ticks",
-			     "expected-revision":
+			     "expected-revision",
+			     "keyswitch",
+			     "bus":
 				n, ok := strconv.parse_int(v, 10)
 				if !ok ||
 				   len(v) >
 					   16 {return usage(machine, fmt.aprintf("expected an integer after %s", a))}
 				options[key] = i64(n)
+			case "value":
+				if n, ok := strconv.parse_int(v, 10); ok && len(v) <= 16 {
+					options[key] = i64(n)
+				} else if f, fok := strconv.parse_f64(v); fok {
+					options[key] = f
+				} else {
+					return usage(machine, fmt.aprintf("expected a number after %s", a))
+				}
 			case:
 				options[key] = v
 			}
@@ -405,7 +443,7 @@ run :: proc(args: []string) -> int {
 	} else if root == "" &&
 	   cmd != "schema" &&
 	   cmd != "capabilities" &&
-	   cmd != "plugin" &&
+	   !(cmd == "plugin" && (n < 2 || pos[1] != "render-graph")) &&
 	   cmd != "clap" &&
 	   cmd != "vst3" &&
 	   cmd != "keys" &&
@@ -561,7 +599,20 @@ run :: proc(args: []string) -> int {
 		return automation_command(pos[1:], options, root, machine)
 	case "effect":
 		return effect_command(pos[1:], options, root, machine)
+	case "rack":
+		return rack_command(pos[1:], options, root, machine)
+	case "articulation":
+		return articulation_command(pos[1:], options, root, machine)
+	case "macro":
+		return macro_command(pos[1:], options, root, machine)
+	case "slot":
+		return slot_command(pos[1:], options, root, machine)
 	case "plugin":
+		if n >= 2 && pos[1] == "render-graph" {
+			if n !=
+			   2 {return usage(machine, "use sig plugin render-graph --output OUT.wav [--rate HZ]")}
+			return plugin_render_graph(options, root, machine)
+		}
 		if root != "" ||
 		   len(options) > 0 {return usage(machine, "use sig plugin list [DIRECTORY]")}
 		return plugin_list(pos[1:], machine)
@@ -856,6 +907,25 @@ run :: proc(args: []string) -> int {
 			if !ok || len(pos[3]) > 16 {return usage(machine, "expected a MIDI channel number")}
 			op = "track.midi_channel"
 			options["channel"] = i64(channel)
+		case "track.delay":
+			if n != 4 {return usage(machine, "use sig track delay ID MS (-500..+500)")}
+			ms, ok := strconv.parse_f64(pos[3])
+			if !ok {return usage(machine, "expected numeric delay in milliseconds")}
+			options["delay_ms"] = ms
+		case "track.cc-fanout":
+			if n != 4 {return usage(machine, "use sig track cc-fanout ID CC,CC,... (or none)")}
+			op = "track.cc_fanout"
+			ccs := make(json.Array)
+			if pos[3] != "" && pos[3] != "none" && pos[3] != "-" {
+				for part in strings.split(pos[3], ",") {
+					cc, ok := strconv.parse_int(part, 10)
+					if !ok || cc < 0 || cc > 127 {
+						return usage(machine, "expected comma-separated MIDI CC numbers 0..127")
+					}
+					append(&ccs, i64(cc))
+				}
+			}
+			options["ccs"] = ccs
 		case "track.rename", "pattern.rename", "pattern.clone":
 			if n != 4 ||
 			   "name" in options {return usage(machine, "expected source ID and destination")}
@@ -917,6 +987,12 @@ run :: proc(args: []string) -> int {
 			if n != 4 ||
 			   "pattern" in options {return usage(machine, "expected pattern and expression IDs")}
 			options["pattern"], options["id"] = id, pos[3]
+		case "note.articulation":
+			if n != 5 || "pattern" in options {
+				return usage(machine, "use sig note articulation PATTERN NOTE_ID ARTICULATION_ID")
+			}
+			options["pattern"], options["id"] = id, pos[3]
+			options["articulation"] = "" if pos[4] == "none" || pos[4] == "-" else pos[4]
 		case "note.insert", "note.update", "note.patch", "note.remove", "note.duration":
 			if n != 4 ||
 			   "pattern" in options {return usage(machine, "expected pattern and note IDs")}
@@ -1030,7 +1106,7 @@ show_response :: proc(method: string, data: []byte, ok, machine: bool) -> int {
 			obj["frames"].(i64),
 			obj["revision"].(i64),
 		)
-	case "clip_score", "preset_export":
+	case "clip_score", "preset_export", "rack_save":
 		fmt.printf("Wrote %s · revision %d\n", obj["output"].(string), obj["revision"].(i64))
 	case "undo",
 	     "redo",
@@ -1039,7 +1115,8 @@ show_response :: proc(method: string, data: []byte, ok, machine: bool) -> int {
 	     "validate",
 	     "library_use",
 	     "clip_freeze",
-	     "preset_import":
+	     "preset_import",
+	     "rack_load":
 		dry, _ := obj["dry_run"].(bool)
 		fmt.printf(
 			"%s · %d command(s) · revision %d\n",

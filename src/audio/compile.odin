@@ -347,14 +347,23 @@ compile_plan :: proc(
 			   note.key != 60 {continue}
 			start_tick := clip.tick + note.tick
 			start := model.frame(start_tick, tempo, rate)
-			delay_ms := model.track_delay_ms(p, track.id) if edited else model.note_delay_ms(p, track^, note.articulation)
+			delay_ms :=
+				model.track_delay_ms(p, track.id) if edited else model.note_delay_ms(p, track^, note.articulation)
 			delay_frames := int(math.round(delay_ms * f64(rate) / 1000.0))
 			vel := f32(note.velocity) / 127
 			ev_gain := [2]f32{vel, vel} if routed else bal * vel
 			if slot.kind == model.SOUND_KEYS {
 				if keys == nil {keys = keys_bank(rate)}
 				end := model.frame(clip.tick + keys_release(note, pattern.length), tempo, rate)
-				events[index] = keys_event(keys, note.key, start + delay_frames, end + delay_frames, ev_gain, vel, track_index)
+				events[index] = keys_event(
+					keys,
+					note.key,
+					start + delay_frames,
+					end + delay_frames,
+					ev_gain,
+					vel,
+					track_index,
+				)
 				if pattern.bends != nil {
 					if bend == nil {
 						if len(p.clips) > model.MAX_CLIPS {return nil, "too many clips"}

@@ -15,6 +15,30 @@ A separate process can contain a crash
 but gives the plug-in no security restrictions. The local CLI can hang or
 crash if a plug-in misbehaves. These commands are unavailable through MCP.
 
+## Persistent multi-instance live plug-in graph
+
+In addition to one-shot bounces and channel prints, projects can store
+persistent live CLAP and VST3 `plugin_slots` on any track or on Master
+(instruments and effects, with saved parameter overrides and linked
+`.sigstate` presets).
+
+- **Headless by default (`0` GUI handles):** Opening a project or running
+  `sig plugin render-graph --output mix.wav` instantiates every active
+  CLAP and VST3 slot with zero native GUI windows allocated until an editor
+  is explicitly opened, scaling cleanly past 60+ simultaneous plug-ins
+  without hitting OS GDI/window handle limits.
+- **Automatic PDC & graceful missing-plugin fallback:** Every active slot's
+  reported latency is compensated automatically; bypassed slots are skipped
+  and uninstalled/missing binaries report `status: "missing"` cleanly
+  without crashing or blocking other tracks.
+- **Live editor audio:** `pluginhost.activate_live_editor` and
+  `pluginhost.process_editor_audio` enable real-time audio processing while
+  a plug-in's native GUI window is open.
+- **Articulation maps & CC fan-out:** Multi-articulation MIDI lanes dispatch
+  per-articulation MIDI channels, pre-attack keyswitches, negative/positive
+  per-articulation delays (with automatic bar-1 lead compensation), and
+  automatic multi-channel MIDI CC fan-out across all track channels.
+
 ## In the editor
 
 1. For an effect, select the original sound in Samples. Open **Plug-ins**

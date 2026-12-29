@@ -4,10 +4,20 @@
 
 Choose **FX** on any channel or Master. The inspector stays alongside
 the mixer on wide panels and opens over narrow ones. Its arrows step
-through channels and Master. Use **Add insert** for the compressor,
-a studio, hall or plate convolver, a project sample as an impulse, or
-a limiter. The power button bypasses an insert. The chevrons
-move it earlier or later in this channel's chain.
+through channels and Master. Use **Add insert** for the four unified native
+processors: **Compressor**, **Convolver**, **EQ** (zero-latency 4-band
+parametric EQ with Butterworth HPF) and **Limiter**. Each channel supports
+up to 16 inserts (256 per project, up to 16 convolvers). The power button
+bypasses an insert. The chevrons move it earlier or later in this channel's
+chain.
+
+Inside **Convolver**, switch impulse responses in-place (`Studio`, `Plate`,
+`Hall`, project WAV IRs, or direct WAV import) and shape the IR waveform
+directly with the interactive preview and `IR start`, `IR end`, `Fade in`,
+`Fade out`, and `Reverse` controls. In the mixer header, switch strip
+density between **Compact** (~56 px for orchestral templates), **Normal**
+and **Wide**; drag the channel **Delay** control (`-500..+500 ms`) for
+native negative/positive track delay with automatic bar-1 lead compensation.
 
 Open a processor to edit its parameters. Drag up or right to increase a
 value. Release to apply one undoable edit, press Escape to cancel, or

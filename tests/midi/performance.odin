@@ -170,7 +170,7 @@ performance_invalid_inputs :: proc(t: ^testing.T) {
 		testing.expect(t, data == nil && why != "")
 	}
 	check(t, nil)
-	too_many := make([]midi.Played_Note, 32769)
+	too_many := make([]midi.Played_Note, midi.MAX_PLAYED_NOTES + 1)
 	defer delete(too_many)
 	for &note in too_many {note = valid[0]}
 	check(t, too_many)
@@ -191,7 +191,7 @@ performance_project_clock :: proc(t: ^testing.T) {
 	context.allocator = vm.arena_allocator(&a)
 	// At 60 BPM one project tick spans 50 frames. Exercise every frame
 	// remainder, including half-ticks, through the full import budget.
-	notes := make([]midi.Played_Note, midi.IMPORT_MAX_NOTES)
+	notes := make([]midi.Played_Note, midi.MAX_PLAYED_NOTES)
 	for &n, i in notes {n = {u32(i * 77), 53, 72, 101, 9}}
 	frames := int(notes[len(notes) - 1].start_frame) + 50
 	data, why := midi.export_performance(notes, frames, 48_000, 60_000, {3, 4})

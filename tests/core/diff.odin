@@ -59,7 +59,10 @@ large_note_diff :: proc(t: ^testing.T) {
 			_, absent := row["before"].(json.Null)
 			testing.expect(t, absent && row["after_index"].(i64) == 0)
 		} else {
-			if !testing.expect(t, len(items) == 2 && obj["total"].(i64) == i64(expected_total)) {return}
+			if !testing.expect(
+				t,
+				len(items) == 2 && obj["total"].(i64) == i64(expected_total),
+			) {return}
 			row := items[1].(json.Object)
 			last_id := fmt.aprintf("n%d", expected_total)
 			testing.expect(t, row["id"].(string) == last_id && row["pattern"].(string) == "p")

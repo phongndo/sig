@@ -215,8 +215,20 @@ mixer_bar :: proc(c: ^Canvas, e: ^Editor, ml: Mixer_Layout, a: ^Action) -> bool 
 		dlabel := "Compact" if dens == .Compact else ("Wide" if dens == .Wide else "Normal")
 		db := Box{right - 224, 3, 76, 26}
 		hot := over(c, db)
-		frame_box(c, db, c.theme.hover if hot else c.theme.strip, c.theme.accent if hot else c.theme.rule)
-		label(c, db, dlabel, c.theme.accent if dens == .Compact || hot else c.theme.dim, .Small, true)
+		frame_box(
+			c,
+			db,
+			c.theme.hover if hot else c.theme.strip,
+			c.theme.accent if hot else c.theme.rule,
+		)
+		label(
+			c,
+			db,
+			dlabel,
+			c.theme.accent if dens == .Compact || hot else c.theme.dim,
+			.Small,
+			true,
+		)
 		if hot {a^ = mix_button(.Density)}
 	}
 	if count > ml.visible {

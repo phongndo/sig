@@ -117,7 +117,8 @@ check_lengths :: proc(
 		return {}, "project entity limit exceeded"
 	}
 	for fx in p.effects {
-		if len(fx.parameters) > model.MAX_EFFECT_PARAMS {return {}, "project entity limit exceeded"}
+		if len(fx.parameters) >
+		   model.MAX_EFFECT_PARAMS {return {}, "project entity limit exceeded"}
 	}
 	lengths: Lengths
 	total, events := 0, 0

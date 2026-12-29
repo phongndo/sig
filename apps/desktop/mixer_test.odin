@@ -58,11 +58,15 @@ mixer_geometry_and_drag_sync :: proc(t: ^testing.T) {
 						}
 						testing.expect(
 							t,
-							parts.pan_bar.x >= s.x && parts.pan_bar.x + parts.pan_bar.w <= s.x + s.w,
+							parts.pan_bar.x >= s.x &&
+							parts.pan_bar.x + parts.pan_bar.w <= s.x + s.w,
 						)
 						testing.expect(t, parts.meter_well.x >= s.x)
 						if parts.scale_w > 0 {
-							testing.expect(t, parts.scale_x >= parts.meter_well.x + parts.meter_well.w)
+							testing.expect(
+								t,
+								parts.scale_x >= parts.meter_well.x + parts.meter_well.w,
+							)
 							testing.expect(
 								t,
 								parts.fader_x - parts.cap_w / 2 >= parts.scale_x + parts.scale_w,

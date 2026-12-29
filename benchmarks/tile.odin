@@ -34,7 +34,7 @@ tile_plan :: proc(
 		from := i * per_track
 		to := voices if i + 1 == active_tracks else min(voices, from + per_track)
 		for j in from ..< to {
-			notes[j] = {fmt.aprintf("n%d", j), "pulse", 0, 60, 100, 0}
+			notes[j] = {fmt.aprintf("n%d", j), "pulse", 0, 60, 100, 0, ""}
 		}
 		pid := fmt.aprintf("p%d", i)
 		pats[i] = {pid, pid, length_ticks, notes[from:to], nil}

@@ -21,7 +21,7 @@ score_bytes :: proc(
 	if why != "" {return nil, why}
 	data, err := json.marshal(score)
 	if err != nil {return nil, "cannot encode clip score"}
-	if len(data) > model.MAX_SCORE_BYTES {return nil, "clip score exceeds 4 MiB"}
+	if len(data) > model.MAX_SCORE_BYTES {return nil, "clip score exceeds 8 MiB"}
 	return data, ""
 }
 

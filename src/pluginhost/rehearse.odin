@@ -51,7 +51,7 @@ lane_events :: proc(
 		count := 0
 		for note in pattern.notes {if note.sample == source {count += 1}}
 		if count == 0 {continue}
-		if count > MAX_NOTES {return nil, "MIDI lane exceeds 32768 notes"}
+		if count > MAX_NOTES {return nil, "MIDI lane exceeds 65536 notes"}
 		lane[i] = make([]model.Note, count)
 		at := 0
 		for note in pattern.notes {
@@ -70,10 +70,10 @@ lane_events :: proc(
 			if len(lane[pi]) != len(pat.notes) {return nil, "Use one sound per expressive pattern"}
 			gestures += len(pat.expression)
 			if gestures >
-			   MAX_NOTES {return nil, "MIDI lane exceeds 32768 controller events including repeats"}
+			   MAX_NOTES {return nil, "MIDI lane exceeds 65536 controller events including repeats"}
 		}
 		total += len(lane[pi])
-		if total > MAX_NOTES {return nil, "MIDI lane exceeds 32768 notes including repeats"}
+		if total > MAX_NOTES {return nil, "MIDI lane exceeds 65536 notes including repeats"}
 	}
 	if total == 0 {return nil, "No unmuted notes on this MIDI lane"}
 	events := make([dynamic]Event, 0, 2 * total + 16)
@@ -100,36 +100,44 @@ lane_events :: proc(
 			note_ch := model.note_midi_channel(p, p.tracks[ti], note.articulation) - 1
 			if art, has_art := model.find_articulation(p, track, note.articulation);
 			   has_art && art.keyswitch >= 0 && note.articulation != last_art {
+				ks_id := id
+				id += 1
 				ks_on := on + shift - 1
 				ks_off := on + shift
 				append(
 					&events,
-					Event{offset = ks_on, note_id = 1_000_000 + id, key = art.keyswitch, velocity = 100, channel = note_ch},
+					Event {
+						offset = ks_on,
+						note_id = ks_id,
+						key = art.keyswitch,
+						velocity = 100,
+						channel = note_ch,
+					},
 				)
 				append(
 					&events,
-					Event{offset = ks_off, note_id = 1_000_000 + id, key = art.keyswitch, channel = note_ch},
+					Event {
+						offset = ks_off,
+						note_id = ks_id,
+						key = art.keyswitch,
+						channel = note_ch,
+					},
 				)
 				last_art = note.articulation
 			}
 			append(
 				&events,
 				Event {
-					offset   = on + shift,
-					note_id  = id,
-					key      = note.key,
+					offset = on + shift,
+					note_id = id,
+					key = note.key,
 					velocity = note.velocity,
-					channel  = note_ch,
+					channel = note_ch,
 				},
 			)
 			append(
 				&events,
-				Event {
-					offset  = off + shift,
-					channel = note_ch,
-					note_id = id,
-					key     = note.key,
-				},
+				Event{offset = off + shift, channel = note_ch, note_id = id, key = note.key},
 			)
 			id += 1
 		}
@@ -274,7 +282,10 @@ release_rehearsal :: proc(s: ^Listener) -> string {
 	offs: [MAX_BLOCK_EVENTS]Event
 	n := 0
 	for e in q.events[:q.next] {
-		if e.velocity == 0 || e.note_id < 0 || e.note_id >= len(q.held) || !q.held[e.note_id] {continue}
+		if e.velocity == 0 ||
+		   e.note_id < 0 ||
+		   e.note_id >= len(q.held) ||
+		   !q.held[e.note_id] {continue}
 		q.held[e.note_id] = false
 		offs[n] = {
 			note_id = e.note_id,

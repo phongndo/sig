@@ -265,7 +265,7 @@ valid_controller :: proc(msg: u32) -> bool {
 	if msg & 0xff808000 != 0 {return false}
 	switch msg & 0xf0 {
 	case 0xb0:
-		return (msg >> 8) & 127 == 1
+		return true
 	case 0xd0:
 		return msg >> 16 == 0
 	case 0xe0:

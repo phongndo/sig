@@ -8,7 +8,7 @@ import "core:strconv"
 import "core:strings"
 
 @(private = "file")
-EFFECT_USAGE :: "use sig effect list [TRACK|@master] | insert OWNER KIND --id ID | set ID --set KEY=VALUE,... | bypass ID on|off | move ID INDEX | remove ID"
+EFFECT_USAGE :: "use sig effect list [TRACK|@master] | insert OWNER KIND --id ID | asset ID ASSET | set ID --set KEY=VALUE,... | bypass ID on|off | move ID INDEX | remove ID"
 
 // Every change, including all overrides on insert, is one ordinary apply batch.
 effect_command :: proc(args: []string, options: json.Object, root: string, machine: bool) -> int {
@@ -51,6 +51,11 @@ effect_command :: proc(args: []string, options: json.Object, root: string, machi
 				"asset" = asset,
 			},
 		)
+	case "asset":
+		if len(args) != 3 || args[2] == "" {
+			return usage(machine, "use sig effect asset ID ASSET")
+		}
+		append(&commands, json.Object{"op" = "effect.asset", "id" = id, "asset" = args[2]})
 	case "set":
 		if len(args) != 2 ||
 		   "set" not_in opts {return usage(machine, "use sig effect set ID --set KEY=VALUE,...")}

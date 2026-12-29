@@ -138,7 +138,7 @@ tempo_rehearsal :: proc(t: ^testing.T, root, kind, path, id: string, mixed := fa
 				"p",
 				"Pattern",
 				20,
-				{{"a", "m", 3, 60, 127, 1}},
+				{{"a", "m", 3, 60, 127, 1, ""}},
 				{{"hold", "sustain", "before", 3, 127}, {"up", "sustain", "before", 7, 0}},
 			},
 		},

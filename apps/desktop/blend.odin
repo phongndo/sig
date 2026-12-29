@@ -23,7 +23,10 @@ index_blends :: proc(e: ^Editor, p: ^model.Project) {
 pair_at :: proc(e: ^Editor, row: int) -> ^model.Blend {
 	if e.current == nil {return nil}
 	p := e.current.project
-	if len(p.blends) == 0 || row < 0 || row >= len(p.clips) || row >= len(e.blend_rows) {return nil}
+	if len(p.blends) == 0 ||
+	   row < 0 ||
+	   row >= len(p.clips) ||
+	   row >= len(e.blend_rows) {return nil}
 	index := int(e.blend_rows[row]) - 1
 	if index < 0 || index >= len(p.blends) {return nil}
 	return &p.blends[index]

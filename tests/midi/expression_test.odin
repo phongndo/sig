@@ -57,7 +57,7 @@ expression_edges :: proc(t: ^testing.T) {
 	_, _, problem = midi.encode(&p, 240)
 	testing.expect_value(t, problem, "")
 	p.samples = []model.Sample{p.samples[0], {id = "s2", name = "Pad"}}
-	pat.notes = []model.Note{pat.notes[0], {"b", "s2", 0, 67, 90, 240}}
+	pat.notes = []model.Note{pat.notes[0], {"b", "s2", 0, 67, 90, 240, ""}}
 	bad, _, problem = midi.encode(&p, 240)
 	testing.expect(t, bad == nil && problem != "")
 }
@@ -71,12 +71,14 @@ expression_project_expansion_limit :: proc(t: ^testing.T) {
 	events := make([]model.Expression_Event, model.MAX_EXPRESSION_EVENTS)
 	for &e, i in events {e = {fmt.aprintf("e%d", i), "mod", "before", i / 2, 100}}
 	p.patterns[0].expression = events
-	p.clips = make([]model.Clip, 64)
-	for &c, i in p.clips {c = {fmt.aprintf("c%d", i), "t1", "p1", i * model.BAR, false}}
+	p.patterns[0].length = max(p.patterns[0].length, model.MAX_EXPRESSION_EVENTS / 2 + 1)
+	step := p.patterns[0].length
+	p.clips = make([]model.Clip, 16)
+	for &c, i in p.clips {c = {fmt.aprintf("c%d", i), "t1", "p1", i * step, false}}
 	if !testing.expect_value(t, model.validate(&p), "") {return}
 	over, _, why := midi.encode(&p, 240)
 	testing.expect(t, over == nil && why != "")
-	p.clips = p.clips[:63]
+	p.clips = p.clips[:15]
 	_, _, why = midi.encode(&p, 240)
 	testing.expect_value(t, why, "")
 }

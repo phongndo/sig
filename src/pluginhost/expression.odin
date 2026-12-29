@@ -114,13 +114,23 @@ controller_points :: proc(
 				for ch1 in fan_channels[:fan_count] {
 					append(
 						&points,
-						Controller_Point{f, ord, len(points), expression_message(e.kind, e.value, ch1 - 1)},
+						Controller_Point {
+							f,
+							ord,
+							len(points),
+							expression_message(e.kind, e.value, ch1 - 1),
+						},
 					)
 				}
 			} else {
 				append(
 					&points,
-					Controller_Point{f, ord, len(points), expression_message(e.kind, e.value, channel)},
+					Controller_Point {
+						f,
+						ord,
+						len(points),
+						expression_message(e.kind, e.value, channel),
+					},
 				)
 			}
 		}

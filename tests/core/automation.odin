@@ -189,7 +189,10 @@ automation_draft_and_storage_limits :: proc(t: ^testing.T) {
 	// Note: with MAX_AUTOMATION_POINTS = 16384 (8 * MAX_LANE_POINTS),
 	// build 8 full lanes + 1 point to exceed the project budget cleanly.
 	eight_tracks := make([]model.Track, 5)
-	for &tr, i in eight_tracks {tr = {id = fmt.aprintf("t%d", i), name = "T"}}
+	for &tr, i in eight_tracks {tr = {
+			id   = fmt.aprintf("t%d", i),
+			name = "T",
+		}}
 	s.project.tracks = eight_tracks
 	full := curve(model.MAX_LANE_POINTS)
 	fill_cmds := make([dynamic]session.Command, 0, 9)
@@ -205,7 +208,11 @@ automation_draft_and_storage_limits :: proc(t: ^testing.T) {
 		t,
 		session.apply(
 			&s,
-			{commands = []session.Command{session.Automation_Set{eight_tracks[4].id, "pan", curve(1), nil}}},
+			{
+				commands = []session.Command {
+					session.Automation_Set{eight_tracks[4].id, "pan", curve(1), nil},
+				},
+			},
 		) !=
 		"",
 	)

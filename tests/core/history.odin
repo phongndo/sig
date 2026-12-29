@@ -16,7 +16,15 @@ h_notes :: proc(prefix: string, n: int) -> []model.Note {
 	out := make([]model.Note, n)
 	for i in 0 ..< n {
 		id := fmt.aprintf("%s%d", prefix, i)
-		out[i] = {id, "kick", i % model.BAR, 48 + i % 24, 60 + i % 60, 120 if i % 3 == 0 else 0, ""}
+		out[i] = {
+			id,
+			"kick",
+			i % model.BAR,
+			48 + i % 24,
+			60 + i % 60,
+			120 if i % 3 == 0 else 0,
+			"",
+		}
 	}
 	return out
 }

@@ -235,7 +235,7 @@ def audio_joins(root):
     assert cli(*local, *op, "--dry-run")["dry_run"]
     assert manifest.read_bytes() == before
     cli(*local, *op)
-    assert json.loads(manifest.read_bytes())["schema"] == 18
+    assert json.loads(manifest.read_bytes())["schema"] == 19
     apply_mcp(project, dict(op="clip.duplicate", source="b", id="c"))
     joined = root / "joined.wav"
     result = cli(*local, "render", "--output", joined)
@@ -572,10 +572,10 @@ def main():
         cli("studio", p_cli)
         cli("studio", p_mcp)
 
-        # Schema 16 on disk, capabilities, and CLI/MCP schema parity.
+        # Schema 19 on disk, capabilities, and CLI/MCP schema parity.
         for proj in (p_cli, p_mcp):
-            assert json.loads((proj / "project.json").read_bytes())["schema"] == 18
-        assert cli("capabilities")["schema"] == mcp(p_mcp, "capabilities")["schema"] == 18
+            assert json.loads((proj / "project.json").read_bytes())["schema"] == 19
+        assert cli("capabilities")["schema"] == mcp(p_mcp, "capabilities")["schema"] == 19
         schema = cli("schema")["commands"]
         assert schema == mcp(p_mcp, "schema")["commands"]
         assert schema["clip.create"]["pattern"] == "string?"
@@ -694,7 +694,7 @@ def main():
         assert p_map["call"]["name"] == "Lead Call" and p_map["call"]["length"] == 4800
         d_cli = json.loads((p_cli / "project.json").read_bytes())
         d_mcp = json.loads((p_mcp / "project.json").read_bytes())
-        assert d_cli["schema"] == d_mcp["schema"] == 18 and d_cli["project"] == d_mcp["project"]
+        assert d_cli["schema"] == d_mcp["schema"] == 19 and d_cli["project"] == d_mcp["project"]
 
         # Undo/redo across all 7 edit transactions on both CLI and MCP.
         for _ in range(7):

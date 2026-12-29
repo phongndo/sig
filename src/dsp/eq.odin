@@ -28,10 +28,10 @@ EQ_Params :: struct {
 
 @(private = "file")
 EQ_Biquad :: struct {
-	active:         bool,
-	b0, b1, b2:     f64,
-	a1, a2:         f64,
-	z1, z2:         [2]f64, // L, R transposed Direct Form II state
+	active:     bool,
+	b0, b1, b2: f64,
+	a1, a2:     f64,
+	z1, z2:     [2]f64, // L, R transposed Direct Form II state
 }
 
 EQ :: struct {
@@ -45,17 +45,17 @@ EQ :: struct {
 eq_default_params :: proc "contextless" () -> EQ_Params {
 	return {
 		high_pass_hz = 0.0,
-		band1_freq   = 80.0,
-		band1_gain   = 0.0,
-		band2_freq   = 320.0,
-		band2_gain   = 0.0,
-		band2_q      = 1.0,
-		band3_freq   = 1800.0,
-		band3_gain   = 0.0,
-		band3_q      = 1.0,
-		band4_freq   = 8000.0,
-		band4_gain   = 0.0,
-		output_db    = 0.0,
+		band1_freq = 80.0,
+		band1_gain = 0.0,
+		band2_freq = 320.0,
+		band2_gain = 0.0,
+		band2_q = 1.0,
+		band3_freq = 1800.0,
+		band3_gain = 0.0,
+		band3_q = 1.0,
+		band4_freq = 8000.0,
+		band4_gain = 0.0,
+		output_db = 0.0,
 	}
 }
 
@@ -82,11 +82,11 @@ eq_biquad_hpf :: proc "contextless" (freq: f64, rate: int) -> EQ_Biquad {
 	inv := 1.0 / a0
 	return {
 		active = true,
-		b0     = ((1.0 + cw) * 0.5) * inv,
-		b1     = -(1.0 + cw) * inv,
-		b2     = ((1.0 + cw) * 0.5) * inv,
-		a1     = (-2.0 * cw) * inv,
-		a2     = (1.0 - alpha) * inv,
+		b0 = ((1.0 + cw) * 0.5) * inv,
+		b1 = -(1.0 + cw) * inv,
+		b2 = ((1.0 + cw) * 0.5) * inv,
+		a1 = (-2.0 * cw) * inv,
+		a2 = (1.0 - alpha) * inv,
 	}
 }
 
@@ -104,11 +104,11 @@ eq_biquad_low_shelf :: proc "contextless" (freq, gain_db: f64, rate: int) -> EQ_
 	inv := 1.0 / a0
 	return {
 		active = true,
-		b0     = (a * ((a + 1.0) - (a - 1.0) * cw + two_sqrt_a_alpha)) * inv,
-		b1     = (2.0 * a * ((a - 1.0) - (a + 1.0) * cw)) * inv,
-		b2     = (a * ((a + 1.0) - (a - 1.0) * cw - two_sqrt_a_alpha)) * inv,
-		a1     = (-2.0 * ((a - 1.0) + (a + 1.0) * cw)) * inv,
-		a2     = ((a + 1.0) + (a - 1.0) * cw - two_sqrt_a_alpha) * inv,
+		b0 = (a * ((a + 1.0) - (a - 1.0) * cw + two_sqrt_a_alpha)) * inv,
+		b1 = (2.0 * a * ((a - 1.0) - (a + 1.0) * cw)) * inv,
+		b2 = (a * ((a + 1.0) - (a - 1.0) * cw - two_sqrt_a_alpha)) * inv,
+		a1 = (-2.0 * ((a - 1.0) + (a + 1.0) * cw)) * inv,
+		a2 = ((a + 1.0) + (a - 1.0) * cw - two_sqrt_a_alpha) * inv,
 	}
 }
 
@@ -126,11 +126,11 @@ eq_biquad_high_shelf :: proc "contextless" (freq, gain_db: f64, rate: int) -> EQ
 	inv := 1.0 / a0
 	return {
 		active = true,
-		b0     = (a * ((a + 1.0) + (a - 1.0) * cw + two_sqrt_a_alpha)) * inv,
-		b1     = (-2.0 * a * ((a - 1.0) + (a + 1.0) * cw)) * inv,
-		b2     = (a * ((a + 1.0) + (a - 1.0) * cw - two_sqrt_a_alpha)) * inv,
-		a1     = (2.0 * ((a - 1.0) - (a + 1.0) * cw)) * inv,
-		a2     = ((a + 1.0) - (a - 1.0) * cw - two_sqrt_a_alpha) * inv,
+		b0 = (a * ((a + 1.0) + (a - 1.0) * cw + two_sqrt_a_alpha)) * inv,
+		b1 = (-2.0 * a * ((a - 1.0) + (a + 1.0) * cw)) * inv,
+		b2 = (a * ((a + 1.0) + (a - 1.0) * cw - two_sqrt_a_alpha)) * inv,
+		a1 = (2.0 * ((a - 1.0) - (a + 1.0) * cw)) * inv,
+		a2 = ((a + 1.0) - (a - 1.0) * cw - two_sqrt_a_alpha) * inv,
 	}
 }
 
@@ -147,11 +147,11 @@ eq_biquad_peak :: proc "contextless" (freq, gain_db, q: f64, rate: int) -> EQ_Bi
 	inv := 1.0 / a0
 	return {
 		active = true,
-		b0     = (1.0 + alpha * a) * inv,
-		b1     = (-2.0 * cw) * inv,
-		b2     = (1.0 - alpha * a) * inv,
-		a1     = (-2.0 * cw) * inv,
-		a2     = (1.0 - alpha / a) * inv,
+		b0 = (1.0 + alpha * a) * inv,
+		b1 = (-2.0 * cw) * inv,
+		b2 = (1.0 - alpha * a) * inv,
+		a1 = (-2.0 * cw) * inv,
+		a2 = (1.0 - alpha / a) * inv,
 	}
 }
 

@@ -70,15 +70,15 @@ rehearsal_song :: proc(t: ^testing.T, root: string) -> []byte {
 				"Pattern",
 				161,
 				{
-					{"z", "lane", 160, 116, 127, 0},
-					{"a", "lane", 0, 60, 127, 100},
-					{"b", "lane", 100, 60, 127, 12},
-					{"e", "lane", 7, 64, 127, 50},
-					{"d", "other", 0, 62, 127, 161},
+					{"z", "lane", 160, 116, 127, 0, ""},
+					{"a", "lane", 0, 60, 127, 100, ""},
+					{"b", "lane", 100, 60, 127, 12, ""},
+					{"e", "lane", 7, 64, 127, 50, ""},
+					{"d", "other", 0, 62, 127, 161, ""},
 				},
 				nil,
 			},
-			{"q", "Backing", 1, {{"drum", "pulse", 0, 60, 127, 0}}, nil},
+			{"q", "Backing", 1, {{"drum", "pulse", 0, 60, 127, 0, ""}}, nil},
 		},
 		clips       = {
 			{"c", "lead", "p", 322, false},
@@ -164,7 +164,7 @@ rehearsal_reference :: proc(
 	}
 	p.patterns = []model.Pattern {
 		p.patterns[1],
-		{"test", "Reference", 483, {{"on", "oracle", 0, 60, 127, 0}}, nil},
+		{"test", "Reference", 483, {{"on", "oracle", 0, 60, 127, 0, ""}}, nil},
 	}
 	p.clips = []model.Clip {
 		{"a", "lead", "test", 0, false},
@@ -407,7 +407,7 @@ rehearsal_limits :: proc(t: ^testing.T) {
 	defer vm.arena_destroy(&a)
 	context.allocator = vm.arena_allocator(&a)
 	notes := make([]model.Note, 449)
-	for &note, i in notes {note = {fmt.aprintf("n%d", i), "lane", 0, i % 100, 127, 1}}
+	for &note, i in notes {note = {fmt.aprintf("n%d", i), "lane", 0, i % 100, 127, 1, ""}}
 	p := model.Project {
 		tempo_milli = 120000,
 		meter       = {5, 8},
@@ -481,9 +481,9 @@ rehearsal_limits :: proc(t: ^testing.T) {
 	// before its 449th edge and preserve every same-pitch retrigger.
 	for &note in notes[128:256] {note.tick = 1}
 	p.patterns[0].notes = notes[:256]
-	p.clips = make([]model.Clip, 129)
+	p.clips = make([]model.Clip, 257)
 	for &clip, i in p.clips {clip = {fmt.aprintf("c%d", i), "lead", "p", 2 * i, false}}
-	check(t, &p, "MIDI lane exceeds 32768 notes including repeats")
+	check(t, &p, "MIDI lane exceeds 65536 notes including repeats")
 	p.clips = p.clips[:128]
 	for kind in ([2]string{"clap", "vst3"}) {
 		fh, ok := acquire_fixture(t, kind)

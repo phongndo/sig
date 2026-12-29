@@ -97,7 +97,13 @@ rack_load_commands :: proc(
 	if err != "" {return nil, err}
 	if !wire.safe(data) {return nil, "malformed rack preset"}
 	preset: model.Rack_Preset
-	if json.unmarshal(data, &preset, .JSON, flags = {.Disallow_Unknown_Fields, .Disallow_Integer_Wrap}) != nil {
+	if json.unmarshal(
+		   data,
+		   &preset,
+		   .JSON,
+		   flags = {.Disallow_Unknown_Fields, .Disallow_Integer_Wrap},
+	   ) !=
+	   nil {
 		return nil, "invalid rack preset JSON"
 	}
 	if preset.version != 1 {return nil, "unsupported rack preset version"}
@@ -116,12 +122,12 @@ rack_load_commands :: proc(
 		append(
 			&cmds,
 			session.Articulation_Set {
-				track        = track_id,
-				id           = art.id,
-				name         = art.name,
+				track = track_id,
+				id = art.id,
+				name = art.name,
 				midi_channel = art.midi_channel,
-				keyswitch    = art.keyswitch,
-				delay_ms     = art.delay_ms,
+				keyswitch = art.keyswitch,
+				delay_ms = art.delay_ms,
 			},
 		)
 	}
@@ -140,16 +146,24 @@ rack_load_commands :: proc(
 		}
 		fx_map[fx.id] = new_id
 		asset := fx.asset
-		if fx.kind == "convolver" && !strings.has_prefix(asset, ":") && model.index(p.samples, asset) < 0 {
+		if fx.kind == "convolver" &&
+		   !strings.has_prefix(asset, ":") &&
+		   model.index(p.samples, asset) < 0 {
 			// Fall back cleanly to built-in :hall if an external WAV IR isn't in the target project.
 			asset = ":hall"
 		}
-		append(&cmds, session.Effect_Insert{id = new_id, track = track_id, kind = fx.kind, asset = asset})
+		append(
+			&cmds,
+			session.Effect_Insert{id = new_id, track = track_id, kind = fx.kind, asset = asset},
+		)
 		if fx.bypassed {
 			append(&cmds, session.Effect_Bypass{id = new_id, value = true})
 		}
 		for param in fx.parameters {
-			append(&cmds, session.Parameter_Set{effect = new_id, name = param.name, value = param.value})
+			append(
+				&cmds,
+				session.Parameter_Set{effect = new_id, name = param.name, value = param.value},
+			)
 		}
 	}
 	slot_map := make(map[string]string)
@@ -165,18 +179,19 @@ rack_load_commands :: proc(
 			}
 		}
 		slot_map[sl.id] = new_id
-		linked_preset := sl.preset if (sl.preset != "" && model.index(p.plugin_presets, sl.preset) >= 0) else ""
+		linked_preset :=
+			sl.preset if (sl.preset != "" && model.index(p.plugin_presets, sl.preset) >= 0) else ""
 		append(
 			&cmds,
 			session.Plugin_Slot_Insert {
-				id            = new_id,
-				track         = track_id,
-				name          = sl.name,
-				role          = sl.role,
-				format        = sl.format,
-				module_path   = sl.module_path,
-				class_id      = sl.class_id,
-				preset        = linked_preset,
+				id = new_id,
+				track = track_id,
+				name = sl.name,
+				role = sl.role,
+				format = sl.format,
+				module_path = sl.module_path,
+				class_id = sl.class_id,
+				preset = linked_preset,
 				multi_out_bus = sl.multi_out_bus,
 			},
 		)
@@ -184,7 +199,10 @@ rack_load_commands :: proc(
 			append(&cmds, session.Plugin_Slot_Bypass{id = new_id, value = true})
 		}
 		for param in sl.parameters {
-			append(&cmds, session.Plugin_Slot_Param{slot = new_id, param = param.name, value = param.value})
+			append(
+				&cmds,
+				session.Plugin_Slot_Param{slot = new_id, param = param.name, value = param.value},
+			)
 		}
 	}
 	for m in preset.macros {
@@ -195,7 +213,16 @@ rack_load_commands :: proc(
 				if model.index(p.macros, cand) < 0 {new_id = cand; break}
 			}
 		}
-		append(&cmds, session.Macro_Set{id = new_id, name = m.name, track = track_id, value = m.value, bipolar = m.bipolar})
+		append(
+			&cmds,
+			session.Macro_Set {
+				id = new_id,
+				name = m.name,
+				track = track_id,
+				value = m.value,
+				bipolar = m.bipolar,
+			},
+		)
 		for tgt in m.targets {
 			mapped_track := track_id if tgt.track == "" else tgt.track
 			mapped_target := tgt.target
@@ -207,14 +234,14 @@ rack_load_commands :: proc(
 			append(
 				&cmds,
 				session.Macro_Link {
-					macro  = new_id,
-					kind   = tgt.kind,
-					track  = mapped_track,
+					macro = new_id,
+					kind = tgt.kind,
+					track = mapped_track,
 					target = mapped_target,
-					param  = tgt.param,
-					min    = tgt.min,
-					max    = tgt.max,
-					curve  = tgt.curve,
+					param = tgt.param,
+					min = tgt.min,
+					max = tgt.max,
+					curve = tgt.curve,
 				},
 			)
 		}

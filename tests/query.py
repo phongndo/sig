@@ -63,7 +63,7 @@ def phrases(project):
     manifest = project / "project.json"
     spec = cli_json("schema")["note_transforms"]
     assert spec == mcp(project, "schema")["note_transforms"]
-    assert spec["max_notes"] == 4096 and spec["max_scanned_notes"] == 262144
+    assert spec["max_notes"] == 4096 and spec["max_scanned_notes"] == 524288
     assert {m["name"] for m in spec["modes"]} == {
         "legato",
         "reverse",

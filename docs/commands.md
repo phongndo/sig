@@ -110,6 +110,52 @@ an integer from −60 to 0. Omitting it with `on` keeps the session level.
 The optional `--expected-revision N` checks the active desktop revision.
 These controls leave project files and renders unchanged.
 
+## Orchestral timing, articulations, macros, racks and live plug-in slots
+
+Sig exposes equal CLI and MCP interfaces for orchestral-scale templates,
+negative/positive track delay, articulation maps, CC fan-out, 4-band
+parametric EQ, unified convolver IR shaping, macro control surfaces,
+persistent live VST3/CLAP slots and portable `.sigrack` presets.
+
+```sh
+# Native negative track delay (-500..+500 ms) with automatic bar-1 lead compensation
+sig track delay vln -80
+
+# Articulation map (per-articulation MIDI channel, keyswitch, and delay) + CC fan-out
+sig track cc-fanout vln 1,11
+sig articulation set vln leg --name "Legato" --channel 1 --keyswitch 24 --delay -110
+sig articulation set vln spic --name "Spiccato" --channel 9 --keyswitch 26 --delay -45
+sig note articulation p_vln n1 leg
+sig expression insert p_vln e1 --kind cc:11 --tick 480 --value 108 --phase before
+
+# Built-in 4-band Parametric EQ + unified Convolver (in-place IR switching & waveform shaping)
+sig effect insert vln eq --id air --set high_pass_hz=80,band4_freq=10000,band4_gain=4.5
+sig effect insert vln convolver --id room --asset :hall --set ir_start=0.05,ir_end=0.85,fade_in_ms=10,fade_out_ms=60,reverse=0
+sig effect asset room :plate
+
+# Modular Macro Control Surface + macro automation
+sig macro set sparkle --track vln --name "High Sparkle" --value 0.5
+sig macro link sparkle --kind effect.param --track vln --target air --param band4_gain --min 0 --max 6 --curve linear
+sig macro link sparkle --kind midi.cc --track vln --target 11 --min 20 --max 127 --curve exp
+sig macro value sparkle 0.85
+
+# Persistent headless live VST3/CLAP slots & multi-instance graph render
+sig slot insert synth1 --track vln --role instrument --format clap --class dev.sig.test.tone --module ./Synth.clap
+sig slot param synth1 10 0.5
+sig plugin render-graph --output mix.wav --rate 48000 --json
+
+# Save and recall the entire track rack as a portable .sigrack preset
+sig rack save vln --output Violins1.sigrack --name "Violins 1"
+sig rack load vln2 Violins1.sigrack
+
+# Query all new entities with CLI/MCP parity
+sig query track_delays --track vln --json
+sig query articulations --track vln --json
+sig query cc_fanout --track vln --json
+sig query macros --track vln --json
+sig query plugin_slots --track vln --json
+```
+
 ## Batch editing
 
 Send one JSON object to `sig apply edits.json`, `sig apply --stdin` or

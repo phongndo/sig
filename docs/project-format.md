@@ -1,4 +1,4 @@
-# Project format 18
+# Project format 19
 
 A portable project is a directory ending in `.sigproj`. Copy it as a unit.
 `project.json` is UTF-8 JSON with a stable field order on save and no
@@ -6,7 +6,7 @@ platform data. A blank bundle has this logical content.
 
 ```json
 {
-  "schema": 18,
+  "schema": 19,
   "revision": 0,
   "project": {
     "name": "Session",
@@ -31,14 +31,15 @@ platform data. A blank bundle has this logical content.
 }
 ```
 
-Sample `kind`, MIDI sound `preset`, track `midi_channel` and pattern
-`expression` are optional. The writer omits empty `prints`, `tempo_points` and `meter_points`.
+Sample `kind`, MIDI sound `preset`, track `midi_channel`, note `articulation` and pattern
+`expression` are optional. The writer omits empty `prints`, `tempo_points`, `meter_points`,
+`track_delays`, `articulations`, `cc_fanout`, `macros` and `plugin_slots`.
 Other fields are required exactly once.
 Use literal ASCII keys. Unknown
 fields, nulls, quoted numeric values and unsupported schemas are rejected.
 The reader checks the manifest shape against the declared value types
 before decoding, then checks invariants on the current and historical
-documents. Schemas 1 through 17 remain readable. Every snapshot must use
+documents. Schemas 1 through 18 remain readable. Every snapshot must use
 the declared schema, including entries in undo and redo. Loading supplies
 these defaults for fields absent from older schemas.
 
@@ -61,8 +62,9 @@ these defaults for fields absent from older schemas.
 | 16 | Project `blends` for crossfades and optional `prints` for channel effects | Empty arrays |
 | 17 | Optional `tempo_points` with a tick and milli-BPM for each change | Empty array |
 | 18 | Optional `meter_points` with `tick`, `numerator` and `denominator` | Empty array |
+| 19 | Optional `track_delays` (`-500..+500` ms), `articulations`, `cc_fanout`, `macros`, `plugin_slots`, note `articulation`, 4-band `eq`, Convolver IR shaping parameters, `cc:0..127` expression events, `macro:<id>` automation, and orchestral ceilings (`256` tracks/effects, `16` inserts/track, `65,536` notes, `8,192` clips, `1,024` routes) | Empty arrays / empty articulation |
 
-Only a successful write upgrades the manifest to schema 18. Keep a copy
+Only a successful write upgrades the manifest to schema 19. Keep a copy
 before editing if you need to reopen a project with an older binary.
 
 The [tempo map](tempo.md) holds at most 4,096 changes per snapshot, each

@@ -34,10 +34,10 @@ Mixer_Page :: enum {
 }
 
 IR_Wave_Cache :: struct {
-	asset:   Mixer_Id,
-	shape:   audio.Convolver_Shape,
-	peaks:   [128]f32,
-	valid:   bool,
+	asset: Mixer_Id,
+	shape: audio.Convolver_Shape,
+	peaks: [128]f32,
+	valid: bool,
 }
 
 Mixer_State :: struct {
@@ -250,7 +250,13 @@ mix_units :: proc(info: model.Parameter_Info, norm: f64) -> f64 {
 @(private)
 SEND_INFO :: model.Parameter_Info{"send", "dB", -120, 0, -12}
 @(private)
-DELAY_INFO :: model.Parameter_Info{"track_delay", "ms", -model.MAX_TRACK_DELAY_MS, model.MAX_TRACK_DELAY_MS, 0}
+DELAY_INFO :: model.Parameter_Info {
+	"track_delay",
+	"ms",
+	-model.MAX_TRACK_DELAY_MS,
+	model.MAX_TRACK_DELAY_MS,
+	0,
+}
 
 @(private)
 mix_field :: proc(e: ^Editor, a: Action) -> (info: model.Parameter_Info, value: f64, ok: bool) {
@@ -426,7 +432,9 @@ mix_action :: proc(e: ^Editor, a: Action) {
 		// Open WAV import dialog so user can import an IR sample and pick it directly.
 		dispatch(e, {op = .Import})
 	case .Density:
-		e.settings.current.mixer_density = pref.Mixer_Density((int(e.settings.current.mixer_density) + 1) % len(pref.Mixer_Density))
+		e.settings.current.mixer_density = pref.Mixer_Density(
+			(int(e.settings.current.mixer_density) + 1) % len(pref.Mixer_Density),
+		)
 		m.bank = {}
 	case .Output_Picker:
 		if a.row < 0 || a.row >= len(p.tracks) {return}

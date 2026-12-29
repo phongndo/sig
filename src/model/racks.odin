@@ -89,7 +89,12 @@ Rack_Preset :: struct {
 }
 
 valid_delay_ms :: proc(ms: f64) -> bool {
-	return !math.is_nan(ms) && !math.is_inf(ms) && ms >= -MAX_TRACK_DELAY_MS && ms <= MAX_TRACK_DELAY_MS
+	return(
+		!math.is_nan(ms) &&
+		!math.is_inf(ms) &&
+		ms >= -MAX_TRACK_DELAY_MS &&
+		ms <= MAX_TRACK_DELAY_MS \
+	)
 }
 
 // Parse a MIDI CC expression kind such as "cc:11" -> (11, true).
@@ -227,7 +232,8 @@ validate_articulations :: proc(tracks: []Track, arts: []Articulation) -> string 
 			if arts[j].track == a.track && arts[j].id == a.id {return "duplicate articulation ID"}
 		}
 		if !valid_midi_channel(a.midi_channel) {return "invalid articulation MIDI channel"}
-		if a.keyswitch < -1 || a.keyswitch > 127 {return "articulation keyswitch must be -1 or 0..127"}
+		if a.keyswitch < -1 ||
+		   a.keyswitch > 127 {return "articulation keyswitch must be -1 or 0..127"}
 		if !valid_delay_ms(a.delay_ms) {return "articulation delay must be -500..500 ms"}
 	}
 	return ""
@@ -239,7 +245,8 @@ validate_cc_fanout :: proc(tracks: []Track, ccs: []CC_Fanout) -> string {
 		if index(tracks, entry.track) < 0 {return "CC fan-out refers to missing track"}
 		if entry.cc < 0 || entry.cc > 127 {return "CC fan-out number must be 0..127"}
 		for j in 0 ..< i {
-			if ccs[j].track == entry.track && ccs[j].cc == entry.cc {return "duplicate CC fan-out entry"}
+			if ccs[j].track == entry.track &&
+			   ccs[j].cc == entry.cc {return "duplicate CC fan-out entry"}
 		}
 	}
 	return ""
@@ -275,12 +282,15 @@ validate_plugin_slots :: proc(p: ^Project) -> string {
 		}
 		if len(slot.parameters) > MAX_SLOT_PARAMS {return "too many plug-in slot parameters"}
 		for param, pi in slot.parameters {
-			if len(param.name) == 0 || len(param.name) > 16 {return "invalid plug-in slot parameter ID"}
+			if len(param.name) == 0 ||
+			   len(param.name) > 16 {return "invalid plug-in slot parameter ID"}
 			for c in param.name {
-				if c < '0' || c > '9' {return "plug-in slot parameter ID must be a decimal integer"}
+				if c < '0' ||
+				   c > '9' {return "plug-in slot parameter ID must be a decimal integer"}
 			}
 			for pj in 0 ..< pi {
-				if slot.parameters[pj].name == param.name {return "duplicate plug-in slot parameter"}
+				if slot.parameters[pj].name ==
+				   param.name {return "duplicate plug-in slot parameter"}
 			}
 			if math.is_nan(param.value) || math.is_inf(param.value) {
 				return "non-finite plug-in slot parameter"
@@ -306,7 +316,10 @@ validate_macros :: proc(p: ^Project) -> string {
 		}
 		if len(m.targets) > MAX_MACRO_TARGETS {return "too many targets on macro"}
 		for tgt in m.targets {
-			if math.is_nan(tgt.min) || math.is_inf(tgt.min) || math.is_nan(tgt.max) || math.is_inf(tgt.max) {
+			if math.is_nan(tgt.min) ||
+			   math.is_inf(tgt.min) ||
+			   math.is_nan(tgt.max) ||
+			   math.is_inf(tgt.max) {
 				return "macro target bounds must be finite"
 			}
 			if !valid_macro_curve(tgt.curve) {return "unknown macro curve"}
@@ -321,10 +334,12 @@ validate_macros :: proc(p: ^Project) -> string {
 				for s in specs {if s.name == tgt.param {found = true; break}}
 				if !found {return "macro target refers to unknown effect parameter"}
 			case "plugin.param":
-				if index(p.plugin_slots, tgt.target) < 0 {return "macro target refers to missing plug-in slot"}
+				if index(p.plugin_slots, tgt.target) <
+				   0 {return "macro target refers to missing plug-in slot"}
 				if len(tgt.param) == 0 {return "macro plugin target requires a parameter ID"}
 			case "midi.cc":
-				if index(p.tracks, tgt.track) < 0 {return "macro MIDI CC target refers to missing track"}
+				if index(p.tracks, tgt.track) <
+				   0 {return "macro MIDI CC target refers to missing track"}
 				cc, ok := strconv.parse_int(tgt.target, 10)
 				if !ok || cc < 0 || cc > 127 {return "macro MIDI CC target must be 0..127"}
 			case:

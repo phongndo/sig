@@ -109,7 +109,13 @@ for i, name in ipairs({ "tempo", "track.gain", "track.pan" }) do
 end
 
 return sig.config({
-  settings = { clip_snap = "step", new_velocity = 103, on_launch = "sketchpad" },
+  settings = {
+    clip_snap = "step",
+    new_velocity = 103,
+    on_launch = "sketchpad",
+    mixer_density = "compact", -- "normal" | "compact" | "wide"
+    guide_mode = "off",        -- "off" (strict pattern isolation) | "pattern" | "arrangement"
+  },
   keys = { ["keys.keep_take"] = "F6" },
   theme = { base = "graphite", accent = "#78CFF8" },
   panels = {

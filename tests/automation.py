@@ -198,7 +198,7 @@ def test(root):
     saved = manifest.read_bytes()
     for cmds in [
         [dict(full, points=points + [dict(tick=2048, value=0, shape="step")])],
-        [full] * 5,
+        [full] * 17,
     ]:
         error = mcp(project, "apply", ok=False, version=1, commands=cmds)["error"]
         assert error["code"] == "invalid" and "points" in error["message"], error

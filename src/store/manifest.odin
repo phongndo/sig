@@ -154,7 +154,8 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 				// Apply the constraint to every snapshot, in any key order.
 				if val.kind != .Integer {return false}
 				if val.text[0] == '-' && val.text != "-0" {ms.oldest = max(ms.oldest, 15)}
-			} else if (id == model.Plugin_Preset || id == model.Plugin_Slot) && name == "class_id" {
+			} else if (id == model.Plugin_Preset || id == model.Plugin_Slot) &&
+			   name == "class_id" {
 				// CLAP IDs can exceed normal name limits. Allow JSON escapes
 				// here and check the decoded UTF-8 byte length in the model.
 				if val.kind != .String || len(val.text) > 2 + 6 * model.MAX_PLUGIN_CLASS_BYTES {
@@ -193,7 +194,8 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 			   name != "macros" &&
 			   name != "plugin_slots" {continue}
 			bit := u64(1) << uint(i)
-			since := 19 if (name == "track_delays" || name == "articulations" || name == "cc_fanout" || name == "macros" || name == "plugin_slots") else 18 if name == "meter_points" else 17 if name == "tempo_points" else 16
+			since :=
+				19 if (name == "track_delays" || name == "articulations" || name == "cc_fanout" || name == "macros" || name == "plugin_slots") else 18 if name == "meter_points" else 17 if name == "tempo_points" else 16
 			if seen & bit != 0 {ms.oldest = max(ms.oldest, since)}
 			seen &~= bit
 			all &~= bit

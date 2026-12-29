@@ -919,20 +919,20 @@ import_limits_notes_tracks_events_bytes_and_timeline :: proc(t: ^testing.T) {
 	testing.expect_value(t, s_ok.total_notes, midi.IMPORT_MAX_NOTES)
 
 	_, err_many := midi.decode(build_n_notes(midi.IMPORT_MAX_NOTES + 1))
-	testing.expect(t, strings.contains(err_many, "32768"))
+	testing.expect(t, strings.contains(err_many, "65536"))
 
-	// 3. Source track limit (129 MTrk chunks accepted including conductor).
+	// 3. Source track limit (257 MTrk chunks accepted including conductor).
 	empty := []byte{0x00, 0xFF, 0x2F, 0x00}
 	chunks := make([][]byte, midi.IMPORT_MAX_TRACKS + 1)
 	for i in 0 ..< len(chunks) {
 		chunks[i] = empty
 	}
-	_, allowed := midi.decode(imp_build_smf(1, 960, chunks[:129]))
+	_, allowed := midi.decode(imp_build_smf(1, 960, chunks[:midi.IMPORT_MAX_TRACKS]))
 	testing.expect_value(t, allowed, "")
 	_, err_trks := midi.decode(imp_build_smf(1, 960, chunks))
-	testing.expect(t, strings.contains(err_trks, "129"))
+	testing.expect(t, strings.contains(err_trks, "257"))
 
-	// 4. Output (source_track, channel) limit: 8*16 = 128 succeeds; 9*16 = 144 rejected.
+	// 4. Output (source_track, channel) limit: 16*16 = 256 succeeds; 17*16 = 272 rejected.
 	all_ch := make([dynamic]byte)
 	for ch in 0 ..< 16 {
 		imp_put_note_on(&all_ch, 0, byte(ch), 60, 100)
@@ -940,16 +940,16 @@ import_limits_notes_tracks_events_bytes_and_timeline :: proc(t: ^testing.T) {
 	}
 	imp_put_eot(&all_ch, 0)
 
-	tracks_8 := make([][]byte, 8)
-	for i in 0 ..< 8 {tracks_8[i] = all_ch[:]}
-	s128, err128 := midi.decode(imp_build_smf(1, 960, tracks_8))
-	testing.expect_value(t, err128, "")
-	testing.expect_value(t, len(s128.tracks), 128)
+	tracks_16 := make([][]byte, 16)
+	for i in 0 ..< 16 {tracks_16[i] = all_ch[:]}
+	s256, err256 := midi.decode(imp_build_smf(1, 960, tracks_16))
+	testing.expect_value(t, err256, "")
+	testing.expect_value(t, len(s256.tracks), 256)
 
-	tracks_9 := make([][]byte, 9)
-	for i in 0 ..< 9 {tracks_9[i] = all_ch[:]}
-	_, err144 := midi.decode(imp_build_smf(1, 960, tracks_9))
-	testing.expect(t, strings.contains(err144, "128"))
+	tracks_17 := make([][]byte, 17)
+	for i in 0 ..< 17 {tracks_17[i] = all_ch[:]}
+	_, err272 := midi.decode(imp_build_smf(1, 960, tracks_17))
+	testing.expect(t, strings.contains(err272, "256"))
 
 	// 5. Event limit (even with 0 notes).
 	ev_tr := make([dynamic]byte, 0, midi.IMPORT_MAX_EVENTS * 2 + 8)
@@ -1172,7 +1172,7 @@ expression_all_sound_off :: proc(t: ^testing.T) {
 	for n, i in part.notes {
 		testing.expect_value(t, n.duration, physical[i])
 		testing.expect_value(t, baked.tracks[0].notes[i].duration, held[i])
-		pat.notes[i] = {ids[i], "s1", n.tick, n.key, n.velocity, n.duration}
+		pat.notes[i] = {ids[i], "s1", n.tick, n.key, n.velocity, n.duration, ""}
 	}
 	p.clips = {{"gap", "t1", "p1", 27, false}, {"next", "t1", "p1", 12, false}, p.clips[0]}
 	wire, overlaps, error := midi.encode(&p, 240)
@@ -1228,5 +1228,5 @@ expression_panic_rounding_and_budget :: proc(t: ^testing.T) {
 	imp_put_cc(&tr, 1, 0, 1, 0)
 	imp_put_eot(&tr, 2)
 	_, err := midi.decode(imp_build_smf(0, 960, {tr[:]}), true)
-	testing.expect(t, strings.contains(err, "4096"))
+	testing.expect(t, strings.contains(err, "16384"))
 }

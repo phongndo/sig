@@ -63,11 +63,11 @@ import "core:slice"
 import "core:strings"
 import "core:unicode/utf8"
 
-IMPORT_MAX_BYTES :: 1 << 20 // 1 MiB raw SMF byte limit
+IMPORT_MAX_BYTES :: 2 << 20 // 2 MiB raw SMF byte limit
 IMPORT_MAX_PARTS :: model.MAX_ITEMS
 IMPORT_MAX_TRACKS :: IMPORT_MAX_PARTS + 1 // Leave room for the conductor in a full format 1 export.
 IMPORT_MAX_NOTES :: model.MAX_NOTES
-IMPORT_MAX_EVENTS :: 131072 // Note On + Off, plus bounded metadata and controllers
+IMPORT_MAX_EVENTS :: 262144 // Note On + Off, plus bounded metadata and controllers
 IMPORT_DEFAULT_TEMPO_US :: u32(500_000) // 120 BPM per SMF 1.0
 IMPORT_DEFAULT_TEMPO_MILLI :: 120_000
 
@@ -166,7 +166,7 @@ decode :: proc(data: []byte, expression := false) -> (Song, string) {
 		return {}, "MIDI format 0 must contain exactly 1 track"
 	}
 	if ntrks > IMPORT_MAX_TRACKS {
-		return {}, "MIDI file exceeds 129 source tracks"
+		return {}, "MIDI file exceeds 257 source tracks"
 	}
 	if division & 0x8000 != 0 {
 		return {}, "unsupported SMPTE time division; only metrical PPQ is supported"
@@ -220,7 +220,7 @@ decode :: proc(data: []byte, expression := false) -> (Song, string) {
 
 		for tpos < len(track_bytes) {
 			if total_events >= IMPORT_MAX_EVENTS {
-				return {}, "MIDI file exceeds 131072 event limit"
+				return {}, "MIDI file exceeds 262144 event limit"
 			}
 			total_events += 1
 
@@ -446,7 +446,7 @@ decode :: proc(data: []byte, expression := false) -> (Song, string) {
 					}
 				} else {
 					if total_notes >= IMPORT_MAX_NOTES {
-						return {}, "MIDI file exceeds 32768 note limit"
+						return {}, "MIDI file exceeds 65536 note limit"
 					}
 					if cur_sig >= model.MAX_TICK {
 						return {}, "MIDI note tick exceeds timeline limit"
@@ -522,7 +522,7 @@ decode :: proc(data: []byte, expression := false) -> (Song, string) {
 				continue
 			}
 			if len(staged) >= IMPORT_MAX_PARTS {
-				return {}, "MIDI file exceeds 128 output track/channel limit"
+				return {}, "MIDI file exceeds 256 output track/channel limit"
 			}
 			append(
 				&staged,

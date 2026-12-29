@@ -51,7 +51,11 @@ def exercise(root):
     assert "graphite" in schema["theme"]["bases"] and "accent" in schema["theme"]["fields"]
     assert "mixer" in schema["panels"] and "Studio" in schema["workspaces"]
     assert "transport.play" in [a["id"] for a in schema["actions"]]
-    assert schema["settings"]["show_guides"] and schema["limits"]["custom_panels"] == 8
+    assert not schema["settings"]["show_guides"] and schema["limits"]["custom_panels"] == 8
+    assert schema["settings"]["mixer_density"] == "normal"
+    assert schema["constraints"]["mixer_density"] == ["normal", "compact", "wide"]
+    assert schema["settings"]["guide_mode"] == "off"
+    assert schema["constraints"]["guide_mode"] == ["off", "pattern", "arrangement"]
     assert schema["settings"]["recording_count_in_bars"] == 0
     assert schema["constraints"]["recording_count_in_bars"] == [0, 1, 2]
     assert schema["settings"]["wheel_glide"] == "normal"

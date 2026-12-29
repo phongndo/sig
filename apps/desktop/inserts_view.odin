@@ -361,8 +361,12 @@ mix_value_text :: proc(info: model.Parameter_Info, value: f64) -> string {
 	case "Q":
 		return fmt.tprintf("Q %.2f", value)
 	case "ms":
-		if abs(value) < 1 && value != 0 {return fmt.tprintf("%+.2f ms", value) if info.minimum < 0 else fmt.tprintf("%.2f ms", value)}
-		return fmt.tprintf("%+.1f ms", value) if info.minimum < 0 else fmt.tprintf("%.1f ms", value)
+		if abs(value) < 1 &&
+		   value !=
+			   0 {return fmt.tprintf("%+.2f ms", value) if info.minimum < 0 else fmt.tprintf("%.2f ms", value)}
+		return(
+			fmt.tprintf("%+.1f ms", value) if info.minimum < 0 else fmt.tprintf("%.1f ms", value) \
+		)
 	}
 	return fmt.tprintf("%.1f dB", value)
 }
@@ -454,7 +458,12 @@ convolver_waveform_view :: proc(c: ^Canvas, e: ^Editor, b: Box, fx: ^model.Effec
 	imp_x := sample_x + btn_w + 4
 	imp_b := Box{imp_x, b.y, max(40, b.x + b.w - imp_x), bar_h}
 	ihot := over(c, imp_b)
-	frame_box(c, imp_b, c.theme.hover if ihot else c.theme.strip, c.theme.accent if ihot else c.theme.rule)
+	frame_box(
+		c,
+		imp_b,
+		c.theme.hover if ihot else c.theme.strip,
+		c.theme.accent if ihot else c.theme.rule,
+	)
 	label(c, imp_b, "Import", c.theme.accent if ihot else c.theme.fg, .Small, true)
 	if ihot {a^ = mix_button(.Import_IR)}
 
@@ -471,7 +480,14 @@ convolver_waveform_view :: proc(c: ^Canvas, e: ^Editor, b: Box, fx: ^model.Effec
 	cache := &e.mix.ir_wave
 	cur_id := mix_id(fx.asset)
 	if !cache.valid || cache.asset != cur_id || cache.shape != shape {
-		peaks, perr := audio.convolver_waveform_peaks(e.root, fx.asset, RATE, shape, len(cache.peaks), context.temp_allocator)
+		peaks, perr := audio.convolver_waveform_peaks(
+			e.root,
+			fx.asset,
+			RATE,
+			shape,
+			len(cache.peaks),
+			context.temp_allocator,
+		)
 		cache.asset = cur_id
 		cache.shape = shape
 		cache.peaks = {}
@@ -592,12 +608,7 @@ mix_choice :: proc(e: ^Editor, ch: ^Mixer_Channel, i: int) -> (Action, string, b
 		if stage.kind == "convolver" {convolvers += 1}
 		if stage.track == ch.id && stage.kind == "limiter" && !stage.bypassed {limiter = true}
 	}
-	add_titles := [4]string {
-		"Compressor",
-		"Convolver",
-		"EQ",
-		"Limiter",
-	}
+	add_titles := [4]string{"Compressor", "Convolver", "EQ", "Limiter"}
 	title: string
 	button := mix_button(.Insert, i)
 	enabled := true

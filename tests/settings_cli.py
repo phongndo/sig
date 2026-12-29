@@ -53,7 +53,9 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
         clip_snap="beat",
         wheel_glide="normal",
         on_launch="resume",
-        show_guides=True,
+        show_guides=False,
+        guide_mode="off",
+        mixer_density="normal",
         follow_playhead=False,
         sample_library="",
         plugin_folder="",
@@ -78,6 +80,7 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
     stored = json.loads(path.read_bytes())
     assert "recording_count_in_bars" not in stored and "recording_offset_frames" not in stored
     assert "on_launch" not in stored and "wheel_glide" not in stored
+    assert "mixer_density" not in stored and "guide_mode" not in stored
     assert (
         dict(
             stored,
@@ -85,6 +88,8 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
             recording_offset_frames=0,
             on_launch="resume",
             wheel_glide="normal",
+            mixer_density="normal",
+            guide_mode="off",
         )
         == default
     )
@@ -118,6 +123,10 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
         "127",
         "wheel_glide",
         "short",
+        "mixer_density",
+        "compact",
+        "guide_mode",
+        "pattern",
     )
     saved = run("settings", "show")
     assert saved["sources"] == dict(sample_library="user", plugin_folder="user")
@@ -129,7 +138,9 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
         audio_output="@offline",
         buffer_frames=128,
         midi_input="Keys 🎹",
-        show_guides=False,
+        show_guides=True,
+        guide_mode="pattern",
+        mixer_density="compact",
         follow_playhead=True,
         preview_gain_db=-12,
         recording_count_in_bars=2,

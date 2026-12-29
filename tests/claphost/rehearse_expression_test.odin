@@ -37,10 +37,10 @@ rehearsal_expression :: proc(t: ^testing.T) {
 				"Pedal",
 				20,
 				{
-					{"a", "lane", 0, 116, 127, 2},
-					{"b", "lane", 6, 116, 127, 1},
-					{"c", "lane", 10, 61, 127, 2},
-					{"d", "lane", 14, 63, 127, 1},
+					{"a", "lane", 0, 116, 127, 2, ""},
+					{"b", "lane", 6, 116, 127, 1, ""},
+					{"c", "lane", 10, 61, 127, 2, ""},
+					{"d", "lane", 14, 63, 127, 1, ""},
 				},
 				{
 					{"r", "pressure", "after", 20, 0},
@@ -59,14 +59,14 @@ rehearsal_expression :: proc(t: ^testing.T) {
 				"q",
 				"Wheel",
 				6,
-				{{"n", "lane", 0, 60, 127, 6}},
+				{{"n", "lane", 0, 60, 127, 6, ""}},
 				{
 					{"a", "mod", "before", 0, 127},
 					{"b", "bend", "after", 2, 8192},
 					{"c", "bend", "after", 4, 16383},
 				},
 			},
-			{"z", "Plain", 4, {{"n", "lane", 0, 60, 127, 2}}, nil},
+			{"z", "Plain", 4, {{"n", "lane", 0, 60, 127, 2, ""}}, nil},
 		},
 		clips       = {
 			{"z", "lead", "z", 26, false},
@@ -126,7 +126,7 @@ rehearsal_controller_limits :: proc(t: ^testing.T) {
 			{id = "lane", kind = model.SOUND_MIDI},
 			{id = "other", kind = model.SOUND_MIDI},
 		},
-		patterns    = {{"p", "Part", 8, {{"x", "lane", 0, 60, 127, 1}}, events[:447]}},
+		patterns    = {{"p", "Part", 8, {{"x", "lane", 0, 60, 127, 1, ""}}, events[:447]}},
 		clips       = {{"a", "lead", "p", 0, false}, {"b", "lead", "p", 8, true}},
 	}
 	pat := &p.patterns[0]
@@ -144,19 +144,19 @@ rehearsal_controller_limits :: proc(t: ^testing.T) {
 	p.clips[1].tick = 7
 	check(t, &p, "Separate overlapping clips with MIDI expression")
 	p.clips[1].muted = true
-	pat.notes = {{"x", "lane", 0, 60, 127, 1}, {"y", "other", 1, 60, 127, 1}}
+	pat.notes = {{"x", "lane", 0, 60, 127, 1, ""}, {"y", "other", 1, 60, 127, 1, ""}}
 	check(t, &p, "Use one sound per expressive pattern")
 	pat.notes = pat.notes[:1]
-	p.clips = make([]model.Clip, 74)
+	p.clips = make([]model.Clip, 147)
 	for &clip, i in p.clips {clip = {fmt.aprintf("c%d", i), "lead", "p", 8 * i, false}}
-	check(t, &p, "MIDI lane exceeds 32768 controller events including repeats")
+	check(t, &p, "MIDI lane exceeds 65536 controller events including repeats")
 	p.clips = p.clips[:1]
 
 	// All releases coincide only after the pedal is applied.
 	pat.expression = {{"ped", "sustain", "before", 0, 127}}
 	pat.length = 451
 	pat.notes = make([]model.Note, 449)
-	for &note, i in pat.notes {note = {fmt.aprintf("n%d", i), "lane", i % 2, i % 128, 127, 4}}
+	for &note, i in pat.notes {note = {fmt.aprintf("n%d", i), "lane", i % 2, i % 128, 127, 4, ""}}
 	check(t, &p, "More than 448 MIDI events at one frame")
 	pat.notes = pat.notes[:448]
 	check(t, &p, "")
@@ -173,7 +173,13 @@ rehearsal_controller_support :: proc(t: ^testing.T) {
 		tracks      = {{id = "lead", midi_channel = 15}},
 		samples     = {{id = "lane", kind = model.SOUND_MIDI}},
 		patterns    = {
-			{"p", "Part", 12, {{"x", "lane", 0, 60, 127, 1}}, {{"c", "bend", "after", 10, 125}}},
+			{
+				"p",
+				"Part",
+				12,
+				{{"x", "lane", 0, 60, 127, 1, ""}},
+				{{"c", "bend", "after", 10, 125}},
+			},
 		},
 		clips       = {{"a", "lead", "p", 0, false}},
 	}
@@ -226,7 +232,7 @@ rehearsal_controller_stop :: proc(t: ^testing.T) {
 				"p",
 				"Part",
 				16,
-				{{"x", "lane", 0, 60, 127, 1}},
+				{{"x", "lane", 0, 60, 127, 1, ""}},
 				{
 					{"ped", "sustain", "before", 0, 127},
 					{"wheel", "bend", "attack", 5, 16383},

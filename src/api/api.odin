@@ -222,6 +222,24 @@ call_object :: proc(
 					"expected a .mid basename in the authorized MIDI directory",
 				)
 			}
+		case "rack_save":
+			output, _ := obj["output"].(string)
+			if !strings.has_suffix(output, ".sigrack") ||
+			   !model.valid_id(strings.trim_suffix(output, ".sigrack")) {
+				return failure(
+					"denied",
+					"expected a lowercase rack ID plus .sigrack in the project's racks directory",
+				)
+			}
+		case "rack_load":
+			path, _ := obj["path"].(string)
+			if !strings.has_suffix(path, ".sigrack") ||
+			   !model.valid_id(strings.trim_suffix(path, ".sigrack")) {
+				return failure(
+					"denied",
+					"expected a lowercase rack ID plus .sigrack in the project's racks directory",
+				)
+			}
 		case "preset_import",
 		     "preset_export",
 		     "fixture",
@@ -248,6 +266,10 @@ call_object :: proc(
 		why = arguments(obj, "path", "destination")
 	case "library_use", "library_save":
 		why = arguments(obj, "id", "path", "expected_revision")
+	case "rack_save":
+		why = arguments(obj, "track", "output", "name", "expected_revision")
+	case "rack_load":
+		why = arguments(obj, "track", "path", "expected_revision", "dry_run", "request_id")
 	case "inspect":
 		why = arguments(obj, "pattern", "offset", "limit", "expected_revision")
 	case "history_list":
@@ -436,6 +458,8 @@ call_object :: proc(
 			"schema",
 			"capabilities",
 			"midi_export",
+			"rack_save",
+			"rack_load",
 		}
 		if origin !=
 		   "mcp" {append(&methods, "sketch", "studio", "fixture", "stems", "clip_score", "clip_freeze")}
@@ -505,7 +529,8 @@ call_object :: proc(
 	     "midi_export",
 	     "stems",
 	     "clip_score",
-	     "preset_export":
+	     "preset_export",
+	     "rack_save":
 		p, r, err := snapshot(root)
 		if err != "" {return failure("project", err)}
 		if number(obj, "expected_revision", r) != r {
@@ -514,6 +539,28 @@ call_object :: proc(
 		if method == "inspect" {return inspect(p, r, obj, root)}
 		if method == "query" {return query(p, r, obj, root)}
 		if method == "preset_export" {return preset_export(root, p, r, obj)}
+		if method == "rack_save" {
+			track, _ := obj["track"].(string)
+			output, _ := obj["output"].(string)
+			name, _ := obj["name"].(string)
+			save_path := output
+			display_out := output
+			if origin == "mcp" {
+				racks_dir := fmt.aprintf("%s/racks", root)
+				_ = os.make_directory(racks_dir)
+				save_path = fmt.aprintf("%s/%s", racks_dir, output)
+				display_out = fmt.aprintf("racks/%s", output)
+			}
+			if rerr := rack_save(p, track, save_path, name); rerr != "" {
+				return failure("project", rerr, r)
+			}
+			return reply(struct {
+				ok:       bool,
+				revision: int,
+				track:    string,
+				output:   string,
+			}{true, r, track, display_out})
+		}
 		if method == "clip_score" {return write_score(p, r, obj)}
 		if method == "midi_export" {return write_midi(p, r, root, obj, origin)}
 		if method == "stems" {return write_stems(p, r, root, obj, origin)}
@@ -582,6 +629,21 @@ mutate :: proc(
 	if method == "midi_import" {
 		b.commands, imported, midi_receipt, err = arrange_midi(s, song, obj)
 		if err != "" {return failure("invalid", err, r, request_id)}
+	}
+	if method == "rack_load" {
+		track, _ := obj["track"].(string)
+		path, _ := obj["path"].(string)
+		if track == "" || path == "" {
+			return failure("invalid", "rack_load requires track and path", r, request_id)
+		}
+		load_path := path
+		if origin == "mcp" {
+			load_path = fmt.aprintf("%s/racks/%s", root, path)
+		}
+		b.commands, err = rack_load_commands(&s.project, track, load_path)
+		if err != "" {return failure("invalid", err, r, request_id)}
+		b.dry_run, _ = obj["dry_run"].(bool)
+		b.request_id = request_id
 	}
 	count := 1
 	asset: string
@@ -836,6 +898,11 @@ Overview :: struct {
 	has_more:                                       bool,
 	audio_clips:                                    []model.Audio_Clip,
 	blends:                                         []model.Blend,
+	track_delays:                                   []model.Track_Delay `json:",omitempty"`,
+	articulations:                                  []model.Articulation `json:",omitempty"`,
+	cc_fanout:                                      []model.CC_Fanout `json:",omitempty"`,
+	macros:                                         []model.Macro `json:",omitempty"`,
+	plugin_slots:                                   []model.Plugin_Slot `json:",omitempty"`,
 	missing:                                        []string,
 }
 
@@ -882,6 +949,11 @@ inspect :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([
 		clip_count      = n,
 		offset          = offset,
 		limit           = limit,
+		track_delays    = p.track_delays,
+		articulations   = p.articulations,
+		cc_fanout       = p.cc_fanout,
+		macros          = p.macros,
+		plugin_slots    = p.plugin_slots,
 	}
 	out.returned = len(out.clips)
 	out.has_more = offset + out.returned < n

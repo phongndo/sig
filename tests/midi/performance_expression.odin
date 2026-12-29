@@ -131,7 +131,7 @@ performance_expression_limits :: proc(t: ^testing.T) {
 	context.allocator = vm.arena_allocator(&a)
 	frames :: 48000 * 600
 	notes := make([]midi.Played_Note, midi.MAX_PLAYED_NOTES)
-	for &n, i in notes {n = {u32(i * 800), 100, 67, 105, 0}}
+	for &n, i in notes {n = {u32(i * 400), 100, 67, 105, 0}}
 	x := midi.Expression {
 		gestures = make([]midi.Played_Gesture, midi.MAX_PLAYED_GESTURES),
 		edges    = make([][2]u16, len(notes)),

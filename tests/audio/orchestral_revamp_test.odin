@@ -60,8 +60,18 @@ eq_unity_response_and_block_equivalence :: proc(t: ^testing.T) {
 	}
 	rms_low := measure_rms(sparkle_params, 30.0, rate) // heavily attenuated by 120 Hz HPF
 	rms_high := measure_rms(sparkle_params, 10000.0, rate) // boosted by +12 dB high shelf
-	testing.expectf(t, rms_low < 0.1, "expected 120 Hz HPF to attenuate 30 Hz, got rms=%f", rms_low)
-	testing.expectf(t, rms_high > 2.0, "expected +12 dB high shelf to boost 10 kHz, got rms=%f", rms_high)
+	testing.expectf(
+		t,
+		rms_low < 0.1,
+		"expected 120 Hz HPF to attenuate 30 Hz, got rms=%f",
+		rms_low,
+	)
+	testing.expectf(
+		t,
+		rms_high > 2.0,
+		"expected +12 dB high shelf to boost 10 kHz, got rms=%f",
+		rms_high,
+	)
 
 	// 3. Strict block-size invariance (1-sample, 17-sample, 64-sample vs single 2048-sample call).
 	ref := make([][2]f32, n)
@@ -152,34 +162,58 @@ negative_track_and_articulation_delay_alignment :: proc(t: ^testing.T) {
 	// Dry piano impulse: transient peak at sample 0.
 	dry_pcm := make([][2]f32, 256)
 	dry_pcm[0] = {1.0, 1.0}
-	testing.expect(t, os.write_entire_file(fmt.aprintf("%s/piano.wav", assets), rack_make_wav_stereo16(rate, dry_pcm)) == nil)
+	testing.expect(
+		t,
+		os.write_entire_file(
+			fmt.aprintf("%s/piano.wav", assets),
+			rack_make_wav_stereo16(rate, dry_pcm),
+		) ==
+		nil,
+	)
 
 	// Orchestral violin sample: 80 ms (3840 frames) of pre-attack silence, then transient peak at frame 3840!
 	pre_frames :: 3840 // 80 ms @ 48 kHz
 	vln_pcm := make([][2]f32, pre_frames + 256)
 	vln_pcm[pre_frames] = {1.0, 1.0}
-	testing.expect(t, os.write_entire_file(fmt.aprintf("%s/vln.wav", assets), rack_make_wav_stereo16(rate, vln_pcm)) == nil)
+	testing.expect(
+		t,
+		os.write_entire_file(
+			fmt.aprintf("%s/vln.wav", assets),
+			rack_make_wav_stereo16(rate, vln_pcm),
+		) ==
+		nil,
+	)
 
 	// Case A: Mid-song alignment (beat 2 = tick 960 = 24000 frames @ 120 BPM).
 	// Piano has 0 ms delay, Violin has -80 ms track delay -> both peaks land on exact frame 24000!
 	p := model.Project {
-		name        = "NegDelay",
-		tempo_milli = 120000,
-		meter       = {4, 4},
-		tracks      = []model.Track{{id = "piano", name = "Piano"}, {id = "vln", name = "Violin"}},
-		samples     = []model.Sample{{id = "piano", name = "Piano"}, {id = "vln", name = "Violin"}},
-		patterns    = []model.Pattern {
+		name         = "NegDelay",
+		tempo_milli  = 120000,
+		meter        = {4, 4},
+		tracks       = []model.Track {
+			{id = "piano", name = "Piano"},
+			{id = "vln", name = "Violin"},
+		},
+		samples      = []model.Sample {
+			{id = "piano", name = "Piano"},
+			{id = "vln", name = "Violin"},
+		},
+		patterns     = []model.Pattern {
 			{
-				id     = "p1",
-				name   = "P1",
+				id = "p1",
+				name = "P1",
 				length = model.BAR,
-				notes  = []model.Note{{id = "n1", sample = "piano", tick = 960, key = 60, velocity = 127}},
+				notes = []model.Note {
+					{id = "n1", sample = "piano", tick = 960, key = 60, velocity = 127},
+				},
 			},
 			{
-				id     = "p2",
-				name   = "P2",
+				id = "p2",
+				name = "P2",
 				length = model.BAR,
-				notes  = []model.Note{{id = "n2", sample = "vln", tick = 960, key = 60, velocity = 127}},
+				notes = []model.Note {
+					{id = "n2", sample = "vln", tick = 960, key = 60, velocity = 127},
+				},
 			},
 		},
 		clips        = []model.Clip {
@@ -195,8 +229,18 @@ negative_track_and_articulation_delay_alignment :: proc(t: ^testing.T) {
 	cur: audio.Cursor
 	audio.process(plan, &cur, out, false)
 	// At exact frame 24000, BOTH piano (1.0) and violin (1.0) sum to 2.0!
-	testing.expectf(t, abs(out[24000].x - 2.0) < 1e-4, "expected aligned sum 2.0 at frame 24000, got %f", out[24000].x)
-	testing.expectf(t, abs(out[24000 - pre_frames].x) < 1e-4, "expected silence before peak, got %f", out[24000 - pre_frames].x)
+	testing.expectf(
+		t,
+		abs(out[24000].x - 2.0) < 1e-4,
+		"expected aligned sum 2.0 at frame 24000, got %f",
+		out[24000].x,
+	)
+	testing.expectf(
+		t,
+		abs(out[24000 - pre_frames].x) < 1e-4,
+		"expected silence before peak, got %f",
+		out[24000 - pre_frames].x,
+	)
 
 	// Case B: Bar 1 Beat 1 (tick 0) with -80 ms negative delay!
 	// Automatic lead shifts both tracks by +3840 so pre-attack is preserved and BOTH peaks hit frame 3840!
@@ -208,13 +252,26 @@ negative_track_and_articulation_delay_alignment :: proc(t: ^testing.T) {
 	out0 := make([][2]f32, 8000)
 	cur0: audio.Cursor
 	audio.process(plan0, &cur0, out0, false)
-	testing.expectf(t, abs(out0[pre_frames].x - 2.0) < 1e-4, "expected bar-1 aligned sum 2.0 at frame %d, got %f", pre_frames, out0[pre_frames].x)
+	testing.expectf(
+		t,
+		abs(out0[pre_frames].x - 2.0) < 1e-4,
+		"expected bar-1 aligned sum 2.0 at frame %d, got %f",
+		pre_frames,
+		out0[pre_frames].x,
+	)
 
 	// Case C: Per-articulation negative delay on the SAME track!
 	// Track delay 0, articulation "spic" = -80 ms -> note with articulation "spic" aligns identically!
 	p.track_delays = nil
 	p.articulations = []model.Articulation {
-		{track = "vln", id = "spic", name = "Spiccato", midi_channel = 9, keyswitch = 24, delay_ms = -80.0},
+		{
+			track = "vln",
+			id = "spic",
+			name = "Spiccato",
+			midi_channel = 9,
+			keyswitch = 24,
+			delay_ms = -80.0,
+		},
 	}
 	p.patterns[0].notes[0].tick = 960
 	p.patterns[1].notes[0].tick = 960
@@ -224,7 +281,12 @@ negative_track_and_articulation_delay_alignment :: proc(t: ^testing.T) {
 	out_art := make([][2]f32, 30000)
 	cur_art: audio.Cursor
 	audio.process(plan_art, &cur_art, out_art, false)
-	testing.expectf(t, abs(out_art[24000].x - 2.0) < 1e-4, "expected articulation-aligned sum 2.0 at frame 24000, got %f", out_art[24000].x)
+	testing.expectf(
+		t,
+		abs(out_art[24000].x - 2.0) < 1e-4,
+		"expected articulation-aligned sum 2.0 at frame 24000, got %f",
+		out_art[24000].x,
+	)
 }
 
 @(test)
@@ -242,51 +304,88 @@ orchestral_256_track_scale_and_macro_propagation :: proc(t: ^testing.T) {
 	}
 	// Add 8 convolvers + 8 EQs + 48 compressors across tracks = 64 effects (4x old limit!).
 	for i in 0 ..< 8 {
-		append(&cmds, session.Effect_Insert{fmt.aprintf("conv%d", i), fmt.aprintf("t%d", i), "convolver", ":hall"})
-		append(&cmds, session.Effect_Insert{fmt.aprintf("eq%d", i), fmt.aprintf("t%d", i), "eq", ""})
+		append(
+			&cmds,
+			session.Effect_Insert {
+				fmt.aprintf("conv%d", i),
+				fmt.aprintf("t%d", i),
+				"convolver",
+				":hall",
+			},
+		)
+		append(
+			&cmds,
+			session.Effect_Insert{fmt.aprintf("eq%d", i), fmt.aprintf("t%d", i), "eq", ""},
+		)
 	}
 	for i in 0 ..< 48 {
-		append(&cmds, session.Effect_Insert{fmt.aprintf("cmp%d", i), fmt.aprintf("t%d", 8 + i), "compressor", ""})
+		append(
+			&cmds,
+			session.Effect_Insert {
+				fmt.aprintf("cmp%d", i),
+				fmt.aprintf("t%d", 8 + i),
+				"compressor",
+				"",
+			},
+		)
 	}
 	// Add Alex Moukala's "High Sparkle" + inverted negative-delay macro!
-	append(&cmds, session.Macro_Set{id = "sparkle", name = "High Sparkle", track = "t0", value = 0.0})
+	append(
+		&cmds,
+		session.Macro_Set{id = "sparkle", name = "High Sparkle", track = "t0", value = 0.0},
+	)
 	append(
 		&cmds,
 		session.Macro_Link {
-			macro  = "sparkle",
-			kind   = "effect.param",
-			track  = "t0",
+			macro = "sparkle",
+			kind = "effect.param",
+			track = "t0",
 			target = "eq0",
-			param  = "band4_gain",
-			min    = 0.0,
-			max    = 12.0,
-			curve  = "linear",
+			param = "band4_gain",
+			min = 0.0,
+			max = 12.0,
+			curve = "linear",
 		},
 	)
 	append(
 		&cmds,
 		session.Macro_Link {
-			macro  = "sparkle",
-			kind   = "track.delay",
-			track  = "t0",
-			min    = -120.0,
-			max    = 0.0,
-			curve  = "invert",
+			macro = "sparkle",
+			kind = "track.delay",
+			track = "t0",
+			min = -120.0,
+			max = 0.0,
+			curve = "invert",
 		},
 	)
-	if !testing.expect_value(t, session.apply(&s, {commands = cmds[:], origin = "test"}), "") {return}
+	if !testing.expect_value(
+		t,
+		session.apply(&s, {commands = cmds[:], origin = "test"}),
+		"",
+	) {return}
 	testing.expect_value(t, len(s.project.tracks), 200)
 	testing.expect_value(t, len(s.project.effects), 64)
 
 	// Turn Macro to 0.75 -> eq0 band4_gain == +9.0 dB, t0 delay_ms == -90.0 ms (inverted)!
 	if !testing.expect_value(
 		t,
-		session.apply(&s, {commands = []session.Command{session.Macro_Value{"sparkle", 0.75}}, origin = "test"}),
+		session.apply(
+			&s,
+			{commands = []session.Command{session.Macro_Value{"sparkle", 0.75}}, origin = "test"},
+		),
 		"",
 	) {return}
 	eq_idx := model.index(s.project.effects, "eq0")
-	testing.expectf(t, abs(model.effect_value(&s.project.effects[eq_idx], "band4_gain") - 9.0) < 1e-6, "macro did not propagate to EQ")
-	testing.expectf(t, abs(model.track_delay_ms(&s.project, "t0") - (-90.0)) < 1e-6, "inverted macro did not propagate to track delay")
+	testing.expectf(
+		t,
+		abs(model.effect_value(&s.project.effects[eq_idx], "band4_gain") - 9.0) < 1e-6,
+		"macro did not propagate to EQ",
+	)
+	testing.expectf(
+		t,
+		abs(model.track_delay_ms(&s.project, "t0") - (-90.0)) < 1e-6,
+		"inverted macro did not propagate to track delay",
+	)
 
 	// Compile the entire 200-track / 64-effect / 8-convolver audio plan and render cleanly!
 	plan, cerr := audio.compile(&s.project, "", 48000)

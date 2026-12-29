@@ -28,6 +28,11 @@ Query_Kind :: enum {
 	Meters,
 	Automation,
 	Expression,
+	Track_Delays,
+	Articulations,
+	CC_Fanout,
+	Macros,
+	Plugin_Slots,
 }
 
 @(private = "file")
@@ -94,6 +99,15 @@ Query_Field :: enum {
 	Source_SHA256,
 	Media_SHA256,
 	WAV_SHA256,
+	Delay_Ms,
+	Keyswitch,
+	Articulation,
+	CC,
+	Bipolar,
+	Targets,
+	Role,
+	Module_Path,
+	Multi_Out_Bus,
 }
 
 @(private = "file")
@@ -151,7 +165,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([]b
 	if !kind_ok {
 		return failure(
 			"invalid",
-			"expected kind: tracks, patterns, clips, blends, notes, expression, samples, routes, effects, presets, freezes, prints, tempos, meters or automation",
+			"expected kind: tracks, patterns, clips, blends, notes, expression, samples, routes, effects, presets, freezes, prints, tempos, meters, automation, track_delays, articulations, cc_fanout, macros or plugin_slots",
 			r,
 		)
 	}
@@ -208,15 +222,24 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([]b
 	   kind != .Presets &&
 	   kind != .Freezes &&
 	   kind != .Prints &&
-	   kind != .Automation {
+	   kind != .Automation &&
+	   kind != .Track_Delays &&
+	   kind != .Articulations &&
+	   kind != .CC_Fanout &&
+	   kind != .Macros &&
+	   kind != .Plugin_Slots {
 		return failure(
 			"invalid",
-			"track filter is only supported for clips, blends, routes, effects, presets, freezes, prints and automation",
+			"track filter is only supported for clips, blends, routes, effects, presets, freezes, prints, automation, track_delays, articulations, cc_fanout, macros and plugin_slots",
 			r,
 		)
 	}
 	if has_parameter && (kind != .Automation || !model.valid_automation_parameter(parameter)) {
-		return failure("invalid", "parameter filter requires automation and gain_db or pan", r)
+		return failure(
+			"invalid",
+			"parameter filter requires automation and gain_db, pan or macro:<id>",
+			r,
+		)
 	}
 	if has_sample && kind != .Notes && kind != .Freezes {
 		return failure("invalid", "sample filter is only supported for notes and freezes", r)
@@ -259,7 +282,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([]b
 		pattern_idx = model.index(p.patterns, pattern_id)
 		if pattern_idx < 0 {return failure("invalid", "unknown pattern", r)}
 	}
-	if has_track && !(kind == .Effects && track_id == "@master") {
+	if has_track && !((kind == .Effects || kind == .Plugin_Slots) && track_id == "@master") {
 		if !model.valid_id(track_id) {return failure("invalid", "invalid track ID", r)}
 		if model.index(p.tracks, track_id) < 0 {return failure("invalid", "unknown track", r)}
 	}
@@ -311,6 +334,8 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([]b
 						row[key] = t.solo
 					case .Clips:
 						row[key] = i64(clip_counts[t.id])
+					case .Delay_Ms:
+						row[key] = model.track_delay_ms(p, t.id)
 					}
 				}
 				append(&items, row)
@@ -555,6 +580,8 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([]b
 							row[key] = i64(n.velocity)
 						case .Duration:
 							row[key] = i64(n.duration)
+						case .Articulation:
+							row[key] = n.articulation
 						}
 					}
 					append(&items, row)
@@ -842,6 +869,166 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([]b
 			}
 			total += 1
 		}
+
+	case .Track_Delays:
+		for td in p.track_delays {
+			if has_track && td.track != track_id {continue}
+			if has_search && !query_contains_fold(td.track, search) {continue}
+			if total >= offset && len(items) < limit {
+				row := make(json.Object, len(field_ids))
+				for f, i in field_ids {
+					key := field_names[i]
+					#partial switch f {
+					case .Track:
+						row[key] = td.track
+					case .Delay_Ms:
+						row[key] = td.delay_ms
+					}
+				}
+				append(&items, row)
+			}
+			total += 1
+		}
+
+	case .Articulations:
+		for art in p.articulations {
+			if has_track && art.track != track_id {continue}
+			if has_search &&
+			   !query_contains_fold(art.track, search) &&
+			   !query_contains_fold(art.id, search) &&
+			   !query_contains_fold(art.name, search) {continue}
+			if total >= offset && len(items) < limit {
+				row := make(json.Object, len(field_ids))
+				for f, i in field_ids {
+					key := field_names[i]
+					#partial switch f {
+					case .Track:
+						row[key] = art.track
+					case .Id:
+						row[key] = art.id
+					case .Name:
+						row[key] = art.name
+					case .MIDI_Channel:
+						row[key] = i64(art.midi_channel)
+					case .Keyswitch:
+						row[key] = i64(art.keyswitch)
+					case .Delay_Ms:
+						row[key] = art.delay_ms
+					}
+				}
+				append(&items, row)
+			}
+			total += 1
+		}
+
+	case .CC_Fanout:
+		for cf in p.cc_fanout {
+			if has_track && cf.track != track_id {continue}
+			if has_search && !query_contains_fold(cf.track, search) {continue}
+			if total >= offset && len(items) < limit {
+				row := make(json.Object, len(field_ids))
+				for f, i in field_ids {
+					key := field_names[i]
+					#partial switch f {
+					case .Track:
+						row[key] = cf.track
+					case .CC:
+						row[key] = i64(cf.cc)
+					}
+				}
+				append(&items, row)
+			}
+			total += 1
+		}
+
+	case .Macros:
+		for m in p.macros {
+			if has_track && m.track != track_id {continue}
+			if has_search &&
+			   !query_contains_fold(m.id, search) &&
+			   !query_contains_fold(m.name, search) &&
+			   !query_contains_fold(m.track, search) {continue}
+			if total >= offset && len(items) < limit {
+				row := make(json.Object, len(field_ids))
+				for f, i in field_ids {
+					key := field_names[i]
+					#partial switch f {
+					case .Id:
+						row[key] = m.id
+					case .Name:
+						row[key] = m.name
+					case .Track:
+						row[key] = m.track
+					case .Value:
+						row[key] = m.value
+					case .Bipolar:
+						row[key] = m.bipolar
+					case .Targets:
+						arr := make(json.Array, len(m.targets))
+						for t, j in m.targets {
+							tobj := make(json.Object, 7)
+							tobj["kind"] = t.kind
+							tobj["track"] = t.track
+							tobj["target"] = t.target
+							tobj["param"] = t.param
+							tobj["min"] = t.min
+							tobj["max"] = t.max
+							tobj["curve"] = t.curve
+							arr[j] = tobj
+						}
+						row[key] = arr
+					}
+				}
+				append(&items, row)
+			}
+			total += 1
+		}
+
+	case .Plugin_Slots:
+		for sl in p.plugin_slots {
+			owner := sl.track if sl.track != "" else "@master"
+			if has_track && owner != track_id {continue}
+			if has_search &&
+			   !query_contains_fold(sl.id, search) &&
+			   !query_contains_fold(sl.name, search) &&
+			   !query_contains_fold(sl.format, search) &&
+			   !query_contains_fold(sl.class_id, search) &&
+			   !query_contains_fold(owner, search) {continue}
+			if total >= offset && len(items) < limit {
+				row := make(json.Object, len(field_ids))
+				for f, i in field_ids {
+					key := field_names[i]
+					#partial switch f {
+					case .Id:
+						row[key] = sl.id
+					case .Track:
+						row[key] = owner
+					case .Name:
+						row[key] = sl.name
+					case .Role:
+						row[key] = sl.role
+					case .Format:
+						row[key] = sl.format
+					case .Class_ID:
+						row[key] = sl.class_id
+					case .Module_Path:
+						row[key] = sl.module_path
+					case .Preset:
+						row[key] = sl.preset
+					case .Bypassed:
+						row[key] = sl.bypassed
+					case .Multi_Out_Bus:
+						row[key] = i64(sl.multi_out_bus)
+					case .Parameters:
+						pobj := make(json.Object, len(sl.parameters))
+						for prm in sl.parameters {pobj[prm.name] = prm.value}
+						row[key] = pobj
+					}
+				}
+				append(&items, row)
+			}
+			total += 1
+		}
 	}
 
 	return reply(
@@ -862,21 +1049,26 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([]b
 
 @(private = "file")
 QUERY_NAMES := [Query_Kind]string {
-	.Tracks     = "tracks",
-	.Patterns   = "patterns",
-	.Clips      = "clips",
-	.Blends     = "blends",
-	.Notes      = "notes",
-	.Samples    = "samples",
-	.Routes     = "routes",
-	.Effects    = "effects",
-	.Automation = "automation",
-	.Expression = "expression",
-	.Presets    = "presets",
-	.Freezes    = "freezes",
-	.Prints     = "prints",
-	.Tempos     = "tempos",
-	.Meters     = "meters",
+	.Tracks        = "tracks",
+	.Patterns      = "patterns",
+	.Clips         = "clips",
+	.Blends        = "blends",
+	.Notes         = "notes",
+	.Samples       = "samples",
+	.Routes        = "routes",
+	.Effects       = "effects",
+	.Automation    = "automation",
+	.Expression    = "expression",
+	.Presets       = "presets",
+	.Freezes       = "freezes",
+	.Prints        = "prints",
+	.Tempos        = "tempos",
+	.Meters        = "meters",
+	.Track_Delays  = "track_delays",
+	.Articulations = "articulations",
+	.CC_Fanout     = "cc_fanout",
+	.Macros        = "macros",
+	.Plugin_Slots  = "plugin_slots",
 }
 
 @(private = "file")
@@ -934,6 +1126,7 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		{"clips", .Clips},
 		{"output_gain_db", .Output_Gain_Db},
 		{"midi_channel", .MIDI_Channel},
+		{"delay_ms", .Delay_Ms},
 	}
 	@(static) pattern_specs := [?]Query_Field_Spec {
 		{"id", .Id},
@@ -1006,6 +1199,7 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		{"duration", .Duration},
 		{"sample", .Sample},
 		{"end_tick", .End_Tick},
+		{"articulation", .Articulation},
 	}
 	@(static) effect_specs := [?]Query_Field_Spec {
 		{"track", .Track},
@@ -1063,6 +1257,37 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		{"send", .Send},
 		{"gain_db", .Gain_Db},
 	}
+	@(static) track_delay_specs := [?]Query_Field_Spec{{"track", .Track}, {"delay_ms", .Delay_Ms}}
+	@(static) articulation_specs := [?]Query_Field_Spec {
+		{"track", .Track},
+		{"id", .Id},
+		{"name", .Name},
+		{"midi_channel", .MIDI_Channel},
+		{"keyswitch", .Keyswitch},
+		{"delay_ms", .Delay_Ms},
+	}
+	@(static) cc_fanout_specs := [?]Query_Field_Spec{{"track", .Track}, {"cc", .CC}}
+	@(static) macro_specs := [?]Query_Field_Spec {
+		{"id", .Id},
+		{"name", .Name},
+		{"track", .Track},
+		{"value", .Value},
+		{"bipolar", .Bipolar},
+		{"targets", .Targets},
+	}
+	@(static) plugin_slot_specs := [?]Query_Field_Spec {
+		{"id", .Id},
+		{"track", .Track},
+		{"name", .Name},
+		{"role", .Role},
+		{"format", .Format},
+		{"class_id", .Class_ID},
+		{"bypassed", .Bypassed},
+		{"module_path", .Module_Path},
+		{"preset", .Preset},
+		{"multi_out_bus", .Multi_Out_Bus},
+		{"parameters", .Parameters},
+	}
 	switch kind {
 	case .Tracks:
 		return track_specs[:], 6
@@ -1094,6 +1319,16 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		return automation_specs[:], 6
 	case .Routes:
 		return route_specs[:], 4
+	case .Track_Delays:
+		return track_delay_specs[:], len(track_delay_specs)
+	case .Articulations:
+		return articulation_specs[:], len(articulation_specs)
+	case .CC_Fanout:
+		return cc_fanout_specs[:], len(cc_fanout_specs)
+	case .Macros:
+		return macro_specs[:], len(macro_specs)
+	case .Plugin_Slots:
+		return plugin_slot_specs[:], 7
 	}
 	unreachable()
 }

@@ -89,7 +89,10 @@ edit_track_delay :: proc(d: ^Draft, c: Track_Delay) -> string {
 		if found >= 0 {ordered_remove(&d.track_delays, found)}
 		return ""
 	}
-	entry := model.Track_Delay{track = c.id, delay_ms = c.delay_ms}
+	entry := model.Track_Delay {
+		track    = c.id,
+		delay_ms = c.delay_ms,
+	}
 	if found >= 0 {
 		d.track_delays[found] = entry
 	} else {
@@ -173,7 +176,13 @@ apply_macro_targets :: proc(d: ^Draft, m: model.Macro) -> string {
 			if ti < 0 {return "macro target refers to missing track"}
 			d.tracks[ti].pan = clamp(mapped, -1.0, 1.0)
 		case "track.delay":
-			if err := edit_track_delay(d, {id = tgt.track, delay_ms = clamp(mapped, -model.MAX_TRACK_DELAY_MS, model.MAX_TRACK_DELAY_MS)}); err != "" {
+			if err := edit_track_delay(
+				d,
+				{
+					id = tgt.track,
+					delay_ms = clamp(mapped, -model.MAX_TRACK_DELAY_MS, model.MAX_TRACK_DELAY_MS),
+				},
+			); err != "" {
 				return err
 			}
 		case "effect.param":
@@ -183,11 +192,14 @@ apply_macro_targets :: proc(d: ^Draft, m: model.Macro) -> string {
 				return err
 			}
 		case "plugin.param":
-			if err := edit_plugin_slot_param(d, {slot = tgt.target, param = tgt.param, value = mapped}); err != "" {
+			if err := edit_plugin_slot_param(
+				d,
+				{slot = tgt.target, param = tgt.param, value = mapped},
+			); err != "" {
 				return err
 			}
 		case "midi.cc":
-			// Evaluated dynamically by the MIDI / live plug-in scheduler and control surface.
+		// Evaluated dynamically by the MIDI / live plug-in scheduler and control surface.
 		}
 	}
 	return ""
@@ -207,7 +219,16 @@ edit_macro_set :: proc(d: ^Draft, c: Macro_Set) -> string {
 		d.macros[i].bipolar = c.bipolar
 		return apply_macro_targets(d, d.macros[i])
 	}
-	append(&d.macros, model.Macro{id = c.id, name = c.name, track = c.track, value = c.value, bipolar = c.bipolar})
+	append(
+		&d.macros,
+		model.Macro {
+			id = c.id,
+			name = c.name,
+			track = c.track,
+			value = c.value,
+			bipolar = c.bipolar,
+		},
+	)
 	return ""
 }
 

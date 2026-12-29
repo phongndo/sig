@@ -9,6 +9,7 @@ import vst "../vst3host"
 Editor :: struct {
 	instance: ^Instance,
 	seed:     []Setting,
+	live_on:  bool,
 }
 
 open_editor :: proc(
@@ -47,7 +48,7 @@ open_editor :: proc(
 	}
 	if why != "" {return {}, why}
 	ok = true
-	return {inst, seed}, ""
+	return {inst, seed, false}, ""
 }
 
 scale_editor :: proc(e: ^Editor, scale: f64) {
@@ -64,6 +65,52 @@ service_editor :: proc(e: ^Editor, now_ms: u64) -> (closed: bool, problem: strin
 		return false, vst.service_editor(p)
 	}
 	return clap.service_editor(e.instance.clap_instance, now_ms)
+}
+
+// Enable live audio processing on an open plug-in editor so musicians hear
+// every parameter tweak in real time while the native plug-in GUI is open.
+activate_live_editor :: proc(e: ^Editor, rate, max_frames: int) -> string {
+	if e == nil || e.instance == nil {return "missing plug-in editor"}
+	if e.live_on {return ""}
+	e.instance.live = true
+	if why := prepare_live(e.instance, rate, max_frames, e.seed); why != "" {
+		e.instance.live = false
+		return why
+	}
+	e.live_on = true
+	return ""
+}
+
+// Pull any recent GUI parameter changes from the open editor and process one
+// real-time stereo block so edits are heard immediately while the window stays open.
+process_editor_audio :: proc(
+	e: ^Editor,
+	input, output: [2][]f32,
+	events: []Event,
+	frame: int,
+	tempo: f64,
+) -> string {
+	if e == nil ||
+	   e.instance == nil ||
+	   !e.live_on {return "plug-in editor live audio is not active"}
+	inst := e.instance
+	edits: [dynamic]Setting
+	defer delete(edits)
+	if p := inst.vst_instance; p != nil && p.handler.editor != nil {
+		if why := vst.service_editor(p); why != "" {return why}
+		for s in vst.editor_values(p) {append(&edits, s)}
+	} else if p := inst.clap_instance; p != nil {
+		for param in inst.info.parameters {
+			if !param.writable {continue}
+			if val, err := clap.param_value(p, param.id); err == .None && val != param.value {
+				append(&edits, Setting{param.id, val})
+			}
+		}
+	}
+	if !process_live(inst, input, output, events, edits[:], frame, tempo) {
+		return live_error_message(inst.live_error)
+	}
+	return ""
 }
 
 save_editor :: proc(e: ^Editor, output: string) -> string {

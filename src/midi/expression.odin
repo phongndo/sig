@@ -86,7 +86,7 @@ imp_controller :: proc(
 	index, value: int,
 	temp: mem.Allocator,
 ) -> string {
-	if count^ >= model.MAX_EXPRESSION_EVENTS {return "MIDI file exceeds 4096 expression events"}
+	if count^ >= model.MAX_EXPRESSION_EVENTS {return "MIDI file exceeds 16384 expression events"}
 	count^ += 1
 	if len(s.events) == 0 {s.events = make([dynamic]model.Expression_Event, 0, 8, temp)}
 	kind := EXPRESSION_KINDS[index]
@@ -229,6 +229,10 @@ write_events :: proc(
 				append(buf, 0xB0 | ch, 1, byte(e.value))
 			case "bend":
 				append(buf, 0xE0 | ch, byte(e.value & 127), byte(e.value >> 7))
+			case:
+				if cc, ok := model.parse_cc_kind(e.kind); ok {
+					append(buf, 0xB0 | ch, byte(cc), byte(e.value))
+				}
 			}
 			prev = e.tick
 			j += 1

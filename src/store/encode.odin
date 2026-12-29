@@ -118,7 +118,10 @@ preflight_project :: proc(p: ^model.Project, containers, min_bytes, est: ^int) -
 		   !add_cap(containers, 1 + 2 * len(p.plugin_slots), MAX_ENCODE_CONTAINERS) {return false}
 		for &slot in p.plugin_slots {
 			if !add_cap(containers, len(slot.parameters), MAX_ENCODE_CONTAINERS) {return false}
-			add_clamped(est, 160 + len(slot.module_path) + len(slot.class_id) + len(slot.parameters) * 48)
+			add_clamped(
+				est,
+				160 + len(slot.module_path) + len(slot.class_id) + len(slot.parameters) * 48,
+			)
 		}
 	}
 	if len(p.tempo_points) > 0 {

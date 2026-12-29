@@ -86,13 +86,24 @@ channel for all parts on a track. Use 1–16 or 0 to clear the assignment.
 Unassigned tracks export on channel 1.
 
 Read `sig_query` kind `expression` with optional `pattern`, `start_tick`
-and exclusive `end_tick`. The `expression` field of `patterns` counts events.
-`sig_schema.expression` reports phases, limits and per-kind maximum values.
-Within `sig_apply`, `expression.insert` and `expression.update` take all
-six fields. For example, use
-`{"op":"expression.insert","pattern":"lead","id":"up","kind":"bend","tick":960,"phase":"attack","value":10240}`.
-`expression.remove` needs only the pattern and event IDs. MIDI export
-includes these controls automatically. See [ordering and channel limits](commands.md#edit-midi-expression).
+and exclusive `end_tick`. In addition to `sustain`, `mod`, `bend` and
+`pressure`, `expression.insert` and `expression.update` accept arbitrary
+MIDI CCs via `"kind": "cc:0"` through `"cc:127"`.
+
+Agents also have full parity over Schema 19 orchestral and rack primitives:
+
+- `sig_query` supports `track_delays`, `articulations`, `cc_fanout`,
+  `macros` and `plugin_slots` (all filterable by `track`, and `@master`
+  for master `plugin_slots`), plus `delay_ms` on `tracks` and `articulation`
+  on `notes`.
+- `sig_apply` supports `track.delay` (`-500..+500` ms with automatic bar-1
+  lead compensation), `track.cc_fanout`, `articulation.set/remove`,
+  `note.articulation`, `effect.asset` (in-place Convolver IR switching),
+  4-band `eq`, Convolver IR waveform shaping (`ir_start`, `ir_end`,
+  `fade_in_ms`, `fade_out_ms`, `reverse`), `macro.set/remove/link/unlink/value`,
+  `macro:<id>` automation lanes, and `plugin_slot.insert/remove/bypass/param/preset`.
+- `sig_rack_save` and `sig_rack_load` save and recall portable `.sigrack`
+  presets sandboxed to the project's `racks/` directory (`^[a-z0-9_-]{1,64}\.sigrack$`).
 
 The default `sig_midi_export` tool accepts `output` such as `take.mid`
 and optional `one_shot_ticks`, `expected_revision` and `notes_only`.

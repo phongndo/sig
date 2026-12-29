@@ -232,7 +232,10 @@ clock_score_and_render_identity :: proc(t: ^testing.T) {
 				id = "p",
 				name = "Part",
 				length = 96,
-				notes = []model.Note{{"n", "m", 8, 55, 104, 40, ""}, {"s", "k", 24, 60, 80, 60, ""}},
+				notes = []model.Note {
+					{"n", "m", 8, 55, 104, 40, ""},
+					{"s", "k", 24, 60, 80, 60, ""},
+				},
 			},
 		},
 	}

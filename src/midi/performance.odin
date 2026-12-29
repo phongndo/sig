@@ -9,7 +9,7 @@ Played_Note :: struct {
 	pitch, velocity, channel:     u8, // hardware channels 0..15, typing keyboard 16
 }
 
-MAX_PLAYED_NOTES :: 32768
+MAX_PLAYED_NOTES :: 32_768
 MAX_PLAYED_GESTURES :: 64_000
 // Include typing mirrors, the conductor and 17 name/end pairs. Even the
 // longest legal delta before every message leaves the file reimportable.

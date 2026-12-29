@@ -361,7 +361,11 @@ effects_validate_placement_limiter_assets_and_caps :: proc(t: ^testing.T) {
 			kind  = "compressor",
 		}
 	}
-	testing.expect_value(t, model.validate_effects(tracks, samples, over_track[:model.MAX_TRACK_EFFECTS]), "")
+	testing.expect_value(
+		t,
+		model.validate_effects(tracks, samples, over_track[:model.MAX_TRACK_EFFECTS]),
+		"",
+	)
 	testing.expect(t, model.validate_effects(tracks, samples, over_track) != "")
 
 	over_master := make([]model.Effect, model.MAX_TRACK_EFFECTS + 1)
@@ -372,7 +376,11 @@ effects_validate_placement_limiter_assets_and_caps :: proc(t: ^testing.T) {
 			kind  = "compressor",
 		}
 	}
-	testing.expect_value(t, model.validate_effects(tracks, samples, over_master[:model.MAX_TRACK_EFFECTS]), "")
+	testing.expect_value(
+		t,
+		model.validate_effects(tracks, samples, over_master[:model.MAX_TRACK_EFFECTS]),
+		"",
+	)
 	testing.expect(t, model.validate_effects(tracks, samples, over_master) != "")
 
 	// Cap: MAX_EFFECTS across tracks + master.
@@ -383,14 +391,19 @@ effects_validate_placement_limiter_assets_and_caps :: proc(t: ^testing.T) {
 		}}
 	over_total := make([]model.Effect, model.MAX_EFFECTS + 1)
 	for &fx, i in over_total {
-		tr := "" if i < model.MAX_TRACK_EFFECTS else fmt.aprintf("tr%d", (i - model.MAX_TRACK_EFFECTS) / model.MAX_TRACK_EFFECTS)
+		tr :=
+			"" if i < model.MAX_TRACK_EFFECTS else fmt.aprintf("tr%d", (i - model.MAX_TRACK_EFFECTS) / model.MAX_TRACK_EFFECTS)
 		fx = {
 			id    = fmt.aprintf("fx%d", i),
 			track = tr,
 			kind  = "compressor",
 		}
 	}
-	testing.expect_value(t, model.validate_effects(many_tracks, samples, over_total[:model.MAX_EFFECTS]), "")
+	testing.expect_value(
+		t,
+		model.validate_effects(many_tracks, samples, over_total[:model.MAX_EFFECTS]),
+		"",
+	)
 	testing.expect(t, model.validate_effects(many_tracks, samples, over_total) != "")
 }
 
@@ -780,10 +793,7 @@ session_effects_transactions_reordering_and_history :: proc(t: ^testing.T) {
 		{session.Effect_Insert{"v_bad", "bus", "convolver", ""}},
 		{session.Effect_Insert{"v_bad2", "bus", "convolver", "missing_ir"}},
 		// Invalid convolver trim bounds (ir_start >= ir_end).
-		{
-			session.Parameter_Set{"v1", "ir_start", 0.9},
-			session.Parameter_Set{"v1", "ir_end", 0.8},
-		},
+		{session.Parameter_Set{"v1", "ir_start", 0.9}, session.Parameter_Set{"v1", "ir_end", 0.8}},
 		// Out-of-range move index.
 		{session.Effect_Move{"d1", -1}},
 		{session.Effect_Move{"d1", 3}},

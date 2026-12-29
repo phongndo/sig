@@ -70,14 +70,7 @@ detail :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		if !e.hide_guides {
 			gtext = "Guides: Song" if gmode == .Arrangement else "Guides: Pattern"
 		}
-		label(
-			c,
-			guides,
-			gtext,
-			c.theme.dim if e.hide_guides else c.theme.accent,
-			.Caption,
-			true,
-		)
+		label(c, guides, gtext, c.theme.dim if e.hide_guides else c.theme.accent, .Caption, true)
 		roll_ruler(c, e, l, a)
 		piano(c, e, l, a)
 		// Keep a controller on the exact endpoint visible and editable.

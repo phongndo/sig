@@ -1408,7 +1408,7 @@ def dense_scores(root, kind, path, tone_id):
     out = root / f"{kind}-dense.wav"
     args = [kind, "bounce", path, "--plugin-id", tone_id, "--set", "10=0.25", "--output", out]
     raw = json.dumps(part).encode()
-    limit = 4 << 20
+    limit = 8 << 20
     assert 65536 < len(raw) < limit
 
     def frame(tick):
@@ -1457,8 +1457,11 @@ def dense_scores(root, kind, path, tone_id):
         bad = run(*args, "--rate", "44001", "--notes", ",".join(events), code=1)
         assert bad["error"]["message"] == f"more than 512 note events at frame {at}"
     for data, message in (
-        (raw.ljust(limit + 1), "1..4194304 bytes"),
-        (json.dumps(dict(part, notes=notes + notes[:1])).encode(), "expected 1 to 32768 notes"),
+        (raw.ljust(limit + 1), "1..8388608 bytes"),
+        (
+            json.dumps(dict(part, notes=notes + notes + notes[:1])).encode(),
+            "expected 1 to 65536 notes",
+        ),
         (json.dumps(dict(part, notes=[notes[-1]] * 513)).encode(), "512 note events at frame 0"),
         (
             json.dumps(dict(part, notes=notes[:-1] + [dict(notes[-1], key=128)])).encode(),

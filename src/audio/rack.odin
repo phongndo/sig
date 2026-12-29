@@ -80,10 +80,7 @@ rack_validate_params :: proc(fx: ^model.Effect) -> string {
 		   p.value < 20.0 {
 			return "detector_hp must be 0 or 20..500 Hz"
 		}
-		if fx.kind == "eq" &&
-		   spec.name == "high_pass_hz" &&
-		   p.value != 0.0 &&
-		   p.value < 20.0 {
+		if fx.kind == "eq" && spec.name == "high_pass_hz" && p.value != 0.0 && p.value < 20.0 {
 			return "high_pass_hz must be 0 or 20..500 Hz"
 		}
 	}
@@ -184,7 +181,15 @@ Convolver_Shape :: struct {
 // Non-destructively trim, reverse, and fade an impulse response, then L2-normalize.
 // Shared between the DSP compiler and desktop IR waveform preview so what you see
 // in the Convolver editor is bit-identical to what the audio engine convolves.
-shape_impulse :: proc(raw: [][2]f32, rate: int, shape: Convolver_Shape, allocator := context.allocator) -> ([][2]f32, string) {
+shape_impulse :: proc(
+	raw: [][2]f32,
+	rate: int,
+	shape: Convolver_Shape,
+	allocator := context.allocator,
+) -> (
+	[][2]f32,
+	string,
+) {
 	if len(raw) == 0 {return nil, "empty impulse response"}
 	total := len(raw)
 	lo := clamp(int(math.floor(shape.ir_start * f64(total))), 0, total - 1)
@@ -226,12 +231,18 @@ convolver_waveform_peaks :: proc(
 	shape: Convolver_Shape,
 	bins: int,
 	allocator := context.allocator,
-) -> ([]f32, string) {
+) -> (
+	[]f32,
+	string,
+) {
 	if bins < 1 || asset == "" {return nil, ""}
 	scratch: vm.Arena
 	defer vm.arena_destroy(&scratch)
 	temp := vm.arena_allocator(&scratch)
-	cache := Rack_Cache{budget = 64 << 20, temp = temp}
+	cache := Rack_Cache {
+		budget = 64 << 20,
+		temp   = temp,
+	}
 	raw: [][2]f32
 	err: string
 	{

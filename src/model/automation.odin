@@ -93,7 +93,8 @@ automation_bounds :: proc(
 	lanes: []Automation_Lane,
 	gains: ^[MAX_ITEMS]f64 = nil,
 ) -> string {
-	if len(tracks) > MAX_ITEMS || len(lanes) > MAX_AUTOMATION_LANES {return "too many automation lanes"}
+	if len(tracks) > MAX_ITEMS ||
+	   len(lanes) > MAX_AUTOMATION_LANES {return "too many automation lanes"}
 	total := 0
 	for &lane, i in lanes {
 		if i > 0 && !precedes(lanes[i - 1], lane.track, lane.parameter) {

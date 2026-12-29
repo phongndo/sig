@@ -143,7 +143,11 @@ rack_empty_filtering_and_validation :: proc(t: ^testing.T) {
 	testing.expect(t, err != "")
 	too_many := make([]model.Effect, model.MAX_TRACK_EFFECTS + 1)
 	for &fx, i in too_many {
-		fx = {id = fmt.aprintf("c%d", i), track = "", kind = "compressor"}
+		fx = {
+			id    = fmt.aprintf("c%d", i),
+			track = "",
+			kind  = "compressor",
+		}
 	}
 	_, err = audio.compile_rack(too_many, "", root, 48000)
 	testing.expect(t, err != "")

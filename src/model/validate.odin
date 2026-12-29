@@ -123,7 +123,8 @@ validate :: proc(p: ^Project) -> string {
 			if n.duration < 0 ||
 			   n.duration > pattern.length - n.tick {return "note duration outside pattern"}
 			if n.sample not_in sample_ids {return "note refers to missing sample"}
-			if n.articulation != "" && !valid_id(n.articulation) {return "invalid note articulation ID"}
+			if n.articulation != "" &&
+			   !valid_id(n.articulation) {return "invalid note articulation ID"}
 		}
 	}
 	if len(p.audio_clips) > len(p.clips) {return "too many audio clips"}

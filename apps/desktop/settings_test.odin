@@ -32,9 +32,9 @@ settings_editor_scope :: proc(t: ^testing.T) {
 	settings_action(&e, settings_option(.Guides))
 	key_event(&e, {key = s.K_DELETE})
 	testing.expect(t, rev == e.current.revision && e.grid.clip != nil && settings_dirty(&e))
-	testing.expect(t, default_velocity(&e) == 108 && !e.hide_guides)
+	testing.expect(t, default_velocity(&e) == 108 && e.hide_guides)
 	ch: [len(pref.SETTING_KEYS)]pref.Setting_Change
-	testing.expect_value(t, len(settings_diff(st, &ch)), 3)
+	testing.expect_value(t, len(settings_diff(st, &ch)), 4)
 	settings_action(&e, settings_option(.WheelGlide, 2))
 	settings_action(&e, settings_option(.Reset))
 	testing.expect(t, !settings_dirty(&e) && st.draft.wheel_glide == .Normal)
@@ -46,11 +46,11 @@ settings_editor_scope :: proc(t: ^testing.T) {
 	key_event(&e, {key = s.K_ESCAPE})
 	testing.expect(
 		t,
-		!st.active && !e.hide_guides && e.space.colors.current == pref.theme_default(),
+		!st.active && e.hide_guides && e.space.colors.current == pref.theme_default(),
 	)
 	testing.expect(t, st.current == cfg && e.current.revision == rev)
 	install_preferences(&e, &next)
-	testing.expect(t, clip_grid(&e) == STEP && e.hide_guides)
+	testing.expect(t, clip_grid(&e) == STEP && !e.hide_guides)
 	dispatch(&e, {op = .Toggle, row = 0, col = 4})
 	testing.expect_value(t, e.grid.pattern.notes[len(e.grid.pattern.notes) - 1].velocity, 37)
 	dispatch(&e, {op = .View, delta = int(View.Roll)})
@@ -302,7 +302,7 @@ settings_keyboard_profile :: proc(t: ^testing.T) {
 	key_event(&e, {key = s.K_DOWN})
 	key_event(&e, {key = s.K_SPACE})
 	key_event(&e, {key = s.K_SPACE, repeat = true})
-	testing.expect(t, !st.draft.show_guides && !e.hide_guides && !os.exists(st.path))
+	testing.expect(t, st.draft.show_guides && e.hide_guides && !os.exists(st.path))
 	key_event(&e, {key = s.K_F, mod = TEST_PRIMARY})
 	settings_text(&e, "mouse wheel")
 	key_event(&e, {key = s.K_RETURN})
@@ -313,7 +313,7 @@ settings_keyboard_profile :: proc(t: ^testing.T) {
 	key_event(&e, {key = s.K_RETURN, mod = TEST_PRIMARY})
 	if !testing.expect(
 		t,
-		!st.active && e.hide_guides && os.exists(st.path),
+		!st.active && !e.hide_guides && os.exists(st.path),
 		string(st.report[:st.report_n]),
 	) {return}
 	seen, why := pref.load_settings_at(dir)

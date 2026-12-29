@@ -6,7 +6,11 @@ import "core:math"
 // Index the pair once per publication. No ID strings survive the read,
 // and every frame can find both marks without scanning the transition list.
 index_blends :: proc(e: ^Editor, p: ^model.Project) {
-	if len(p.blends) == 0 {return}
+	if len(p.blends) == 0 {
+		clear(&e.blend_rows)
+		return
+	}
+	resize(&e.blend_rows, len(p.clips))
 	by_id := make(map[string]u16, 2 * len(p.blends))
 	defer delete(by_id)
 	for b, i in p.blends {
@@ -19,7 +23,7 @@ index_blends :: proc(e: ^Editor, p: ^model.Project) {
 pair_at :: proc(e: ^Editor, row: int) -> ^model.Blend {
 	if e.current == nil {return nil}
 	p := e.current.project
-	if len(p.blends) == 0 || row < 0 || row >= len(p.clips) {return nil}
+	if len(p.blends) == 0 || row < 0 || row >= len(p.clips) || row >= len(e.blend_rows) {return nil}
 	index := int(e.blend_rows[row]) - 1
 	if index < 0 || index >= len(p.blends) {return nil}
 	return &p.blends[index]

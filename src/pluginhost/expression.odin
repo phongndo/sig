@@ -13,17 +13,32 @@ Controller_Point :: struct {
 }
 
 @(private)
+expression_cc :: proc(kind: string) -> (int, bool) {
+	switch kind {
+	case "mod":
+		return 1, true
+	case "sustain":
+		return 64, true
+	}
+	return model.parse_cc_kind(kind)
+}
+
+@(private)
 expression_message :: proc(kind: string, value, channel: int) -> u32 {
-	ch, v := u32(channel), u32(value)
+	ch, v := u32(channel & 15), u32(value & 127)
 	switch kind {
 	case "mod":
 		return 0x1b0 | ch | v << 16
 	case "pressure":
 		return 0xd0 | ch | v << 8
 	case "bend":
-		return 0xe0 | ch | (v & 127) << 8 | (v >> 7) << 16
+		bv := u32(value)
+		return 0xe0 | ch | (bv & 127) << 8 | (bv >> 7) << 16
 	case "sustain":
 		return 0x40b0 | ch | v << 16
+	}
+	if cc, ok := model.parse_cc_kind(kind); ok {
+		return 0xb0 | ch | (u32(cc) << 8) | (v << 16)
 	}
 	unreachable()
 }
@@ -71,8 +86,15 @@ controller_points :: proc(
 	}
 	placements = placements[:n]
 	slice.sort_by(placements, proc(a, b: Placement) -> bool {return a.start < b.start})
-	points := make([]Controller_Point, count + n)
-	last, expressive, used := 0, 0, 0
+	ti := model.index(p.tracks, track)
+	fan_channels: [16]int
+	fan_count := 1
+	fan_channels[0] = channel + 1
+	if ti >= 0 {
+		fan_count = model.track_channels(p, p.tracks[ti], &fan_channels)
+	}
+	points := make([dynamic]Controller_Point, 0, count * max(1, fan_count) + n)
+	last, expressive := 0, 0
 	for clip in placements {
 		pat := clip.pattern
 		if clip.start < expressive || len(pat.expression) != 0 && clip.start < last {
@@ -81,19 +103,28 @@ controller_points :: proc(
 		last = max(last, clip.end)
 		if len(pat.expression) == 0 {continue}
 		expressive = clip.end
-		base := used
+		base := len(points)
 		for e in pat.expression {
 			if !model.valid_expression(e) ||
 			   e.tick > pat.length {return nil, "Invalid MIDI expression"}
-			points[used] = {
-				model.frame(clip.start + e.tick, model.clock(p), rate),
-				model.expression_order(e.phase),
-				used,
-				expression_message(e.kind, e.value, channel),
+			f := model.frame(clip.start + e.tick, model.clock(p), rate)
+			ord := model.expression_order(e.phase)
+			cc, is_cc := expression_cc(e.kind)
+			if is_cc && fan_count > 1 && model.cc_should_fanout(p, track, cc) {
+				for ch1 in fan_channels[:fan_count] {
+					append(
+						&points,
+						Controller_Point{f, ord, len(points), expression_message(e.kind, e.value, ch1 - 1)},
+					)
+				}
+			} else {
+				append(
+					&points,
+					Controller_Point{f, ord, len(points), expression_message(e.kind, e.value, channel)},
+				)
 			}
-			used += 1
 		}
-		run := points[base:used]
+		run := points[base:]
 		slice.sort_by(run, proc(a, b: Controller_Point) -> bool {
 			if a.frame != b.frame {return a.frame < b.frame}
 			if a.order != b.order {return a.order < b.order}
@@ -107,10 +138,9 @@ controller_points :: proc(
 		for &e in run {
 			if e.frame == start && e.order == 0 || e.frame == end && e.order == 4 {e.order = 2}
 		}
-		points[used] = {end, 2, used, 0}
-		used += 1
+		append(&points, Controller_Point{end, 2, len(points), 0})
 	}
-	return points[:used], ""
+	return points[:], ""
 }
 
 @(private)
@@ -161,7 +191,7 @@ expressive_score :: proc(sorted: []Event, gestures: []Controller_Point) -> []Eve
 			}
 		} else {
 			observe_controller(&resets, e.msg)
-			append(&out, Event{offset = e.frame, channel = channel, midi = e.msg})
+			append(&out, Event{offset = e.frame, channel = int(e.msg & 15), midi = e.msg})
 		}
 	}
 	return out[:]

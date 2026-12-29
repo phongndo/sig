@@ -11,7 +11,7 @@ import s "vendor:sdl3"
 
 Editor :: struct {
 	takes:                                       Take_Group,
-	blend_rows:                                  [model.MAX_CLIPS]u16,
+	blend_rows:                                  [dynamic]u16,
 	writes:                                      Editor_Writes,
 	file_target:                                 File_Target,
 	automation:                                  Automation,

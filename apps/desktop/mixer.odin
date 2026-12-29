@@ -2,17 +2,24 @@ package main
 
 import "../../src/audio"
 import "../../src/model"
+import pref "../../src/preferences"
 import "core:fmt"
 import "core:math"
 
 @(private = "file")
-MIXER_MASTER_RESERVE :: 184
+MIXER_MASTER_RESERVE :: 178
 @(private = "file")
-MIXER_MASTER_W :: 166
+MIXER_MASTER_W :: 160
 @(private = "file")
-MIXER_MIN_STEP :: 130
+MIXER_COMPACT_STEP :: 56
 @(private = "file")
-MIXER_MAX_STEP :: 290
+MIXER_MIN_STEP :: 104
+@(private = "file")
+MIXER_MAX_STEP :: 148
+@(private = "file")
+MIXER_WIDE_MIN_STEP :: 130
+@(private = "file")
+MIXER_WIDE_MAX_STEP :: 176
 
 Mixer_Layout :: struct {
 	y, h:               int,
@@ -51,16 +58,28 @@ Mixer_Strip_Parts :: struct {
 }
 
 // Leave a fixed output selector below the gain readout on every strip.
-mixer_layout :: proc(c_w, split, bottom, track_count, first_track: int) -> Mixer_Layout {
+mixer_layout :: proc(
+	c_w, split, bottom, track_count, first_track: int,
+	density: pref.Mixer_Density = .Normal,
+) -> Mixer_Layout {
 	y := split + 52
 	h := max(180, bottom - y - 8)
 	fader_top := y + 110
 	fader_len := max(1, h - 178)
-	area_w := max(MIXER_MIN_STEP, c_w - SIDE - MIXER_MASTER_RESERVE)
-	visible := max(1, area_w / MIXER_MIN_STEP)
+	min_step, max_step := MIXER_MIN_STEP, MIXER_MAX_STEP
+	switch density {
+	case .Compact:
+		min_step, max_step = MIXER_COMPACT_STEP, MIXER_COMPACT_STEP + 6
+	case .Normal:
+		min_step, max_step = MIXER_MIN_STEP, MIXER_MAX_STEP
+	case .Wide:
+		min_step, max_step = MIXER_WIDE_MIN_STEP, MIXER_WIDE_MAX_STEP
+	}
+	area_w := max(min_step, c_w - SIDE - MIXER_MASTER_RESERVE)
+	visible := max(1, area_w / min_step)
 	shown_denom := min(visible, max(1, track_count))
-	step := min(MIXER_MAX_STEP, area_w / shown_denom)
-	strip_w := max(60, step - 6)
+	step := clamp(area_w / shown_denom, min_step, max_step)
+	strip_w := max(48, step - 4)
 	first := clamp(first_track, 0, max(0, track_count - visible))
 	count := min(max(0, track_count - first), visible)
 	master_x := c_w - MIXER_MASTER_W - 8
@@ -90,26 +109,28 @@ mixer_strip_parts :: proc(ml: Mixer_Layout, col: int) -> Mixer_Strip_Parts {
 	top := ml.fader_top
 	length := ml.fader_len
 	bot := top + length
+	compact := sw < 92
 
-	mw := 7 if sw >= 170 else 6
+	mw := 4 if compact else (7 if sw >= 150 else 6)
 	meters_w := mw * 2 + 2
-	scale_w := 26
-	cap_w := 34 if sw >= 165 else 28
-	gap := clamp((sw - meters_w - scale_w - cap_w - 20) / 3, 5, 16)
-	inner_w := meters_w + gap + scale_w + gap + cap_w
-	left_x := sx + (sw - inner_w) / 2
+	scale_w := 0 if compact else 24
+	cap_w := 20 if compact else (30 if sw >= 140 else 24)
+	gap := 4 if compact else clamp((sw - meters_w - scale_w - cap_w - 16) / 3, 4, 12)
+	inner_w := meters_w + gap + scale_w + (gap if scale_w > 0 else 0) + cap_w
+	left_x := sx + max(3, (sw - inner_w) / 2)
 	meter_x := left_x
 	scale_x := meter_x + meters_w + gap
-	fader_x := scale_x + scale_w + gap + cap_w / 2
+	fader_x := (scale_x + scale_w + gap if scale_w > 0 else meter_x + meters_w + gap) + cap_w / 2
 
-	pan_x := sx + 15
-	pan_w := max(1, ml.step - 36)
+	pan_x := sx + (5 if compact else 8)
+	pan_w := max(1, sw - (10 if compact else 16))
 	btn_y := y + 40
-	mute := Box{sx + 6, btn_y, 20, 20}
-	solo := Box{sx + 28, btn_y, 20, 20}
-	listen := Box{sx + 50, btn_y, 20, 20}
-	pan_read_w := min(44, sw - 80)
-	pan_read := Box{sx + sw - 6 - pan_read_w, btn_y, pan_read_w, 20}
+	btn_w := max(14, (sw - 8) / 3 - 1) if compact else 18
+	mute := Box{sx + 4, btn_y, btn_w, 20}
+	solo := Box{mute.x + btn_w + 1, btn_y, btn_w, 20}
+	listen := Box{solo.x + btn_w + 1, btn_y, btn_w, 20}
+	pan_read_w := 0 if compact else max(22, min(38, sw - (listen.x + listen.w - sx) - 6))
+	pan_read := Box{sx + sw - 4 - pan_read_w, btn_y, pan_read_w, 20}
 
 	return {
 		strip = {sx, y, sw, ml.h},
@@ -129,8 +150,8 @@ mixer_strip_parts :: proc(ml: Mixer_Layout, col: int) -> Mixer_Strip_Parts {
 		fader_x = fader_x,
 		cap_w = cap_w,
 		fader_hit = {sx, top - 12, sw, length + 24},
-		readout = {sx + 7, bot + 16, sw - 14, 21},
-		output = {sx + 6, y + ml.h - 27, sw - 12, 22},
+		readout = {sx + 4, bot + 16, sw - 8, 21},
+		output = {sx + 4, y + ml.h - 27, sw - 8, 22},
 	}
 }
 
@@ -177,6 +198,7 @@ mixer_geometry :: proc(c: ^Canvas, e: ^Editor, l: Layout) -> (Mixer_Layout, Box,
 		l.bottom,
 		len(e.current.project.tracks),
 		e.mix.first,
+		e.settings.current.mixer_density,
 	)
 	panel_w := reserve if wide else min(360, width)
 	return ml, Box{c.w - panel_w, ml.y, panel_w - 6, ml.h}, wide
@@ -187,6 +209,16 @@ mixer_bar :: proc(c: ^Canvas, e: ^Editor, ml: Mixer_Layout, a: ^Action) -> bool 
 	right := c.w - 60
 	if right - SIDE - c.tab_end < 146 {return false}
 	count := len(e.current.project.tracks)
+	// Density switcher pill (Compact / Normal / Wide) for orchestral multi-channel visibility.
+	if right - SIDE - c.tab_end >= 230 {
+		dens := e.settings.current.mixer_density
+		dlabel := "Compact" if dens == .Compact else ("Wide" if dens == .Wide else "Normal")
+		db := Box{right - 224, 3, 76, 26}
+		hot := over(c, db)
+		frame_box(c, db, c.theme.hover if hot else c.theme.strip, c.theme.accent if hot else c.theme.rule)
+		label(c, db, dlabel, c.theme.accent if dens == .Compact || hot else c.theme.dim, .Small, true)
+		if hot {a^ = mix_button(.Density)}
+	}
 	if count > ml.visible {
 		mixer_pager(c, e, ml, {right - 140, 3, 140, 26}, a)
 	} else {
@@ -481,9 +513,11 @@ mixer :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		)
 		fill(c, {sbox.x, sbox.y, sbox.w, 2}, col_ink)
 
+		compact_strip := sbox.w < 80
 		// Channel header: click to focus track, quiet index + track name.
 		header := parts.header
-		header.w -= 39
+		fx_w := 22 if compact_strip else 30
+		header.w -= fx_w + 6
 		if over(c, header) {
 			fill(c, header, c.theme.focus)
 			a^ = {
@@ -491,25 +525,35 @@ mixer :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 				row = i,
 			}
 		}
-		label(
-			c,
-			{sbox.x + 7, sbox.y + 5, 19, 26},
-			fmt.tprintf("%02d", i + 1),
-			c.theme.accent if selected else c.theme.soft,
-			.Small,
-		)
-		fitted_label(
-			c,
-			{sbox.x + 26, sbox.y + 5, sbox.w - 68, 26},
-			t.name,
-			c.theme.fg if audible else c.theme.soft,
-			.Bold,
-		)
+		if compact_strip {
+			fitted_label(
+				c,
+				{sbox.x + 3, sbox.y + 5, sbox.w - fx_w - 7, 26},
+				fmt.tprintf("%d %s", i + 1, t.name),
+				c.theme.fg if audible else c.theme.soft,
+				.Small,
+			)
+		} else {
+			label(
+				c,
+				{sbox.x + 7, sbox.y + 5, 19, 26},
+				fmt.tprintf("%02d", i + 1),
+				c.theme.accent if selected else c.theme.soft,
+				.Small,
+			)
+			fitted_label(
+				c,
+				{sbox.x + 26, sbox.y + 5, sbox.w - 68, 26},
+				t.name,
+				c.theme.fg if audible else c.theme.soft,
+				.Bold,
+			)
+		}
 		mixer_inspect(
 			c,
 			e,
 			i,
-			{sbox.x + sbox.w - 37, sbox.y + 6, 30, 22},
+			{sbox.x + sbox.w - fx_w - 4, sbox.y + 6, fx_w, 22},
 			inspect && i == channel.row,
 			a,
 		)
@@ -536,12 +580,14 @@ mixer :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		gain, gain_on, dragging_fader := strip_reading(e, i, false)
 		pan_col: u32 =
 			c.theme.accent if dragging_pan || pan_on else (c.theme.soft if pan == 0 else c.theme.dim)
-		automation_readout(c, a, parts.pan_read, i, true, pan_on, dragging_pan)
-		// Pin the L/R suffix and the units column during a sweep.
-		value_box := parts.pan_read
-		value_box.w -= (value_box.w - 31) / 2
-		if pan ==
-		   0 {label(c, parts.pan_read, "C", pan_col, .Small, true)} else {figures(c, value_box, pan_text(pan), pan_col)}
+		if parts.pan_read.w > 0 {
+			automation_readout(c, a, parts.pan_read, i, true, pan_on, dragging_pan)
+			// Pin the L/R suffix and the units column during a sweep.
+			value_box := parts.pan_read
+			value_box.w -= (value_box.w - 31) / 2
+			if pan ==
+			   0 {label(c, parts.pan_read, "C", pan_col, .Small, true)} else {figures(c, value_box, pan_text(pan), pan_col)}
+		}
 
 		// Precision bipolar pan slider with center detent.
 		pb := parts.pan_bar

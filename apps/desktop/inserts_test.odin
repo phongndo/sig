@@ -56,7 +56,7 @@ mixer_insert_edits_and_undo :: proc(t: ^testing.T) {
 	dispatch(e, {op = .Undo})
 	testing.expect(t, !e.current.project.effects[0].bypassed)
 	dispatch(e, mix_button(.Inspect, -1))
-	dispatch(e, mix_button(.Insert, 5))
+	dispatch(e, mix_button(.Insert, 3))
 	dispatch(e, mix_button(.Insert, 0))
 	p = e.current.project
 	if !testing.expect(t, len(p.effects) == 3 && !e.error, string(e.hint[:e.hint_size])) {return}
@@ -74,13 +74,13 @@ mixer_insert_edits_and_undo :: proc(t: ^testing.T) {
 	dispatch(e, mix_button(.Inspect, 0))
 	mix_page(&e.mix, .Add)
 	ch := mix_channel(e)
-	add, _, enabled, _ := mix_choice(e, &ch, 5)
+	add, _, enabled, _ := mix_choice(e, &ch, 3)
 	if !testing.expect(t, enabled) {return}
 	dispatch(e, add)
 	if !testing.expect(t, !e.error && e.current.plan != nil, string(e.hint[:e.hint_size])) {return}
 	testing.expect(t, e.current.plan.latency == 384 && e.current.plan.frames == end)
 	mix_page(&e.mix, .Add)
-	_, _, enabled, _ = mix_choice(e, &ch, 5)
+	_, _, enabled, _ = mix_choice(e, &ch, 3)
 	testing.expect(t, !enabled)
 	dispatch(e, {op = .Undo})
 	testing.expect_value(t, e.current.plan.latency, 192)
@@ -191,7 +191,7 @@ mixer_playback_snapshot_handoff :: proc(t: ^testing.T) {
 	dispatch(e, mix_button(.Inspect, 0))
 	dispatch(e, mix_button(.Insert, 1))
 	dispatch(e, mix_button(.Inspect, -1))
-	dispatch(e, mix_button(.Insert, 5))
+	dispatch(e, mix_button(.Insert, 3))
 	active := e.current
 	if !testing.expect(t, active.plan != nil && active.plan.latency > 0 && !e.error) {return}
 	a: vm.Arena

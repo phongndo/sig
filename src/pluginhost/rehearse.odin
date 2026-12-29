@@ -3,6 +3,8 @@ package pluginhost
 import "../audio"
 import clap "../claphost"
 import "../model"
+import "core:math"
+import "core:strconv"
 
 // A rehearsal consumes a private event sequence, one block at a time.
 // Project notes retain their unique gate IDs throughout the pass.
@@ -74,8 +76,9 @@ lane_events :: proc(
 		if total > MAX_NOTES {return nil, "MIDI lane exceeds 32768 notes including repeats"}
 	}
 	if total == 0 {return nil, "No unmuted notes on this MIDI lane"}
-	events := make([]Event, 2 * total)
+	events := make([dynamic]Event, 0, 2 * total + 16)
 	id := 0
+	last_art := ""
 	for clip in p.clips {
 		if clip.muted || clip.track != track {continue}
 		pi := model.index(p.patterns, clip.pattern)
@@ -91,33 +94,90 @@ lane_events :: proc(
 			   note.key > 127 ||
 			   note.velocity < 1 ||
 			   note.velocity > 127 {return nil, "Invalid MIDI note"}
-			events[2 * id] = {
-				offset   = on,
-				note_id  = id,
-				key      = note.key,
-				velocity = note.velocity,
-				channel  = channel,
+			// Apply track + per-articulation negative/positive delay, channel, and keyswitch!
+			delay_ms := model.note_delay_ms(p, p.tracks[ti], note.articulation)
+			shift := int(math.round(delay_ms * f64(rate) / 1000.0))
+			note_ch := model.note_midi_channel(p, p.tracks[ti], note.articulation) - 1
+			if art, has_art := model.find_articulation(p, track, note.articulation);
+			   has_art && art.keyswitch >= 0 && note.articulation != last_art {
+				ks_on := on + shift - 1
+				ks_off := on + shift
+				append(
+					&events,
+					Event{offset = ks_on, note_id = 1_000_000 + id, key = art.keyswitch, velocity = 100, channel = note_ch},
+				)
+				append(
+					&events,
+					Event{offset = ks_off, note_id = 1_000_000 + id, key = art.keyswitch, channel = note_ch},
+				)
+				last_art = note.articulation
 			}
-			events[2 * id + 1] = {
-				offset  = off,
-				channel = channel,
-				note_id = id,
-				key     = note.key,
-			}
+			append(
+				&events,
+				Event {
+					offset   = on + shift,
+					note_id  = id,
+					key      = note.key,
+					velocity = note.velocity,
+					channel  = note_ch,
+				},
+			)
+			append(
+				&events,
+				Event {
+					offset  = off + shift,
+					channel = note_ch,
+					note_id = id,
+					key     = note.key,
+				},
+			)
 			id += 1
 		}
 	}
-	if why := sort_events(events); why != "" {return nil, why}
+	// Apply automatic lead compensation if negative delays shift any event before frame 0.
+	lead := 0
+	for ev in events {
+		if ev.offset < 0 {lead = max(lead, -ev.offset)}
+	}
+	if lead > 0 {
+		for &ev in events {ev.offset += lead}
+		length^ += lead
+	}
+	// Emit initial MIDI CC macro values (with automatic CC fan-out across all articulation channels).
+	fan_channels: [16]int
+	fan_count := model.track_channels(p, p.tracks[ti], &fan_channels)
+	for m in p.macros {
+		for tgt in m.targets {
+			if tgt.kind != "midi.cc" || tgt.track != track {continue}
+			cc, ok := strconv.parse_int(tgt.target, 10)
+			if !ok || cc < 0 || cc > 127 {continue}
+			val := clamp(int(math.round(model.eval_macro_target(m.value, tgt))), 0, 127)
+			if fan_count > 1 && model.cc_should_fanout(p, track, cc) {
+				for ch1 in fan_channels[:fan_count] {
+					msg := u32(0xb0) | u32(ch1 - 1) | (u32(cc) << 8) | (u32(val) << 16)
+					append(&events, Event{offset = 0, channel = ch1 - 1, midi = msg})
+				}
+			} else {
+				msg := u32(0xb0) | u32(channel) | (u32(cc) << 8) | (u32(val) << 16)
+				append(&events, Event{offset = 0, channel = channel, midi = msg})
+			}
+		}
+	}
+	ev_slice := events[:]
+	if why := sort_events(ev_slice); why != "" {return nil, why}
 	if gestures != 0 {
 		points, why := controller_points(p, track, rate, lane[:], channel, gestures)
 		if why != "" {return nil, why}
-		events = expressive_score(events, points)
+		if lead > 0 {
+			for &pt in points {pt.frame += lead}
+		}
+		ev_slice = expressive_score(ev_slice, points)
 	}
-	for i in SCORE_PACKET ..< len(events) {
-		if events[i].offset ==
-		   events[i - SCORE_PACKET].offset {return nil, "More than 448 MIDI events at one frame"}
+	for i in SCORE_PACKET ..< len(ev_slice) {
+		if ev_slice[i].offset ==
+		   ev_slice[i - SCORE_PACKET].offset {return nil, "More than 448 MIDI events at one frame"}
 	}
-	return events, ""
+	return ev_slice, ""
 }
 
 // Called on an already validated project, before loading third-party code.
@@ -151,7 +211,11 @@ plan_rehearsal :: proc(
 		return nil, "MIDI lane through its last unmuted clip exceeds 10 minutes"
 	}
 	q.events = events
-	q.held = make([]bool, len(events) / 2)
+	max_id := 0
+	for e in events {
+		if e.midi == 0 && e.note_id < 1_000_000 {max_id = max(max_id, e.note_id + 1)}
+	}
+	q.held = make([]bool, max(1, max_id))
 	active: [128]int
 	for e in events {
 		if e.midi != 0 {continue}
@@ -172,8 +236,12 @@ check_rehearsal :: proc(q: ^Rehearsal, inst: ^Instance) -> string {
 	if !inst.info.has_note_input {return "Select a playable instrument"}
 	// A score names an exact channel. Do not use the keyboard fallback
 	// that folds inputs outside a VST3 bus onto its first channel.
-	if p := inst.vst_instance; p != nil && q.events[0].channel >= p.note_channels {
-		return "Instrument does not support this track’s MIDI channel"
+	if p := inst.vst_instance; p != nil {
+		for e in q.events {
+			if e.channel >= p.note_channels {
+				return "Instrument does not support this track’s MIDI channel"
+			}
+		}
 	}
 	if p := inst.clap_instance;
 	   p != nil && q.overlap && p.ports.note_dialect == clap.NOTE_DIALECT_MIDI {
@@ -206,7 +274,7 @@ release_rehearsal :: proc(s: ^Listener) -> string {
 	offs: [MAX_BLOCK_EVENTS]Event
 	n := 0
 	for e in q.events[:q.next] {
-		if e.velocity == 0 || !q.held[e.note_id] {continue}
+		if e.velocity == 0 || e.note_id < 0 || e.note_id >= len(q.held) || !q.held[e.note_id] {continue}
 		q.held[e.note_id] = false
 		offs[n] = {
 			note_id = e.note_id,

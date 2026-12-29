@@ -222,7 +222,8 @@ wheel_edit_budget :: proc(t: ^testing.T) {
 		len(cmds) == 0 && why == "Too many wheel movements for one edit · Keep fewer bars",
 	)
 	// A one-bar window still fits. Only the retained moves count.
-	events := []model.Expression_Event{{}}
+	events := make([]model.Expression_Event, model.MAX_EXPRESSION_EVENTS - model.BAR)
+	defer delete(events)
 	p.patterns = []model.Pattern{{id = "p", expression = events}}
 	plan, err := take_wheels(&take, &p, 0, model.BAR, false)
 	testing.expect(t, err == "" && len(plan.points) == model.BAR)

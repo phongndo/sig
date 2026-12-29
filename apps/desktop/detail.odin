@@ -61,14 +61,19 @@ detail :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	if e.view == .Roll {roll_toolbar(c, e, l, a); y += 34}
 	fill(c, {SIDE, y + 48, c.w - SIDE, 30}, c.theme.bg)
 	if e.view == .Roll {
-		guides := Box{SIDE + 12, y + 52, 94, 22}
+		guides := Box{SIDE + 12, y + 52, 114, 22}
 		if over(c, guides) {fill(c, guides, c.theme.focus); a^ = {
 				op = .Guides,
 			}}
+		gmode := e.settings.current.guide_mode
+		gtext := "Guides: Off"
+		if !e.hide_guides {
+			gtext = "Guides: Song" if gmode == .Arrangement else "Guides: Pattern"
+		}
 		label(
 			c,
 			guides,
-			"Guides off" if e.hide_guides else "Guides on",
+			gtext,
 			c.theme.dim if e.hide_guides else c.theme.accent,
 			.Caption,
 			true,
@@ -425,12 +430,35 @@ piano :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 }
 
 
-// Reference notes use absolute arrangement time. Their hit boxes never
-// intercept clicks and the velocity lane stays exclusive to the active sound.
+// Strict pattern isolation by default (Guide_Mode.Off).
+// In .Pattern mode, only sibling sounds inside the SAME pattern are drawn as
+// ghost notes — notes from Pattern 1 NEVER bleed into Pattern 2.
+// In .Arrangement mode (opt-in), overlapping clips in arrangement time are drawn.
 guides :: proc(c: ^Canvas, e: ^Editor, l: Layout, rows: Row_Window) {
+	if e.hide_guides || e.settings.current.guide_mode == .Off {return}
 	p := e.current.project
 	g := &e.grid
+	if g.pattern == nil || g.clip == nil {return}
 	view := roll_window(e)
+	if e.settings.current.guide_mode == .Pattern {
+		start, last := visible_ticks(view)
+		count := 0
+		col := tint(c.theme.focus, c.theme.dim, 36)
+		for note in g.pattern.notes {
+			if note.sample == p.samples[g.row].id {continue}
+			at := note.tick
+			end := at + (note.duration if note.duration > 0 else STEP)
+			row := 127 - note.key
+			if end <= start || at >= last || row < rows.first || row >= rows.end {continue}
+			x := LEFT + max(0, time_x(view, at, c.w - LEFT - PAD))
+			y := row_y(rows, row)
+			right := LEFT + min(c.w - LEFT - PAD, time_x(view, end, c.w - LEFT - PAD))
+			if right > x + 2 {fill(c, {x + 1, y + l.height / 2 - 2, right - x - 2, 4}, col)}
+			count += 1
+			if count >= 1024 {return}
+		}
+		return
+	}
 	view.first += f64(g.clip.tick)
 	start, last := visible_ticks(view)
 	count := 0

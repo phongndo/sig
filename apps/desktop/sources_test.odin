@@ -47,8 +47,8 @@ composer_instrument_gesture :: proc(t: ^testing.T) {
 
 	ch := mix_channel(&e)
 	e.mix.page = .Add
-	_, _, enabled, _ := mix_choice(&e, &ch, 4)
-	testing.expect(t, !enabled && impulse_count(p) == 0)
+	_, _, enabled, _ := mix_choice(&e, &ch, 1)
+	testing.expect(t, enabled && impulse_count(p) == 0) // Unified Convolver always available with built-in IR presets
 	e.mix.page = .Impulse
 	_, _, enabled, _ = mix_choice(&e, &ch, 0)
 	testing.expect(t, !enabled)

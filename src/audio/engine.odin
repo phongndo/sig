@@ -317,7 +317,7 @@ process :: proc "contextless" (plan: ^Plan, cursor: ^Cursor, output: [][2]f32, l
 }
 
 METER_TRACKS :: 256
-TILE :: 64
+TILE :: 32
 
 @(private)
 Mix_Preview :: struct {

@@ -26,6 +26,30 @@ WHEEL_GLIDES := [Wheel_Glide]string {
 	.Off    = "off",
 }
 
+Mixer_Density :: enum u8 {
+	Normal,
+	Compact,
+	Wide,
+}
+@(private, rodata)
+MIXER_DENSITIES := [Mixer_Density]string {
+	.Normal  = "normal",
+	.Compact = "compact",
+	.Wide    = "wide",
+}
+
+Guide_Mode :: enum u8 {
+	Off,
+	Pattern,
+	Arrangement,
+}
+@(private, rodata)
+GUIDE_MODES := [Guide_Mode]string {
+	.Off         = "off",
+	.Pattern     = "pattern",
+	.Arrangement = "arrangement",
+}
+
 // One second in either direction at the desktop capture rate.
 MAX_RECORDING_OFFSET :: 48_000
 Settings :: struct {
@@ -34,6 +58,8 @@ Settings :: struct {
 	recording_count_in_bars:        int,
 	recording_offset_frames:        int,
 	follow_playhead, show_guides:   bool,
+	guide_mode:                     Guide_Mode,
+	mixer_density:                  Mixer_Density,
 	new_velocity:                   int,
 	clip_snap:                      [4]byte,
 	wheel_glide:                    Wheel_Glide,
@@ -53,6 +79,8 @@ SETTING_KEYS :: [?]string {
 	"preview_gain_db",
 	"follow_playhead",
 	"show_guides",
+	"guide_mode",
+	"mixer_density",
 	"new_velocity",
 	"clip_snap",
 	"wheel_glide",
@@ -68,7 +96,9 @@ settings_default :: proc() -> Settings {
 	return {
 		buffer_frames = 256,
 		preview_gain_db = -6,
-		show_guides = true,
+		show_guides = false,
+		guide_mode = .Off,
+		mixer_density = .Normal,
 		new_velocity = 108,
 		clip_snap = {'b', 'e', 'a', 't'},
 		on_launch = {'r', 'e', 's', 'u', 'm', 'e', 0, 0, 0},
@@ -111,6 +141,10 @@ get :: proc(s: ^Settings, key: string) -> string {
 		return "true" if s.follow_playhead else "false"
 	case "wheel_glide":
 		return WHEEL_GLIDES[s.wheel_glide]
+	case "mixer_density":
+		return MIXER_DENSITIES[s.mixer_density]
+	case "guide_mode":
+		return GUIDE_MODES[s.guide_mode]
 	case "show_guides":
 		return "true" if s.show_guides else "false"
 	}
@@ -126,6 +160,22 @@ setting_text :: proc(s: ^Settings, key, value: string) -> string {
 			if value == name {s.wheel_glide = mode; return ""}
 		}
 		return "wheel_glide must be normal, short or off"
+	}
+	if key == "mixer_density" {
+		for name, mode in MIXER_DENSITIES {
+			if value == name {s.mixer_density = mode; return ""}
+		}
+		return "mixer_density must be normal, compact or wide"
+	}
+	if key == "guide_mode" {
+		for name, mode in GUIDE_MODES {
+			if value == name {
+				s.guide_mode = mode
+				s.show_guides = mode != .Off
+				return ""
+			}
+		}
+		return "guide_mode must be off, pattern or arrangement"
 	}
 	buf := text_field(s, key)
 	if len(buf) == 0 {return "unknown setting"}
@@ -211,8 +261,12 @@ change_settings :: proc(s: ^Settings, changes: []Setting_Change) -> string {
 			if err := setting_number(&draft, c.key, n); err != "" {return err}
 		case "follow_playhead", "show_guides":
 			if value != "true" && value != "false" {return "expected true or false"}
-			if c.key ==
-			   "follow_playhead" {draft.follow_playhead = value == "true"} else {draft.show_guides = value == "true"}
+			if c.key == "follow_playhead" {
+				draft.follow_playhead = value == "true"
+			} else {
+				draft.show_guides = value == "true"
+				draft.guide_mode = .Pattern if draft.show_guides else .Off
+			}
 		case:
 			if err := setting_text(&draft, c.key, value); err != "" {return err}
 		}
@@ -274,7 +328,10 @@ settings_decode :: proc(data: []byte) -> (Settings, string) {
 		case "show_guides", "follow_playhead":
 			enabled, valid := value.(bool)
 			if !valid {return settings_default(), "expected a JSON boolean"}
-			if key == "show_guides" {s.show_guides = enabled} else {s.follow_playhead = enabled}
+			if key == "show_guides" {
+				s.show_guides = enabled
+				if !enabled {s.guide_mode = .Off} else if s.guide_mode == .Off {s.guide_mode = .Pattern}
+			} else {s.follow_playhead = enabled}
 		case:
 			text, valid := value.(string)
 			if !valid {return settings_default(), "expected a JSON string"}
@@ -383,6 +440,8 @@ patch_settings_at :: proc(
 	// and Lua exports still include all settings.
 	obj := settings_object(&s)
 	if s.wheel_glide == .Normal {delete_key(&obj, "wheel_glide")}
+	if s.mixer_density == .Normal {delete_key(&obj, "mixer_density")}
+	if s.guide_mode == .Off {delete_key(&obj, "guide_mode")}
 	if get(&s, "on_launch") == "resume" {delete_key(&obj, "on_launch")}
 	if s.recording_count_in_bars == 0 {delete_key(&obj, "recording_count_in_bars")}
 	if s.recording_offset_frames == 0 {delete_key(&obj, "recording_offset_frames")}

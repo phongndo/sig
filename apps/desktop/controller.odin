@@ -155,6 +155,7 @@ present :: proc(e: ^Editor, slot: ^Snapshot, force: bool, armed: ^Snapshot = nil
 }
 
 close_editor :: proc(e: ^Editor) {
+	delete(e.blend_rows)
 	// Must follow device_uninit, which joins the consumer.
 	finish_edits(e)
 	measurement_close(e)
@@ -596,7 +597,17 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		end_typing(e)
 		keep_take(e)
 	case .Guides:
-		e.hide_guides = !e.hide_guides
+		// Cycle Off -> Pattern (same-pattern ghosts only) -> Arrangement (opt-in cross-pattern) -> Off.
+		if e.hide_guides || e.settings.current.guide_mode == .Off {
+			e.settings.current.guide_mode = .Pattern
+			e.hide_guides = false
+		} else if e.settings.current.guide_mode == .Pattern {
+			e.settings.current.guide_mode = .Arrangement
+			e.hide_guides = false
+		} else {
+			e.settings.current.guide_mode = .Off
+			e.hide_guides = true
+		}
 	case .Recent:
 		if recent_available(e) {starter_open(e, .Recent)}
 	case .Templates:
@@ -968,7 +979,11 @@ switch_project :: proc(e: ^Editor, path: string, create: bool) -> bool {
 		return false
 	}
 	midi_reset(e)
-	if e.settings.loaded {e.hide_guides = !e.settings.current.show_guides}
+	if e.settings.loaded {
+		e.hide_guides = !e.settings.current.show_guides
+	} else {
+		e.hide_guides = true
+	}
 	e.settings.initialized = false
 	listen_clear(e)
 	browser_reset(e)

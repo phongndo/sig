@@ -1,7 +1,9 @@
 package main
 
+import "../../src/audio"
 import "../../src/model"
 import "core:fmt"
+import "core:math"
 
 @(private)
 mix_button :: proc(op: Mix_Op, row := 0, col := 0) -> Action {
@@ -15,6 +17,8 @@ mix_title :: proc(p: ^model.Project, fx: ^model.Effect) -> string {
 		return "Compressor"
 	case "limiter":
 		return "Limiter"
+	case "eq":
+		return "EQ"
 	case "convolver":
 		switch fx.asset {
 		case ":studio":
@@ -81,7 +85,8 @@ mix_channel_view :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, a: 
 		label(c, {right - 110, b.y, 104, 24}, "POST-MIX", c.theme.soft, .Small, true)
 	}
 	y := b.y + 24
-	for i in 0 ..< model.MAX_TRACK_EFFECTS {
+	visible_slots := clamp(ch.count + 1, 4, min(6, model.MAX_TRACK_EFFECTS))
+	for i in 0 ..< visible_slots {
 		box := Box{b.x, y, b.w, row - 1}
 		fill(c, box, c.theme.strip)
 		if i < ch.count {
@@ -165,6 +170,9 @@ mix_channel_view :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, a: 
 	icon(c, {b.x + main.w - 26, y, 24, row}, .Down, c.theme.dim)
 	mix_control(c, e, {right - 82, y, 82, row}, "", .Output_Level, ch.row, 0, a)
 	y += row
+	// Native per-track negative/positive delay (-500..+500 ms) right in the channel inspector.
+	mix_control(c, e, {b.x, y + 1, b.w, row - 1}, "Track delay", .Track_Delay, ch.row, 0, a)
+	y += row
 	fill(c, {b.x, y, b.w, 1}, c.theme.rule)
 	mix_section(c, {b.x, y + 1, b.w, 24}, "SENDS")
 	r := mixer_rows(m, {b.x, y + 26, b.w, b.y + b.h - y - 26}, row, ch.send_count)
@@ -216,7 +224,7 @@ mix_inspector :: proc(c: ^Canvas, e: ^Editor, panel: Box, ch: ^Mixer_Channel, a:
 		return
 	}
 	if tool(c, {b.x, b.y, 28, 30}, .Left) {
-		back := Mixer_Page.Add if m.page == .Impulse else Mixer_Page.Channel
+		back := Mixer_Page.Effect if (m.page == .Impulse && index >= 0) else Mixer_Page.Channel
 		a^ = mix_button(.Page, int(back))
 	}
 	body := Box{b.x, b.y + 34, b.w, b.h - 34}
@@ -293,6 +301,40 @@ mix_field_name :: proc(name: string) -> string {
 		return "Gain"
 	case "pre_delay_ms":
 		return "Pre-delay"
+	case "ir_start":
+		return "IR Start"
+	case "ir_end":
+		return "IR End"
+	case "fade_in_ms":
+		return "Fade in"
+	case "fade_out_ms":
+		return "Fade out"
+	case "reverse":
+		return "Reverse"
+	case "high_pass_hz":
+		return "HP Filter"
+	case "band1_freq":
+		return "Low Freq"
+	case "band1_gain":
+		return "Low Gain"
+	case "band2_freq":
+		return "Lo-Mid Freq"
+	case "band2_gain":
+		return "Lo-Mid Gain"
+	case "band2_q":
+		return "Lo-Mid Q"
+	case "band3_freq":
+		return "Hi-Mid Freq"
+	case "band3_gain":
+		return "Hi-Mid Gain"
+	case "band3_q":
+		return "Hi-Mid Q"
+	case "band4_freq":
+		return "High Freq"
+	case "band4_gain":
+		return "High Gain"
+	case "output_db":
+		return "Output"
 	case "ceiling_db":
 		return "Ceiling"
 	case "drive_db":
@@ -316,9 +358,11 @@ mix_value_text :: proc(info: model.Parameter_Info, value: f64) -> string {
 		return "Off" if value == 0 else fmt.tprintf("%.0f Hz", value)
 	case ":1":
 		return fmt.tprintf("%.1f : 1", value)
+	case "Q":
+		return fmt.tprintf("Q %.2f", value)
 	case "ms":
-		if value < 1 {return fmt.tprintf("%.2f ms", value)}
-		return fmt.tprintf("%.1f ms", value)
+		if abs(value) < 1 && value != 0 {return fmt.tprintf("%+.2f ms", value) if info.minimum < 0 else fmt.tprintf("%.2f ms", value)}
+		return fmt.tprintf("%+.1f ms", value) if info.minimum < 0 else fmt.tprintf("%.1f ms", value)
 	}
 	return fmt.tprintf("%.1f dB", value)
 }
@@ -373,16 +417,105 @@ mix_control :: proc(
 }
 
 @(private)
+convolver_waveform_view :: proc(c: ^Canvas, e: ^Editor, b: Box, fx: ^model.Effect, a: ^Action) {
+	// Top row: IR preset pills (Studio / Plate / Hall) + Sample picker + Import WAV IR.
+	bar_h :: 24
+	p := e.current.project
+	names := [3]string{"Studio", "Plate", "Hall"}
+	assets := [3]string{":studio", ":plate", ":hall"}
+	btn_w := max(44, (b.w - 16) / 5)
+	for i in 0 ..< 3 {
+		pb := Box{b.x + i * (btn_w + 4), b.y, btn_w, bar_h}
+		active := fx.asset == assets[i]
+		hot := over(c, pb)
+		frame_box(
+			c,
+			pb,
+			c.theme.armed if active else (c.theme.hover if hot else c.theme.strip),
+			c.theme.accent if active || hot else c.theme.rule,
+		)
+		label(c, pb, names[i], c.theme.accent if active else c.theme.fg, .Small, true)
+		if hot {a^ = mix_button(.Set_Asset, i)}
+	}
+	sample_x := b.x + 3 * (btn_w + 4)
+	sample_b := Box{sample_x, b.y, btn_w, bar_h}
+	has_samples := impulse_count(p) > 0
+	is_custom := fx.asset != ":studio" && fx.asset != ":plate" && fx.asset != ":hall"
+	shot := over(c, sample_b) && has_samples
+	frame_box(
+		c,
+		sample_b,
+		c.theme.armed if is_custom else (c.theme.hover if shot else c.theme.strip),
+		c.theme.accent if is_custom || shot else c.theme.rule,
+	)
+	label(c, sample_b, "IR WAV", c.theme.fg if has_samples else c.theme.disabled, .Small, true)
+	if shot {a^ = mix_button(.Page, int(Mixer_Page.Impulse))}
+
+	imp_x := sample_x + btn_w + 4
+	imp_b := Box{imp_x, b.y, max(40, b.x + b.w - imp_x), bar_h}
+	ihot := over(c, imp_b)
+	frame_box(c, imp_b, c.theme.hover if ihot else c.theme.strip, c.theme.accent if ihot else c.theme.rule)
+	label(c, imp_b, "Import", c.theme.accent if ihot else c.theme.fg, .Small, true)
+	if ihot {a^ = mix_button(.Import_IR)}
+
+	// Waveform preview box showing the exact shaped impulse response.
+	wf := Box{b.x, b.y + bar_h + 4, b.w, max(36, b.h - bar_h - 8)}
+	frame_box(c, wf, c.theme.bg, c.theme.rule)
+	shape := audio.Convolver_Shape {
+		ir_start    = model.effect_value(fx, "ir_start"),
+		ir_end      = model.effect_value(fx, "ir_end"),
+		fade_in_ms  = model.effect_value(fx, "fade_in_ms"),
+		fade_out_ms = model.effect_value(fx, "fade_out_ms"),
+		reverse     = model.effect_value(fx, "reverse") >= 0.5,
+	}
+	cache := &e.mix.ir_wave
+	cur_id := mix_id(fx.asset)
+	if !cache.valid || cache.asset != cur_id || cache.shape != shape {
+		peaks, perr := audio.convolver_waveform_peaks(e.root, fx.asset, RATE, shape, len(cache.peaks), context.temp_allocator)
+		cache.asset = cur_id
+		cache.shape = shape
+		cache.peaks = {}
+		if perr == "" && len(peaks) == len(cache.peaks) {
+			copy(cache.peaks[:], peaks)
+			cache.valid = true
+		} else {
+			cache.valid = false
+		}
+	}
+	mid_y := wf.y + wf.h / 2
+	fill(c, {wf.x + 1, mid_y, wf.w - 2, 1}, c.theme.line)
+	if cache.valid && wf.w > 4 {
+		inner_w := wf.w - 4
+		max_h := max(2, (wf.h - 6) / 2)
+		for px in 0 ..< inner_w {
+			bin := px * len(cache.peaks) / inner_w
+			amp := int(math.round(f64(cache.peaks[bin]) * f64(max_h)))
+			if amp < 1 {amp = 1}
+			fill(c, {wf.x + 2 + px, mid_y - amp, 1, amp * 2}, c.theme.accent)
+		}
+	}
+	if shape.reverse {
+		label(c, {wf.x + wf.w - 40, wf.y + 2, 36, 16}, "REV", c.theme.warn, .Small, true)
+	}
+}
+
+@(private)
 mix_effect_view :: proc(c: ^Canvas, e: ^Editor, b: Box, index: int, a: ^Action) {
 	fx := &e.current.project.effects[index]
+	area := b
+	if fx.kind == "convolver" && b.h >= 120 {
+		wf_h := clamp(b.h / 3, 76, 118)
+		convolver_waveform_view(c, e, {b.x, b.y, b.w, wf_h}, fx, a)
+		area = {b.x, b.y + wf_h + 4, b.w, b.h - wf_h - 4}
+	}
 	specs := model.effect_parameters(fx.kind)
 	e.mix.field = clamp(e.mix.field, 0, len(specs) - 1)
-	columns := 2 if b.h < len(specs) * 32 else 1
+	columns := 2 if area.h < len(specs) * 32 else 1
 	rows := (len(specs) + columns - 1) / columns
-	h := min(46, b.h / rows)
-	w := (b.w + 4) / columns
+	h := min(46, area.h / max(1, rows))
+	w := (area.w + 4) / columns
 	for spec, i in specs {
-		box := Box{b.x + (i % columns) * w, b.y + (i / columns) * h, w - 4, h - 3}
+		box := Box{area.x + (i % columns) * w, area.y + (i / columns) * h, w - 4, h - 3}
 		mix_control(c, e, box, mix_field_name(spec.name), .Parameter, index, i, a)
 	}
 }
@@ -397,7 +530,7 @@ mix_choices :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, a: ^Acti
 	asset := m.page == .Impulse
 	count := len(p.tracks) + (1 if output else 0)
 	if asset {count = impulse_count(p)}
-	if add {count = 6}
+	if add {count = 4}
 	h := min(35, max(24, b.h / max(1, min(6, count))))
 	if output && m.count == 0 {m.offset = max(0, m.field - max(1, b.h / h) / 2)}
 	r := mixer_rows(m, b, h, count)
@@ -425,7 +558,7 @@ mix_choices :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, a: ^Acti
 			icon(
 				c,
 				{b.x + d.w - 30, row.y, 26, row.h},
-				.Check if checked else (.Right if add && i == 4 else .Plus),
+				.Check if checked else .Plus,
 				c.theme.accent if checked || hot else c.theme.dim,
 			)
 		}
@@ -459,12 +592,10 @@ mix_choice :: proc(e: ^Editor, ch: ^Mixer_Channel, i: int) -> (Action, string, b
 		if stage.kind == "convolver" {convolvers += 1}
 		if stage.track == ch.id && stage.kind == "limiter" && !stage.bypassed {limiter = true}
 	}
-	add_titles := [6]string {
+	add_titles := [4]string {
 		"Compressor",
-		"Convolver    /    Studio",
-		"Convolver    /    Plate",
-		"Convolver    /    Hall",
-		"Convolver    /    Project impulse",
+		"Convolver",
+		"EQ",
 		"Limiter",
 	}
 	title: string
@@ -473,9 +604,8 @@ mix_choice :: proc(e: ^Editor, ch: ^Mixer_Channel, i: int) -> (Action, string, b
 	checked := false
 	if add {
 		title = add_titles[i]
-		if i > 0 &&
-		   i < 5 {enabled = convolvers < model.MAX_CONVOLVERS && (i != 4 || impulse_count(p) > 0)}
-		if i == 5 {enabled = !limiter}
+		if i == 1 {enabled = convolvers < model.MAX_CONVOLVERS}
+		if i == 3 {enabled = !limiter}
 	} else if asset {
 		// Visible ordinals skip virtual instruments. Actions always carry
 		// the original project row, including for keyboard navigation.

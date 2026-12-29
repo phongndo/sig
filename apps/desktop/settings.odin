@@ -264,6 +264,8 @@ settings_defaults :: proc(e: ^Editor) {
 		st.reconnect_input = e.midi.input.active
 	case .Editing:
 		st.draft.show_guides = d.show_guides
+		st.draft.guide_mode = d.guide_mode
+		st.draft.mixer_density = d.mixer_density
 		st.draft.new_velocity = d.new_velocity
 		st.draft.follow_playhead = d.follow_playhead
 		st.draft.clip_snap = d.clip_snap
@@ -396,6 +398,7 @@ settings_action :: proc(e: ^Editor, a: Action) {
 		settings_change(e, "new_velocity", fmt.tprintf("%d", a.delta))
 	case .Guides:
 		d.show_guides = !d.show_guides
+		d.guide_mode = .Pattern if d.show_guides else .Off
 	case .Follow:
 		d.follow_playhead = !d.follow_playhead
 	case .WheelGlide:

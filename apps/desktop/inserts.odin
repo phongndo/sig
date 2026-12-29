@@ -1,6 +1,8 @@
 package main
 
+import "../../src/audio"
 import "../../src/model"
+import pref "../../src/preferences"
 import "core:fmt"
 import "core:math"
 import s "vendor:sdl3"
@@ -31,6 +33,13 @@ Mixer_Page :: enum {
 	Send,
 }
 
+IR_Wave_Cache :: struct {
+	asset:   Mixer_Id,
+	shape:   audio.Convolver_Shape,
+	peaks:   [128]f32,
+	valid:   bool,
+}
+
 Mixer_State :: struct {
 	choices:                        Route_Choices,
 	first, visible:                 int,
@@ -45,6 +54,7 @@ Mixer_State :: struct {
 	page:                           Mixer_Page,
 	offset, rows, count:            int,
 	field:                          int,
+	ir_wave:                        IR_Wave_Cache,
 }
 
 @(private)
@@ -61,10 +71,14 @@ Mix_Op :: enum {
 	Power,
 	Remove,
 	Move,
+	Set_Asset,
+	Import_IR,
+	Density,
 	Output_Picker,
 	New_Bus,
 	Parallel,
 	Output_Level,
+	Track_Delay,
 	Set_Output,
 	Set_Send,
 	Remove_Send,
@@ -228,13 +242,15 @@ mix_units :: proc(info: model.Parameter_Info, norm: f64) -> f64 {
 	} else if info.minimum > 0 && info.maximum / info.minimum > 10 {
 		raw = info.minimum * math.pow(info.maximum / info.minimum, norm)
 	}
-	if info.name == "detector_hp" && raw < 20 {return 0}
+	if (info.name == "detector_hp" || info.name == "high_pass_hz") && raw < 20 {return 0}
 	step := mix_step(info, raw)
 	return clamp(math.round(raw / step) * step, info.minimum, info.maximum)
 }
 
 @(private)
 SEND_INFO :: model.Parameter_Info{"send", "dB", -120, 0, -12}
+@(private)
+DELAY_INFO :: model.Parameter_Info{"track_delay", "ms", -model.MAX_TRACK_DELAY_MS, model.MAX_TRACK_DELAY_MS, 0}
 
 @(private)
 mix_field :: proc(e: ^Editor, a: Action) -> (info: model.Parameter_Info, value: f64, ok: bool) {
@@ -242,6 +258,10 @@ mix_field :: proc(e: ^Editor, a: Action) -> (info: model.Parameter_Info, value: 
 	if Mix_Op(a.delta) == .Output_Level {
 		if a.row < 0 || a.row >= len(p.tracks) {return {}, 0, false}
 		return {"output", "dB", -120, 0, 0}, p.tracks[a.row].output_gain_db, true
+	}
+	if Mix_Op(a.delta) == .Track_Delay {
+		if a.row < 0 || a.row >= len(p.tracks) {return {}, 0, false}
+		return DELAY_INFO, model.track_delay_ms(p, p.tracks[a.row].id), true
 	}
 	if Mix_Op(a.delta) == .Send_Level {
 		if a.row < 0 || a.row >= len(p.routes) || !p.routes[a.row].send {return {}, 0, false}
@@ -263,13 +283,20 @@ mix_write :: proc(e: ^Editor, a: Action, requested: f64) {
 	if !ok {return}
 	p := e.current.project
 	value = clamp(value, info.minimum, info.maximum)
-	if info.name == "detector_hp" && value < 20 {value = 20 if value > current else 0}
+	if (info.name == "detector_hp" || info.name == "high_pass_hz") && value < 20 {
+		value = 20 if value > current else 0
+	}
 	if abs(current - value) < 1e-10 {return}
 	if info.name == "output" {
 		edit(e, encode(struct {
 				op, track: string,
 				gain_db:   f64,
 			}{"mixer.output_gain", p.tracks[a.row].id, value}))
+	} else if info.name == "track_delay" {
+		edit(e, encode(struct {
+				op, id:   string,
+				delay_ms: f64,
+			}{"track.delay", p.tracks[a.row].id, value}))
 	} else if info.name == "send" {
 		r := p.routes[a.row]
 		edit(e, encode(struct {
@@ -363,22 +390,44 @@ mix_action :: proc(e: ^Editor, a: Action) {
 		}
 	case .Insert:
 		if m.page == .Impulse {
-			if a.row >= 0 &&
-			   a.row < len(p.samples) &&
-			   p.samples[a.row].kind == "" {mix_add(e, &ch, "convolver", p.samples[a.row].id)}
+			if a.row >= 0 && a.row < len(p.samples) && p.samples[a.row].kind == "" {
+				stage_idx := mix_stage(e, &ch)
+				if stage_idx >= 0 && p.effects[stage_idx].kind == "convolver" {
+					edit(e, encode(struct {
+							op, id, asset: string,
+						}{"effect.asset", p.effects[stage_idx].id, p.samples[a.row].id}))
+					mix_page(m, .Effect)
+				} else {
+					mix_add(e, &ch, "convolver", p.samples[a.row].id)
+				}
+			}
 		} else {
 			switch a.row {
 			case 0:
 				mix_add(e, &ch, "compressor", "")
-			case 1, 2, 3:
-				rooms := [3]string{":studio", ":plate", ":hall"}
-				mix_add(e, &ch, "convolver", rooms[a.row - 1])
-			case 4:
-				if impulse_count(p) > 0 {mix_page(m, .Impulse)}
-			case 5:
+			case 1:
+				mix_add(e, &ch, "convolver", ":studio")
+			case 2:
+				mix_add(e, &ch, "eq", "")
+			case 3:
 				mix_add(e, &ch, "limiter", "")
 			}
 		}
+	case .Set_Asset:
+		stage_idx := mix_stage(e, &ch)
+		if stage_idx < 0 || p.effects[stage_idx].kind != "convolver" {return}
+		rooms := [3]string{":studio", ":plate", ":hall"}
+		if a.row >= 0 && a.row < len(rooms) {
+			edit(e, encode(struct {
+					op, id, asset: string,
+				}{"effect.asset", p.effects[stage_idx].id, rooms[a.row]}))
+		}
+	case .Import_IR:
+		// Open WAV import dialog so user can import an IR sample and pick it directly.
+		dispatch(e, {op = .Import})
+	case .Density:
+		e.settings.current.mixer_density = pref.Mixer_Density((int(e.settings.current.mixer_density) + 1) % len(pref.Mixer_Density))
+		m.bank = {}
 	case .Output_Picker:
 		if a.row < 0 || a.row >= len(p.tracks) {return}
 		mix_focus(e, a.row)
@@ -394,16 +443,22 @@ mix_action :: proc(e: ^Editor, a: Action) {
 		if r.send && r.source == ch.id {edit(e, encode(struct {
 					op, track, output: string,
 				}{"mixer.remove_send", r.source, r.destination}))}
-	case .Parameter, .Send_Level, .Output_Level:
+	case .Parameter, .Send_Level, .Output_Level, .Track_Delay:
 	}
 }
 
 mixer_help :: proc(a: Action) -> string {
 	#partial switch Mix_Op(a.delta) {
-	case .Parameter, .Send_Level, .Output_Level:
+	case .Parameter, .Send_Level, .Output_Level, .Track_Delay:
 		return(
 			"Drag up or right to increase    ·    Release to apply    ·    Right click to reset" \
 		)
+	case .Set_Asset:
+		return "Switch convolver impulse response preset in place"
+	case .Import_IR:
+		return "Import a WAV impulse response into this project"
+	case .Density:
+		return "Cycle mixer strip density (Compact / Normal / Wide)"
 	case .Source:
 		return source_help(Source_Action(a.row))
 	case .Measure:

@@ -19,7 +19,11 @@ registry :: proc() -> []Registration {
 			{"track.create", session.Track_Create{}},
 			{"track.rename", session.Track_Rename{}},
 			{"track.midi_channel", session.Track_MIDI_Channel{}},
+			{"track.delay", session.Track_Delay{}},
+			{"track.cc_fanout", session.Track_CC_Fanout{}},
 			{"track.remove", session.Track_Remove{}},
+			{"articulation.set", session.Articulation_Set{}},
+			{"articulation.remove", session.Articulation_Remove{}},
 			{"pattern.create", session.Pattern_Create{}},
 			{"pattern.clone", session.Pattern_Clone{}},
 			{"pattern.rename", session.Pattern_Rename{}},
@@ -31,6 +35,7 @@ registry :: proc() -> []Registration {
 			{"note.insert", session.Note_Insert{}},
 			{"note.update", session.Note_Update{}},
 			{"note.patch", session.Note_Patch{}},
+			{"note.articulation", session.Note_Articulation{}},
 			{"note.replace_sample", session.Note_Replace_Sample{}},
 			{"note.quantize", session.Note_Quantize{}},
 			{"note.transform", session.Note_Transform{}},
@@ -83,7 +88,18 @@ registry :: proc() -> []Registration {
 			{"effect.remove", session.Effect_Remove{}},
 			{"effect.bypass", session.Effect_Bypass{}},
 			{"effect.move", session.Effect_Move{}},
+			{"effect.asset", session.Effect_Asset{}},
 			{"parameter.set", session.Parameter_Set{}},
+			{"macro.set", session.Macro_Set{}},
+			{"macro.remove", session.Macro_Remove{}},
+			{"macro.link", session.Macro_Link{}},
+			{"macro.unlink", session.Macro_Unlink{}},
+			{"macro.value", session.Macro_Value{}},
+			{"plugin_slot.insert", session.Plugin_Slot_Insert{}},
+			{"plugin_slot.remove", session.Plugin_Slot_Remove{}},
+			{"plugin_slot.bypass", session.Plugin_Slot_Bypass{}},
+			{"plugin_slot.param", session.Plugin_Slot_Param{}},
+			{"plugin_slot.preset", session.Plugin_Slot_Preset{}},
 		},
 	)
 }
@@ -118,6 +134,8 @@ schemas :: proc() -> Schemas {
 				fields[f.name] = "automation_point[]"
 			case []string:
 				fields[f.name] = "string[]"
+			case []int:
+				fields[f.name] = "integer[]"
 			case Maybe(string):
 				fields[f.name] = "string?"
 			case Maybe(int):
@@ -179,6 +197,25 @@ decode :: proc(obj: json.Object, entries: []Registration) -> (session.Command, s
 					}
 					if valid {
 						(^[]string)(target.data)^ = out
+					} else {
+						delete(out)
+					}
+				}
+			case []int:
+				arr, ok := value.(json.Array)
+				if ok && len(arr) <= model.MAX_CC_FANOUT {
+					out := make([]int, len(arr))
+					valid = true
+					for item, idx in arr {
+						n, is_int := item.(i64)
+						if !is_int {
+							valid = false
+							break
+						}
+						out[idx] = int(n)
+					}
+					if valid {
+						(^[]int)(target.data)^ = out
 					} else {
 						delete(out)
 					}

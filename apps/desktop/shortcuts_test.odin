@@ -66,15 +66,16 @@ shortcut_assignment :: proc(t: ^testing.T) {
 	testing.expect(t, e.shortcuts.panel.binding)
 	shortcut_panel_key(&e, {key = s.K_F8})
 	testing.expect_value(t, command_item(&e, .ViewGhostNotes).shortcut, "F8")
+	e.hide_guides = true
 	key_event(&e, {key = s.K_F8})
-	testing.expect(t, !e.hide_guides)
+	testing.expect(t, e.hide_guides)
 	e.view = .Roll
 	e.space.ready = true
 	key_event(&e, {key = s.K_F8})
-	testing.expect(t, !e.hide_guides)
+	testing.expect(t, e.hide_guides)
 	e.space.geometry.visible[.Roll] = true
 	key_event(&e, {key = s.K_F8})
-	testing.expect(t, e.hide_guides)
+	testing.expect(t, !e.hide_guides && e.settings.current.guide_mode == .Pattern)
 	shortcut_panel_key(&e, {key = s.K_RETURN})
 	shortcut_panel_key(&e, {key = s.K_ESCAPE})
 	testing.expect_value(t, command_item(&e, .ViewGhostNotes).shortcut, "F8")

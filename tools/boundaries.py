@@ -146,6 +146,7 @@ hot += Path("src/audio/routes.odin").read_text()
 automation = Path("src/audio/automation.odin").read_text()
 hot += automation[automation.index("segment :: proc") :]
 hot += Path("src/monitor/stream.odin").read_text()
+hot += Path("src/monitor/performance.odin").read_text()
 capture = Path("apps/desktop/capture.odin").read_text()
 hot += capture[capture.index("capture_data :: proc") : capture.index("capture_drain :: proc")]
 instrument = Path("apps/desktop/instrument_capture.odin").read_text()

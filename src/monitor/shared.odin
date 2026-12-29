@@ -17,7 +17,7 @@ EVENTS :: 128
 
 // Version + layout size reject a stale CLI from another build.
 @(private)
-SIGNATURE :: u64(0x5349474d_00000005)
+SIGNATURE :: u64(0x5349474d_00000006)
 @(private)
 PREFIX :: "sig-p-"
 
@@ -86,6 +86,7 @@ Page :: struct {
 	// Child -> callback stereo ring. Counters wrap modulo 2^32. Only
 	// producer and consumer may write their own counter.
 	samples:                     [CAPACITY][2]f32,
+	played:                      [CAPACITY / BLOCK]Played_Block,
 	write, read:                 u32,
 	underruns, dropped:          u32,
 	held:                        u32,

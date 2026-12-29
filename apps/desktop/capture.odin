@@ -5,6 +5,7 @@ package main
 import "../../src/audio"
 import "../../src/files"
 import "../../src/model"
+import bridge "../../src/monitor"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
@@ -41,6 +42,7 @@ Capture_Clock :: struct {
 Capture_Job :: struct {
 	clock:                          Capture_Clock,
 	instrument:                     ^Snapshot, // pinned armed slot, nil for device capture
+	transcript:                     ^bridge.Transcript,
 	start_frame:                    int, // published once with the first nonzero produced count
 	root, leaf, path:               string,
 	choice:                         Capture_Choice,
@@ -78,7 +80,11 @@ capture_launch :: proc(
 	if root == "" || strings.contains(root, "\x00") {return "Choose a project for recording"}
 	job := new(Capture_Job)
 	job.choice, job.clock, job.instrument = choice, clock, instrument
-	if instrument != nil {sync.atomic_add(&instrument.borrows, 1)}
+	if instrument != nil {
+		sync.atomic_add(&instrument.borrows, 1)
+		// A missing transcript must not prevent a stereo recording.
+		job.transcript, _ = new(bridge.Transcript)
+	}
 	job.root = strings.clone(root)
 	job.leaf = fmt.aprintf("Take-%d.wav", time.to_unix_nanoseconds(time.now()))
 	job.path = fmt.aprintf("%s/recordings/%s", root, job.leaf)
@@ -123,6 +129,7 @@ capture_close :: proc(c: ^Capture) {
 		thread.destroy(c.worker)
 	}
 	if slot := c.job.instrument; slot != nil {sync.atomic_sub(&slot.borrows, 1)}
+	if c.job.transcript != nil {free(c.job.transcript)}
 	delete(c.job.root)
 	delete(c.job.leaf)
 	delete(c.job.path)

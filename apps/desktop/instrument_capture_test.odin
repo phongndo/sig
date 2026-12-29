@@ -29,7 +29,7 @@ instrument_wait :: proc(t: ^testing.T, c: ^Capture, done := false) -> bool {
 // inserts, backing impulses and an independent summed track.
 @(test)
 instrument_capture_audio :: proc(t: ^testing.T) {
-	for mode in ([?]string{"playing", "parked", "underrun", "disconnect", "shutdown"}) {
+	for mode in ([?]string{"playing", "parked", "underrun", "disconnect", "shutdown", "invalid"}) {
 		a: vm.Arena
 		defer vm.arena_destroy(&a)
 		context.allocator = vm.arena_allocator(&a)
@@ -58,11 +58,23 @@ instrument_capture_audio :: proc(t: ^testing.T) {
 			v = {0.375, -0.125}
 			if i % 41 == 0 {v = {-2, 0.5}}
 		}
+		page.latency = 512
+		keys: bridge.Played_Keys
+		for first := 0; first < n; first += bridge.BLOCK {
+			events: []bridge.Note
+			if first == 0 {
+				events = []bridge.Note{{0, 60, 80, 0, 3}, {0, 60, 0, 18, 3}, {0, 65, 77, 127, 16}}
+			}
+			bridge.publish_played(page, &keys, u32(first), events)
+		}
+		if mode == "invalid" {page.played[0].count = bridge.MAX_NOTES + 1}
 		page.write = u32(n)
 		if !testing.expect_value(t, instrument_capture_begin(&c, root, rt, slot), "") {return}
 		if !instrument_wait(t, &c) {return}
 		testing.expect_value(t, sync.atomic_load(&slot.borrows), i32(2))
 		testing.expect(t, !os.exists(c.job.path))
+		_, pending := instrument_performance(&c)
+		testing.expect(t, pending != "")
 		out: [2051][2]f32
 		{
 			context.allocator, context.temp_allocator =
@@ -92,6 +104,7 @@ instrument_capture_audio :: proc(t: ^testing.T) {
 			bridge.connect(&slot.input, nil)
 			bridge.connect(&rt.monitor, nil)
 			if !instrument_wait(t, &c, true) {return}
+			page.played = {}
 			v = capture_poll(&c)
 			testing.expect_value(t, v.path, path)
 			if mode == "underrun" {
@@ -99,6 +112,27 @@ instrument_capture_audio :: proc(t: ^testing.T) {
 			} else if mode == "disconnect" {
 				testing.expect(t, strings.contains(v.problem, "interrupted"))
 			} else {testing.expect_value(t, v.problem, "")}
+			take, issue := instrument_performance(&c)
+			if mode == "invalid" {
+				testing.expect(t, issue != "" && len(take.notes) == 0)
+			} else {
+				if !testing.expect_value(t, issue, "") ||
+				   !testing.expect_value(t, len(take.notes), 2) {return}
+				testing.expect(
+					t,
+					take.frames == n && take.latency == 512 && take.start_frame == start,
+				)
+				testing.expect_value(
+					t,
+					take.notes[0],
+					bridge.Played_Note{0, 18, 60, 80, 3, false, false},
+				)
+				testing.expect_value(
+					t,
+					take.notes[1],
+					bridge.Played_Note{127, u32(n - 127), 65, 77, 16, false, true},
+				)
+			}
 			capture_close(&c)
 		}
 		testing.expect(t, slot.tap.current == nil && !slot.tap.writing && slot.borrows == 1)
@@ -183,6 +217,8 @@ instrument_capture_retirement :: proc(t: ^testing.T) {
 	if !instrument_wait(t, &c, true) {return}
 	v := capture_poll(&c)
 	testing.expect(t, v.path == "" && v.frames == 0 && v.problem != "" && !os.exists(c.job.path))
+	take, issue := instrument_job_performance(j)
+	testing.expect(t, issue == "" && take.frames == 0 && len(take.notes) == 0)
 	capture_close(&c)
 	testing.expect(t, slot.borrows == 0 && instrument_tap_acquire(tap) == nil)
 }

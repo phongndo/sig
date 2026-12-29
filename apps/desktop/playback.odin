@@ -284,6 +284,7 @@ process_armed :: proc "contextless" (rt: ^Playback, out: [][2]f32, play, loop: b
 	slot := rt.active
 	window := live_window(slot.plan, rt.window, loop)
 	j := instrument_tap_acquire(&slot.tap)
+	transcript := j.transcript if j != nil else nil
 	defer if j != nil {sync.atomic_store(&slot.tap.writing, false)}
 	// The driver may request an arbitrary number of frames. Use one bounded
 	// input tile, and retain per-channel peaks across all the tiles.
@@ -293,7 +294,8 @@ process_armed :: proc "contextless" (rt: ^Playback, out: [][2]f32, play, loop: b
 		n := min(len(out) - at, len(scratch))
 		for &frame in scratch[:n] {frame = {}}
 		consumed: int
-		bridge.mix(&slot.input, scratch[:n], audio.CONTROLLER_GAIN, &consumed)
+		if transcript != nil && sync.atomic_load(&j.stop) {transcript = nil}
+		bridge.mix(&slot.input, scratch[:n], audio.CONTROLLER_GAIN, &consumed, transcript)
 		if j != nil {
 			frame := rt.cursor.frame
 			if play && window.end > window.start && (frame < window.start || frame >= window.end) {

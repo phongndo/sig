@@ -69,6 +69,7 @@ instrument_blocks :: proc(p: ^m.Page, inst: ^host.Instance) -> string {
 	tempo := f64(p.tempo_milli) / 1000
 	frame := 0
 	head: u32
+	keys_at_head: m.Played_Keys
 	lead := u32(clamp(p.lead, m.BLOCK, m.CAPACITY - m.BLOCK))
 	heart := sync.atomic_load(&p.heart)
 	last := time.tick_now()
@@ -104,6 +105,7 @@ instrument_blocks :: proc(p: ^m.Page, inst: ^host.Instance) -> string {
 		}
 		// Capacity is a multiple of the block size. The block cannot straddle
 		// the end even when a counter wraps.
+		m.publish_played(p, &keys_at_head, head, notes[:count])
 		at := head & (m.CAPACITY - 1)
 		for &dest, i in p.samples[at:at + m.BLOCK] {
 			dest = {samples[0][i], samples[1][i]}

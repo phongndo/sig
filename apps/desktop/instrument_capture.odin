@@ -3,6 +3,7 @@ package main
 import "../../src/audio"
 import "../../src/files"
 import "../../src/model"
+import bridge "../../src/monitor"
 import "core:math"
 import "core:sync"
 import "core:time"
@@ -67,8 +68,24 @@ capture_instrument :: proc(j: ^Capture_Job, writer: ^files.Writer) -> string {
 		// Wait only on the disk thread. The device may have stopped already,
 		// so never require another callback to acknowledge retirement.
 		for sync.atomic_load(&tap.writing) {time.sleep(time.Millisecond)}
+		bridge.finish_performance(j.transcript, j.start_frame, sync.atomic_load(&j.produced))
 	}
 	return capture_stream(j, writer)
+}
+
+// The disk worker may borrow the transcript once capture_save returns,
+// before publishing done. Do not pass the slice beyond capture_close.
+instrument_job_performance :: proc(j: ^Capture_Job) -> (bridge.Performance, string) {
+	if j == nil {return {}, "No instrument capture"}
+	return bridge.performance(j.transcript)
+}
+
+// UI reader. Copy notes into independently owned memory before closing
+// the capture if any subsequent task must outlive it.
+instrument_performance :: proc(c: ^Capture) -> (bridge.Performance, string) {
+	if c == nil || c.job == nil {return {}, "No instrument capture"}
+	if !sync.atomic_load(&c.job.done) {return {}, "Instrument capture is still active"}
+	return instrument_job_performance(c.job)
 }
 
 // One callback producer. Announce before the authoritative pointer load.

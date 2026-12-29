@@ -69,7 +69,13 @@ RAMP :: 32
 // The only variable amount of work is proportional to the requested frames.
 // consumed reports only frames from the producer, excluding a synthetic
 // fade on starvation or detach. The caller never needs to borrow the page.
-mix :: proc "contextless" (port: ^Port, out: [][2]f32, gain: f32, consumed: ^int = nil) -> bool {
+mix :: proc "contextless" (
+	port: ^Port,
+	out: [][2]f32,
+	gain: f32,
+	consumed: ^int = nil,
+	transcript: ^Transcript = nil,
+) -> bool {
 	if consumed != nil {consumed^ = 0}
 	if sync.atomic_load(&port.current) == nil && port.warm == 0 {return false}
 	sync.atomic_store(&port.reading, true)
@@ -85,7 +91,12 @@ mix :: proc "contextless" (port: ^Port, out: [][2]f32, gain: f32, consumed: ^int
 			port.last = [2]f32{safe(src[0]), safe(src[1])} * gain
 			dst += port.last * (f32(port.warm) / RAMP)
 		}
-		if n > 0 {sync.atomic_store(&p.read, r + u32(n))}
+		if n > 0 {
+			// Consume the corresponding note metadata while these blocks
+			// are still protected by both port.reading and the audio ring.
+			if transcript != nil {consume_played(transcript, p, r, n)}
+			sync.atomic_store(&p.read, r + u32(n))
+		}
 		// A partial final callback is normal on a finite audition. The
 		// last sample still decays through fade, including after detach.
 		if n < len(out) && (!p.audition || r + u32(n) < sync.atomic_load(&p.total)) {

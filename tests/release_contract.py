@@ -169,7 +169,13 @@ def exercise(root, cli, run):
     caps = cli("capabilities")
     version = tuple(map(int, caps["version"].split(".")))
     schema = 14
-    for since, number in [((0, 10, 0), 15), ((0, 11, 0), 16), ((0, 12, 0), 17), ((0, 13, 0), 18)]:
+    for since, number in [
+        ((0, 10, 0), 15),
+        ((0, 11, 0), 16),
+        ((0, 12, 0), 17),
+        ((0, 13, 0), 18),
+        ((0, 14, 0), 19),
+    ]:
         if version >= since:
             schema = number
     assert caps["schema"] == schema

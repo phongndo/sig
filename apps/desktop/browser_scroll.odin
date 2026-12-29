@@ -102,6 +102,7 @@ Rows_Paint :: struct {
 // rectangles, including inside the already translated Sounds dock.
 rows_begin :: proc(c: ^Canvas, r: List_Rows) -> Rows_Paint {
 	rows_sync(r)
+	r.v.paint_scale = c.scale
 	// Precise motion or a second detent may have advanced offset since
 	// the last paint in the same event batch as this button press.
 	if c.pressed && !r.v.dragging && r.v.has_paint && over(c, r.view) {
@@ -110,7 +111,6 @@ rows_begin :: proc(c: ^Canvas, r: List_Rows) -> Rows_Paint {
 		scroll_advance(r.v, s.GetTicks())
 	}
 	r.v.painted, r.v.has_paint = r.v.offset, true
-	r.v.paint_scale = c.scale
 	offset, extra_px := scroll_pixels(r.v.offset, c.scale)
 	r.first^ = offset / r.step
 	view := r.view
@@ -279,7 +279,10 @@ settings_list :: proc(e: ^Editor, area: Box, page: Settings_Page) -> List_Rows {
 
 settings_wheel :: proc(c: ^Canvas, e: ^Editor, dy: f64, now: u64) {
 	p := &e.shortcuts.panel
-	if e.settings.page == .Shortcuts && p.binding {return}
+	if e.settings.page == .Shortcuts {
+		if p.binding {return}
+		palette_wheel_count(e, p)
+	}
 	if rows_wheel(c, settings_rows(e, settings_area(c)), dy, now) &&
 	   e.settings.page == .Shortcuts {p.browsing = true}
 }

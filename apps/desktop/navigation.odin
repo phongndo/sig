@@ -345,6 +345,7 @@ navigation_wheel :: proc(
 		return
 	}
 	if e.palette.active {
+		if dy != 0 {palette_wheel_count(e, &e.palette)}
 		palette_wheel(c, &e.palette, dy, now)
 		return
 	}

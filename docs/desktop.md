@@ -116,7 +116,9 @@ The command palette follows precise trackpad motion. On macOS, Sig enables
 before video startup. Your gesture and its momentum stay in the original
 panel. A fresh contact holds a moving list at its last displayed
 position, even if you rest two fingers and lift them without swiping.
-Any movement on that first touch counts immediately. A key, click or
+The first swipe counts even if you open the palette or clear a search
+before the next redraw. When the selection has scrolled out of view,
+Down or Up picks a fully visible command from that end of the list. A key, click or
 pinch cancels the glide. A click on a moving command uses its last
 displayed position. The same rule applies when you grab a clip, a piano
 note or the ruler during a horizontal pan or pinch. An incoming scroll

@@ -45,7 +45,12 @@ scroll_direct :: proc(s: ^List_Scroll, y: f64, limit: int) {
 scroll_advance :: proc(s: ^List_Scroll, now: u64) -> f64 {
 	// Drawing at the very start of a detent can leave the view unchanged.
 	speed := scroll_sample(s, now)
-	if s.offset != s.painted {s.unpainted_wheel = false}
+	if s.unpainted_wheel && s.offset != s.painted {
+		scale := max(1.0, f64(s.paint_scale))
+		if math.round(s.offset * scale) != math.round(s.painted * scale) {
+			s.unpainted_wheel = false
+		}
+	}
 	return speed
 }
 

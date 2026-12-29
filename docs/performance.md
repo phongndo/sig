@@ -487,6 +487,20 @@ window. With one track on the same Mac at 1×, 360 frames after 20 warmups
 took 0.573 ms median, 0.603 ms p95, 0.635 ms p99 and 0.660 ms maximum.
 The [scan cost](loudness.md) is measured separately.
 
+### First gesture after opening the palette
+
+`main.palette_flick_cadence` opens Commands and immediately replays a
+120 Hz input trace, before drawing the list. It checks every redraw
+at 60 Hz, 120 Hz and alternating one- and two-packet intervals. One
+direct packet and 119 decaying momentum packets should move 161.08
+points. An 18-packet swipe with a shorter tail should move 414.30.
+When row counts were computed only during paint, the first trace lost
+all its motion and the second lost 15 to 30 points. Resolving the new
+count on demand before the first wheel packet preserved both distances
+and eliminated reverse movement in all six cases. These are headless
+checks of input handling and layout. The Metal trials below measure a
+different part of the path.
+
 ### Metal scroll timing, 29 December 2026
 
 On macOS with an attached display, run `just bench-metal`. It creates a

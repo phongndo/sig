@@ -75,3 +75,166 @@ palette_batched_keyboard :: proc(t: ^testing.T) {
 	key_event(e, {key = s.K_K, mod = TEST_PRIMARY})
 	testing.expect(t, !p.active)
 }
+
+@(test)
+palette_batched_first_flick :: proc(t: ^testing.T) {
+	e := new(Editor)
+	defer free(e)
+	e.current = &e.slots[0]
+	e.current.project = &model.Project{}
+	c := Canvas {
+		w     = 1440,
+		h     = 900,
+		scale = 2,
+	}
+	p := &e.palette
+	key := s.KeyboardEvent {
+		key = s.K_K,
+		mod = TEST_PRIMARY,
+	}
+	wheel_keyboard(&c, p)
+	key_event(e, key)
+	if !testing.expect(t, p.active) {return}
+	items := command_items(e)
+	list := palette_layout(&c, len(items)).list
+	ev := s.MouseWheelEvent {
+		integer_y = SCROLL_BEGAN,
+		mouse_x   = f32(list.x + 10),
+		mouse_y   = f32(list.y + 10),
+		y         = -3.25,
+	}
+	// Only the direct contact shares a pump with the opening key.
+	// Dropping it also loses every later momentum packet.
+	navigation_wheel(&c, e, ev, {}, .Contact)
+	palette_draw(&c, p, items, nil)
+	testing.expect_value(t, p.viewport.offset, 32.5)
+	ev.y = -0.5
+	for _ in 0 ..< 12 {navigation_wheel(&c, e, ev, {}, .Momentum)}
+	palette_draw(&c, p, items, nil)
+	testing.expect_value(t, p.viewport.offset, 92.5)
+
+	// Backspacing a search before repaint must use the new result count.
+	for query in ([2]string{"~", "e~"}) {
+		wheel_keyboard(&c, p)
+		palette_input(p, query)
+		palette_draw(&c, p, items, nil)
+		testing.expect(t, p.count <= p.visible)
+		wheel_keyboard(&c, p)
+		key_event(e, {key = s.K_BACKSPACE})
+		_, n := palette_search(p, items)
+		ev.y = -1
+		navigation_wheel(&c, e, ev, {})
+		testing.expect_value(t, p.count, n)
+		testing.expect_value(t, p.viewport.goal, f64(PALETTE_ROW_H))
+	}
+	wheel_keyboard(&c, p)
+	key_event(e, key)
+	if !testing.expect(t, !p.active) {return}
+
+	// Shortcuts shares the search state but uses a separate match list.
+	e.settings.active = true
+	settings_page(e, .Shortcuts)
+	p = &e.shortcuts.panel
+	shortcut_panel_text(e, "e")
+	_, n := shortcut_matches(e)
+	r := settings_rows(e, settings_area(&c))
+	ev.mouse_x, ev.mouse_y = f32(r.view.x + 6), f32(r.view.y + 8)
+	navigation_wheel(&c, e, ev, {}, .Contact)
+	navigation_wheel(&c, e, ev, {}, .Momentum)
+	testing.expect_value(t, p.count, n)
+	testing.expect(t, p.browsing && p.selected == 0 && !p.binding)
+	testing.expect_value(t, p.viewport.offset, 20.0)
+}
+
+@(test)
+palette_first_full_row :: proc(t: ^testing.T) {
+	e := new(Editor)
+	defer free(e)
+	e.current = &e.slots[0]
+	e.current.project = &model.Project{}
+	items := command_items(e)
+	p := &e.palette
+	c := Canvas {
+		w     = 1440,
+		h     = 900,
+		scale = 2,
+	}
+	key_event(e, {key = s.K_K, mod = TEST_PRIMARY})
+	palette_draw(&c, p, items, nil)
+	// With the pointer outside the list there is no selection after
+	// scrolling the old one away. Only a pixel of row 1 is visible.
+	ev := s.MouseWheelEvent {
+		integer_y = SCROLL_BEGAN,
+		mouse_x   = 8,
+		mouse_y   = 6,
+		y         = -3.25,
+	}
+	navigation_wheel(&c, e, ev, {}, .Contact)
+	ev.y = -2.3
+	navigation_wheel(&c, e, ev, {}, .Momentum)
+	palette_draw(&c, p, items, nil)
+	at := p.viewport.offset
+	if !testing.expect(t, p.selected == -1 && abs(at - 55.5) < 0.0001) {return}
+	// The keyboard should take over from the displayed list. A queued
+	// packet cannot advance the scroll or select the previous row.
+	navigation_wheel(&c, e, ev, {}, .Momentum)
+	wheel_keyboard(&c, p)
+	key_event(e, {key = s.K_DOWN})
+	navigation_wheel(&c, e, ev, {}, .Momentum)
+	palette_draw(&c, p, items, nil)
+	testing.expect_value(t, p.selected, 2)
+	testing.expect_value(t, p.viewport.offset, at)
+}
+
+// Start a 120 Hz gesture in the same pump as Cmd/Ctrl-K. Simulate painting
+// every two packets, every packet, and at alternating 60/120 Hz intervals.
+// Only event routing and list layout run here, without a physical display.
+@(test)
+palette_flick_cadence :: proc(t: ^testing.T) {
+	e := new(Editor)
+	defer free(e)
+	e.current = &e.slots[0]
+	e.current.project = &model.Project{}
+	items := command_items(e)
+	for pattern in ([3][6]int{{2, 2, 2, 2, 2, 2}, {1, 1, 1, 1, 1, 1}, {1, 2, 2, 1, 1, 2}}) {
+		// One direct sample followed by momentum, then a longer swipe.
+		for length in ([2]int{1, 18}) {
+			c := Canvas {
+				w     = 1440,
+				h     = 900,
+				scale = 2,
+			}
+			p := &e.palette
+			wheel_keyboard(&c, p)
+			key_event(e, {key = s.K_K, mod = TEST_PRIMARY})
+			ev := s.MouseWheelEvent {
+				integer_y = SCROLL_BEGAN,
+				mouse_x   = 5,
+				mouse_y   = 5,
+			}
+			navigation_wheel(&c, e, ev, {}, .Contact)
+			expected, max_err: f64
+			last, back, frames := 0, 0, 0
+			period := pattern[0]
+			for i in 0 ..< 120 {
+				scale := 1 + f64(max(0, i - length)) / 10
+				ev.y = f32(-1.5 / (scale * scale))
+				ev.timestamp = (u64(1) << 60) + u64(i) * 8_333_333
+				expected -= 10 * f64(ev.y)
+				navigation_wheel(&c, e, ev, {}, .Contact if i < length else .Momentum)
+				ev.integer_y = SCROLL_CHANGED
+				period -= 1
+				if period == 0 || i == 119 {
+					palette_draw(&c, p, items, nil)
+					max_err = max(max_err, abs(p.viewport.offset - expected))
+					if p.drawn_y < last {back += 1}
+					last = p.drawn_y
+					frames += 1
+					period = pattern[frames % len(pattern)]
+				}
+			}
+			testing.expect(t, back == 0 && max_err < 0.000001)
+			close_commands(e)
+		}
+	}
+}

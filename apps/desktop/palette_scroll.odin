@@ -4,8 +4,10 @@ import s "vendor:sdl3"
 
 @(private)
 palette_wheel :: proc(c: ^Canvas, p: ^Palette, dy: f64, now: u64) {
-	if !p.active || p.binding || p.count <= p.visible || dy == 0 {return}
+	if !p.active || p.binding || dy == 0 {return}
 	lay := palette_layout(c, p.count)
+	p.visible = lay.visible
+	if p.count <= p.visible {return}
 	limit := p.count * PALETTE_ROW_H - lay.list.h
 	if list_wheel(c, &p.viewport, dy, PALETTE_ROW_H, limit, now) {p.browsing = true}
 }

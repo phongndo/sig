@@ -34,6 +34,7 @@ Palette :: struct {
 	scroll:         int,
 	viewport:       List_Scroll,
 	browsing:       bool,
+	count_pending:  bool,
 	visible, count: int,
 	drawn_y:        int,
 	last_mx:        int,
@@ -56,7 +57,8 @@ Palette_Layout :: struct {
 palette_open :: proc(p: ^Palette) {
 	if p == nil {return}
 	p^ = {
-		active = true,
+		active        = true,
+		count_pending = true,
 	}
 }
 
@@ -97,6 +99,23 @@ palette_backspace :: proc(p: ^Palette) {
 palette_reset_list :: proc(p: ^Palette) {
 	p.selected, p.scroll, p.drawn_y = 0, 0, 0
 	p.browsing, p.viewport, p.count = false, {}, 0
+	p.count_pending = true
+}
+
+// A wheel packet can share the event batch with Cmd/Ctrl-K or a query
+// change. Claim that gesture before paint, even for a one-packet flick.
+// The shortcut panel searches command IDs as well as display text.
+@(private)
+palette_wheel_count :: proc(e: ^Editor, p: ^Palette) {
+	if !p.count_pending || p.binding {return}
+	if p.query_len == 0 {
+		p.count = min(len(pref.Key_Command), PALETTE_MAX_ITEMS)
+	} else if p == &e.shortcuts.panel {
+		_, p.count = shortcut_matches(e)
+	} else {
+		_, p.count = palette_search(p, command_items(e))
+	}
+	p.count_pending = false
 }
 
 palette_move :: proc(p: ^Palette, items: []Palette_Item, delta: int) {
@@ -105,7 +124,10 @@ palette_move :: proc(p: ^Palette, items: []Palette_Item, delta: int) {
 	visible := min(count, p.visible if p.visible > 0 else PALETTE_VISIBLE_MAX)
 	dir := 1 if delta > 0 else -1
 	if p.browsing && p.selected < 0 {
-		start := p.scroll if dir > 0 else min(p.scroll + visible - 1, count - 1)
+		// Start on a full row of the last painted page. Revealing a
+		// clipped top row would scroll backwards on Down.
+		start := (p.drawn_y + PALETTE_ROW_H - 1) / PALETTE_ROW_H
+		if dir < 0 {start = p.scroll + visible - 1}
 		palette_jump(p, items, matches[:count], start, dir, visible)
 		return
 	}
@@ -173,6 +195,7 @@ palette_draw :: proc(c: ^Canvas, p: ^Palette, items: []Palette_Item, a: ^Action)
 	if c.pressed && p.browsing && !p.viewport.dragging && over(c, lay.list) {
 		scroll_direct(&p.viewport, p.viewport.painted, count * PALETTE_ROW_H - lay.list.h)
 	}
+	p.viewport.paint_scale = c.scale
 	bar := palette_position(p, lay, count, s.GetTicks())
 	y, extra_px := scroll_pixels(p.viewport.offset, c.scale)
 	partial := y % PALETTE_ROW_H
@@ -180,6 +203,7 @@ palette_draw :: proc(c: ^Canvas, p: ^Palette, items: []Palette_Item, a: ^Action)
 	changed := y != p.drawn_y
 	p.drawn_y, p.scroll = y, y / PALETTE_ROW_H
 	has_enabled := sync_selection(p, items, matches[:count], lay.visible, reveal = false)
+	p.count_pending = false
 	pointer := p.mouse_primed && (c.mx != p.last_mx || c.my != p.last_my)
 	p.last_mx, p.last_my, p.mouse_primed = c.mx, c.my, true
 	// Wheel motion is a viewport gesture. A stationary pointer must not

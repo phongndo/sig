@@ -202,6 +202,19 @@ wheel_whole_first_burst :: proc(t: ^testing.T) {
 	v = start
 	add(&v, -0.25, 102, 5, true)
 	testing.expect_value(t, v.offset, 102.5)
+
+	// At one millisecond this detent has moved less than half a point.
+	// A 1x display is still on the old pixel. A 2x display has moved.
+	for scale in ([2]f32{1, 2}) {
+		v = start
+		v.paint_scale = scale
+		scroll_advance(&v, 101)
+		testing.expect(t, v.offset > v.painted && v.offset < v.painted + 0.5)
+		v.painted = v.offset
+		add(&v, -0.25, 102, 5)
+		base := start.goal if scale == 1 else v.painted
+		testing.expect_value(t, v.offset, base + 0.25 * step)
+	}
 	// Even a fresh detent cannot revive the rest of a painted glide.
 	v = start
 	scroll_advance(&v, 108)

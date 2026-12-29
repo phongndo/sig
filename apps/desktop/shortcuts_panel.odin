@@ -61,7 +61,7 @@ shortcut_panel_select :: proc(e: ^Editor, index: int) {
 		for match, rank in matches[:n] {
 			if match.index == index {p.selected = rank; return}
 		}
-		p.query_len, p.scroll = 0, 0
+		p.query_len, p.scroll, p.count_pending = 0, 0, true
 	}
 	p.selected = index
 }
@@ -140,7 +140,7 @@ draw_shortcuts :: proc(c: ^Canvas, e: ^Editor, b: Box, a: ^Action) {
 	p := &st.panel
 	if !p.active {shortcut_panel_reset(e)}
 	matches, n := shortcut_matches(e)
-	p.count = n
+	p.count, p.count_pending = n, false
 	r := settings_list(e, b, .Shortcuts)
 	p.visible = r.view.h / r.step
 	p.selected = clamp(p.selected, 0, max(0, n - 1))

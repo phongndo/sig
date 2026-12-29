@@ -649,6 +649,18 @@ reported latency of 512 frames exceeds the signal length. The long stall
 is wall time. This test cannot tell whether the worker was descheduled
 or whether buffered playback would have run dry.
 
+The macOS and Linux harness now pairs each wall interval with thread
+CPU time. On the M4 Max, six runs of the same 128-frame workload with
+the 0.9 CLI and updated harness produced 198,804 measured blocks
+(three runs, then three more started alongside developer checks,
+each wet and bypassed). The per-pass wall p99 ranged
+from 176.83 to 184.71 µs. The slowest block took 1,294.25 µs elapsed,
+of which 340.38 µs was on this thread. No block in these six runs
+crossed the budget. An earlier uninstrumented pass had six wet
+overruns and a 30.92 ms maximum. A gap includes time waiting or
+descheduled and excludes CPU used by other threads. We have no paired
+reading for that earlier stall and cannot attribute its cause.
+
 ### Processing only connected tracks
 
 Reproduce the native part of the worker with the following test. Repeat

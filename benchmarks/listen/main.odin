@@ -14,6 +14,10 @@ import "core:os"
 import "core:slice"
 import "core:time"
 
+when ODIN_OS != .Linux && ODIN_OS != .Darwin {
+	thread_ns :: proc() -> i64 {return 0}
+}
+
 main :: proc() {
 	if len(os.args) != 7 {panic("Use tests/pluginhost_real.py build/sig --listen")}
 	root, track, module, id, reference, mode :=
@@ -40,18 +44,24 @@ main :: proc() {
 	if msg := h.prepare_listener(s, inst, m.BLOCK, nil, wet); msg != "" {panic(msg)}
 	if inst.latency != 512 || s.frames != pcm.frames {panic("Unexpected timing")}
 	ns := make([]i64, 16 + (s.frames + s.mix.latency + inst.latency) / m.BLOCK)
+	cpu := make([]i64, len(ns))
+	worst, cpu_over := 0, 0
 	peak, delta: f32
 	count, at, misses := 0, 0, 0
 	deadline :: m.BLOCK * 1_000_000_000 / m.RATE
 	for at < s.frames {
 		block: [2][]f32
 		start := time.tick_now()
+		used := thread_ns()
 		{
 			context.allocator, context.temp_allocator =
 				mem.panic_allocator(), mem.panic_allocator()
 			block, problem = h.listen_block(s, nil, wet)
 		}
+		cpu[count] = thread_ns() - used
 		ns[count] = i64(time.tick_since(start))
+		if cpu[count] > deadline {cpu_over += 1}
+		if ns[count] > ns[worst] {worst = count}
 		if ns[count] > deadline {misses += 1}
 		count += 1
 		if problem != "" {panic(problem)}
@@ -67,6 +77,22 @@ main :: proc() {
 	if count > 100 {
 		// Time only processing. Decode, startup, reference comparison, ring
 		// transfer and device scheduling are outside the measured interval.
+		when ODIN_OS == .Darwin || ODIN_OS == .Linux {
+			paired := cpu[worst]
+			slice.sort(cpu[:count])
+			fmt.printf(
+				"%s %s, thread CPU ns p50 %d p99 %d max %d over budget %d, worst wall block %d CPU %d wall %d\n",
+				track,
+				mode,
+				cpu[(count - 1) / 2],
+				cpu[(count * 99 - 1) / 100],
+				cpu[count - 1],
+				cpu_over,
+				worst,
+				paired,
+				ns[worst],
+			)
+		}
 		slice.sort(ns[:count])
 		fmt.printf(
 			"%s %s, %d calls at 48 kHz/128, processing ns p50 %d p95 %d p99 %d max %d over budget %d\n",

@@ -14,6 +14,7 @@ import s "vendor:sdl3"
 @(private)
 Test_Midi_Stream :: struct {
 	message:   u32,
+	stamp:     pm.Timestamp,
 	unplugged: bool,
 }
 
@@ -39,6 +40,7 @@ test_midi_driver :: proc() -> midiin.Driver {
 		read = proc(stream: pm.Stream, buf: []pm.Event) -> int {
 			port := (^Test_Midi_Stream)(stream)
 			buf[0].message = pm.Message(sync.atomic_exchange(&port.message, 0))
+			buf[0].timestamp = sync.atomic_load(&port.stamp)
 			return 1
 		},
 		close_stream = proc(stream: pm.Stream) {free((^Test_Midi_Stream)(stream))},
@@ -47,13 +49,19 @@ test_midi_driver :: proc() -> midiin.Driver {
 }
 
 @(private = "file")
-post_midi :: proc(t: ^testing.T, e: ^Editor, status, note, value: u32) -> bool {
+post_midi :: proc(
+	t: ^testing.T,
+	e: ^Editor,
+	status, note, value: u32,
+	stamp: pm.Timestamp = 0,
+) -> bool {
 	input := &e.midi.input
 	if !testing.expect(t, input.active && midiin.running(input)) {return false}
 	write := &e.rt.controller.event_write
 	if e.monitor.ready {write = &e.monitor.job.region.page.midi.write}
 	before := sync.atomic_load(write)
 	port := (^Test_Midi_Stream)(input.stream)
+	sync.atomic_store(&port.stamp, stamp)
 	sync.atomic_store(&port.message, status | note << 8 | value << 16)
 	deadline := time.tick_add(time.tick_now(), time.Second)
 	for time.tick_diff(time.tick_now(), deadline) > 0 {
@@ -92,7 +100,8 @@ plugin_midi_loopback :: proc(t: ^testing.T, e: ^Editor, level: f32) -> bool {
 	}
 	if !post_midi(t, e, 0xb3, 64, 0) {return false}
 	_, ok := plugin_test_level(t, e, 0)
-	return ok && testing.expect(t, sync.atomic_load(&e.rt.controller.event_write) == 0)
+	if !ok || !plugin_timed_expression(t, e, level) {return false}
+	return testing.expect(t, sync.atomic_load(&e.rt.controller.event_write) == 0)
 }
 
 @(test)
@@ -232,23 +241,80 @@ midi_timed_keep :: proc(t: ^testing.T, driver: ^midiin.Driver) {
 	}
 }
 
+// Only this test advances the callback. At full lead the producer
+// cannot consume a partial burst or overwrite the last published block.
+@(private = "file")
+wait_midi_lead :: proc(p: ^bridge.Page) -> bool {
+	start := time.tick_now()
+	for sync.atomic_load(&p.write) - sync.atomic_load(&p.read) < u32(p.lead) {
+		if sync.atomic_load(&p.phase) != .Playing ||
+		   time.tick_since(start) > time.Second {return false}
+		time.sleep(100 * time.Microsecond)
+	}
+	return true
+}
+
+// Drive the real device poller while the child is parked. Both synths
+// map controllers on channel 16 to Level. Channel 15 is ignored by CLAP
+// and maps to a stale VST3 parameter ID. Measure after the desktop mixer.
+@(private = "file")
+plugin_timed_expression :: proc(t: ^testing.T, e: ^Editor, level: f32) -> bool {
+	p := e.monitor.job.region.page
+	if !testing.expect(t, wait_midi_lead(p)) {return false}
+	queue := sync.atomic_load(&p.write) - sync.atomic_load(&p.read)
+	delay := int(queue) + e.rt.active.plan.latency
+	// One packet every millisecond. The pitch LSB changes the expected
+	// level by 1/16384 and the +8 ms modulation lands at frame 384.
+	initial := f32(e.plugin.values[0])
+	packets := [?]struct {
+		status, a, b: u32,
+		gain:         f32,
+	} {
+		{0x9f, 65, 100, initial}, // same velocity as the level check
+		{0xef, 1, 32, 4097.0 / 16384},
+		{0xbf, 1, 96, 96.0 / 127},
+		{0xdf, 64, 0, 64.0 / 127},
+		{0xbe, 1, 0, 64.0 / 127}, // unsupported channel leaves Level unchanged
+		{0xef, 127, 127, 1},
+		{0xef, 0, 0, 0},
+		{0xbf, 121, 0, 0.5}, // sustain reset, bend returns to center
+		{0xbf, 1, 32, 32.0 / 127},
+		{0xdf, 80, 0, 80.0 / 127},
+		{0x8f, 65, 0, 0},
+	}
+	for msg, i in packets {
+		if !post_midi(t, e, msg.status, msg.a, msg.b, pm.Timestamp(1000 + i)) {return false}
+	}
+	out: [bridge.BLOCK][2]f32
+	for at := -delay; at < 4 * bridge.BLOCK; at += bridge.BLOCK {
+		process(&e.rt, out[:])
+		if !testing.expect(t, wait_midi_lead(p)) {return false}
+		for sample, i in out {
+			frame := at + i
+			want: f32
+			if frame >= 0 && frame < 4 * bridge.BLOCK {
+				want = level * packets[frame / 48].gain / initial
+			}
+			if !testing.expectf(
+				t,
+				abs(sample.x - want) < 1e-6 && sample.y == -0.5 * sample.x,
+				"%s MIDI frame %d got %v, expected left %g",
+				e.monitor.job.format,
+				frame,
+				sample,
+				want,
+			) {return false}
+		}
+	}
+	return testing.expect(t, sync.atomic_load(&p.held) == 0)
+}
+
 // The isolated CLAP and VST3 fixtures output a constant for each held
 // velocity. Read their raw published blocks before any mixer attenuation.
 @(private = "file")
 plugin_timed_keys :: proc(t: ^testing.T, e: ^Editor) -> bool {
 	p := e.monitor.job.region.page
-	// Only this test advances the callback. At full lead the producer
-	// cannot consume a partial burst or overwrite the last published block.
-	wait := proc(p: ^bridge.Page) -> bool {
-		start := time.tick_now()
-		for sync.atomic_load(&p.write) - sync.atomic_load(&p.read) < u32(p.lead) {
-			if sync.atomic_load(&p.phase) != .Playing ||
-			   time.tick_since(start) > time.Second {return false}
-			time.sleep(100 * time.Microsecond)
-		}
-		return true
-	}
-	if !testing.expect(t, wait(p)) {return false}
+	if !testing.expect(t, wait_midi_lead(p)) {return false}
 	head := sync.atomic_load(&p.write)
 	midi_sink(&e.rt, 0x323c93, 1000)
 	midi_sink(&e.rt, 0x193f93, 1001)
@@ -264,7 +330,7 @@ plugin_timed_keys :: proc(t: ^testing.T, e: ^Editor) -> bool {
 		process(&e.rt, out[:])
 		if !testing.expect(
 			t,
-			wait(p) && sync.atomic_load(&p.write) == head + bridge.BLOCK,
+			wait_midi_lead(p) && sync.atomic_load(&p.write) == head + bridge.BLOCK,
 		) {return false}
 		for i in 0 ..< bridge.BLOCK {
 			at := block * bridge.BLOCK + i

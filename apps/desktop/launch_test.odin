@@ -89,7 +89,7 @@ launch_recent_chooser :: proc(t: ^testing.T) {
 	e.space.loader.preview = true
 	testing.expect(t, !command_item(&e, .FileRecent).enabled)
 	e.space.loader.preview = false
-	key_event(&e, {key = s.K_O, mod = TEST_PRIMARY | s.KMOD_ALT})
+	key_event(&e, {key = s.K_O, mod = TEST_PRIMARY | s.KMOD_LALT})
 	st := &e.starter
 	if !testing.expect(
 		t,

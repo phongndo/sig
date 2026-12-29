@@ -38,6 +38,19 @@ list_scroll_reversal_bounds_and_accumulation :: proc(t: ^testing.T) {
 }
 
 @(test)
+palette_pixel_motion :: proc(t: ^testing.T) {
+	// Each physical pixel is reachable and the remainder fits behind the
+	// divider. At 1× preserve the original nearest-point behavior.
+	for d in ([5]f32{1, 1.25, 1.5, 2, 3}) {
+		for i in 0 ..= 3 * PALETTE_ROW_H * 3 {
+			y, px := palette_offset(f64(i) / f64(d), d)
+			testing.expect_value(t, int(math.round(f32(y) * d)) + px, i)
+			testing.expect(t, px >= 0 && px <= int(d))
+		}
+	}
+}
+
+@(test)
 palette_partial_rows_capture_and_keyboard :: proc(t: ^testing.T) {
 	items: [69]Palette_Item
 	for &item, i in items {
@@ -186,5 +199,73 @@ verify_palette_scroll :: proc(t: ^testing.T, c: ^Canvas, e: ^Editor) {
 			samples[356],
 			samples[359],
 		)
+	}
+	verify_palette_density(t, e.current)
+}
+
+// Exercise the real 2× rasterizer in the existing hidden SDL test lifetime.
+// One trimmed physical pixel can be smaller than a pointer coordinate.
+@(private)
+verify_palette_density :: proc(t: ^testing.T, snapshot: ^Snapshot) {
+	c: Canvas
+	defer close_canvas(&c)
+	if !testing.expect(t, open_canvas(&c, true) && configure_snapshot(&c, 1060, 680, 2)) {return}
+	e := new(Editor)
+	defer free(e)
+	e.current = snapshot
+	reindex(&e.grid, snapshot.project)
+	defer delete(e.grid.rows)
+	arrange_panels(&c, e)
+	p := &e.palette
+	palette_open(p)
+	items := command_items(e)
+	lay := palette_layout(&c, len(items))
+	c.mx, c.my = lay.list.x + 30, lay.list.y
+	draw(&c, e)
+	capture :: proc(c: ^Canvas, b: Box) -> ^s.Surface {
+		r := s.Rect{i32(2 * b.x), i32(2 * b.y), i32(2 * b.w), i32(2 * b.h)}
+		return s.RenderReadPixels(c.renderer, &r)
+	}
+	top, bottom := capture(&c, lay.input), capture(&c, lay.footer)
+	defer s.DestroySurface(top)
+	defer s.DestroySurface(bottom)
+	if !testing.expect(t, top != nil && bottom != nil) {return}
+	when #config(SIG_PALETTE_HIDPI, "") != "" {
+		testing.expect(t, screenshot(&c, #config(SIG_PALETTE_HIDPI, "")))
+	}
+	p.browsing = true
+	limit := (len(items) - lay.visible) * PALETTE_ROW_H
+	scroll_direct(&p.viewport, PALETTE_ROW_H - 0.5, limit)
+	draw(&c, e)
+	testing.expect_value(t, p.selected, 0)
+	if image := capture(&c, lay.list); testing.expect(t, image != nil) {
+		defer s.DestroySurface(image)
+		testing.expect(t, pixel_matches(image, 0, 0, c.theme.accent))
+		testing.expect(t, pixel_matches(image, 0, 1, c.theme.bg))
+	}
+	// The search line and the key guide must remain pixel-identical while
+	// a partial row enters or leaves. In particular, never count fragments.
+	for b, i in ([2]Box{lay.input, lay.footer}) {
+		before := top if i == 0 else bottom
+		after := capture(&c, b)
+		if !testing.expect(t, after != nil) {return}
+		defer s.DestroySurface(after)
+		if !testing.expect(t, before.pitch == after.pitch && before.h == after.h) {return}
+		n := before.pitch * before.h
+		testing.expect(t, slice.equal(([^]byte)(before.pixels)[:n], ([^]byte)(after.pixels)[:n]))
+	}
+	// A later packet crosses several rows before the click. Hit-test what
+	// was displayed, including the last physical pixel of the first row.
+	scroll_direct(&p.viewport, 4 * PALETTE_ROW_H, limit)
+	c.pressed = true
+	action := draw(&c, e)
+	testing.expect(t, action.op == items[0].action.op && p.viewport.offset == PALETTE_ROW_H - 0.5)
+	c.pressed = false
+	palette_input(p, "import")
+	palette_move(p, items, 1)
+	draw(&c, e)
+	testing.expect(t, p.selected == 1 && p.scroll == 0 && p.viewport.offset == 0)
+	when #config(SIG_PALETTE_QUERY, "") != "" {
+		testing.expect(t, screenshot(&c, #config(SIG_PALETTE_QUERY, "")))
 	}
 }

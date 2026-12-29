@@ -1,10 +1,11 @@
 package main
 
+import pref "../../src/preferences"
 import "core:fmt"
-import "core:math"
 import "core:strings"
 import "core:unicode/utf8"
 import s "vendor:sdl3"
+import ttf "vendor:sdl3/ttf"
 
 PALETTE_MAX_ITEMS :: 128
 PALETTE_QUERY_MAX :: 96
@@ -173,11 +174,12 @@ palette_draw :: proc(c: ^Canvas, p: ^Palette, items: []Palette_Item, a: ^Action)
 		scroll_direct(&p.viewport, p.viewport.painted, count * PALETTE_ROW_H - lay.list.h)
 	}
 	bar := palette_position(p, lay, count, s.GetTicks())
-	y := int(math.round(p.viewport.offset))
+	y, extra_px := palette_offset(p.viewport.offset, c.scale)
 	partial := y % PALETTE_ROW_H
+	clipped := partial != 0 || extra_px != 0
 	changed := y != p.drawn_y
-	p.drawn_y = y
-	has_enabled := sync_selection(p, items, matches[:count], lay.visible)
+	p.drawn_y, p.scroll = y, y / PALETTE_ROW_H
+	has_enabled := sync_selection(p, items, matches[:count], lay.visible, reveal = false)
 	pointer := p.mouse_primed && (c.mx != p.last_mx || c.my != p.last_my)
 	p.last_mx, p.last_my, p.mouse_primed = c.mx, c.my, true
 	// Wheel motion is a viewport gesture. A stationary pointer must not
@@ -190,7 +192,7 @@ palette_draw :: proc(c: ^Canvas, p: ^Palette, items: []Palette_Item, a: ^Action)
 			if pointer || p.browsing && changed {
 				// Hover can target the exposed edge of a row. Never treat
 				// that as a keyboard request to reveal the entire row.
-				if pointer && partial != 0 {p.browsing = true}
+				if pointer && clipped {p.browsing = true}
 				if item.enabled {
 					p.selected, has_enabled = rank, true
 				} else if p.browsing {
@@ -208,14 +210,15 @@ palette_draw :: proc(c: ^Canvas, p: ^Palette, items: []Palette_Item, a: ^Action)
 	// Search input with left focus bar, caret, and match count.
 	fill(c, lay.input, c.theme.strip)
 	fill(c, {lay.input.x, lay.input.y, 2, lay.input.h}, c.theme.accent)
-	fill(c, {lay.input.x, lay.input.y + lay.input.h, lay.input.w, 1}, c.theme.rule)
-
-	total := min(len(items), PALETTE_MAX_ITEMS)
-	count_text :=
-		fmt.tprintf("%d / %d", count, total) if p.query_len > 0 else fmt.tprintf("%d", count)
-	count_w := min(measure_width(c, .Small, count_text), 72)
-	count_x := lay.input.x + lay.input.w - 12 - count_w
-	label(c, {count_x, lay.input.y, count_w, lay.input.h}, count_text, c.theme.soft, .Small)
+	right_edge := lay.input.x + lay.input.w - 16
+	count_x := right_edge - 74
+	label(c, {count_x, lay.input.y, 49, lay.input.h}, "Matches", c.theme.soft, .Small)
+	figures(
+		c,
+		{right_edge - 21, lay.input.y, 21, lay.input.h},
+		fmt.tprintf("%d", count),
+		c.theme.dim,
+	)
 
 	icon(
 		c,
@@ -251,7 +254,7 @@ palette_draw :: proc(c: ^Canvas, p: ^Palette, items: []Palette_Item, a: ^Action)
 
 	// Result rows or empty state.
 	has_scroll := count > lay.visible && lay.visible > 0
-	right_pad := 16 if has_scroll else 12
+	symbols := palette_symbols(c)
 	if count == 0 {
 		label(
 			c,
@@ -262,16 +265,16 @@ palette_draw :: proc(c: ^Canvas, p: ^Palette, items: []Palette_Item, a: ^Action)
 		)
 	} else {
 		restore_x, restore_y := c.ox, c.oy
-		if partial != 0 {
-			// Clip partial rows in a viewport so that long, independently
-			// clipped text cannot bleed into the input or footer.
+		if clipped {
+			// Labels have their own clip rectangles. Shift the viewport by
+			// at most one divider's thickness, then paint that divider last.
 			x, w := px_span(lay.list.x, lay.list.w, c.scale)
 			py, h := px_span(lay.list.y, lay.list.h, c.scale)
-			vp := s.Rect{i32(x), i32(py), i32(w), i32(h)}
+			vp := s.Rect{i32(x), i32(py) - i32(extra_px), i32(w), i32(h) + i32(extra_px)}
 			s.SetRenderViewport(c.renderer, &vp)
 			c.ox, c.oy = lay.list.x, lay.list.y
 		}
-		for i in 0 ..< lay.visible + int(partial != 0) {
+		for i in 0 ..< lay.visible + int(clipped) {
 			rank_idx := p.scroll + i
 			if rank_idx >= count {break}
 			item := items[matches[rank_idx].index]
@@ -293,13 +296,11 @@ palette_draw :: proc(c: ^Canvas, p: ^Palette, items: []Palette_Item, a: ^Action)
 				c.theme.dim if selected else c.theme.soft,
 				.Small,
 			)
-			right_edge := row.x + row.w - right_pad
 			key_w := 0
 			if item.shortcut != "" {
-				key_w = min(measure_width(c, .Small, item.shortcut), 132)
 				key_col: u32 =
 					c.theme.fg if selected else (c.theme.dim if item.enabled else c.theme.soft)
-				label(c, {right_edge - key_w, row.y, key_w, row.h}, item.shortcut, key_col, .Small)
+				key_w = palette_shortcut(c, row, right_edge, item.shortcut, key_col, symbols)
 			}
 			title_x := row.x + 94
 			title_end := right_edge - key_w - 10 if key_w > 0 else right_edge
@@ -311,45 +312,94 @@ palette_draw :: proc(c: ^Canvas, p: ^Palette, items: []Palette_Item, a: ^Action)
 				.Body,
 			)
 		}
-		if partial != 0 {
+		if clipped {
 			c.ox, c.oy = restore_x, restore_y
 			s.SetRenderViewport(c.renderer, nil)
 		}
 		if has_scroll {draw_scroll_bar(c, bar, p.viewport.dragging)}
 	}
 
-	// Footer strip.
-	fill(c, {lay.footer.x, lay.footer.y - 1, lay.footer.w, 1}, c.theme.rule)
-	fill(c, lay.footer, c.theme.strip)
-	hint := "↑ ↓  Move    Enter  Run    " + PRIMARY + "Enter  Bind    Esc  Close"
-	color := c.theme.soft
-	if p.binding {hint = "Delete  Clear    Enter  Default    Esc  Cancel"; color = c.theme.accent}
-	if p.feedback_n >
-	   0 {hint = string(p.feedback[:p.feedback_n]); color = c.theme.warn if p.problem else c.theme.positive}
-	show_count := has_scroll && p.feedback_n == 0
-	pad := 112 if show_count else 24
-	label(
-		c,
-		{lay.footer.x + 12, lay.footer.y, lay.footer.w - pad, lay.footer.h},
-		hint,
-		color,
-		.Small,
-	)
-	if show_count {
-		span := fmt.tprintf(
-			"%d–%d of %d",
-			p.scroll + 1,
-			min(count, p.scroll + lay.visible + int(partial != 0)),
-			count,
-		)
-		sw := min(measure_width(c, .Small, span), 96)
-		label(
+	fill(c, {lay.input.x, lay.input.y + lay.input.h, lay.input.w, 1}, c.theme.rule)
+	palette_footer(c, p, lay.footer, symbols)
+}
+
+// SIG_FONT may override the bundled Inter collection. Preserve the plain
+// shortcut spelling when that font lacks the macOS modifier glyphs.
+@(private)
+palette_symbols :: proc(c: ^Canvas) -> bool {
+	if ODIN_OS != .Darwin {return false}
+	for ch in "⌥⇧⌘↩" {
+		if !ttf.FontHasGlyph(c.fonts[.Body], u32(ch)) {return false}
+	}
+	return true
+}
+
+// Change only the displayed label. Search still matches the words used by
+// the command catalog and profiles, including "Cmd Shift" and "Alt".
+@(private)
+palette_key_parts :: proc(shortcut: string) -> (mods, key: string) {
+	space := strings.last_index_byte(shortcut, ' ')
+	if space < 0 {return "", shortcut}
+	chord, ok := pref.parse_chord(shortcut)
+	if !ok {return "", shortcut}
+	// Same modifier mask as the shortcut lookup, in macOS display order.
+	symbols := [8]string{"", "⌘", "⇧", "⇧⌘", "⌥", "⌥⌘", "⌥⇧", "⌥⇧⌘"}
+	return symbols[transmute(u8)chord.mod], shortcut[space + 1:]
+}
+
+@(private)
+palette_shortcut :: proc(
+	c: ^Canvas,
+	row: Box,
+	right: int,
+	shortcut: string,
+	ink: u32,
+	symbols: bool,
+) -> int {
+	if !symbols {
+		w := min(caption_width(c, .Small, shortcut), 132)
+		label(c, {right - w, row.y, w, row.h}, shortcut, ink, .Small)
+		return w
+	}
+	mods, key := palette_key_parts(shortcut)
+	// A single-letter key gets the same column regardless of its advance.
+	w := 12 if len(key) == 1 else min(caption_width(c, .Body, key), 80)
+	label(c, {right - w, row.y, w, row.h}, key, ink, .Body, true)
+	if mods == "" {return w}
+	mw := caption_width(c, .Body, mods)
+	label(c, {right - w - mw - 2, row.y, mw, row.h}, mods, ink, .Body)
+	return mw + w + 2
+}
+
+@(private)
+palette_footer :: proc(c: ^Canvas, p: ^Palette, b: Box, symbols: bool) {
+	fill(c, {b.x, b.y - 1, b.w, 1}, c.theme.rule)
+	fill(c, b, c.theme.strip)
+	if p.feedback_n > 0 {
+		fitted_label(
 			c,
-			{lay.footer.x + lay.footer.w - 12 - sw, lay.footer.y, sw, lay.footer.h},
-			span,
-			c.theme.dim,
+			{b.x + 12, b.y, b.w - 24, b.h},
+			string(p.feedback[:p.feedback_n]),
+			c.theme.warn if p.problem else c.theme.positive,
 			.Small,
 		)
+		return
+	}
+	hint :: proc(c: ^Canvas, b: Box, x: int, key, action: string) {
+		w := caption_width(c, .Body, key)
+		label(c, {b.x + x, b.y, w, b.h}, key, c.theme.fg, .Body)
+		label(c, {b.x + x + w + 6, b.y, b.w - x - w - 12, b.h}, action, c.theme.dim, .Small)
+	}
+	enter := "↩" if symbols else "Enter"
+	if p.binding {
+		hint(c, b, 12, "Delete", "Clear")
+		hint(c, b, 156, enter, "Restore default")
+		hint(c, b, b.w - 80, "Esc", "Cancel")
+	} else {
+		hint(c, b, 12, "↑ ↓", "Move")
+		hint(c, b, 130, enter, "Run")
+		hint(c, b, 238, "⌘↩" if symbols else PRIMARY + "Enter", "Set shortcut")
+		hint(c, b, b.w - 80, "Esc", "Close")
 	}
 }
 

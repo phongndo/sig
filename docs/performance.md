@@ -401,8 +401,11 @@ audio, the compositor and physical display latency.
 | Arrangement | 2× | 1.889 | 1.986 | 2.054 | 2.218 |
 | Piano roll | 2× | 1.829 | 1.943 | 2.043 | 2.163 |
 
-The same run measured 1.277 ms median and 1.383 ms p99 for the command
-palette at 1×. Measure finger-to-display latency separately on hardware.
+With 76 commands, a fixed match count and macOS shortcut symbols, the
+1× palette took 1.256 ms median, 1.308 ms p95 and 1.415 ms p99, with a
+maximum of 1.450 ms over 360 frames. A separate 2× test checks that
+a one-pixel row fragment stays clickable after another wheel packet.
+Measure finger-to-display latency separately on hardware.
 
 The list benchmark in `just bench` runs in the dummy SDL software renderer
 at 1060 × 680. After 20 warmup frames it measures 240 contact packets
@@ -414,11 +417,8 @@ directory scans, the rest of the frame and display latency.
 
 ### Preview input and output checks
 
-On the same M4 Max, the 360-frame scrolling command list in `just bench`
-at 1440 × 900 took 1.334 ms median, 1.442 ms p95 and 1.490 ms p99, with a
-maximum of 1.525 ms. This includes software drawing. It excludes physical
-trackpad sampling and display presentation. Use `just bench-recording`
-for the separate [asset caching measurements](recording-capacity.md).
+Use `just bench-recording` for the separate
+[asset caching measurements](recording-capacity.md).
 
 Create a project with `build/sig studio Motion --style hyperhouse`. Run
 `build/sig-editor Motion.sigproj --probe 64` and repeat with 128 and 256.

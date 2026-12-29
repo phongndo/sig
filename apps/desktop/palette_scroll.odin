@@ -19,10 +19,22 @@ palette_position :: proc(p: ^Palette, lay: Palette_Layout, count: int, now: u64)
 	if p.browsing {
 		scroll_advance(v, now)
 		if v.goal > f64(limit) || v.offset > f64(limit) {scroll_direct(v, v.offset, limit)}
-		p.scroll = int(math.round(v.offset)) / PALETTE_ROW_H
 	}
 	v.painted, v.has_paint = v.offset, true
 	return scroll_bar(lay.list, height, v.offset)
+}
+
+// Pointer coordinates are integral points. Keep the remainder in physical
+// pixels so slow motion can advance one pixel at a time on a Retina screen.
+// Choose the last point at or above the painted edge for row hit testing.
+@(private)
+palette_offset :: proc(offset: f64, scale: f32) -> (points, pixels: int) {
+	density := max(1.0, f64(scale))
+	paint := int(math.round(offset * density))
+	points = int(offset)
+	if int(math.round(f64(points + 1) * density)) <= paint {points += 1}
+	pixels = paint - int(math.round(f64(points) * density))
+	return
 }
 
 @(private)

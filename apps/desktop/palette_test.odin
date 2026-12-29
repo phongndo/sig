@@ -68,6 +68,24 @@ palette_utf8_query_and_guards :: proc(t: ^testing.T) {
 }
 
 @(test)
+palette_shortcut_labels :: proc(t: ^testing.T) {
+	cases := [][3]string {
+		{"Cmd Shift I", "⇧⌘", "I"},
+		{"Cmd Alt I", "⌥⌘", "I"},
+		{"Cmd Shift Alt 1", "⌥⇧⌘", "1"},
+		{"Shift Space", "⇧", "Space"},
+		{"Shift F12", "⇧", "F12"},
+		{"Delete", "", "Delete"},
+		{"Unknown key", "", "Unknown key"},
+	}
+	for parts in cases {
+		mods, key := palette_key_parts(parts[0])
+		testing.expect_value(t, mods, parts[1])
+		testing.expect_value(t, key, parts[2])
+	}
+}
+
+@(test)
 palette_real_commands_and_ranking :: proc(t: ^testing.T) {
 	e, proj := test_editor_commands()
 	snap := Snapshot {

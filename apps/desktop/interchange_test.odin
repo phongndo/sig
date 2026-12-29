@@ -133,7 +133,7 @@ desktop_midi_interchange :: proc(t: ^testing.T) {
 	if !testing.expect(t, drop_on_timeline(&e, upper_midi, x, y) && !e.error) {return}
 	testing.expect_value(t, e.current.revision, before + 1)
 	testing.expect_value(t, e.grid.clip.tick, at)
-	testing.expect(t, timeline_window(&e) == view && e.view == .Roll)
+	testing.expect(t, timeline_window(&e) == view && e.view == .Roll && !e.grid.clip.muted)
 	testing.expect_value(t, e.grid.pattern.notes[0].tick, 240)
 	testing.expect_value(
 		t,
@@ -163,14 +163,25 @@ desktop_midi_interchange :: proc(t: ^testing.T) {
 	dispatch(&e, {op = .Tempo, delta = 4})
 	if !testing.expect(t, edit_busy(&e)) {return}
 	set_timeline(&e, view)
-	if !testing.expect(t, drop_on_timeline(&e, upper_midi, x, y)) {return}
+	if !testing.expect(t, drop_on_timeline(&e, upper_midi, x, y, false, true)) {return}
+	testing.expect(t, e.writes.import_file.muted)
 	testing.expect_value(t, e.writes.import_file.tick, at)
 	timeline_to(&e, 0)
-	finish_edits(&e)
-	if !testing.expect(t, !e.error && len(e.current.project.tracks) == tracks + 1) {return}
+	if !testing.expect(
+		t,
+		wait_edits(&e) && !e.error && len(e.current.project.tracks) == tracks + 1,
+	) {return}
 	testing.expect_value(t, e.current.project.clips[len(e.current.project.clips) - 1].tick, at)
 	testing.expect_value(t, e.current.project.tempo_milli, 136_000)
 	e.writes.enabled = false
+	if !testing.expect(
+		t,
+		e.grid.clip.muted &&
+		!e.grid.track.muted &&
+		strings.contains(string(e.hint[:e.hint_size]), "muted MIDI"),
+	) {return}
+	dispatch(&e, {op = .ClipMute})
+	testing.expect(t, !e.grid.clip.muted)
 
 	// Shortcuts and empty-sample dialog guard (without opening an OS panel).
 	mod_gui := s.KMOD_GUI | s.KMOD_SHIFT

@@ -20,8 +20,13 @@ the highlighted track. The footer names the destination. Layering adds
 another clip and keeps any existing audio. Combine the modifier with
 **Shift** to snap. A drop over the ruler, automation area or blank space
 with the layer modifier held cannot silently create a new track. If an
-edit moves your destination, point at its row again. MIDI keeps its own
-tracks.
+edit moves your destination, point at its row again.
+
+Hold **Option** or **Alt** when dropping MIDI on the timeline to start
+with muted clips on new tracks. Use this for the notes from a
+[recorded instrument](plugins.md#record-an-instrument) over its existing
+audio. Select the sound for the notes first. After editing, press **M**
+on a selected MIDI clip to hear it. Mute the original audio if needed.
 
 To record a new performance directly into the arrangement, use
 [Record](inputs.md).

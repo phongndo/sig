@@ -37,6 +37,7 @@ missing or invalid WAV blocks creation. See the [design evidence](decisions/002-
 | Shift Cmd/Ctrl O | [Create a project from a recording](reference.md) |
 | Shift Cmd/Ctrl I, E | Import MIDI using the selected sound, export the full MIDI score |
 | Drop .mid or .midi | Place new tracks at the drop time in Arrangement, or at the song start elsewhere. Keep project tempo and meter. |
+| Option or Alt while dropping MIDI on the timeline | Import muted clips on new tracks and open the piano roll. Press M to unmute the selected clip. |
 | Drop a WAV, MP3 or FLAC on the timeline | Add an [audio track](linear.md) at the drop position |
 | Option (Mac) or Alt (Windows/Linux) while dropping audio | Layer a new clip on the highlighted track, keeping its fader, sends and effects. Hold Shift as well to snap. |
 | Hold Shift when dropping audio or MIDI | Snap to the nearest visible Clip snap division from Settings → Editing. The ruler shows bar, beat and tick. |

@@ -32,7 +32,7 @@ edit_fixture :: proc(dir: string) -> ^Editor {
 	return e
 }
 
-@(private = "file")
+@(private)
 wait_edits :: proc(e: ^Editor) -> bool {
 	start := time.tick_now()
 	for edit_busy(e) {

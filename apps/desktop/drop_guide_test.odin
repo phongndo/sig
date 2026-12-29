@@ -147,7 +147,10 @@ drop_layer_import :: proc(t: ^testing.T) {
 		t,
 		len(e.current.project.tracks) == 3 &&
 		e.grid.clip.track != "room" &&
-		e.grid.clip.tick == 960,
+		e.grid.clip.tick == 960 &&
+		e.grid.clip.muted &&
+		!e.grid.track.muted &&
+		e.view == .Roll,
 	)
 	dispatch(e, {op = .Undo})
 	testing.expect(t, len(e.current.project.tracks) == 2 && len(e.current.project.clips) == 1)

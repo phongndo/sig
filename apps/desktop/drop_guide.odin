@@ -82,12 +82,12 @@ drop_hint :: proc(e: ^Editor) -> string {
 	if t.snapped {grid = "    ·    Release Shift for free placement"} else if clip_grid(e) > 1 {
 		grid = "    ·    Shift to snap"
 	}
-	if !t.layer {return fmt.tprintf("New tracks    ·    " + DROP_ALT + " to layer audio%s", grid)}
-	if t.stale {return "Track changed    ·    Move to choose a track again    ·    MIDI adds tracks"}
+	if !t.layer {return fmt.tprintf("New tracks    ·    " + DROP_ALT + " to layer audio or mute MIDI%s", grid)}
+	if t.stale {return "Track changed    ·    Move to choose a track again    ·    MIDI clips muted"}
 	if t.track.n ==
-	   0 {return "Point at a track for audio    ·    Release " + DROP_ALT + " for new tracks    ·    MIDI adds tracks"}
+	   0 {return "Point at a track for audio    ·    Release " + DROP_ALT + " for new tracks    ·    MIDI clips muted"}
 	return fmt.tprintf(
-		"Layer audio on %s    ·    MIDI adds tracks%s",
+		"Layer audio on %s    ·    MIDI clips muted%s",
 		e.current.project.tracks[t.row].name,
 		grid,
 	)
@@ -104,7 +104,7 @@ drop_on_timeline :: proc(
 	if !target.valid {return false}
 	lower := strings.to_lower(path, context.temp_allocator)
 	if midi_path(lower) {
-		import_score(e, path, target.tick)
+		import_score(e, path, target.tick, muted = layer)
 		return true
 	}
 	if !strings.has_suffix(lower, ".wav") &&

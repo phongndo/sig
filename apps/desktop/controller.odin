@@ -285,16 +285,17 @@ sample_added :: proc(e: ^Editor, id: Mixer_Id) {
 	e.first_sound = e.grid.row
 }
 
-import_score :: proc(e: ^Editor, path: string, tick := 0) {
+import_score :: proc(e: ^Editor, path: string, tick := 0, muted := false) {
 	if len(e.grid.rows) ==
 	   0 {notice(e, "Import a WAV first and select its sound for the MIDI notes", true); return}
 	p := e.current.project
-	if edit_busy(e) {defer_file(e, path, .Midi, tick); return}
+	if edit_busy(e) {defer_file(e, path, .Midi, tick, muted = muted); return}
 	first, track := len(p.clips), len(p.tracks)
 	args := encode(struct {
 		path, sample:            string,
 		tick, expected_revision: int,
-	}{path, p.samples[e.grid.row].id, tick, e.current.revision})
+		muted:                   bool,
+	}{path, p.samples[e.grid.row].id, tick, e.current.revision, muted})
 	if submit_edit(e, "midi_import", args) {
 		on_edited(e, [2]int{first, track}, score_added)
 	}
@@ -306,13 +307,17 @@ score_added :: proc(e: ^Editor, start: [2]int) {
 	e.view = .Roll
 	e.roll.zoom = 2
 	select_and_reveal_clip(e, first)
-	notice(
-		e,
-		fmt.tprintf(
-			"Imported %d MIDI tracks   ·   Kept project tempo",
-			len(e.current.project.tracks) - track,
-		),
-	)
+	reveal_panel(e, .Roll)
+	n := len(e.current.project.tracks) - track
+	suffix := "s" if n != 1 else ""
+	if e.grid.clip != nil && e.grid.clip.muted {
+		mute := command_item(e, .ClipMute)
+		hint :=
+			fmt.tprintf("%s to unmute selected clip", mute.shortcut) if mute.shortcut != "" else mute.title
+		notice(e, fmt.tprintf("Imported %d muted MIDI clip%s   ·   %s", n, suffix, hint))
+	} else {
+		notice(e, fmt.tprintf("Imported %d MIDI track%s   ·   Kept project tempo", n, suffix))
+	}
 }
 
 @(private)

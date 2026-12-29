@@ -181,10 +181,18 @@ Deferred_File :: struct {
 	tick:   int,
 	sample: Mixer_Id,
 	track:  Mixer_Id,
+	muted:  bool,
 }
 
 @(private)
-defer_file :: proc(e: ^Editor, path: string, kind: Dialog_Kind, tick := 0, track := Mixer_Id{}) {
+defer_file :: proc(
+	e: ^Editor,
+	path: string,
+	kind: Dialog_Kind,
+	tick := 0,
+	track := Mixer_Id{},
+	muted := false,
+) {
 	w := &e.writes
 	if w.import_file.path != "" {
 		edit_refuse(e, "Only one file can wait for a save   ·   Drop again after import")
@@ -195,6 +203,7 @@ defer_file :: proc(e: ^Editor, path: string, kind: Dialog_Kind, tick := 0, track
 		kind  = kind,
 		tick  = tick,
 		track = track,
+		muted = muted,
 	}
 	if kind == .Midi {w.import_file.sample = mix_id(e.current.project.samples[e.grid.row].id)}
 	notice(e, "Finishing edits before import…")
@@ -219,7 +228,7 @@ finish_file :: proc(e: ^Editor, ok: bool) {
 			notice(e, "Sound changed   ·   MIDI file not imported", true)
 			return
 		}
-		import_score(e, pending.path, pending.tick)
+		import_score(e, pending.path, pending.tick, pending.muted)
 	case .Sample:
 		drop(e, pending.path)
 	}

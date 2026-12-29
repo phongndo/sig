@@ -23,7 +23,8 @@ a device. Protect the real-time path and measure release builds.
   paths. Draw [fader and pan curves](automation-editor.md), audition a
   temporary override, or splice points via the CLI or MCP. Third-party [plug-ins](plugins.md)
   can render in separate processes. One CLAP or VST3 instrument can play
-  through a mixer track, save a project preset and freeze into the project.
+  through a mixer track, [record audio and MIDI](plugins.md#record-an-instrument),
+  save a project preset and freeze a clip into the project.
   [Listen through a CLAP or VST3 effect](track-print.md), adjust it
   during a pass, compare with aligned bypass and print a channel or mix.
   Open supported native editors in separate processes. Project presets

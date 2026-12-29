@@ -95,6 +95,9 @@ plugin_desktop :: proc(t: ^testing.T) {
 	defer close_canvas(&c)
 	if !testing.expect(t, open_canvas(&c, true), string(s.GetError())) {return}
 	c.theme = preferences.theme_default()
+	for format in ([2]string{"clap", "vst3"}) {
+		if !plugin_test_take(t, &c, dir, format) {return}
+	}
 	e := Editor {
 		root       = fmt.aprintf("%s/Render.sigproj", dir),
 		manifest   = fmt.aprintf("%s/Render.sigproj/project.json", dir),

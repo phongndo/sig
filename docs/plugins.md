@@ -72,9 +72,10 @@ Play a connected MIDI controller or use the two computer-keyboard rows
 starting at Z and Q. Cmd/Ctrl Up and Down move by octaves. Hold a note
 while changing a parameter, including during a slider drag. Space toggles
 the song. Backspace releases the notes and Esc stops the instrument.
-The live input is for monitoring. Use **Freeze clip** or **Add sample**
-to commit audio. A project change, rescan, class switch, state change or
-offline job disarms the current instance.
+Use **Record** to keep the performance. Use **Freeze clip** to print
+an existing pattern, or **Add sample** to reuse a sound. A project change
+outside the take, rescan, class switch, state change or offline job disarms
+the current instance.
 
 A separate process runs one instrument at 48 kHz in blocks of 128 frames.
 The desktop sends up to 128 queued events per input and 512 queued
@@ -103,6 +104,39 @@ requires a fresh instance. Reopen the plug-in, load your saved state if
 needed and choose **Play live** again. Sig also reports processing errors
 and discards any block containing NaN or infinity before it reaches the
 mixer. If the error repeats, try the same class with its initial settings.
+
+### Record an instrument
+
+1. Select a clip on the destination track or start with an empty project.
+   Open **Plug-ins**, pick an instrument and choose **Play live**.
+2. Check **Record to** and the **Pre-fader** meter. This meter shows the
+   instrument by itself. The track and master meters include routing and
+   processing. Muting a track silences its output without erasing the input.
+3. Park the playhead before opening Plug-ins, or press **Space** to play
+   along. Press **Cmd/Ctrl+R** or **Record**, then play. The clock shows
+   elapsed recording time. Adjust parameters as you play.
+4. Press **Cmd/Ctrl+R** again or click **Finish**. Keep playing as Sig
+   saves and places the recording. **Stop live** finishes the take and
+   disconnects the instrument. Leave Plug-ins to edit or undo the clip.
+
+Sig records the sound entering the strip, including the plug-in's own
+processing and input ramp. Song audio, the metronome, strip processing,
+fader, sends and master processing stay out of the recording. These still
+apply when you play the new clip. The input never opens a microphone.
+The hardware recording offset does not apply.
+
+The first recorded sample sets the position, even between ticks. A take
+stays linear across backing loops. It lasts up to ten minutes. Sig adds
+the WAV to the selected track in one edit, creating a track in an empty
+project. **Undo** leaves the original files in `recordings/`. If the
+plug-in drops out, Sig ends the take at the gap and reports the saved
+prefix. Recover the WAV manually if the project changed during the take.
+
+If you played notes, the matching **.mid** file contains the
+[performed gates and velocities](played-notes.md). Import it onto a
+chosen sound to edit the notes. It is independent of the audio clip.
+It carries no preset or parameter moves. Save the preset separately
+to recall the sound. A failed note export never discards a valid WAV.
 
 ### Reuse a sound
 

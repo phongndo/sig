@@ -65,6 +65,10 @@ listen_release :: proc(t: ^testing.T) {
 		}
 		testing.expect(t, measure_width(&c, .Bold, "Bypass") <= 56)
 		testing.expect(t, measure_width(&c, .Bold, "Listen") <= 52)
+		testing.expect(t, measure_width(&c, .Small, "Ctrl R") <= 42)
+		for title in ([?]string{"Record", "Finish", "Arming", "Saving…"}) {
+			testing.expect(t, measure_width(&c, .Bold, title) <= 58, title)
+		}
 		dispatch(&e, {op = .Plugin})
 		if !plugin_wait(t, &e) || !testing.expect_value(t, b.files.count, 2) {return}
 		plugin_text(&e, format)
@@ -124,6 +128,7 @@ listen_release :: proc(t: ^testing.T) {
 		process(&e.rt, quiet[:])
 		testing.expect(t, quiet[63] == {} && e.monitor.job == nil && e.rt.audition.current == nil)
 		plugin_close(&e)
+		if !plugin_test_take(t, &c, dir, format) {return}
 	}
 }
 

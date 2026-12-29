@@ -5,6 +5,24 @@ that signal the editor can retain the note gates accepted by the isolated worker
 This describes a performance. It does not reproduce the plug-in's sound,
 parameter gestures, release tails or raw MIDI controller traffic.
 
+## Files
+
+Choose **Record** in [Play live](plugins.md#record-an-instrument).
+The original 48 kHz stereo PCM16 WAV and its Standard MIDI File share a
+basename in `recordings/`. A take with no gates produces only the WAV.
+Both use exclusive publication. An existing MIDI file at that name stays
+intact and the editor reports the failure. Only the audio is placed on
+the timeline automatically.
+
+The type 1 file has 24,000 ticks per quarter, a tempo and meter track
+and one track per used channel. The separate Typing track uses the first
+unused channel except 10, falling back to 1. Each boundary rounds to the
+nearest tick relative to the beginning of the WAV, using the actual
+integer microseconds per quarter stored in the file. Ties round up.
+Each gate lasts at least one tick inside the file. At equal ticks
+releases come first. The final track length includes trailing silence.
+Import rounds positions onto the project's 960 PPQ grid.
+
 ## Reading a take
 
 On the disk worker, call `instrument_job_performance(j)` once `capture_save`

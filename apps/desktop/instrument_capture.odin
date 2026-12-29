@@ -15,6 +15,7 @@ import "core:time"
 Instrument_Tap :: struct {
 	current: ^Capture_Job,
 	writing: bool,
+	peak:    u32, // pre-fader peak since the previous UI refresh, Q16
 }
 
 instrument_capture_begin :: proc(

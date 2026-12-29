@@ -46,10 +46,15 @@ level_readout :: proc(c: ^Canvas, b: Box, db: f64, ink: u32, font := Font.Small)
 }
 
 Levels_UI :: struct {
-	last, window:    time.Tick,
+	last:            time.Tick,
 	started:         bool,
 	channels_active: bool,
-	crest, value:    f32,
+	using master:    Level_Reading,
+}
+
+Level_Reading :: struct {
+	window:       time.Tick,
+	crest, value: f32,
 }
 
 // 36 dB/s release, independent of the display rate. Hold the strongest
@@ -76,6 +81,20 @@ update_levels :: proc(e: ^Editor, now: time.Tick) {
 		if v < 0.0001 {v = 0}
 	}
 	peak := max(e.meters.x, e.meters.y)
+	level_hold(&h.master, peak, now, initial)
+	m := &e.monitor
+	if m.ready && m.job != nil && m.job.armed != nil {
+		fresh := f32(sync.atomic_exchange(&m.job.armed.tap.peak, 0)) / 65536
+		m.peak = max(fresh, m.peak * fall)
+		if m.peak < 0.0001 {m.peak = 0}
+		if dt >= 0.32 {m.reading.crest = 0}
+		level_hold(&m.reading, m.peak, now, initial)
+		if m.peak > 0 || m.reading.value > 0 {h.channels_active = true}
+	}
+}
+
+@(private)
+level_hold :: proc(h: ^Level_Reading, peak: f32, now: time.Tick, initial: bool) {
 	h.crest = max(h.crest, peak)
 	if initial ||
 	   h.value <= 0.0001 && peak > 0.001 ||

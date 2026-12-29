@@ -88,7 +88,7 @@ refresh :: proc(e: ^Editor, force: bool, stop := false) -> bool {
 	return true
 }
 
-present :: proc(e: ^Editor, slot: ^Snapshot, force: bool) {
+present :: proc(e: ^Editor, slot: ^Snapshot, force: bool, armed: ^Snapshot = nil) {
 	measurement_invalidate(e)
 	interrupted := e.swap.active
 	if interrupted {end_swap(e, false)}
@@ -124,7 +124,9 @@ present :: proc(e: ^Editor, slot: ^Snapshot, force: bool) {
 	limit_page(e)
 	if slot.plan == nil || slot.plan.length == 0 {transport_stop(&e.rt)}
 	if cut := selection(&e.rt); cut.last > e.arranged_ticks {clear_section(&e.rt)}
-	publish(&e.rt, slot)
+	// A completed live take may already have a compiled armed variant.
+	// Publish exactly once, so a callback cannot adopt a silent intermediate.
+	publish(&e.rt, armed if armed != nil else slot)
 	if force || !e.error {notice(e, "")}
 	if interrupted {notice(e, "Project changed · comparison closed")}
 }

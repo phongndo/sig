@@ -50,7 +50,9 @@ Search commands with **Cmd/Ctrl+K**.
 - **Measure** the [saved mix](docs/loudness.md) with **Cmd/Ctrl+Shift+M**.
   Hover to check a passage, drag the curve to hear it or jump to its peak.
 - **Play** a trusted [CLAP or VST3 instrument](docs/plugins.md) live through
-  a selected mixer strip. Save [presets](docs/plugins.md#project-presets)
+  a selected mixer strip. In Play live, press **Cmd/Ctrl+R** to
+  [record its audio and notes](docs/plugins.md#record-an-instrument).
+  Save [presets](docs/plugins.md#project-presets)
   with the song, recall them with **Cmd/Ctrl+P** inside Plug-ins or freeze
   the result to audio.
 - **Process a track or bus** with **Cmd/Ctrl+Alt+P** from Mixer. Open a

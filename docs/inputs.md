@@ -1,5 +1,8 @@
 # Recording an audio input
 
+For [live instrument recording](plugins.md#record-an-instrument), use
+**Record** in the plug-in window. The steps below use a hardware input.
+
 1. Open **Settings → Recording**, or right-click **Record** while idle.
 2. Keep **System default** to follow the operating system's input, or click
    **Scan** and choose a microphone or audio interface. Use **Rescan** after

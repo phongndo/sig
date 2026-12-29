@@ -87,6 +87,7 @@ allowed = {
         "src/model",
         "src/audio",
         "src/ipc",
+        "src/midi",
         "src/midiin",
         "src/preferences",
         "src/workspace",

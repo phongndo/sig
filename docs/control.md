@@ -166,7 +166,10 @@ reports identical timestamps can still make notes sound together. Device
 latency is uncompensated. [Live plug-ins](plugins.md#play-an-instrument-live)
 follow the same 10 ms timing window, including across 128-frame worker
 blocks. Playing on the computer keyboard starts on a block boundary.
-Plug-in notes stay outside the sampler take.
+Plug-in notes stay outside the sampler take. In **Play live**, use
+[Record](plugins.md#record-an-instrument) to save a performance with
+its own audio and MIDI. The sampler waits to reload until you leave
+the live route.
 
 The sampler supports 32 live MIDI voices. Starting a live plug-in releases
 existing sampler notes and sustain at a block boundary. Events carry a

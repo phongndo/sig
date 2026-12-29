@@ -1,6 +1,7 @@
 package main
 
 import "core:fmt"
+import "core:math"
 import s "vendor:sdl3"
 
 @(private)
@@ -82,7 +83,7 @@ plugin_live_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live: M
 	col := c.theme.fg if enabled else c.theme.disabled
 	subtle := c.theme.dim if enabled else c.theme.disabled
 	if live.active {
-		bg, col, subtle = c.theme.fg if hot else c.theme.accent, c.theme.ink, c.theme.ink
+		bg, col, subtle = c.theme.hover if hot else c.theme.focus, c.theme.accent, c.theme.dim
 	}
 	fill(c, button, bg)
 	icon(c, {x + 22, y, 24, 32}, .Stop if live.active else .Piano, col)
@@ -138,13 +139,7 @@ plugin_live_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live: M
 		)
 		play := "Pause song" if transport_running(&e.rt) else "Play song"
 		label(c, {x + 68, top.y, 109, top.h}, fmt.tprintf("Space   %s", play), c.theme.fg)
-		name, ink := "Master", c.theme.dim
-		if e.grid.track != nil {
-			name = e.grid.track.name
-			if e.grid.track.muted {ink = c.theme.warn}
-		}
-		icon(c, {x + 178, top.y, 20, top.h}, .Route, ink)
-		fitted_label(c, {x + 202, top.y, 90, top.h}, name, ink, .Small)
+		label(c, {x + 178, top.y, 110, top.h}, "Esc   Stop live", c.theme.dim, .Caption, true)
 	} else {
 		label(
 			c,
@@ -185,4 +180,71 @@ plugin_live_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live: M
 			.Small,
 		)
 	}
+}
+
+// Every changing numeric field gets a fixed set of cells. The two
+// actions stay under the same pointer while arming, writing and saving.
+@(private)
+plugin_take_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live: Monitor_View) {
+	r := &e.recorder
+	v := r.view
+	x, y := panel.x + PLUGIN_SPLIT, panel.y
+	track, ink := "New track", c.theme.fg
+	if t := e.grid.track; t != nil {
+		track = t.name
+		if t.muted {ink = c.theme.warn}
+	}
+	icon(c, {x + 14, y + 445, 26, 28}, .Route, c.theme.dim)
+	label(c, {x + 45, y + 445, 76, 28}, "Record to", c.theme.dim, .Caption)
+	fitted_label(c, {x + 121, y + 445, 148, 28}, track, ink, .Bold)
+	label(c, {x + 291, y + 445, 72, 28}, "Pre-fader", c.theme.soft, .Caption)
+	meter(c, {x + 365, y + 457, 119, 5}, e.monitor.peak)
+	held := e.monitor.reading.value
+	db := 20 * math.log10(f64(held)) if held > 0 else -160.0
+	level_readout(c, {x + 487, y + 445, 79, 28}, db, c.theme.fg)
+
+	stopping := r.instrument && (!v.active || r.job != nil)
+	enabled :=
+		live.ready && !stopping && (r.instrument || (!record_busy(e) && e.monitor.retiring == nil))
+	clock := Box{x + 317, y + 499, 109, 32}
+	button := Box{x + 434, y + 499, 132, 32}
+	hot := enabled && over(c, button)
+	fill(c, clock, c.theme.bg)
+	ms := v.frames * 1000 / RATE
+	figures(
+		c,
+		{clock.x + 10, clock.y, 77, clock.h},
+		fmt.tprintf("%02d:%02d.%03d", ms / 60000, ms / 1000 % 60, ms % 1000),
+		c.theme.fg if r.instrument else c.theme.dim,
+		.Bold,
+	)
+
+	bg := c.theme.hover if hot else c.theme.rule
+	text := c.theme.fg if enabled else c.theme.disabled
+	symbol := c.theme.warn if enabled else text
+	key := c.theme.dim if enabled else text
+	title := "Record"
+	if r.instrument {
+		if stopping {
+			title = "Saving…"
+		} else {
+			title = "Finish" if v.ready else "Arming"
+			bg, text, symbol, key =
+				c.theme.fg if hot else c.theme.warn, c.theme.ink, c.theme.ink, c.theme.ink
+		}
+	}
+	fill(c, button, bg)
+	icon(c, {button.x + 5, button.y, 24, button.h}, .Stop if r.instrument else .Record, symbol)
+	label(c, {button.x + 31, button.y, 58, button.h}, title, text, .Bold)
+	label(c, {button.x + 88, button.y, 42, button.h}, PRIMARY + "R", key, .Small, true)
+	if hot {a^ = plugin_action(.Record)}
+}
+
+@(private)
+plugin_record_control :: proc(cmd: Plugin_Cmd) -> bool {
+	#partial switch cmd {
+	case .Live, .Record, .Octave, .Param, .Slider, .Number, .Default:
+		return true
+	}
+	return false
 }

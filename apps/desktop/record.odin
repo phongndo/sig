@@ -19,6 +19,8 @@ Recorder :: struct {
 	view:       Capture_View,
 	base:       ^Snapshot,
 	offset:     int,
+	instrument: bool, // Live worker input, independent of hardware compensation.
+	score:      Take_Score,
 	track:      Mixer_Id, // Empty creates a new strip.
 	next_meter: u64,
 	job:        ^Placement,
@@ -28,6 +30,7 @@ Placement :: struct {
 	worker:            ^thread.Thread,
 	root, path:        string,
 	base, result:      ^Snapshot,
+	armed:             ^Snapshot, // Optional second plan, adopted only by the same live session.
 	listen:            Listen_State,
 	tick, start_frame: int,
 	from_device:       bool,
@@ -144,6 +147,10 @@ placement_worker :: proc(j: ^Placement) {
 	) {return}
 	s.validated = j.receipt.validated
 	compile_snapshot(j.root, s, j.receipt.state, &j.listen)
+	if j.armed != nil && s.plan != nil {
+		track := s.project.clips[len(s.project.clips) - 1].track
+		_ = prepare_instrument(j.armed, s, j.root, track, &j.listen)
+	}
 }
 
 @(private)
@@ -174,6 +181,11 @@ placement_start :: proc(
 	}
 	j.result = snapshot_slot(e)
 	sync.atomic_add(&j.result.borrows, 1)
+	if r.instrument && e.monitor.ready && e.monitor.retiring == nil {
+		j.armed = snapshot_slot(e)
+		sync.atomic_add(&j.armed.borrows, 1)
+		j.armed.input, j.armed.tap = {}, {}
+	}
 	j.listen.bus = e.listen.bus
 	if len(e.listen.lanes) != 0 {
 		j.listen.lanes = make([dynamic]Listen_Row, len(e.listen.lanes))
@@ -190,6 +202,10 @@ placement_start :: proc(
 @(private)
 placement_release :: proc(e: ^Editor, published: bool) {
 	j := e.recorder.job
+	if j.armed != nil {
+		audio.release_assets(&j.armed.assets)
+		sync.atomic_sub(&j.armed.borrows, 1)
+	}
 	if !published {audio.release_assets(&j.result.assets)}
 	sync.atomic_sub(&j.result.borrows, 1)
 	delete(j.path)
@@ -211,6 +227,7 @@ placement_finish :: proc(e: ^Editor, closing: bool) -> bool {
 	if closing {return false}
 	if s := &j.status; s.error {
 		placement_notice(e, string(s.hint[:s.hint_size]), j.path if j.from_device else "")
+		if e.recorder.instrument && e.plugin.active {e.plugin.status = e.report}
 		return true
 	}
 
@@ -224,8 +241,9 @@ placement_finish :: proc(e: ^Editor, closing: bool) -> bool {
 		if refresh(e, true) {notice(e, "Audio added   ·   Project refreshed")}
 		return true
 	}
+	armed := instrument_resume(e, j)
 	e.modified, e.inode = j.receipt.modified, j.receipt.inode
-	present(e, j.result, true)
+	present(e, j.result, true, armed)
 	published = true
 	p := j.result.project
 	select_clip(e, len(p.clips) - 1)
@@ -237,6 +255,10 @@ placement_finish :: proc(e: ^Editor, closing: bool) -> bool {
 		timeline_to(e, max(0, j.tick - int(v.span / 8)))
 	}
 	if len(p.clips) == 1 {fit_timeline(e, false)}
+	if e.recorder.instrument {
+		instrument_receipt(e, j, p.tracks[destination].name)
+		return true
+	}
 	if j.start_frame < 0 {
 		notice(
 			e,
@@ -277,9 +299,13 @@ record_poll :: proc(e: ^Editor, now: u64, closing := false) -> bool {
 	if r.job != nil {return placement_finish(e, closing)}
 	if r.input.job == nil {return false}
 	v := capture_poll(&r.input)
-	if !e.device && v.active {count_cancel(r.input.job.clock.lead, .Failed)}
+	if !e.device && v.active {
+		instrument_capture_interrupt(&r.input)
+		count_cancel(r.input.job.clock.lead, .Failed)
+	}
 	if v.done {
 		click_record_stop(&e.rt)
+		r.score = r.input.job.score
 		tempo := r.base.project.tempo_milli
 		start := r.input.job.start_frame + r.offset
 		problem := v.problem
@@ -291,15 +317,20 @@ record_poll :: proc(e: ^Editor, now: u64, closing := false) -> bool {
 			}
 		}
 		if problem != "" || v.path == "" {
-			if problem ==
-			   "" {notice(e, "Count-in cancelled")} else {placement_notice(e, problem, v.path)}
+			if problem == "" {notice(e, "Count-in cancelled")} else {
+				placement_notice(e, problem, v.path)
+				if r.instrument && e.plugin.active {e.plugin.status = e.report}
+			}
 			capture_close(&r.input)
 			record_release(e)
 		} else {
 			// Start a placement only after capture has published a complete RIFF.
 			path := strings.clone(v.path, context.temp_allocator)
 			capture_close(&r.input)
-			r.view = {}
+			r.view = {
+				frames    = v.frames,
+				finishing = true,
+			}
 			placement_start(e, path, from_device = true, start_frame = start)
 			if closing && r.job != nil {placement_finish(e, true)}
 		}
@@ -330,7 +361,13 @@ record_footer :: proc(c: ^Canvas, e: ^Editor) {
 	y := c.h - FOOT
 	if r.job != nil {
 		icon(c, {6, y, 26, FOOT}, .Clock, c.theme.accent)
-		label(c, {36, y, 350, FOOT}, "Adding audio track…", c.theme.fg, .Caption)
+		label(
+			c,
+			{36, y, 350, FOOT},
+			"Placing audio…" if r.track.n > 0 else "Adding audio track…",
+			c.theme.fg,
+			.Caption,
+		)
 		return
 	}
 	if s := sync.atomic_load(&e.rt.click.count.state); s.phase == .Counting {
@@ -367,7 +404,8 @@ record_footer :: proc(c: ^Canvas, e: ^Editor) {
 	v := r.view
 	color := c.theme.warn if v.ready else c.theme.accent
 	icon(c, {6, y, 24, FOOT}, .Record, color)
-	state := "Recording" if v.ready else "Saving take" if v.finishing else "Opening input"
+	state :=
+		"Recording" if v.ready else "Saving take" if v.finishing else "Arming" if r.instrument else "Opening input"
 	if sync.atomic_load(&e.rt.click.count.state).phase == .Cancelled {state = "Cancelling"}
 	label(c, {33, y, 98, FOOT}, state, color, .Bold)
 	ms := v.frames * 1000 / RATE

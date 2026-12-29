@@ -80,6 +80,10 @@ plugin_midi_loopback :: proc(t: ^testing.T, e: ^Editor, level: f32) -> bool {
 		t,
 		e.midi.menu && len(e.midi.devices) == 1 && midi_key(e, {key = s.K_RETURN}),
 	) {return false}
+	// A newly placed take may be much larger than the playable bank
+	// budget. Never decode it on the UI thread while the live route owns MIDI.
+	midi_tick(e)
+	if !testing.expect(t, !e.midi.bound && e.rt.controller.bound_bank == nil) {return false}
 	if !post_midi(t, e, 0x93, 60, 100) {return false}
 	if _, ok := plugin_test_level(t, e, level); !ok {return false}
 	if !post_midi(t, e, 0xb3, 64, 127) || !post_midi(t, e, 0x83, 60, 0) {return false}

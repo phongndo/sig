@@ -291,6 +291,10 @@ plugin_output_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live:
 	x, y := panel.x + PLUGIN_SPLIT, panel.y
 	r := &b.page.reply
 	fill(c, {x, y + 435, 583, 1}, c.theme.rule)
+	if live.active && !live.audition {
+		plugin_take_draw(c, e, a, panel, live)
+		return
+	}
 	source := plugin_source(e)
 	usable := plugin_input_available(b, b.input) && plugin_current(e)
 	freeze := b.input == .Lane || b.input == .Pattern
@@ -584,6 +588,16 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 			}
 		}
 		label(c, {x + 16, y + 492, 558, 43}, hint, c.theme.dim, .Caption)
+	}
+	if e.recorder.instrument && !opened {
+		// File changes and preset recalls can retire the live worker.
+		shade(c, {x + 1, y + 1, PLUGIN_SPLIT - 1, 481}, c.theme.line, 135)
+		shade(c, {x + PLUGIN_SPLIT + 1, y + 1, 402, 41}, c.theme.line, 135)
+		shade(c, {x + PLUGIN_SPLIT + 206, y + 89, 362, 32}, c.theme.line, 135)
+		if ready &&
+		   len(b.page.reply.classes) >
+			   1 {shade(c, {x + PLUGIN_SPLIT + 497, y + 51, 71, 30}, c.theme.line, 135)}
+		if a.op == .PluginAction && !plugin_record_control(Plugin_Cmd(a.row)) {a^ = {}}
 	}
 	if tool(c, {x + 821, y + 7, 29, 28}, .Close) {a^ = plugin_action(.Close)}
 }

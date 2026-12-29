@@ -20,6 +20,7 @@ Monitor :: struct {
 	job:                ^Monitor_Job,
 	thread:             ^thread.Thread,
 	source:             ^Plugin_Job, // UI identity only
+	retiring:           ^Snapshot, // previous armed plan during a take transition
 	stopping, ready:    bool,
 	serial:             u64,
 	sent:               []f64,
@@ -27,6 +28,8 @@ Monitor :: struct {
 	held:               [128]s.Keycode,
 	dropped, underruns: u32,
 	held_notes:         u32,
+	peak:               f32,
+	reading:            Level_Reading,
 	position:           int, // last displayed audition frame
 }
 
@@ -96,6 +99,7 @@ monitor_rerouted :: proc(e: ^Editor) {
 	m := &e.monitor
 	if m.job == nil || m.stopping {return}
 	if monitor_burst(&e.outputs) + bridge.BLOCK > m.job.region.page.lead {
+		instrument_capture_interrupt(&e.recorder.input)
 		monitor_stop(e)
 		notice(&e.plugin.status, "Output buffer increased · restart plug-in playback", true)
 	}
@@ -110,6 +114,7 @@ monitor_start_or_stop :: proc(e: ^Editor, audition: bool) {
 		return
 	}
 	if !plugin_ready(b) || b.job != nil {return}
+	if record_busy(e) {notice(&b.status, "Finish the current take first", true); return}
 	if audition {
 		if b.input != .Track || !b.in_mix || !b.page.reply.has_audio_input {return}
 		if !plugin_current(e) ||
@@ -118,7 +123,7 @@ monitor_start_or_stop :: proc(e: ^Editor, audition: bool) {
 			notice(&b.status, "Project changed. Reopen Plug-ins to listen.", true)
 			return
 		}
-		if record_busy(e) || edit_busy(e) || e.swap.active {
+		if edit_busy(e) || e.swap.active {
 			notice(&b.status, "Finish the current take or edit first", true)
 			return
 		}
@@ -172,7 +177,7 @@ monitor_start_or_stop :: proc(e: ^Editor, audition: bool) {
 	} else {
 		job.armed = vacant(&e.slots, e.current, e.swap.variant)
 		sync.atomic_add(&job.armed.borrows, 1)
-		job.armed.input = {}
+		job.armed.input, job.armed.tap = {}, {}
 		if e.grid.track != nil {job.track = e.grid.track.id}
 		job.listen.bus = e.listen.bus
 		if len(e.listen.lanes) > 0 {
@@ -277,6 +282,8 @@ monitor_key :: proc(e: ^Editor, code: s.Keycode, pitch: int, down: bool) -> bool
 monitor_stop :: proc(e: ^Editor) {
 	m := &e.monitor
 	if m.job == nil || m.stopping {return}
+	if e.recorder.instrument {record_stop(e)}
+	if m.retiring != nil {bridge.connect(&m.retiring.input, nil)}
 	if m.ready && m.job.audition {
 		bridge.connect(&e.rt.audition, nil)
 	} else if m.ready {
@@ -299,6 +306,7 @@ monitor_reap :: proc(e: ^Editor, shutdown: bool) {
 		monitor_stop(e)
 	}
 	if !m.stopping {return}
+	if !instrument_retire(m) {return}
 	if m.job.audition {
 		if !bridge.quiescent(&e.rt.audition) {return}
 	} else if !bridge.quiescent(&e.rt.monitor) || !bridge.quiescent(&m.job.armed.input) {return}
@@ -345,6 +353,7 @@ monitor_reap :: proc(e: ^Editor, shutdown: bool) {
 monitor_update :: proc(e: ^Editor) -> bool {
 	b, m := &e.plugin, &e.monitor
 	if m.job == nil {return false}
+	retired := !m.stopping && m.retiring != nil && instrument_retire(m)
 	if !m.stopping &&
 	   (!e.device ||
 			   !b.active ||
@@ -359,6 +368,7 @@ monitor_update :: proc(e: ^Editor) -> bool {
 							   listen_id(&b.track) != m.job.track ||
 							   !plugin_current(e) ||
 							   e.root != m.job.root))) {
+		if !e.device || e.current != m.job.base {instrument_capture_interrupt(&e.recorder.input)}
 		monitor_stop(e)
 	}
 	if m.stopping {monitor_reap(e, false); return m.job == nil}
@@ -384,12 +394,13 @@ monitor_update :: proc(e: ^Editor) -> bool {
 			message = m.job.problem
 		}
 		notice(&b.status, message, true)
+		instrument_capture_interrupt(&e.recorder.input)
 		monitor_stop(e)
 		monitor_reap(e, false)
 		return true
 	}
 	if phase != .Playing {return false}
-	refresh := !m.ready
+	refresh := !m.ready || retired
 	if m.job.audition {
 		if !m.ready {
 			if n := sync.atomic_load(&p.total); n == 0 || n > RATE * audio.MAX_STEM_SECONDS {
@@ -408,9 +419,16 @@ monitor_update :: proc(e: ^Editor) -> bool {
 		bridge.connect(&m.job.armed.input, p)
 		publish(&e.rt, m.job.armed)
 		bridge.connect(&e.rt.monitor, p)
+		// Leave the sampler empty while the live route owns MIDI. An
+		// in-flight note during detachment must never hit a stale bank.
 		audio.controller_handoff(e.rt.controller)
+		if e.rt.controller != nil {
+			_ = audio.bind_controller(e.rt.controller, "", "", RATE, 0, 0)
+			e.midi.bound = false
+		}
 		m.ready = true
 	}
+	if m.job.armed != nil && sync.atomic_load(&m.job.armed.tap.peak) > 0 {refresh = true}
 	if b.parameter_serial != m.serial {
 		// Retry the unsent suffix at the next UI tick on backpressure.
 		for v, i in b.values {
@@ -454,11 +472,19 @@ monitor_worker :: proc(job: ^Monitor_Job) {
 // master chain is still applied without inserting anything in the document.
 @(private)
 monitor_prepare :: proc(job: ^Monitor_Job) -> string {
-	slot := job.armed
+	return prepare_instrument(job.armed, job.base, job.root, job.track, &job.listen)
+}
+
+@(private)
+prepare_instrument :: proc(
+	slot, base: ^Snapshot,
+	root, track: string,
+	listen: ^Listen_State,
+) -> string {
 	vm.arena_free_all(&slot.arena)
 	context.allocator = vm.arena_allocator(&slot.arena)
-	project := job.base.project^
-	name := job.track
+	project := base.project^
+	name := track
 	empty: [1]model.Track
 	if len(project.tracks) == 0 && name == "" {
 		name = "live"
@@ -467,7 +493,7 @@ monitor_prepare :: proc(job: ^Monitor_Job) -> string {
 	}
 	if name == "" {return "Live input needs a mixer track"}
 	slot.seed, slot.mix_row = {}, 0
-	slot.plan, slot.problem = listen_compile(&project, job.root, &job.listen, name, &slot.assets)
+	slot.plan, slot.problem = listen_compile(&project, root, listen, name, &slot.assets)
 	if slot.problem != "" {return slot.problem}
 	if audio.live_track(slot.plan) < 0 {
 		audio.release_assets(&slot.assets)

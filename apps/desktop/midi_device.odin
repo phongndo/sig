@@ -205,7 +205,9 @@ midi_tick :: proc(e: ^Editor) -> bool {
 		midi_disconnect(e)
 		return true
 	}
-	if e.current == nil {return changed}
+	// Monitor input has its own routing and transcript. Rebinding here
+	// would decode the newly printed WAV for an unused sampler bank.
+	if e.current == nil || sync.atomic_load(&e.rt.monitor.current) != nil {return changed}
 	if d.bound && d.row == e.grid.row && d.revision == e.current.revision {return changed}
 	d.row, d.revision, d.bound = e.grid.row, e.current.revision, true
 	p := e.current.project

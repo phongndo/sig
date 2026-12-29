@@ -344,10 +344,14 @@ output_lost :: proc(e: ^Editor) {
 output_quiet :: proc(e: ^Editor, disconnect_midi: bool) {
 	// Called only after the device consumer has been joined. A previous
 	// audition or unconsumed transport fade must never reach a new endpoint.
+	instrument_capture_interrupt(&e.recorder.input)
 	monitor_stop(e)
 	// The previous consumer has joined. Do not fade the final sample
 	// from its output into the first callback on a different device.
 	e.rt.audition = {}
+	if slot := e.rt.active; slot != nil {
+		slot.input.warm, slot.input.last = 0, {}
+	}
 	e.browser.generation += 1
 	e.browser.audition = false
 	release_audition(&e.rt)

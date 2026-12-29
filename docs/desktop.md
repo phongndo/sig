@@ -43,7 +43,7 @@ missing or invalid WAV blocks creation. See the [design evidence](decisions/002-
 | Drop audio outside the timeline | Add a sampler sound for PCM WAV up to 16 MiB. Otherwise open New from recording |
 | Drop a .sigproj | Open that project |
 | Cmd/Ctrl Alt I | Add an audio track at the playhead |
-| Cmd/Ctrl R | [Record a take](inputs.md). Press again or use Stop to finish |
+| Cmd/Ctrl R | [Record an input](inputs.md) or the [live instrument](plugins.md#record-an-instrument) in Plug-ins. Press again to finish |
 | Cmd/Ctrl Shift C | [Metronome](click.md). Drag vertically for level or right-click to reset |
 | Cmd/Ctrl Shift X | [Split the selected audio clip](linear.md) at the playhead |
 | Space, Shift Space, Home | Play or pause, stop and rewind, rewind |
@@ -301,6 +301,10 @@ for signal measurements.
 
 - The UI builds immutable plans in thirteen arena slots. Live instrument setup
   and recording placement may each borrow a base and a destination.
+  If the same instrument keeps playing, placement also prepares a new
+  armed plan. In the callback one input read feeds both sides of the
+  transition and preserves the ramp. Retirement waits for the old plan's
+  last audio borrow. [Note capture](played-notes.md) shares that input read.
   A loudness scan borrows one base. Only cancellation and the measured
   frame count cross threads while the scan is running.
   A sequentially consistent atomic exchange publishes one pending pointer. Superseding

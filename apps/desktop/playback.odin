@@ -67,6 +67,9 @@ Playback :: struct {
 	primer:                                            ^Primer,
 	click:                                             Click,
 	monitor:                                           bridge.Port,
+	// Device-owned pre-fader tile. During a handoff both graphs read
+	// the same frames, and only one port advances the worker's ring.
+	instrument:                                        [1024][2]f32,
 	audition:                                          bridge.Port, // full-mix worker, never receives MIDI
 	controller:                                        ^audio.Controller,
 	scope:                                             ^Spectrum_Tap, // owned by editor, fixed until device_uninit
@@ -280,22 +283,33 @@ live_window :: proc "contextless" (
 }
 
 @(private)
-process_armed :: proc "contextless" (rt: ^Playback, out: [][2]f32, play, loop: bool) {
+read_instrument :: proc "contextless" (slot: ^Snapshot, j: ^Capture_Job, tile: [][2]f32) -> int {
+	for &frame in tile {frame = {}}
+	transcript := j.transcript if j != nil && !sync.atomic_load(&j.stop) else nil
+	consumed: int
+	bridge.mix(&slot.input, tile, audio.CONTROLLER_GAIN, &consumed, transcript)
+	return consumed
+}
+
+@(private)
+process_armed :: proc "contextless" (
+	rt: ^Playback,
+	out: [][2]f32,
+	play, loop: bool,
+	j: ^Capture_Job,
+	first: int,
+) {
 	slot := rt.active
 	window := live_window(slot.plan, rt.window, loop)
-	j := instrument_tap_acquire(&slot.tap)
-	transcript := j.transcript if j != nil else nil
-	defer if j != nil {sync.atomic_store(&slot.tap.writing, false)}
-	// The driver may request an arbitrary number of frames. Use one bounded
-	// input tile, and retain per-channel peaks across all the tiles.
-	scratch: [1024][2]f32
+	// The first tile was read before rendering the outgoing graph.
+	scratch := rt.instrument[:]
 	peaks: [audio.METER_TRACKS][2]f32
+	input_peak: f32
+	consumed := first
 	for at := 0; at < len(out); at += len(scratch) {
 		n := min(len(out) - at, len(scratch))
-		for &frame in scratch[:n] {frame = {}}
-		consumed: int
-		if transcript != nil && sync.atomic_load(&j.stop) {transcript = nil}
-		bridge.mix(&slot.input, scratch[:n], audio.CONTROLLER_GAIN, &consumed, transcript)
+		if at > 0 {consumed = read_instrument(slot, j, scratch[:n])}
+		for v in scratch[:consumed] {input_peak = max(input_peak, abs(v.x), abs(v.y))}
 		if j != nil {
 			frame := rt.cursor.frame
 			if play && window.end > window.start && (frame < window.start || frame >= window.end) {
@@ -317,6 +331,9 @@ process_armed :: proc "contextless" (rt: ^Playback, out: [][2]f32, play, loop: b
 				peaks[i] = {max(peaks[i].x, value.x), max(peaks[i].y, value.y)}
 			}
 		}
+	}
+	if n := u32(input_peak * 65536); n > sync.atomic_load(&slot.tap.peak) {
+		sync.atomic_store(&slot.tap.peak, n)
 	}
 	if len(out) > len(scratch) {rt.levels.peaks = peaks}
 }
@@ -460,13 +477,32 @@ play_block :: proc "contextless" (rt: ^Playback, out: [][2]f32, change: Transpor
 		(was_armed && (old != active || did_seek))
 	mix_tail: [FADE][2]f32
 	nfade := min(FADE, len(out))
+	#assert(FADE <= len(Playback{}.instrument))
+	shared := false
+	job: ^Capture_Job
+	first: int
+	if armed {
+		if fading && was_armed {
+			page := sync.atomic_load(&active.input.current)
+			shared = page != nil && page == sync.atomic_load(&old.input.current)
+			if shared && old != active {
+				active.input.warm, active.input.last = old.input.warm, old.input.last
+			}
+		}
+		job = instrument_tap_acquire(&active.tap)
+		first = read_instrument(active, job, rt.instrument[:min(len(out), len(rt.instrument))])
+	}
 	if fading {
 		saved := rt.levels.mix
 		if was_armed {
 			// Only the incoming side can consume new input. The retiring side
 			// still renders its graph tail, even while the song is paused.
 			tail_input: [FADE][2]f32
-			if old != active {bridge.fade(&old.input, tail_input[:nfade])}
+			if shared {
+				copy(tail_input[:nfade], rt.instrument[:nfade])
+			} else if old != active {
+				bridge.fade(&old.input, tail_input[:nfade])
+			}
 			audio.process_live(
 				old.plan,
 				&previous,
@@ -497,7 +533,8 @@ play_block :: proc "contextless" (rt: ^Playback, out: [][2]f32, change: Transpor
 		}
 		audio.preview_target(&rt.levels, active.plan, track, target)
 		if armed {
-			process_armed(rt, out, play, loop)
+			process_armed(rt, out, play, loop, job, first)
+			if job != nil {sync.atomic_store(&active.tap.writing, false)}
 		} else if rt.window.end > 0 {
 			audio.process_region(active.plan, &rt.cursor, out, rt.window, &rt.levels)
 		} else {

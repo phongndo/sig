@@ -43,6 +43,7 @@ Capture_Job :: struct {
 	clock:                          Capture_Clock,
 	instrument:                     ^Snapshot, // pinned armed slot, nil for device capture
 	transcript:                     ^bridge.Transcript,
+	score:                          Take_Score, // immutable after done
 	start_frame:                    int, // published once with the first nonzero produced count
 	root, leaf, path:               string,
 	choice:                         Capture_Choice,
@@ -406,6 +407,9 @@ capture_save :: proc(
 		return "Recordings folder moved. The take was saved in the original folder."
 	}
 	j.published = true
+	// Publish the WAV first. A failed or empty score never blocks audio
+	// placement. Both leaves are exclusive in the same pinned directory.
+	if j.instrument != nil {j.score = save_take_score(j, dir, frames)}
 	if sync.atomic_load(
 		&j.overrun,
 	) {return "Recording buffer overflow. Saved audio up to the dropout."}

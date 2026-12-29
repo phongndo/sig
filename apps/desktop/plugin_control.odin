@@ -29,6 +29,7 @@ Plugin_Cmd :: enum {
 	Key,
 	Duration,
 	Live,
+	Record,
 	Listen,
 	Bypass,
 	Octave,
@@ -158,6 +159,37 @@ plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	if b.job != nil {return}
 	mod := event.mod & (s.KMOD_GUI | s.KMOD_CTRL) != {}
 	fine := event.mod & s.KMOD_SHIFT != {}
+	// Record wins over rescan only while a live instrument owns the keys.
+	// A held R must never stop one take and launch another.
+	if mod && event.key == s.K_R && event.mod & (s.KMOD_SHIFT | s.KMOD_ALT) == {} {
+		if live := monitor_view(e); e.recorder.instrument || (live.active && !live.audition) {
+			if !event.repeat {instrument_record_toggle(e)}
+			return
+		}
+	}
+	if e.recorder.instrument {
+		// Parameter edits and performance keys remain available. Keep
+		// rescan, state dialogs and class switches out of the take.
+		switch event.key {
+		case s.K_P,
+		     s.K_S,
+		     s.K_O,
+		     s.K_R,
+		     s.K_1,
+		     s.K_2,
+		     s.K_3,
+		     s.K_4,
+		     s.K_5,
+		     s.K_6,
+		     s.K_RETURN,
+		     s.K_KP_ENTER:
+			if mod {return}
+		case s.K_LEFT, s.K_RIGHT:
+			if mod || event.mod & s.KMOD_ALT != {} {return}
+		case s.K_TAB:
+			return
+		}
+	}
 	if mod && (event.key == s.K_P || event.key == s.K_S && fine) {
 		if !event.repeat {plugin_preset_action(e, .PresetToggle if event.key == s.K_P else .PresetCapture)}
 		return
@@ -298,6 +330,7 @@ plugin_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool) {
 	if a.op != .PluginAction || b.choosing {return}
 	cmd := Plugin_Cmd(a.row)
 	if cmd == .Close {plugin_close(e); return}
+	if e.recorder.instrument && !plugin_record_control(cmd) {return}
 	if b.job != nil {
 		if cmd == .Cancel {sync.atomic_store(&b.job.cancel, true)}
 		if !right && cmd == .UseEdits && b.job.task == .Window && b.window_status == .Editing {
@@ -312,7 +345,11 @@ plugin_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool) {
 		if b.bank.mode != .Browse ||
 		   (cmd != .Select && cmd != .Search && cmd != .Clear && cmd != .Refresh) {return}
 	}
-	if cmd != .Live && cmd != .Listen && cmd != .Bypass && !plugin_number_done(b) {return}
+	if cmd != .Live &&
+	   cmd != .Listen &&
+	   cmd != .Bypass &&
+	   cmd != .Record &&
+	   !plugin_number_done(b) {return}
 	if right && cmd != .Slider && cmd != .Number && cmd != .Param {return}
 	switch cmd {
 	case .PresetToggle,
@@ -333,6 +370,8 @@ plugin_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool) {
 		plugin_open_window(e)
 	case .Live:
 		plugin_live_toggle(e)
+	case .Record:
+		instrument_record_toggle(e)
 	case .Listen:
 		plugin_listen_toggle(e)
 	case .Bypass:

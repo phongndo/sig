@@ -12,7 +12,7 @@ import "core:sync"
 import "core:testing"
 import "core:time"
 
-@(private = "file")
+@(private)
 instrument_wait :: proc(t: ^testing.T, c: ^Capture, done := false) -> bool {
 	start := time.tick_now()
 	for time.tick_since(start) < 5 * time.Second {
@@ -221,4 +221,46 @@ instrument_capture_retirement :: proc(t: ^testing.T) {
 	testing.expect(t, issue == "" && take.frames == 0 && len(take.notes) == 0)
 	capture_close(&c)
 	testing.expect(t, slot.borrows == 0 && instrument_tap_acquire(tap) == nil)
+}
+
+// A new device must not receive even one sample from the old input.
+// Cover both a running instrument and a slot awaiting its successor.
+@(test)
+instrument_endpoint_change :: proc(t: ^testing.T) {
+	for retiring in ([2]bool{false, true}) {
+		a: vm.Arena
+		defer vm.arena_destroy(&a)
+		context.allocator = vm.arena_allocator(&a)
+		e := new(Editor)
+		old := prime_fixture(t, &a, count = 1, live = true)
+		base := prime_fixture(t, &a, count = 1)
+		if !testing.expect(t, old != nil && base != nil) {return}
+		job := new(Monitor_Job)
+		page := new(bridge.Page)
+		job.region.page, job.base, job.armed = page, base, old
+		e.current = base
+		e.monitor = {
+			job   = job,
+			ready = true,
+		}
+		if retiring {
+			e.monitor.retiring, job.armed = old, new(Snapshot)
+			bridge.connect(&job.armed.input, page)
+		}
+		bridge.connect(&e.rt.monitor, page)
+		bridge.connect(&old.input, page)
+		publish(&e.rt, old)
+		out: [1024][2]f32
+		for &frame in page.samples[:len(out)] {frame = {0.3, -0.15}}
+		page.write = len(out)
+		process(&e.rt, out[:])
+		if !testing.expect(t, old.input.warm == bridge.RAMP && old.input.last.x > 0) {return}
+		output_quiet(e, false)
+		if !testing.expect(
+			t,
+			e.monitor.stopping && old.input.last == {} && old.input.warm == 0,
+		) {return}
+		process(&e.rt, out[:])
+		for v in out {if !testing.expect(t, v == {}) {return}}
+	}
 }

@@ -495,7 +495,8 @@ write :: proc(w: ^Writer, data: []byte) -> bool {
 	return true
 }
 
-commit :: proc(w: ^Writer, replace := false) -> string {
+@(private)
+finish :: proc(w: ^Writer, replace: bool, leaf: string, expected: []byte) -> string {
 	if w == nil ||
 	   !w.has_fd ||
 	   !w.has_tmp ||
@@ -511,6 +512,7 @@ commit :: proc(w: ^Writer, replace := false) -> string {
 		return "incomplete write"
 	}
 
+	if len(expected) > 0 && !still_matches(w.dir, leaf, expected) {return LEAF_CHANGED}
 	if !rename_handle_relative(w.fd, w.dir, w.leaf, replace) {
 		return "cannot replace file" if replace else "file exists or cannot publish file"
 	}
@@ -560,21 +562,6 @@ discard :: proc(w: ^Writer) {
 
 publish :: proc(path: string, data: []byte, replace := false) -> string {
 	w, err := begin(path)
-	if err != "" {
-		return err
-	}
-	defer discard(&w)
-	if !write(&w, data) {
-		return "incomplete write"
-	}
-	return commit(&w, replace)
-}
-
-publish_leaf :: proc(dir: Directory, leaf: string, data: []byte, replace := false) -> string {
-	if !valid_dir(dir) {
-		return "invalid directory descriptor"
-	}
-	w, err := begin(leaf, dir)
 	if err != "" {
 		return err
 	}

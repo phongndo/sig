@@ -1106,3 +1106,34 @@ retention_linear_chain_independent_arenas_undo_redo :: proc(t: ^testing.T) {
 	testing.expect_value(t, bc.state.redo_depth, 0)
 	r_assert_warm_matches_cold(t, root, &cur_valid, "chain post-branch")
 }
+
+@(test)
+manifest_replaced_after_load :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+	root, err := os.mkdir_temp("", "sig-late-replace-*", context.allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer os.remove_all(root)
+	base := session.create("Before")
+	if !testing.expect_value(t, store.save(root, &base, true), "") {return}
+	dir, why := files.acquire(root)
+	if !testing.expect_value(t, why, "") {return}
+	defer files.close(dir)
+	source, receipt: store.Validated
+	draft, loaded := store.load(root, dir, keep = &source)
+	if !testing.expect_value(t, loaded, "") {return}
+	// A writer ignoring the advisory project lock saved a different song
+	// with the very same revision and byte length during a long operation.
+	other := session.create("Second")
+	if !testing.expect_value(t, store.save(root, &other, dir = dir), "") {return}
+	draft.project.name = "Abandoned"
+	draft.revision += 1
+	issue := store.save(root, draft, dir = dir, keep = &receipt, expected = source.manifest)
+	testing.expect_value(t, issue, files.LEAF_CHANGED)
+	testing.expect(t, len(receipt.manifest) == 0)
+	reopened, again := store.load(root, dir)
+	if testing.expect_value(t, again, "") {
+		testing.expect(t, reopened.project.name == "Second" && reopened.revision == base.revision)
+	}
+}

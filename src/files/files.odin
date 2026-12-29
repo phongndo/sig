@@ -341,7 +341,8 @@ write :: proc(w: ^Writer, data: []byte) -> bool {
 	return true
 }
 
-commit :: proc(w: ^Writer, replace := false) -> string {
+@(private)
+finish :: proc(w: ^Writer, replace: bool, leaf: string, expected: []byte) -> string {
 	if w == nil || !w.has_fd || !w.has_tmp || w.dir < 0 || w.fd < 0 || w.leaf == nil {
 		return "writer not open"
 	}
@@ -357,6 +358,7 @@ commit :: proc(w: ^Writer, replace := false) -> string {
 
 	tmp := cstring(raw_data(w.tmp[:]))
 	if replace {
+		if len(expected) > 0 && !still_matches(w.dir, leaf, expected) {return LEAF_CHANGED}
 		if posix.renameat(w.dir, tmp, w.dir, w.leaf) != .OK {
 			return "cannot replace file"
 		}
@@ -405,21 +407,6 @@ discard :: proc(w: ^Writer) {
 
 publish :: proc(path: string, data: []byte, replace := false) -> string {
 	w, err := begin(path)
-	if err != "" {
-		return err
-	}
-	defer discard(&w)
-	if !write(&w, data) {
-		return "incomplete write"
-	}
-	return commit(&w, replace)
-}
-
-publish_leaf :: proc(dir: Directory, leaf: string, data: []byte, replace := false) -> string {
-	if dir < 0 {
-		return "invalid directory descriptor"
-	}
-	w, err := begin(leaf, dir)
 	if err != "" {
 		return err
 	}

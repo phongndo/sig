@@ -80,6 +80,7 @@ save :: proc(
 	create := false,
 	dir: files.Directory = files.INVALID,
 	keep: ^Validated = nil,
+	expected: []byte = nil,
 ) -> string {
 	retained := context.allocator
 	parent := dir
@@ -104,7 +105,7 @@ save :: proc(
 		defer vm.arena_temp_end(attempt)
 		data, ok := encode(disk)
 		if ok && wire.safe(data) {
-			why := files.publish_leaf(parent, "project.json", data, !create)
+			why := files.publish_leaf(parent, "project.json", data, !create, expected)
 			if why == "" {
 				state^ = s
 				if keep != nil {keep^ = {slice.clone(data, retained), disk}}

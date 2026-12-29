@@ -275,8 +275,12 @@ within a song, swing and tempo maps are future work. See [audio](audio.md) for l
   that ID. Keep all assets reachable from either history stack. Missing
   files appear in `inspect.missing` and block rendering when used.
 - Writers acquire a nonblocking exclusive lock on the project directory.
-  A save syncs and closes a sibling temporary file then renames it over
-  the manifest. Directory sync is best effort. After interruption reopen
+  An edit syncs a sibling temporary file and compares the original manifest
+  bytes against the current file immediately before replacing it. A late
+  change returns a conflict. If a new asset was already published it stays
+  on disk because the other document might reference it. There is still a
+  race between the last check and rename for writers ignoring the lock.
+  Directory sync is best effort. After interruption reopen
   `project.json`. It names the previous or new complete state on a local
   filesystem with atomic rename. A crash can leave unreferenced samples
   or hidden temporary files. Inspect them with writers stopped. There is

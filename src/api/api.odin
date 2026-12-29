@@ -560,7 +560,8 @@ mutate :: proc(
 	// of the bundle with a different project at the same revision.
 	check_snapshot := previous != nil && len(previous.manifest) > 0
 	matches_previous: bool
-	s, err := store.load(root, fd, previous, matches_previous = &matches_previous)
+	source: store.Validated
+	s, err := store.load(root, fd, previous, &source, &matches_previous)
 	if err != "" {return failure("project", err, -1, request_id)}
 	r := s.revision
 	if conflict := session.precondition(s, b.expected_revision);
@@ -675,7 +676,18 @@ mutate :: proc(
 	if err != "" {return failure("invalid", err, r, request_id)}
 	if !b.dry_run {
 		keep := &committed.validated if committed != nil else nil
-		if why := store.save(root, s, dir = fd, keep = keep); why != "" {
+		if why := store.save(root, s, dir = fd, keep = keep, expected = source.manifest);
+		   why != "" {
+			// A replacement manifest might already depend on the new asset.
+			// Do not unlink media underneath a different project.
+			if why == files.LEAF_CHANGED {
+				return failure(
+					"conflict",
+					"Project changed during save. Reload and try again.",
+					r,
+					request_id,
+				)
+			}
 			if asset != "" {files.remove_leaf(assets, asset)}
 			return failure("io", why, r, request_id)
 		}

@@ -113,9 +113,18 @@ sig transport stop
 
 Target the project open in the desktop editor. The transport uses local IPC.
 Playback changes leave the manifest and history untouched. Ticks start at zero
-with 960 per quarter note. With a signature other than 4/4, the response
-includes `state.grid` with `beat_ticks` and `bar_ticks`. Omitted grid means
-960 and 3,840 ticks, respectively. The loop end is exclusive. `clear` removes the loop.
+with 960 per quarter note. CLI and MCP report the same musical position.
+
+- For a constant signature, `state.grid` gives `beat_ticks` and `bar_ticks`.
+  An omitted grid means 4/4, with 960 ticks per beat and 3,840 per bar.
+- With meter changes, `state.grid` always describes the active signature,
+  including in 4/4. `state.bar` gives the current bar's one-based `number`,
+  inclusive `start_tick` and exclusive `end_tick`. A change can end a bar
+  early. Subtract `start_tick` from `state.tick` before counting beats.
+
+For example, if 7/8 starts at tick 1 after a one-tick pickup, tick 960 is
+`2:2.479` in `sig transport status`. The second beat began at tick 481.
+The loop end is exclusive. `clear` removes the loop.
 An empty project accepts seeks on its 64-bar ruler to place a first take.
 Play and Loop need arranged material. Stop also finishes an active take.
 Only a local editor action can open an input for recording.

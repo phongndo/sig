@@ -99,6 +99,97 @@ transport_invalid_requests_rejected :: proc(t: ^testing.T) {
 }
 
 @(test)
+transport_mapped_bar :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+
+	st := ipc.Transport_State {
+		tick = 960,
+		grid = ipc.Transport_Grid{480, 3360},
+		bar  = ipc.Transport_Bar{2, 1, 961},
+	}
+	r := ipc.Transport_Response {
+		version    = 1,
+		request_id = "bar",
+		ok         = true,
+		has_state  = true,
+		state      = st,
+	}
+	roundtrip :: proc(t: ^testing.T, r: ipc.Transport_Response) {
+		b, why := ipc.encode_response(r)
+		if !testing.expect_value(t, why, "") {return}
+		restored, err := ipc.decode_response(b)
+		testing.expect_value(t, err, "")
+		testing.expect_value(t, restored, r)
+	}
+	roundtrip(t, r)
+	r.state.tick = ipc.MAX_TICK
+	r.state.bar = ipc.Transport_Bar{297620, 999999840, 1000003200}
+	roundtrip(t, r)
+	r.state.tick = 4096
+	r.state.bar = ipc.Transport_Bar{4097, 4096, 7456}
+	roundtrip(t, r)
+	r.state.tick = 4097
+	r.state.bar = ipc.Transport_Bar{4098, 4097, 7457}
+	_, too_many := ipc.encode_response(r)
+	testing.expect(t, too_many != "")
+
+	bad_bars := []ipc.Transport_Bar {
+		{0, 1, 961},
+		{1, 1, 961},
+		{3, 1, 961},
+		{2, -1, 961},
+		{2, 961, 962},
+		{2, 1, 960},
+		{2, 1, 3362},
+		{max(int), 1, 961},
+		{2, 1, max(int)},
+	}
+	for bar in bad_bars {
+		r.state = st
+		r.state.bar = bar
+		_, err := ipc.encode_response(r)
+		testing.expect(t, err != "")
+	}
+	r.state = st
+	r.state.grid = nil
+	_, why := ipc.encode_response(r)
+	testing.expect(t, why != "")
+	for grid in ([]ipc.Transport_Grid{{1, 1}, {240, 4080}, {1920, 17280}}) {
+		r.state.grid = grid
+		_, err := ipc.encode_response(r)
+		testing.expect(t, err != "")
+	}
+
+	prefix :: `{"version":1,"request_id":"bar","revision":0,"ok":true,"state":{"tick":960,"frame":0,"playing":false,"range":null,"looping":false,"sample_rate":0,"duration_ticks":0,"device":""`
+	grid :: `,"grid":{"beat_ticks":480,"bar_ticks":3360}`
+	valid :: `,"bar":{"number":2,"start_tick":1,"end_tick":961}`
+	raw, issue := ipc.encode_response(
+		ipc.Transport_Response{request_id = "bar", ok = true, state = st},
+	)
+	testing.expect_value(t, issue, "")
+	testing.expect_value(t, string(raw), prefix + grid + valid + "}}")
+	bad_fields := []string {
+		valid,
+		grid + valid + valid,
+		grid + `,"bar":null`,
+		grid + `,"bar":[]`,
+		grid + `,"bar":{"number":2,"start_tick":1}`,
+		grid + `,"bar":{"number":2.0,"start_tick":1,"end_tick":961}`,
+		grid + `,"bar":{"number":2,"start_tick":"1","end_tick":961}`,
+		grid + `,"bar":{"number":2,"start_tick":1,"end_tick":960}`,
+		grid + `,"bar":{"number":2,"start_tick":1,"end_tick":961,"extra":0}`,
+		grid + `,"bar":{"number":2,"number":2,"start_tick":1,"end_tick":961}`,
+	}
+	for extra in bad_fields {
+		msg := fmt.aprintf("%s%s%s", prefix, extra, "}}")
+		_, err := ipc.decode_response(transmute([]byte)msg)
+		testing.expectf(t, err != "", "accepted %s", msg)
+	}
+}
+
+@(test)
 transport_response_roundtrip_and_untrusted_rejected :: proc(t: ^testing.T) {
 	a: vm.Arena
 	defer vm.arena_destroy(&a)

@@ -55,6 +55,7 @@ class MockTransportServer:
         self.range = None
         self.looping = False
         self.grid = None
+        self.bar = None
         self.click = {"enabled": False, "db": -18}
         self.received = []
         self.stop_ev = threading.Event()
@@ -151,6 +152,7 @@ class MockTransportServer:
                 "duration_ticks": 30720,
                 "device": "Mock Output",
                 **({"grid": self.grid} if self.grid else {}),
+                **({"bar": self.bar} if self.bar is not None else {}),
                 **({"click": self.click} if op == "click" else {}),
             },
         }
@@ -298,7 +300,21 @@ def main():
             assert click("on") == {"enabled": True, "db": -60}
             human, _ = cli("--project", proj, "transport", "click", machine=False)
             assert "Click on" in human and "-60 dB" in human
-            assert "click" not in cli("--project", proj, "transport", "status")["state"]
+            constant = cli("--project", proj, "transport", "status")["state"]
+            assert not {"click", "grid", "bar"} & constant.keys()
+
+            # A one-tick pickup moves every later downbeat. End this 7/8
+            # bar after its second beat, just past the cursor.
+            srv.tick = 960
+            srv.grid = {"beat_ticks": 480, "bar_ticks": 3360}
+            srv.bar = {"number": 2, "start_tick": 1, "end_tick": 961}
+            query = ("--project", proj, "transport", "status")
+            state = cli(*query)["state"]
+            assert state["bar"] == srv.bar and state["grid"] == srv.grid
+            human, _ = cli(*query, machine=False)
+            assert "Paused · 2:2.479" in human
+            srv.bar["end_tick"] = 960
+            assert cli(*query, exit_code=1)["error"]["code"] == "transport"
 
     print("Transport CLI and mock IPC socket tests passed")
 

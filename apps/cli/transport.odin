@@ -169,8 +169,13 @@ show_transport :: proc(resp: ipc.Transport_Response) {
 	status := "Playing" if st.playing else ("Stopped" if st.tick == 0 else "Paused")
 	grid := st.grid.? or_else ipc.LEGACY_GRID
 	bar := st.tick / grid.bar_ticks + 1
-	beat := (st.tick % grid.bar_ticks) / grid.beat_ticks + 1
-	sub := st.tick % grid.beat_ticks
+	offset := st.tick % grid.bar_ticks
+	if current, ok := st.bar.?; ok {
+		bar = current.number
+		offset = st.tick - current.start_tick
+	}
+	beat := offset / grid.beat_ticks + 1
+	sub := offset % grid.beat_ticks
 	fmt.printf(
 		"%s · %d:%d.%03d (tick %d / %d) · frame %d @ %d Hz · revision %d\n",
 		status,

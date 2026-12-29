@@ -150,10 +150,7 @@ transport_request :: proc(e: ^Editor, req: ipc.Transport_Request) -> ipc.Transpo
 			clear_section(&e.rt)
 		}
 		transport_seek(&e.rt, target)
-		st := remote_snapshot(e)
-		st.frame = target
-		st.tick = req.tick
-		return remote_ok(e, req.request_id, st)
+		return remote_ok(e, req.request_id, remote_position(e, req.tick, target))
 
 	case .Loop:
 		if s.plan == nil {return remote_error(e, req.request_id, remote_plan_error(s.problem))}
@@ -170,10 +167,7 @@ transport_request :: proc(e: ^Editor, req: ipc.Transport_Request) -> ipc.Transpo
 			return remote_error(e, req.request_id, "loop range outside arrangement")
 		}
 		target := clamp(model.frame(req.start_tick, model.clock(p), RATE), 0, s.plan.length - 1)
-		st := remote_snapshot(e)
-		st.frame = target
-		st.tick = req.start_tick
-		return remote_ok(e, req.request_id, st)
+		return remote_ok(e, req.request_id, remote_position(e, req.start_tick, target))
 
 	case .Click:
 		v := click_view(&e.rt)
@@ -197,21 +191,36 @@ transport_request :: proc(e: ^Editor, req: ipc.Transport_Request) -> ipc.Transpo
 
 @(private = "file")
 remote_snapshot :: proc(e: ^Editor) -> ipc.Transport_State {
-	p := e.current.project
 	frame := max(0, display_frame(e))
+	return remote_position(e, frame_to_tick(frame, model.clock(e.current.project)), frame)
+}
+
+// Seek and loop acknowledge the exact requested tick before the callback
+// catches up. Derive the position and its meter from that same tick.
+@(private = "file")
+remote_position :: proc(e: ^Editor, tick, frame: int) -> ipc.Transport_State {
+	p := e.current.project
 	sec := selection(&e.rt)
 	rng: Maybe(ipc.Tick_Range)
 	if sec.last > sec.first {
 		rng = ipc.Tick_Range{sec.first, sec.last}
 	}
 	#assert(ipc.LEGACY_GRID.beat_ticks == model.PPQ && ipc.LEGACY_GRID.bar_ticks == model.BAR)
+	#assert(ipc.MAX_BAR_TICKS == model.MAX_BAR_STEPS * (model.PPQ / 4))
+	#assert(ipc.MAX_BAR_CUTS == model.MAX_METER_POINTS)
 	grid: Maybe(ipc.Transport_Grid)
-	if model.resolved_meter(p.meter) != (model.Meter{4, 4}) {
+	bar: Maybe(ipc.Transport_Bar)
+	if len(p.meter_points) > 0 {
+		b := model.bar_at(model.meter_map(p), tick)
+		grid = ipc.Transport_Grid{b.beat_ticks, model.bar_ticks(b.meter)}
+		bar = ipc.Transport_Bar{b.number, b.start, b.end}
+	} else if model.resolved_meter(p.meter) != (model.Meter{4, 4}) {
 		grid = ipc.Transport_Grid{model.beat_ticks(p.meter), model.bar_ticks(p.meter)}
 	}
 	return ipc.Transport_State {
 		grid = grid,
-		tick = frame_to_tick(frame, model.clock(p)),
+		bar = bar,
+		tick = tick,
 		frame = frame,
 		playing = transport_running(&e.rt),
 		range = rng,

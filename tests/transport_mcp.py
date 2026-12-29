@@ -88,6 +88,13 @@ def exercise(project):
         assert content(query)["state"] == content(on)["state"]
         assert content(off)["state"]["click"] == {"enabled": False, "db": -20}
         assert content(off)["state"] == cli("--project", project, "transport", "click")["state"]
+
+        server.grid = {"beat_ticks": 240, "bar_ticks": 1200}
+        server.bar = {"number": 2, "start_tick": 480, "end_tick": 1100}
+        (mapped,) = exchange(project, tool(1, "transport", op="status"), grants=grants)
+        state = content(mapped)["state"]
+        assert state["bar"] == server.bar and state["grid"] == server.grid
+        assert state == cli("--project", project, "transport", "status")["state"]
     assert (project / "project.json").read_bytes() == before
 
 

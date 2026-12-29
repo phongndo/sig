@@ -50,7 +50,15 @@ Transport_Grid :: struct {
 	beat_ticks, bar_ticks: int,
 }
 
+// A meter marker can end a bar early. Keep the enclosing span separate
+// from the active signature's nominal length.
+Transport_Bar :: struct {
+	number, start_tick, end_tick: int,
+}
+
 LEGACY_GRID :: Transport_Grid{960, 3840}
+MAX_BAR_TICKS :: 64 * 240
+MAX_BAR_CUTS :: 4096
 
 Transport_State :: struct {
 	tick:           int,
@@ -63,6 +71,7 @@ Transport_State :: struct {
 	device:         string,
 	click:          Maybe(Click_State),
 	grid:           Maybe(Transport_Grid),
+	bar:            Maybe(Transport_Bar) `json:",omitempty"`,
 }
 
 Transport_Response :: struct {
@@ -273,6 +282,15 @@ encode_response :: proc(
 				`,"grid":{{"beat_ticks":%d,"bar_ticks":%d}}`,
 				grid.beat_ticks,
 				grid.bar_ticks,
+			)
+		}
+		if bar, ok := st.bar.?; ok {
+			fmt.sbprintf(
+				&b,
+				`,"bar":{{"number":%d,"start_tick":%d,"end_tick":%d}}`,
+				bar.number,
+				bar.start_tick,
+				bar.end_tick,
 			)
 		}
 		if click, ok := st.click.?; ok {
@@ -510,14 +528,43 @@ validate_state :: proc(st: Transport_State) -> string {
 		   g.bar_ticks > MAX_TICK ||
 		   g.bar_ticks % g.beat_ticks != 0 {return "invalid state grid"}
 	}
+	if bar, mapped := st.bar.?; mapped {
+		g, present := st.grid.?
+		// Only mapped replies require a supported 960 PPQ signature. Keep
+		// the original grid-only rules for older constant-meter sessions.
+		beat := g.beat_ticks
+		if !present ||
+		   (beat != 240 && beat != 480 && beat != 960 && beat != 1920) ||
+		   g.bar_ticks / beat > 16 ||
+		   g.bar_ticks > MAX_BAR_TICKS {
+			return "invalid state bar grid"
+		}
+		// The final nominal bar may extend beyond the last seekable tick.
+		if bar.start_tick < 0 ||
+		   bar.start_tick > st.tick ||
+		   bar.end_tick <= st.tick ||
+		   bar.end_tick > bar.start_tick + g.bar_ticks ||
+		   (bar.end_tick > MAX_TICK && bar.end_tick != bar.start_tick + g.bar_ticks) ||
+		   bar.number < 1 ||
+		   bar.number > bar.start_tick + 1 {
+			return "invalid state bar"
+		}
+		// At most one truncated bar per change. Other bars span at
+		// least one sixteenth, even in the shortest supported meter.
+		prior := bar.number - 1
+		cuts := min(prior, MAX_BAR_CUTS)
+		if bar.start_tick < cuts + (prior - cuts) * 240 || bar.start_tick > prior * MAX_BAR_TICKS {
+			return "invalid state bar number"
+		}
+	}
 	if !valid_text(st.device, 0, 128) {return "invalid state device"}
 	return ""
 }
 
 @(private = "file")
 decode_state :: proc(obj: json.Object) -> (Transport_State, string, string) {
-	if len(obj) !=
-	   8 + int("click" in obj) + int("grid" in obj) {return {}, "", "invalid state fields"}
+	fields := 8 + int("click" in obj) + int("grid" in obj) + int("bar" in obj)
+	if len(obj) != fields {return {}, "", "invalid state fields"}
 	grid: Maybe(Transport_Grid)
 	if v, present := obj["grid"]; present {
 		g, ok := v.(json.Object)
@@ -526,6 +573,16 @@ decode_state :: proc(obj: json.Object) -> (Transport_State, string, string) {
 		bar, n_ok := g["bar_ticks"].(i64)
 		if !b_ok || !n_ok {return {}, "", "invalid state grid"}
 		grid = Transport_Grid{int(beat), int(bar)}
+	}
+	bar: Maybe(Transport_Bar)
+	if v, present := obj["bar"]; present {
+		value, ok := v.(json.Object)
+		if !ok || len(value) != 3 {return {}, "", "invalid state bar"}
+		number, n_ok := value["number"].(i64)
+		start, s_ok := value["start_tick"].(i64)
+		end, e_ok := value["end_tick"].(i64)
+		if !n_ok || !s_ok || !e_ok {return {}, "", "invalid state bar"}
+		bar = Transport_Bar{int(number), int(start), int(end)}
 	}
 	click: Maybe(Click_State)
 	if v, present := obj["click"]; present {
@@ -569,6 +626,7 @@ decode_state :: proc(obj: json.Object) -> (Transport_State, string, string) {
 		device         = dev,
 		click          = click,
 		grid           = grid,
+		bar            = bar,
 	}
 	if why := validate_state(st); why != "" {return {}, "", why}
 	st.device = ""

@@ -152,8 +152,9 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 	if has_start && (start_tick < 0 || start_tick > model.MAX_TICK) {
 		return failure("invalid", "start_tick outside timeline", r)
 	}
-	if has_end && (end_tick < 1 || end_tick > model.MAX_TICK) {
-		return failure("invalid", "end_tick must be 1..1000000000", r)
+	last_end := model.MAX_TICK + int(kind == .Automation)
+	if has_end && (end_tick < 1 || end_tick > last_end) {
+		return failure("invalid", fmt.aprintf("end_tick must be 1..%d", last_end), r)
 	}
 	if has_start && has_end && end_tick <= start_tick {
 		return failure("invalid", "end_tick must be greater than start_tick", r)

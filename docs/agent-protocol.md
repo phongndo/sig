@@ -140,7 +140,10 @@ summary in `sig_inspect` and the parameter ranges and point fields in
 `sig_schema.automation`. Request `kind: "automation"`, a track and
 `parameter` from `sig_query`. Tick filters select points in a half-open
 arrangement interval. An `index` is the zero-based position in the
-original lane. To preserve the rest of a curve, read **all** its pages
+original lane. For a local change, send `automation.splice` with
+`track`, `parameter`, `start_tick`, `end_tick` and the new `points`
+inside the range. An empty array clears just that range. For a whole-lane
+`automation.set`, read **all** its pages
 with `fields: "tick,value,shape"` at one revision before replacing it.
 Supply the same `expected_revision` to `sig_apply`. A single point edit
 in a shared lane affects every clip that plays through that mixer track.

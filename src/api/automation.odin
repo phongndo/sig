@@ -26,7 +26,7 @@ automation_schema :: proc() -> Automation_Schema {
 		params,
 		fields,
 		shapes,
-		"Absolute arrangement ticks, strictly increasing. Shape applies to the next point. Static before first, hold after last. Set replaces one lane.",
+		"Absolute arrangement ticks, strictly increasing. Shape applies to the next point. Static before first, hold after last. Set replaces one lane. Splice replaces points in [start_tick,end_tick). An empty splice deletes those points.",
 		model.MAX_LANE_POINTS,
 		model.MAX_AUTOMATION_POINTS,
 		session.MAX_AUTOMATION_BATCH_POINTS,
@@ -36,10 +36,11 @@ automation_schema :: proc() -> Automation_Schema {
 // Only wire types are checked here. The session owns tick order, range,
 // lane identity and the routing gain bound for every client.
 @(private)
-decode_points :: proc(value: json.Value) -> ([]model.Automation_Point, string) {
+decode_points :: proc(op: string, value: json.Value) -> ([]model.Automation_Point, string) {
 	arr, ok := value.(json.Array)
-	if !ok || len(arr) < 1 || len(arr) > model.MAX_LANE_POINTS {
-		return nil, fmt.aprintf("automation.set: expected 1..%d points", model.MAX_LANE_POINTS)
+	lower := 0 if op == "automation.splice" else 1
+	if !ok || len(arr) < lower || len(arr) > model.MAX_LANE_POINTS {
+		return nil, fmt.aprintf("%s: expected %d..%d points", op, lower, model.MAX_LANE_POINTS)
 	}
 	points := make([]model.Automation_Point, len(arr))
 	for raw, i in arr {
@@ -50,7 +51,8 @@ decode_points :: proc(value: json.Value) -> ([]model.Automation_Point, string) {
 		if n, is_int := item["value"].(i64); is_int {level, is_number = f64(n), true}
 		if len(item) != 3 || !is_tick || !is_number || !is_shape {
 			return nil, fmt.aprintf(
-				"automation.set: points[%d] needs integer tick, numeric value and string shape",
+				"%s: points[%d] needs integer tick, numeric value and string shape",
+				op,
 				i,
 			)
 		}

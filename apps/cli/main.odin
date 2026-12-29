@@ -44,6 +44,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
         bus TRACK --id ID [--name NAME]
         outputs TRACK DEST[:DB],...   Replace main + parallel outputs with individual levels
   automation set TRACK gain_db|pan TICK:VALUE[:linear|step] ...
+             splice TRACK PARAMETER --start-tick N --end-tick N [POINT ...]
              bypass TRACK PARAMETER on|off | remove TRACK PARAMETER
   effect list [TRACK|@master] | insert OWNER KIND --id ID [--asset IR] [--set K=V,...]
          set ID --set K=V,... | bypass ID on|off | move ID INDEX | remove ID

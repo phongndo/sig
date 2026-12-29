@@ -162,6 +162,7 @@ Command :: union {
 	Mixer_Send,
 	Mixer_Remove_Send,
 	Automation_Set,
+	Automation_Splice,
 	Automation_Remove,
 	Automation_Bypass,
 	Effect_Insert,
@@ -251,6 +252,7 @@ Draft :: struct {
 	effects:          [dynamic]model.Effect,
 	automation:       [dynamic]model.Automation_Lane,
 	submitted_points: int,
+	curve_buffers:    map[Curve_Key][]model.Automation_Point,
 	lanes:            map[string]^Lane,
 	allocated_notes:  int,
 	scanned_notes:    int,
@@ -396,6 +398,8 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		return remove_send(d, c)
 	case Automation_Set:
 		return edit_automation_set(d, c)
+	case Automation_Splice:
+		return edit_automation_splice(d, c)
 	case Automation_Remove:
 		i, ok := model.automation_index(d.automation[:], c.track, c.parameter)
 		if !ok {return "unknown automation lane"}

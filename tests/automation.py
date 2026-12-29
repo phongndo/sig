@@ -204,6 +204,57 @@ def test(root):
         assert error["code"] == "invalid" and "points" in error["message"], error
     assert manifest.read_bytes() == saved
 
+    # Replace two points by one without uploading the other 2,046.
+    patch = ("automation", "splice", "strings", "pan", "--start-tick", 1999, "--end-tick", 2001)
+    call(*patch, "1999:-0.75:step", "--expected-revision", rev + 1)
+    local = call(
+        "query",
+        "automation",
+        "--parameter",
+        "pan",
+        "--start-tick",
+        1998,
+        "--end-tick",
+        2002,
+        "--fields",
+        "tick,value,shape",
+    )
+    assert local["items"] == [
+        points[1998],
+        dict(tick=1999, value=-0.75, shape="step"),
+        points[2001],
+    ]
+    call(*patch)
+    remaining = call("query", "automation", "--parameter", "pan", "--limit", 1)
+    assert remaining["total"] == 2046
+    saved = manifest.read_bytes()
+    call(*patch, "2001:0.5", exit_code=2)
+    call(*patch, exit_code=2)
+    call("automation", "splice", "strings", "pan", "0:1", exit_code=2)
+    assert manifest.read_bytes() == saved
+
+    last_tick = 1_000_000_000
+    tail = dict(
+        op="automation.splice",
+        track="strings",
+        parameter="pan",
+        start_tick=last_tick,
+        end_tick=last_tick + 1,
+        points=[dict(tick=last_tick, value=0.25, shape="step")],
+    )
+    mcp(project, "apply", version=1, expected_revision=remaining["revision"], commands=[tail])
+    end = mcp(
+        project,
+        "query",
+        kind="automation",
+        fields="tick,shape,value",
+        start_tick=last_tick,
+        end_tick=last_tick + 1,
+    )
+    assert end["items"] == tail["points"]
+    mcp(project, "apply", version=1, commands=[dict(tail, points=[])])
+    assert call("query", "automation", "--start-tick", last_tick)["total"] == 0
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="sig-automation-") as tmp:

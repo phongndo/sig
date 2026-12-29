@@ -8,7 +8,7 @@ import "core:strconv"
 import "core:strings"
 
 @(private = "file")
-AUTOMATION_USAGE :: "use sig automation set TRACK gain_db|pan TICK:VALUE[:linear|step] ... | bypass TRACK PARAMETER on|off | remove TRACK PARAMETER"
+AUTOMATION_USAGE :: "use sig automation set TRACK gain_db|pan TICK:VALUE[:linear|step] ... | splice TRACK PARAMETER --start-tick N --end-tick N [POINT ...] | bypass TRACK PARAMETER on|off | remove TRACK PARAMETER"
 
 // Map the short terminal form onto the same strict batch shape as sig_apply.
 automation_command :: proc(
@@ -20,15 +20,24 @@ automation_command :: proc(
 	if len(args) < 3 {return usage(machine, AUTOMATION_USAGE)}
 	opts := options
 	batch := edit_batch(&opts)
-	if len(opts) > 0 {return usage(machine, "unexpected option for automation")}
 	cmd := json.Object {
 		"track"     = args[1],
 		"parameter" = args[2],
 	}
 	switch args[0] {
-	case "set":
-		if len(args) < 4 {return usage(machine, AUTOMATION_USAGE)}
-		cmd["op"] = "automation.set"
+	case "set", "splice":
+		if args[0] == "splice" {
+			if "start_tick" not_in opts ||
+			   "end_tick" not_in opts {return usage(machine, AUTOMATION_USAGE)}
+			cmd["op"] = "automation.splice"
+			for field in ([2]string{"start_tick", "end_tick"}) {
+				cmd[field] = opts[field]
+				delete_key(&opts, field)
+			}
+		} else {
+			if len(args) < 4 {return usage(machine, AUTOMATION_USAGE)}
+			cmd["op"] = "automation.set"
+		}
 		points := make(json.Array, 0, len(args) - 3)
 		for arg, i in args[3:] {
 			msg := "expected TICK:VALUE[:linear|step]"
@@ -60,6 +69,7 @@ automation_command :: proc(
 	case:
 		return usage(machine, AUTOMATION_USAGE)
 	}
+	if len(opts) > 0 {return usage(machine, "unexpected option for automation")}
 	batch["commands"] = json.Array{cmd}
 	return execute_options(root, "apply", batch, machine)
 }

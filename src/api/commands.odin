@@ -55,6 +55,7 @@ registry :: proc() -> []Registration {
 			{"mixer.send", session.Mixer_Send{}},
 			{"mixer.remove_send", session.Mixer_Remove_Send{}},
 			{"automation.set", session.Automation_Set{}},
+			{"automation.splice", session.Automation_Splice{}},
 			{"automation.remove", session.Automation_Remove{}},
 			{"automation.bypass", session.Automation_Bypass{}},
 			{"effect.insert", session.Effect_Insert{}},
@@ -121,7 +122,7 @@ decode :: proc(obj: json.Object, entries: []Registration) -> (session.Command, s
 			case string:
 				(^string)(target.data)^, valid = value.(string)
 			case []model.Automation_Point:
-				points, why := decode_points(value)
+				points, why := decode_points(op, value)
 				if why != "" {return nil, why}
 				(^[]model.Automation_Point)(target.data)^ = points
 				valid = true
@@ -191,7 +192,7 @@ batch :: proc(obj: json.Object, origin: string, force_dry: bool) -> (session.Bat
 	submitted := 0
 	for value, i in values {
 		o, _ := value.(json.Object)
-		if op, _ := o["op"].(string); op == "automation.set" {
+		if op, _ := o["op"].(string); op == "automation.set" || op == "automation.splice" {
 			points, _ := o["points"].(json.Array)
 			submitted += len(points)
 			if submitted > session.MAX_AUTOMATION_BATCH_POINTS {

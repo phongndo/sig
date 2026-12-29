@@ -390,3 +390,146 @@ automation_preview_limits :: proc(t: ^testing.T) {
 	testing.expect_value(t, why, "")
 	for maximum in limits[:len(tracks)] {testing.expect_value(t, maximum, 12.0)}
 }
+
+@(test)
+automation_splice_copy_on_write :: proc(t: ^testing.T) {
+	arena: vm.Arena
+	defer vm.arena_destroy(&arena)
+	context.allocator = vm.arena_allocator(&arena)
+	s := session.create("Dense")
+	// A curve in an older revision remains live throughout a large drag batch.
+	seed := session.Batch {
+		origin   = "cli",
+		commands = []session.Command {
+			session.Track_Create{"a", "A"},
+			session.Automation_Set {
+				"a",
+				"pan",
+				[]model.Automation_Point{{model.MAX_TICK, 1, "linear"}},
+				true,
+			},
+		},
+	}
+	if !testing.expect_value(t, session.apply(&s, seed), "") {return}
+	previous := s.project
+	// Insert in a fixed permutation so the tail must shift in both directions.
+	// This exercises the in-place path repeatedly between buffer growths.
+	all := make([]session.Command, 2048)
+	entries := make([]model.Automation_Point, len(all))
+	for &cmd, i in all {
+		tick := (i * 97) % 2048
+		entries[i] = {tick, f64(tick) / 2048, "step"}
+		cmd = session.Automation_Splice{"a", "pan", tick, tick + 1, entries[i:i + 1]}
+	}
+	large := session.Batch {
+		origin   = "mcp",
+		commands = all,
+	}
+	testing.expect(t, session.apply(&s, large) != "")
+	testing.expect(t, s.revision == 1 && len(s.project.automation[0].points) == 1)
+	large.commands = all[:2047]
+	if !testing.expect_value(t, session.apply(&s, large), "") {return}
+	testing.expect(t, s.project.automation[0].bypassed)
+	full := s.project.automation[0].points
+	testing.expect_value(t, len(full), model.MAX_LANE_POINTS)
+	for p, i in full[:2047] {
+		expected := i if i < 2048 - 97 else i + 1
+		if !testing.expect(t, p.tick == expected && p.value == f64(expected) / 2048) {return}
+	}
+	testing.expect(
+		t,
+		full[2047].tick == model.MAX_TICK &&
+		previous.automation[0].points[0].tick == model.MAX_TICK,
+	)
+	patch := session.Batch {
+		origin   = "desktop",
+		commands = []session.Command {
+			session.Automation_Splice{"a", "pan", 10, 20, nil},
+			session.Automation_Splice {
+				"a",
+				"pan",
+				19,
+				20,
+				[]model.Automation_Point{{19, -1, "step"}},
+			},
+			session.Automation_Splice{"a", "pan", 2, 4, nil},
+			session.Automation_Splice{"a", "pan", model.MAX_TICK, model.MAX_TICK + 1, nil},
+		},
+	}
+	if !testing.expect_value(t, session.apply(&s, patch), "") {return}
+	clipped := s.project.automation[0].points
+	testing.expect(
+		t,
+		len(clipped) == 2036 &&
+		clipped[2].tick == 4 &&
+		clipped[8].tick == 19 &&
+		clipped[8].value == -1 &&
+		clipped[9].tick == 20,
+	)
+	testing.expect(t, full[2].tick == 2 && full[10].tick == 10)
+	testing.expect_value(t, session.travel(&s, false, nil, "undo"), "")
+	testing.expect_value(t, len(s.project.automation[0].points), 2048)
+	testing.expect_value(t, session.travel(&s, true, nil, "redo"), "")
+	testing.expect_value(t, len(s.project.automation[0].points), 2036)
+}
+
+@(test)
+automation_splice_create_erase_reinsert :: proc(t: ^testing.T) {
+	arena: vm.Arena
+	defer vm.arena_destroy(&arena)
+	context.allocator = vm.arena_allocator(&arena)
+	s := session.create("Write")
+	set := session.Automation_Splice {
+		"a",
+		"gain_db",
+		0,
+		240,
+		[]model.Automation_Point{{3, -12, "linear"}},
+	}
+	batch := session.Batch {
+		origin   = "cli",
+		commands = []session.Command {
+			session.Track_Create{"a", "A"},
+			set,
+			session.Automation_Splice{"a", "gain_db", 3, 4, nil},
+			session.Automation_Set{"a", "gain_db", curve(3), true},
+			set,
+			session.Automation_Splice{"a", "gain_db", 240, 241, nil},
+		},
+	}
+	if !testing.expect_value(t, session.apply(&s, batch), "") {return}
+	set.points[0].value = 10
+	lane := s.project.automation[0]
+	testing.expect(
+		t,
+		lane.bypassed &&
+		len(lane.points) == 2 &&
+		lane.points[0].value == -12 &&
+		lane.points[1].tick == 480,
+	)
+	for invalid in ([]session.Automation_Splice{{"a", "gain_db", 0, 3, set.points}, {"a", "gain_db", 4, 8, set.points}, {"a", "gain_db", -1, 4, set.points}, {"a", "gain_db", 0, model.MAX_TICK + 2, set.points}, {"a", "gain_db", 4, 8, nil}, {"a", "gain_db", 8, 8, nil}, {"b", "gain_db", 0, 4, set.points}, {"a", "pan", 0, 4, nil}}) {
+		testing.expect(
+			t,
+			session.apply(
+				&s,
+				session.Batch{origin = "cli", commands = []session.Command{set, invalid}},
+			) !=
+			"",
+		)
+		testing.expect(t, s.revision == 1 && s.project.automation[0].points[0].value == -12)
+	}
+	testing.expect_value(
+		t,
+		session.apply(
+			&s,
+			session.Batch {
+				origin = "cli",
+				commands = []session.Command {
+					session.Automation_Splice{"a", "gain_db", 0, 481, nil},
+				},
+			},
+		),
+		"",
+	)
+	testing.expect_value(t, len(s.project.automation), 0)
+}

@@ -42,6 +42,16 @@ automation_lane :: proc(p: ^Project, track, parameter: string) -> (Automation_La
 	return p.automation[i], true
 }
 
+// First point at or after tick. Also defines the half-open edges of a splice.
+point_lower_bound :: proc(points: []Automation_Point, tick: int) -> int {
+	lo, hi := 0, len(points)
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if points[mid].tick < tick {lo = mid + 1} else {hi = mid}
+	}
+	return lo
+}
+
 validate_automation_points :: proc(parameter: string, points: []Automation_Point) -> string {
 	if !valid_automation_parameter(
 		parameter,

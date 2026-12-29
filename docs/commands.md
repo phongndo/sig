@@ -79,6 +79,7 @@ See [the document contract](project-format.md) for ranges and units.
 | effect.remove | id |
 | parameter.set | effect, name, value (number) |
 | automation.set | track, parameter, points, optional bypassed (boolean) |
+| automation.splice | track, parameter, start_tick, end_tick, points |
 | automation.bypass | track, parameter, value (boolean) |
 | automation.remove | track, parameter |
 | project.tempo | tempo_milli |
@@ -150,6 +151,22 @@ sig automation bypass kit gain_db on
 sig automation bypass kit gain_db off
 sig automation remove kit pan
 ```
+
+For a local correction, use `splice`. The first command below replaces
+the point at 1920 with −4 dB. The second erases points from
+1920 up to tick 3840. An empty interval with no new points is an error.
+
+```sh
+sig automation splice kit gain_db --start-tick 1920 --end-tick 1921 1920:-4
+sig automation splice kit gain_db --start-tick 1920 --end-tick 3840
+```
+
+`automation.splice` accepts a half-open interval. Every new point must
+fall in that interval. Other points retain their values and shapes, so
+neighboring segments interpolate to any new endpoints. The bypass flag is
+preserved. Writing to a new lane enables it. Removing the last point
+removes the lane. To include the final possible tick (1,000,000,000)
+in a splice or point query, set the exclusive end to 1,000,000,001.
 
 The CLI shorthand uses `TICK:VALUE[:linear|step]` and defaults to linear.
 Ticks are absolute. Each track can have one gain lane (−120..12 dB) and

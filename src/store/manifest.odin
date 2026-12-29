@@ -131,6 +131,11 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 				case:
 					return false
 				}
+			} else if id == model.Audio_Clip && name == "origin_frame" {
+				// Before v15 all anchors had to fall inside the recording.
+				// Apply the constraint to every snapshot, in any key order.
+				if val.kind != .Integer {return false}
+				if val.text[0] == '-' && val.text != "-0" {ms.oldest = max(ms.oldest, 15)}
 			} else if id == model.Plugin_Preset && name == "class_id" {
 				// CLAP IDs can exceed normal name limits. Allow JSON escapes
 				// here and check the decoded UTF-8 byte length in the model.

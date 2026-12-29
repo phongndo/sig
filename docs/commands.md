@@ -487,7 +487,10 @@ Use `clip.insert` to place an existing pattern instead.
 `clip.duplicate` puts an independent copy immediately after the source on its
 track, preserving the notes, pattern name and clip mute. Use `--track ID`
 for another track, `--tick N` for an absolute start, or `--offset N` for a
-signed displacement from the source start. Choose one timing option.
+signed displacement from the source start. Choose at most one timing option.
+For a [recording](linear.md), omit both timing options to join the exact
+audio boundaries, even between ticks. Explicit timing uses the tick grid.
+A copy at the source's displayed tick keeps its original sub-tick timing.
 `--linked` shares the original pattern so later note edits affect both.
 All three commands allow layered clips on the same track, like `clip.move`.
 

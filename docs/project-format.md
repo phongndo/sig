@@ -56,7 +56,7 @@ these defaults for fields absent from older schemas.
 | 12 | Project `plugin_presets` | Empty array, no saved plug-in sounds |
 | 13 | Optional sample `kind` | Empty string, backed by WAV |
 | 14 | Optional track `midi_channel`, pattern `expression` and MIDI sound `preset` | Unassigned channel, no controller events or preset link |
-| 15 | Project `freezes` | Empty array, no frozen MIDI lanes |
+| 15 | Project `freezes` and [negative audio anchors](linear.md) for exact repeats | Empty array, anchors inside the recording |
 
 Only a successful write upgrades the manifest to schema 15. Keep a copy
 before editing if you need to reopen a project with an older binary.

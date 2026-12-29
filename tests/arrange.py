@@ -207,10 +207,57 @@ def linear_clips(root):
     assert cli(*local, "inspect")["clips"][0] == original
 
 
+def audio_joins(root):
+    project = root / "Exact.sigproj"
+    local = ("--project", project)
+    cli("new", project)
+    path = root / "hot.wav"
+    with wave.open(str(path), "wb") as out:
+        out.setparams((2, 2, RATE, 101, "NONE", ""))
+        out.writeframes(bytes.fromhex("006000a0") * 101)
+    cli(*local, "audio", "import", path, "--id", "a", "--expected-revision", 0)
+    sample = root / "sample.wav"
+    cli(*local, "render", "--output", sample)
+    pcm = wav_pcm(sample, 101)
+
+    # An older manifest with an ordinary nonnegative anchor upgrades on commit.
+    manifest = project / "project.json"
+    old = json.loads(manifest.read_bytes())
+    old["schema"] = 14
+    for snapshot in [old, *old["undo"], *old["redo"]]:
+        assert snapshot["project"].pop("freezes") == []
+    manifest.write_text(json.dumps(old))
+    before = manifest.read_bytes()
+    op = ("clip", "duplicate", "a", "b", "--linked")
+    assert cli(*local, *op, "--dry-run")["dry_run"]
+    assert manifest.read_bytes() == before
+    cli(*local, *op)
+    assert json.loads(manifest.read_bytes())["schema"] == 15
+    apply_mcp(project, dict(op="clip.duplicate", source="b", id="c"))
+    joined = root / "joined.wav"
+    result = cli(*local, "render", "--output", joined)
+    assert result["clipped_frames"] == 0
+    assert wav_pcm(joined, 303) == pcm * 3
+
+    # Explicit offsets and ticks still align to the requested grid.
+    cli(*local, "clip", "duplicate", "c", "d", "--offset", 4)
+    apply_mcp(project, dict(op="clip.duplicate", source="d", id="e", tick=16))
+    clips = cli(*local, "inspect")["clips"]
+    assert [c["tick"] for c in clips] == [0, 4, 8, 12, 16]
+    assert [c["origin_frame"] for c in cli(*local, "inspect")["audio_clips"]] == [
+        0,
+        -101,
+        -202,
+        0,
+        0,
+    ]
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="sig-arrange-") as tmp:
         root = Path(tmp)
         linear_clips(root)
+        audio_joins(root)
         time_signatures(root)
         p_cli, p_mcp = root / "cli" / "Afterglow.sigproj", root / "mcp" / "Afterglow.sigproj"
         p_cli.parent.mkdir()
@@ -218,7 +265,7 @@ def main():
         cli("studio", p_cli)
         cli("studio", p_mcp)
 
-        # Schema 11 on disk, capabilities, and CLI/MCP schema parity.
+        # Schema 15 on disk, capabilities, and CLI/MCP schema parity.
         for proj in (p_cli, p_mcp):
             assert json.loads((proj / "project.json").read_bytes())["schema"] == 15
         assert cli("capabilities")["schema"] == mcp(p_mcp, "capabilities")["schema"] == 15

@@ -188,6 +188,18 @@ empty array. `inspect` includes entries for the current page of clips.
 
 The musical timeline shows the last tick reached at each edge, with a
 minimum visible length of one tick. `query clips` uses those bounds.
+
+From schema 15, `clip.duplicate` without a tick or offset places a
+recording immediately after its retained frames. This applies to
+`audio import`, `reference --linear` and edited recordings. Ordinary
+sampler clips still repeat at the pattern length. A recording copy keeps
+the original `origin_tick` and subtracts the retained length from
+`origin_frame`. A negative anchor counts virtual source frames before
+frame zero, up to 1,073,741,824 frames.
+The audible interval always stays inside the WAV. An explicit move or
+alignment sets a fresh anchor. Copies share timing through tempo changes
+but editing, muting or deleting an earlier copy never moves later ones.
+
 Rendering evaluates exact source boundaries using the playback rate.
 A tiny cut may contain zero output frames when downsampling. A tick range
 can end before a fractional tail, so render the full project to include

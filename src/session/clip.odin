@@ -78,8 +78,20 @@ duplicate_clip :: proc(d: ^Draft, c: Clip_Duplicate) -> string {
 	tick, absolute := c.tick.?
 	offset, relative := c.offset.?
 	if absolute && relative {return "specify tick or offset, not both"}
-	if !absolute {
-		if !relative {offset = draft_length(d, src, pat.length)}
+	a, audio := d.audio[src.id]
+	adjacent := audio && !absolute && !relative
+	if adjacent {
+		// Keep the same clock as the original. Subtracting one window
+		// makes this start and its predecessor's end the same source
+		// boundary at every output rate, even for one-frame repeats.
+		a.id = c.id
+		a.origin_frame -= a.end_frame - a.start_frame
+		if a.origin_frame < -model.MAX_AUDIO_PREROLL {
+			return "recording repeat exceeds anchor range"
+		}
+		tick = model.tick_at_source(a, d.tempo, a.start_frame)
+	} else if !absolute {
+		if !relative {offset = pat.length}
 		// A preceding move in the same batch may itself still be invalid.
 		if src.tick < 0 ||
 		   src.tick > model.MAX_TICK ||
@@ -99,7 +111,11 @@ duplicate_clip :: proc(d: ^Draft, c: Clip_Duplicate) -> string {
 		pattern = id
 	}
 	if why := edit(d, Clip_Insert{c.id, track, pattern, tick, src.muted}); why != "" {return why}
-	copy_recording(d, src, d.clips[len(d.clips) - 1])
+	if adjacent {
+		d.audio[c.id] = a
+	} else {
+		copy_recording(d, src, d.clips[len(d.clips) - 1])
+	}
 	return ""
 }
 

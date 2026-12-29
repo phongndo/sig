@@ -78,13 +78,19 @@ clip_length :: proc(p: ^Project, c: Clip, pattern_length: int) -> int {
 // One asset can use up to 256 MiB of stereo f32, including the sentinel.
 MAX_AUDIO_FRAMES :: (32 << 20) - 1
 
+// A repeated window can start after its shared time anchor. Bound the
+// distance so even (end_frame - origin_frame) in signed 32.32, plus one
+// maximum resampler step (192 kHz to 8 kHz), fits in a signed 64-bit int.
+MAX_AUDIO_PREROLL :: 1 << 30
+#assert((MAX_AUDIO_PREROLL + MAX_AUDIO_FRAMES + 24) << 32 <= max(int))
+
 valid_audio_clip :: proc(a: Audio_Clip, c: Clip, pattern: Pattern, tempo_milli: int) -> bool {
 	if a.id != c.id ||
 	   !single_shot(pattern) ||
 	   pattern.notes[0].sample != a.sample ||
 	   a.frames < 1 ||
 	   a.frames > MAX_AUDIO_FRAMES ||
-	   a.origin_frame < 0 ||
+	   a.origin_frame < -MAX_AUDIO_PREROLL ||
 	   a.origin_frame >= a.frames ||
 	   a.start_frame < 0 ||
 	   a.end_frame <= a.start_frame ||

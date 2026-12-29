@@ -15,14 +15,22 @@ import "core:slice"
 import "core:testing"
 
 @(private = "file")
-linear_take :: proc(t: ^testing.T, tmp: string) -> (string, []byte) {
+linear_take :: proc(
+	t: ^testing.T,
+	tmp: string,
+	period := 4417,
+	rate := 44100,
+) -> (
+	string,
+	[]byte,
+) {
 	frames :: 4417
 	raw := make([]byte, 44 + frames * 4)
-	h := audio.header(44100, 2, frames)
+	h := audio.header(rate, 2, frames)
 	copy(raw, h[:])
 	for i in 0 ..< frames {
-		le.unchecked_put_u16le(raw[44 + 4 * i:], u16(1000 + i))
-		le.unchecked_put_u16le(raw[46 + 4 * i:], u16(-600 - 2 * i))
+		le.unchecked_put_u16le(raw[44 + 4 * i:], u16(1000 + i % period))
+		le.unchecked_put_u16le(raw[46 + 4 * i:], u16(-600 - 2 * (i % period)))
 	}
 	src := fmt.aprintf("%s/Take.wav", tmp)
 	root := fmt.aprintf("%s/Take.sigproj", tmp)
@@ -446,4 +454,145 @@ linear_append :: proc(t: ^testing.T) {
 	)
 	bytes, why := files.read(asset, len(raw))
 	testing.expect(t, why == "" && string(bytes) == string(raw))
+}
+
+// A periodic recording makes a continuous reference for interpolation at
+// every join, even if a one-frame window has zero output at the target rate.
+@(test)
+linear_adjacent_duplicate :: proc(t: ^testing.T) {
+	for source_rate in ([3]int{44100, 48000, 96000}) {
+		for period in ([2]int{1, 101}) {
+			arena: vm.Arena
+			defer vm.arena_destroy(&arena)
+			context.allocator = vm.arena_allocator(&arena)
+			tmp, err := os.mkdir_temp("", "sig-exact-copy-*", context.allocator)
+			if !testing.expect(t, err == nil) {return}
+			defer os.remove_all(tmp)
+			root, raw := linear_take(t, tmp, period, source_rate)
+			trim :: `{"op":"clip.trim","id":"reference","start_frame":7,"end_frame":`
+			linear_apply(
+				t,
+				root,
+				fmt.aprint(
+					trim,
+					7 + 3 * period,
+					`},{"op":"clip.align","id":"reference","frame":37}`,
+					sep = "",
+				),
+			)
+			full, _ := store.load(root)
+			linear_apply(t, root, fmt.aprint(trim, 7 + period, "}", sep = ""))
+			linear_apply(
+				t,
+				root,
+				`{"op":"clip.duplicate","id":"copy","source":"reference"},
+				{"op":"clip.duplicate","id":"link","source":"copy","linked":true}`,
+			)
+			repeated, why := store.load(root)
+			if !testing.expect_value(t, why, "") {return}
+			p := &repeated.project
+			original, _ := model.audio_clip(p, "reference")
+			last, _ := model.audio_clip(p, "link")
+			testing.expect_value(t, last.origin_tick, original.origin_tick)
+			testing.expect_value(t, last.origin_frame, original.origin_frame - 2 * period)
+			for rate in ([5]int{8000, 44100, 48000, 96000, 192000}) {
+				want := linear_mix(t, &full.project, root, rate, 512)
+				got := linear_mix(t, p, root, rate, 1)
+				testing.expectf(
+					t,
+					slice.equal(got, want),
+					"period %d: %d to %d",
+					period,
+					source_rate,
+					rate,
+				)
+			}
+			if period == 1 {continue}
+			// A negative origin is legal only in schema 15, even when
+			// it occurs exclusively on the redo stack.
+			_, ok := api.call(root, "undo", transmute([]byte)string("{}"), "cli")
+			undone, _ := store.load(root)
+			testing.expect(t, ok && len(undone.project.clips) == 1)
+			path := fmt.aprintf("%s/project.json", root)
+			data, _ := files.read(path, 1 << 20)
+			testing.expect(t, !store.manifest(pre_freeze_fixture(data)))
+			_, ok = api.call(root, "redo", transmute([]byte)string("{}"), "cli")
+			again, _ := store.load(root)
+			testing.expect(t, ok && slice.equal(p.audio_clips, again.project.audio_clips))
+			// A subsequent tempo edit moves the common clock. Neither
+			// trimming and extending nor a late cut may reset the phase.
+			linear_apply(
+				t,
+				root,
+				`{"op":"project.tempo","tempo_milli":91731},
+				{"op":"clip.trim","id":"copy","start_frame":8,"end_frame":107},
+				{"op":"clip.trim","id":"copy","start_frame":7,"end_frame":108},
+				{"op":"clip.split","id":"link","right_id":"last","frame":107}`,
+			)
+			cut, _ := store.load(root)
+			full.project.tempo_milli = 91731
+			full.project.clips[0].tick = model.tick_at_source(original, 91731, 7)
+			for rate in ([3]int{44100, 48000, 96000}) {
+				want := linear_mix(t, &full.project, root, rate, 128)
+				got := linear_mix(t, &cut.project, root, rate, 17)
+				testing.expect(t, slice.equal(got, want))
+			}
+			// Re-align the repeat independently and remove its sources.
+			linear_apply(
+				t,
+				root,
+				`{"op":"clip.remove","id":"reference"},{"op":"clip.remove","id":"copy"},
+				{"op":"clip.remove","id":"last"},{"op":"clip.align","id":"link","frame":0}`,
+			)
+			moved, _ := store.load(root)
+			solo := linear_mix(t, &moved.project, root, source_rate, 19)
+			testing.expect_value(t, len(solo), 100)
+			asset, _ := files.read(fmt.aprintf("%s/assets/reference.wav", root), len(raw))
+			testing.expect(t, slice.equal(asset, raw))
+		}
+	}
+}
+
+@(test)
+linear_duplicate_limit :: proc(t: ^testing.T) {
+	for rate in ([2]int{8000, 192000}) {
+		arena: vm.Arena
+		defer vm.arena_destroy(&arena)
+		context.allocator = vm.arena_allocator(&arena)
+		tmp, err := os.mkdir_temp("", "sig-repeat-limit-*", context.allocator)
+		if !testing.expect(t, err == nil) {return}
+		defer os.remove_all(tmp)
+		root, _ := linear_take(t, tmp, 4417, rate)
+		linear_apply(
+			t,
+			root,
+			`{"op":"clip.trim","id":"reference","start_frame":0,"end_frame":4417}`,
+		)
+		s, _ := store.load(root)
+		p := &s.project
+		a := &p.audio_clips[0]
+		a.origin_frame = -model.MAX_AUDIO_PREROLL
+		p.clips[0].tick = model.tick_at_source(a^, p.tempo_milli, 0)
+		if !testing.expect_value(t, model.validate(p), "") {return}
+		if !testing.expect_value(t, store.save(root, s), "") {return}
+		linear_apply(t, root, `{"op":"clip.duplicate","source":"reference","id":"too_far"}`, false)
+		reloaded, why := store.load(root)
+		if !testing.expect_value(t, why, "") {return}
+		testing.expect_value(t, reloaded.revision, s.revision)
+		// Seek directly into the last rendered frame at both extreme
+		// rate ratios. Never allocate an output buffer for the pre-roll.
+		output_rate := 8000 if rate == 192000 else 192000
+		plan, issue := audio.compile(&reloaded.project, root, output_rate)
+		if !testing.expect_value(t, issue, "") {return}
+		cursor: audio.Cursor
+		frames: [2][2]f32
+		audio.seek(plan, &cursor, plan.frames - 1)
+		audio.process(plan, &cursor, frames[:], false)
+		testing.expect(t, frames[0] != [2]f32{} && frames[1] == [2]f32{})
+		a.origin_frame -= 1
+		p.clips[0].tick = model.tick_at_source(a^, p.tempo_milli, 0)
+		testing.expect(t, model.validate(p) != "")
+		a.origin_frame = min(int)
+		testing.expect(t, model.validate(p) != "")
+	}
 }

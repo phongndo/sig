@@ -24,6 +24,8 @@ a device. Protect the real-time path and measure release builds.
   temporary override, or splice points via the CLI or MCP. Third-party [plug-ins](plugins.md)
   can render in separate processes. One CLAP or VST3 instrument can play
   through a mixer track, save a project preset and freeze into the project.
+  [Listen through a CLAP or VST3 effect](track-print.md), adjust it
+  during a pass, compare with aligned bypass and print a channel or mix.
   Open supported native editors in separate processes. Project presets
   survive template copies and remain inert until explicitly recalled.
 
@@ -54,10 +56,11 @@ Professional device reliability needs sustained tests on real systems.
    positions for notes and source frames for recordings, including splits
    across tempo changes, save, reload and undo. Test automation and
    different workflows with musicians.
-5. **Live processors.** Extend delay compensation to plug-ins with
-   variable latency and test bypass alignment, including long tails. Require isolated scan and
-   recovery after missing or failed plug-ins, plus state recall and MIDI
-   timing, before exposing live third-party inserts. Test each format
+5. **Live processors.** Make an external effect recallable and reversible
+   on a channel. Preserve the original on missing modules or worker failure.
+   Support latency changes during playback, bypass across loops and long
+   tails. Verify automatic state recall and MIDI timing before enabling
+   persistent live inserts. Test each format
    separately. Keep the scalar reference and document numerical budgets.
 6. **Agent sessions.** Extend transport with bounded change notifications,
    progress and cancellation. A slow or disconnected client must never

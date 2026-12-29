@@ -40,7 +40,8 @@ Search commands with **Cmd/Ctrl+K**.
   an input](docs/inputs.md). Select the meter next to BPM and set a one-
   or two-bar count-in under Recording. **Cmd/Ctrl+Shift+C** toggles the
   [click](docs/click.md).
-- **Edit** by dropping a WAV, MP3 or FLAC on the timeline. Drag to seek,
+- **Edit** by dropping audio or MIDI on the timeline. Hold Shift to snap
+  the guide to your clip grid. Drag to seek,
   [split at the playhead](docs/linear.md) with **Cmd/Ctrl+Shift+X**, trim
   the edges and pull the top handles inward for fades.
 - **Mix** by routing a strip to a bus, adding parallel sends and adjusting
@@ -52,6 +53,10 @@ Search commands with **Cmd/Ctrl+K**.
   a selected mixer strip. Save [presets](docs/plugins.md#project-presets)
   with the song, recall them with **Cmd/Ctrl+P** inside Plug-ins or freeze
   the result to audio.
+- **Process a track or bus** with **Cmd/Ctrl+Alt+P** from Mixer. Open a
+  trusted effect, choose [Track → In mix](docs/track-print.md) and press
+  **Cmd/Ctrl+L** to listen. Adjust parameters, compare with **Cmd/Ctrl+B**
+  and print the result to a new WAV.
 
 `just studio` creates or reopens `Afterglow.sigproj` in this directory.
 Choose **New with these sounds** to start with this kit or **New project**
@@ -116,13 +121,14 @@ that rebuilds on source changes.
 
 ## Scope
 
-The 0.5 preview supports [gain and pan automation](docs/automation-editor.md)
+The 0.6 preview supports [gain and pan automation](docs/automation-editor.md)
 and one [time signature](docs/desktop.md#time-signature) per project.
 Saving writes [format 12](docs/project-format.md). Keep an original copy
 if you need to return to 0.4, which reads through format 10. Audio takes
 have a [ten-minute limit and memory budget](docs/recording-capacity.md).
-Input timing still depends on device latency. Live third-party effects and
-automatic plug-in recall remain open work. See the [verification matrix](docs/development.md#verification-matrix)
+Input timing still depends on device latency. Track effects run for one
+listening pass or render. Persistent third-party inserts and automatic
+plug-in recall remain open work. See the [verification matrix](docs/development.md#verification-matrix)
 for what has run on each platform.
 
 Sig's source is [MIT licensed](LICENSE). See [third-party notices](THIRD_PARTY.md)

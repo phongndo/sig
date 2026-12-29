@@ -2,7 +2,7 @@
 
 ## Use the portable release
 
-Download `Sig-0.5.0-windows-x64.zip` for Windows 10 or 11 x64. Choose
+Download `Sig-0.6.0-windows-x64.zip` for Windows 10 or 11 x64. Choose
 **Extract All** in File Explorer, open the extracted folder and double-click
 **sig-editor.exe**. Keep the entire folder together. The editor starts
 without a console. Windows may warn about an unsigned publisher. Verify
@@ -23,7 +23,7 @@ editor to render the app icons. Then use the Windows shell for the release.
 ```sh
 just editor
 nix develop .#windows -c python3 tools/release_windows.py
-nix develop .#windows -c python3 tests/windows_release.py build/windows-release/Sig-0.5.0-windows-x64.zip
+nix develop .#windows -c python3 tests/windows_release.py build/windows-release/Sig-0.6.0-windows-x64.zip
 ```
 
 The release script reads the API version and writes a ZIP and SHA-256 file
@@ -37,14 +37,16 @@ third-party notices, font license and runtime credits.
 To test the actual ZIP on Windows with Python 3.10 or newer, run
 
 ```bat
-py -3 tools\release_windows.py --verify build\windows-release\Sig-0.5.0-windows-x64.zip
-py -3 tests\windows_desktop.py build\windows-release\Sig-0.5.0-windows-x64.zip
+py -3 tools\release_windows.py --verify build\windows-release\Sig-0.6.0-windows-x64.zip
+py -3 tests\windows_desktop.py build\windows-release\Sig-0.6.0-windows-x64.zip
 ```
 
 The first test extracts to a Unicode temporary path, confirms the version and
 the worker's output and exit codes, then runs the hidden smoke checks below.
 On x86-64 Linux, use `xvfb-run -a python3 tools/release_windows.py --verify ZIP --wine wine`.
-The hidden test accepts `--fixtures` for the optional synthetic plug-ins.
+For a local Listen check, append `--fixtures build\windows-x64\fixtures.zip`
+to the first command. Only use the test archive you built with `link-fixtures`
+below. The download for musicians leaves these test binaries out.
 
 The second test starts the visible editor with no arguments, a temporary
 profile and audio output set to `@offline`. It checks first launch, the
@@ -55,7 +57,7 @@ recall from a separately saved template. The Wine version runs with
 native Python checks for the directory lock, window and menus.
 
 The manual **Windows release smoke test** workflow downloads this repository's
-public asset for the specified release or prerelease tag (such as `v0.5.0`).
+public asset for the specified release or prerelease tag (such as `v0.6.0`).
 For an unpublished candidate provide the ZIP's asset ID as well. Provide
 the expected SHA-256 separately in either case. The workflow verifies the
 digest before extraction. Only the separate staging job has the access

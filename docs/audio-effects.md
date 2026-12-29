@@ -6,7 +6,7 @@ Choose **FX** on any channel or Master. The inspector stays alongside
 the mixer on wide panels and opens over narrow ones. Its arrows step
 through channels and Master. Use **Add insert** for the compressor,
 a studio, hall or plate convolver, a project sample as an impulse, or
-the master limiter. The power button bypasses an insert. The chevrons
+a limiter. The power button bypasses an insert. The chevrons
 move it earlier or later in this channel's chain.
 
 Open a processor to edit its parameters. Drag up or right to increase a
@@ -75,8 +75,8 @@ to a bus replaces its main output. Sending to a bus keeps the main output.
 A solo follows the active paths through the soloed node. A soloed return
 therefore isolates its wet signal if the return's convolver is fully wet.
 
-Master inserts run on the sum. The limiter can appear only as the final
-active master insert. Auditions and live keys join after the project mix
+Master inserts run on the sum. Each track, bus and Master can have one
+active limiter, placed last in that chain. Auditions and live keys join after the project mix
 and can exceed its ceiling. Master processing also applies when exporting
 a stem isolated at its source. A bus with no clips has a silent source stem.
 Because dynamics react to the combined signal, adding isolated stems can
@@ -110,17 +110,26 @@ detectors and reverb cold at the new position. Earlier transients cannot
 ring through the seek. A seek in the middle of a compressor release can
 therefore sound different from uninterrupted playback.
 
-Track processors have zero algorithmic latency. Parallel routes stay
-aligned, including dry sends. Reverb pre-delay is intentional. The final
-limiter adds 1–5 ms of lookahead, rounded to frames, plus 24 frames when
-intersample detection is enabled. The mixer primes this many input frames
-once at stream start or reset, at most 984 at 192 kHz. Track meters are
-delayed by the same amount. The transport and WAV start at the first
-audible frame and include the last delayed sample. Live fader changes
-affect incoming audio, so queued material can precede the change.
+## Parallel path compensation
 
-Looping cuts upstream tails on wrap. The limiter keeps its queued signal
-and envelope across the seam, including loops shorter than lookahead.
+Each limiter needs 1–5 ms of lookahead, rounded to frames, plus 24 frames
+with **True peak** enabled. At every bus the mixer delays faster inputs
+to match the slowest active input before processing their sum. This also
+aligns local notes, sends, direct outputs, level meters and pre-master
+stems. Bypassed processors, muted routes and tracks with no source or
+incoming audio add no delay. Reverb pre-delay remains audible.
+
+For example, send a track to a return with a 4 ms limiter at 48 kHz. Sig
+holds the direct feed for 192 frames. Adding a 2 ms limiter on Master
+brings the total lookahead to 288 frames. Playback and export read ahead
+by that amount, keeping the transport and WAV aligned to the original
+timeline through the final sample. A live instrument entering the mixer
+has to wait those 288 frames, in addition to plug-in and device delays.
+Live fader changes affect incoming audio, so queued material can precede
+the change.
+
+Looping cuts upstream tails when the wrap reaches each processor. Limiters
+keep their queued audio and envelopes, including on very short loops.
 Full render length is the greater of the arrangement length and the last
 audible event end plus the decay along its longest active path. Serial
 impulse lengths add their frame counts minus one each, including pre-delay.
@@ -190,3 +199,48 @@ allocator tracked 32,423,386 bytes, excluding temporary file and compiler
 storage, meter scratch supplied by the caller and allocator overhead.
 The timing windows exclude crossfades, UI work and device scheduling.
 No physical device was used.
+
+### Maximum serial lookahead
+
+The mixer shares each track's post-fader history across its outgoing paths.
+A receiving bus also queues its own local input. Together these queues
+use at most one stereo frame per track per frame of total lookahead.
+The hard limit is 15,744 frames at 192 kHz, or 15.375 MiB for 128 rows.
+Seeking invalidates history without clearing that allocation.
+
+The synthetic stress test runs 16 serial 5 ms true-peak limiters with
+128 rows playing staggered impulses. The cursor, including history and
+processor state, used 4,938,408 bytes at 48 kHz (4,224 frames of delay)
+and 16,642,728 bytes at 192 kHz (15,744 frames).
+
+With the same machine and toolchain, each cell shows median / p99 in
+microseconds. **Prepare** times `prepare_cursor` in a fresh arena after
+compiling the plan. **First** renders the first block on that cursor.
+**Steady** covers 1,000 continuous blocks. Both seek columns include
+seeking to zero on a reused cursor and rendering one block, including
+priming. The final column loops a single frame. Each measurement except
+steady playback uses 128 samples.
+
+| Rate | Frames | Budget µs | Prepare | First | Steady | Seek | One-frame seek |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 48 kHz | 64 | 1,333 | 57 / 90 | 1,480 / 2,288 | 43 / 59 | 1,313 / 1,417 | 1,345 / 1,455 |
+| 48 kHz | 256 | 5,333 | 56 / 67 | 1,604 / 1,733 | 169 / 189 | 1,440 / 1,544 | 1,471 / 1,606 |
+| 192 kHz | 64 | 333 | 69 / 82 | 5,618 / 6,070 | 43 / 51 | 4,996 / 9,334 | 5,103 / 5,538 |
+| 192 kHz | 256 | 1,333 | 68 / 79 | 5,633 / 6,062 | 172 / 203 | 4,996 / 5,398 | 5,106 / 5,350 |
+
+At 48 kHz and 64 frames, all 128 first blocks exceeded the budget.
+Repeated seeks also ran over, 9 of 128 in this run and 99 of 128 in a
+repeat. With a one-frame loop the counts were 112 and 128. At 48 kHz
+and 256 frames, every measured block fit. At 192 kHz every first block
+and seek exceeded its budget. Steady playback fit in all four cases.
+
+These are DSP timings without crossfades, device scheduling or UI work.
+For this extreme chain at 48 kHz, allow a larger device period or shorten
+the serial lookahead. No physical device was used.
+
+```sh
+mkdir -p build
+odin test tests/audio -o:speed -vet -out:build/compensation-tests \
+  -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=audio_tests.parallel_maximum \
+  -define:SIG_COMPENSATION_BENCH=true
+```

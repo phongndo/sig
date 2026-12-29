@@ -194,7 +194,7 @@ validate_effects :: proc(tracks: []Track, samples: []Sample, effects: []Effect) 
 	master_count := 0
 	track_counts: [MAX_ITEMS]int
 	convolver_count := 0
-	seen_active_master_limiter := false
+	seen_limiter: [MAX_ITEMS + 1]bool
 
 	for fx, i in effects {
 		if !valid_id(fx.id) {return "invalid effect ID"}
@@ -205,19 +205,20 @@ validate_effects :: proc(tracks: []Track, samples: []Sample, effects: []Effect) 
 		specs := effect_parameters(fx.kind)
 		if len(specs) == 0 {return "unknown effect kind"}
 
+		owner := MAX_ITEMS // master
 		if fx.track == "" {
 			master_count += 1
 			if master_count > MAX_TRACK_EFFECTS {return "too many effects on master"}
 		} else {
 			ti := index(tracks, fx.track)
 			if !valid_id(fx.track) || ti < 0 {return "effect refers to missing track"}
+			owner = ti
 			track_counts[ti] += 1
 			if track_counts[ti] > MAX_TRACK_EFFECTS {return "too many effects on track"}
 		}
 
 		switch fx.kind {
 		case "limiter":
-			if fx.track != "" {return "limiter is allowed on master only"}
 			if fx.asset != "" {return "limiter does not accept an asset"}
 		case "compressor":
 			if fx.asset != "" {return "compressor does not accept an asset"}
@@ -232,12 +233,12 @@ validate_effects :: proc(tracks: []Track, samples: []Sample, effects: []Effect) 
 			}
 		}
 
-		if fx.track == "" && !fx.bypassed {
-			if seen_active_master_limiter {
-				return "active limiter must be the last active processor on master"
+		if !fx.bypassed {
+			if seen_limiter[owner] {
+				return "active limiter must be the last active processor in its chain"
 			}
 			if fx.kind == "limiter" {
-				seen_active_master_limiter = true
+				seen_limiter[owner] = true
 			}
 		}
 

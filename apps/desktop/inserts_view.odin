@@ -392,7 +392,7 @@ mix_choices :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, a: ^Acti
 	asset := m.page == .Impulse
 	count := len(p.tracks) + (1 if output else 0)
 	if asset {count = len(p.samples)}
-	if add {count = 6 if ch.row < 0 else 5}
+	if add {count = 6}
 	h := min(35, max(24, b.h / max(1, min(6, count))))
 	m.list_area, m.list_step = b, h
 	if output && m.count == 0 {m.offset = m.field - max(1, b.h / h) / 2}
@@ -455,7 +455,7 @@ mix_choice :: proc(e: ^Editor, ch: ^Mixer_Channel, i: int) -> (Action, string, b
 	limiter := false
 	for stage in p.effects {
 		if stage.kind == "convolver" {convolvers += 1}
-		if stage.kind == "limiter" && !stage.bypassed {limiter = true}
+		if stage.track == ch.id && stage.kind == "limiter" && !stage.bypassed {limiter = true}
 	}
 	add_titles := [6]string {
 		"Compressor",

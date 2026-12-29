@@ -212,14 +212,17 @@ effects_validate_placement_limiter_assets_and_caps :: proc(t: ^testing.T) {
 		testing.expect_value(t, model.validate_effects(tracks, samples, fx), "")
 	}
 
-	// Limiter rules: master only; last active processor on master.
+	// Each owner can end its active chain with one limiter.
 	testing.expect(
 		t,
 		model.validate_effects(
 			tracks,
 			samples,
-			[]model.Effect{{id = "l1", track = "drums", kind = "limiter"}},
-		) !=
+			[]model.Effect {
+				{id = "l1", track = "drums", kind = "limiter"},
+				{id = "l2", kind = "limiter"},
+			},
+		) ==
 		"",
 	)
 	testing.expect(
@@ -227,7 +230,10 @@ effects_validate_placement_limiter_assets_and_caps :: proc(t: ^testing.T) {
 		model.validate_effects(
 			tracks,
 			samples,
-			[]model.Effect{{id = "l1", track = "drums", kind = "limiter", bypassed = true}},
+			[]model.Effect {
+				{id = "l1", track = "drums", kind = "limiter"},
+				{id = "c", track = "drums", kind = "compressor"},
+			},
 		) !=
 		"",
 	)
@@ -763,8 +769,11 @@ session_effects_transactions_reordering_and_history :: proc(t: ^testing.T) {
 		{session.Effect_Insert{"m_after", "", "compressor", ""}},
 		// Move active master limiter earlier than active master compressor.
 		{session.Effect_Move{"m2", 0}},
-		// Limiter on non-master track.
-		{session.Effect_Insert{"l_bad", "bus", "limiter", ""}},
+		// A limiter followed by another active processor on the same bus.
+		{
+			session.Effect_Insert{"l_bad", "bus", "limiter", ""},
+			session.Effect_Insert{"late", "bus", "compressor", ""},
+		},
 		// Compressor with asset; convolver missing/bad asset.
 		{session.Effect_Insert{"c_bad", "bus", "compressor", ":studio"}},
 		{session.Effect_Insert{"v_bad", "bus", "convolver", ""}},

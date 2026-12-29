@@ -25,7 +25,7 @@ effect_schema :: proc() -> Effect_Schema {
 		rules = {
 			"effect.insert requires track and asset. Use an empty track for master and an empty asset except for convolvers.",
 			"Convolver assets are built-in impulses or project sample IDs.",
-			"Limiter belongs on master and must be the last active processor.",
+			"A limiter must be the last active processor on its track, bus or master chain.",
 			"true_peak accepts 0 or 1. detector_hp accepts 0 (off) or 20..500 Hz.",
 			"effect.move uses a zero-based index within the owner chain.",
 		},

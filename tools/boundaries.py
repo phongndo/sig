@@ -124,6 +124,8 @@ hot = (
 )
 hot += Path("apps/desktop/click.odin").read_text()
 hot += Path("src/audio/rack_engine.odin").read_text()
+hot += Path("src/audio/compensation.odin").read_text()
+hot += Path("src/audio/routes.odin").read_text()
 hot += Path("src/monitor/stream.odin").read_text()
 capture = Path("apps/desktop/capture.odin").read_text()
 hot += capture[capture.index("capture_data :: proc") : capture.index("capture_drain :: proc")]

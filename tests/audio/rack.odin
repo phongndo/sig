@@ -13,7 +13,7 @@ import "core:slice"
 import "core:strings"
 import "core:testing"
 
-@(private = "file")
+@(private)
 rack_make_wav_stereo16 :: proc(rate: int, frames: [][2]f32, alloc := context.allocator) -> []byte {
 	stride :: 4
 	n := len(frames)
@@ -106,16 +106,17 @@ rack_empty_filtering_and_validation :: proc(t: ^testing.T) {
 		testing.expect_value(t, r.tail, 0)
 	}
 
-	// Error cases: bad rate, limiter on track, active effect after limiter, missing WAV.
+	// A track limiter works at the plan rate. Reject bad rates,
+	// processors placed after a limiter and missing WAVs.
 	_, err = audio.compile_rack(effects, "drums", root, 4000)
 	testing.expect(t, err != "")
-	_, err = audio.compile_rack(
+	r, err = audio.compile_rack(
 		[]model.Effect{{id = "l1", track = "drums", kind = "limiter"}},
 		"drums",
 		root,
 		48000,
 	)
-	testing.expect(t, err != "")
+	testing.expect(t, err == "" && r.latency == 192)
 	_, err = audio.compile_rack(
 		[]model.Effect {
 			{id = "l1", track = "", kind = "limiter"},
@@ -685,7 +686,7 @@ rack_zero_alloc_in_callback :: proc(t: ^testing.T) {
 	testing.expect_value(t, tr.total_free_count, 0)
 }
 
-@(private = "file")
+@(private)
 rack_read :: proc(t: ^testing.T, path: string) -> [][2]f32 {
 	raw, err := os.read_entire_file(path, context.allocator)
 	if !testing.expect(t, err == nil) {return nil}
@@ -698,14 +699,14 @@ rack_read :: proc(t: ^testing.T, path: string) -> [][2]f32 {
 	return out
 }
 
-@(private = "file")
+@(private)
 rack_close :: proc(a, b: [2]f32, eps: f32 = 1e-6) -> bool {
 	return abs(a.x - b.x) < eps && abs(a.y - b.y) < eps
 }
 
 // At 48 kHz and 120 BPM one tick is 25 frames. The source and dry
 // reference share a sample but have different faders, inserts and routes.
-@(private = "file")
+@(private)
 rack_project :: proc(t: ^testing.T) -> (model.Project, string) {
 	p, root := project(t, rack_make_wav_mono16_constant(48000, 1, 16384))
 	half_db :: -6.020599913279624

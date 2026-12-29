@@ -30,7 +30,7 @@ meter_delay_begin :: proc "contextless" (
 }
 
 // cursor.frame is the audible timeline position. Lane indices instead follow
-// input_frame, ahead by exactly the final limiter delay. Prime once per seek,
+// input_frame, ahead by exactly the longest path delay. Prime once per seek,
 // even if the loop is much shorter than the lookahead window.
 @(private)
 run_inserts :: proc "contextless" (
@@ -86,50 +86,79 @@ run_insert_core :: proc "contextless" (
 		state.input_frame = audible
 		prime = plan.latency
 		state.meter_pos = 0
+		if d := state.delay; d != nil {
+			d.clock = 0
+			d.first_wrap = loop.end - audible
+			d.span = loop.end - loop.start
+			// Paused live monitoring has no future source to prime.
+			// Cold queues already represent all the required silence.
+			when armed {if !feed.playing || !looping && audible >= plan.frames {prime = 0}}
+		}
 	}
 	cursor.frame = state.input_frame
 	discard: [TILE][2]f32
 	at := 0
 	for prime > 0 || at < n {
 		if looping && cursor.frame == loop.end {
-			reset_inserts(state, false, plan.tracks)
+			if state.delay == nil {reset_inserts(state, false, plan.tracks)}
 			cursor.frame = loop.start
 			cursor.next = state.wrap_next
 		}
 		count := min(prime, TILE) if prime > 0 else n - at
-		if looping {count = min(count, loop.end - cursor.frame)}
-		if plan.latency > 0 {
+		if looping && state.delay == nil {count = min(count, loop.end - cursor.frame)}
+		if state.delay != nil {
+			count = min(count, TILE)
+		} else if plan.latency > 0 {
 			// One source tile at a time, never split inside a delay-ring write.
 			count = min(count, TILE, plan.latency - state.meter_pos)
 			meter_delay_begin(plan, state, levels, count, prime > 0)
 		}
 		buf := discard[:count] if prime > 0 else out[at:at + count]
-		when armed {
+		if armed || state.delay != nil {
 			// Lookahead can read future song samples, never future live
 			// input. Consume each real input frame once, after priming.
 			part := Live_Feed {
-				playing = feed.playing,
+				playing = !armed || feed.playing,
 			}
 			if prime == 0 && len(feed.samples) != 0 {part.samples = feed.samples[at:at + count]}
-			run_routed_core(
-				plan,
-				cursor,
-				buf,
-				false,
-				&levels.buses,
-				&levels.touched,
-				true,
-				levels,
-				true,
-				true,
-				part,
-			)
+			if state.delay != nil {
+				state.delay.priming = prime > 0
+				// The continuous mixer also drains upstream lookahead after
+				// the source cursor reaches EOF, without replaying voices.
+				run_routed_core(
+					plan,
+					cursor,
+					buf,
+					false,
+					&levels.buses,
+					&levels.touched,
+					.Aligned,
+					levels,
+					part,
+				)
+			} else {
+				run_routed_core(
+					plan,
+					cursor,
+					buf,
+					false,
+					&levels.buses,
+					&levels.touched,
+					.Live,
+					levels,
+					part,
+				)
+			}
 		} else {
 			// run_metered zero-fills after EOF, flushing queued limiter audio.
 			run_metered(plan, cursor, buf, false, levels)
 		}
-		if state.master != nil {rack_process(state.master, buf)}
-		if plan.latency > 0 {
+		if d := state.delay; d != nil {
+			if state.master !=
+			   nil {aligned_rack(state.master, d, state.plan.alignment.master, buf)}
+			d.clock += count
+		} else if state.master != nil {rack_process(state.master, buf)}
+		if state.delay == nil && plan.latency > 0 {
 			state.meter_pos += count
 			if state.meter_pos == plan.latency {state.meter_pos = 0}
 		}

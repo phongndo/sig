@@ -1,13 +1,24 @@
 package audio
 
+import "../dsp"
 import "../model"
 
-// Schema 7 permits latency only in the final master limiter. Track and aux
-// paths stay aligned without delaying intentional reverb pre-delay.
+// Bound the longest serial path even when every available insert is a
+// lookahead limiter. Delay storage is shared across all sends on each row.
+MAX_COMPENSATION_FRAMES :: model.MAX_EFFECTS * (MAX_RATE * 5 / 1000 + dsp.LIM_TP_DELAY)
+
+@(private)
+Alignment :: struct {
+	active, local: [METER_TRACKS]bool,
+	input, output: [METER_TRACKS]int,
+	master:        int,
+}
+
 @(private)
 Inserts :: struct {
-	tracks: [METER_TRACKS]^Rack,
-	master: ^Rack,
+	tracks:    [METER_TRACKS]^Rack,
+	master:    ^Rack,
+	alignment: ^Alignment, // nil for dry and master-only lookahead
 }
 
 @(private)
@@ -20,6 +31,7 @@ Insert_State :: struct {
 	holding:     bool,
 	meter_delay: [][2]f32,
 	meter_pos:   int,
+	delay:       ^Delay_State,
 	window:      Region,
 	wrap_next:   [MAX_VOICES]int,
 }
@@ -41,29 +53,42 @@ compile_inserts :: proc(
 	active := armed
 	last := 0
 	if rt := plan.routing; rt != nil {
+		timing: Alignment
 		// A live-only path still needs its racks preallocated, without
 		// extending the arrangement or the offline program's decay.
 		monitor: [METER_TRACKS]bool
 		if rt.live_enabled {monitor[rt.live_row - 1] = true}
+		for end, i in ends[:plan.tracks] {timing.local[i] = end > 0 || monitor[i]}
 		// Include decay only along audible paths. A return with no clips of
 		// its own can still receive a tail from any of its upstream sends.
 		for u in rt.order[:rt.track_count] {
 			if !rt.bus_active[u] || ends[u] == 0 && !monitor[u] {continue}
+			timing.active[u] = true
+			timing.output[u] = timing.input[u]
 			r, err := compile_owner(p.effects, p.tracks[u].id, root, plan.rate, cache)
 			if err != "" {return err}
 			if r != nil {
-				if r.latency != 0 {return "track insert requires unsupported delay compensation"}
 				fx.tracks[u] = r
 				active = true
-				if ends[u] > 0 {ends[u] += r.tail}
+				timing.output[u] += r.latency
+				if ends[u] > 0 {ends[u] += r.tail - r.latency}
 			}
-			if rt.to_master[u] {last = max(last, ends[u])}
+			if rt.to_master[u] {
+				last = max(last, ends[u])
+				timing.master = max(timing.master, timing.output[u])
+			}
 			begin := rt.edge_start[u]
 			for edge in rt.links[begin:begin + rt.edge_len[u]] {
 				dst := edge.destination
+				timing.input[dst] = max(timing.input[dst], timing.output[u])
 				ends[dst] = max(ends[dst], ends[u])
 				if monitor[u] {monitor[dst] = true}
 			}
+		}
+		if timing.master > 0 {
+			fx.alignment = new(Alignment)
+			fx.alignment^ = timing
+			plan.latency = timing.master
 		}
 	} else {
 		for end in ends[:plan.tracks] {last = max(last, end)}
@@ -72,10 +97,11 @@ compile_inserts :: proc(
 	if err != "" {return err}
 	if master != nil {
 		fx.master = master
-		plan.latency = master.latency
+		plan.latency += master.latency
 		if last > 0 {last += master.tail - master.latency}
 		active = true
 	}
+	if plan.latency > MAX_COMPENSATION_FRAMES {return "mixer lookahead exceeds the delay limit"}
 	if active {
 		plan.inserts = fx
 		plan.frames = max(plan.frames, last)
@@ -92,7 +118,34 @@ prepare_cursor :: proc(plan: ^Plan, allocator := context.allocator) -> (Cursor, 
 	state, err := new(Insert_State, allocator)
 	if err != nil {return {}, "cannot allocate stream state"}
 	state.plan = plan.inserts
-	if plan.latency > 0 {
+	if a := plan.inserts.alignment; a != nil {
+		// At most plan.latency stereo frames per active row. The rack
+		// itself covers output - input of that interval.
+		count := 0
+		for u in 0 ..< plan.tracks {
+			if !a.active[u] {continue}
+			if a.local[u] {count += a.input[u]}
+			count += plan.latency - a.output[u]
+		}
+		if count < 0 || count > METER_TRACKS * MAX_COMPENSATION_FRAMES {
+			return {}, "mixer delay exceeds memory limit"
+		}
+		d, why := new(Delay_State, allocator)
+		if why != nil {return {}, "cannot allocate mixer delay state"}
+		history, issue := make([][2]f32, count, allocator)
+		if issue != nil {return {}, "cannot allocate mixer delay history"}
+		for u in 0 ..< plan.tracks {
+			if !a.active[u] {continue}
+			if a.local[u] {
+				d.local[u] = history[:a.input[u]]
+				history = history[a.input[u]:]
+			}
+			n := plan.latency - a.output[u]
+			d.tap[u] = history[:n]
+			history = history[n:]
+		}
+		state.delay = d
+	} else if plan.latency > 0 {
 		delay, alloc_err := make([][2]f32, plan.tracks * plan.latency, allocator)
 		if alloc_err != nil {return {}, "cannot allocate meter delay"}
 		state.meter_delay = delay

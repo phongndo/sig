@@ -34,7 +34,7 @@ def exercise(project):
     assert effect(*insert, "--dry-run")["dry_run"]
     effect(*insert, "--expected-revision", "0", code=3)
     for args in [
-        ("insert", "kit", "limiter", "--id", "wrong"),
+        ("insert", "kit", "limiter", "--id", "wrong", "--asset", "kick"),
         ("insert", "@master", "convolver", "--id", "room", "--asset", ":unknown"),
         ("insert", "", "compressor", "--id", "empty"),
         ("insert", "kit", "compressor"),
@@ -103,6 +103,17 @@ def exercise(project):
     effect("remove", "room")
     effect("insert", "kit", "convolver", "--id", "ir", "--asset", "kick")
     assert effect("list", "kit")["items"][1]["asset"] == "kick"
+    effect("insert", "kit", "limiter", "--id", "cap", "--set", "lookahead_ms=2")
+    applied = effect("list", "kit")["items"]
+    assert applied[-1]["id"] == "cap" and applied[-1]["parameters"]["lookahead_ms"] == 2
+    saved = manifest.read_bytes()
+    effect("insert", "kit", "compressor", "--id", "late", code=2)
+    effect("move", "cap", "0", code=2)
+    assert manifest.read_bytes() == saved
+    cli_json(*pre, "undo")
+    assert effect("list", "kit")["total"] == 2
+    cli_json(*pre, "redo")
+    assert mcp(project, "query", kind="effects", track="kit")["items"] == applied
     # Exercise the real audio path with the same limited region in each adapter.
     stats = cli_json(*pre, "analyze", "peaks", "--start-tick", 0, "--end-tick", 960)
     assert stats == mcp(project, "analyze", start_tick=0, end_tick=960) and stats["peak"] > 0

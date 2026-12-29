@@ -102,8 +102,8 @@ stems :: proc(
 		context.allocator = temp
 		view := p^
 		if tap == .Pre_Master {
-			// Bypass on a private copy before computing tails and latency. There
-			// is no limiter pre-fill or delay ring at this point in the graph.
+			// Bypass on a private copy before computing tails and latency.
+			// Track and bus lookahead still needs its full compensation.
 			if why := model.validate_effects(p.tracks, p.samples, p.effects); why != "" {
 				return {}, why
 			}
@@ -307,7 +307,6 @@ write_feeds :: proc(
 	dir: files.Directory,
 	committed: ^[dynamic]string,
 ) -> string {
-	if plan.latency != 0 {return "unexpected pre-master latency"}
 	BLOCK :: 1024
 	Stream :: struct {
 		track:  int,

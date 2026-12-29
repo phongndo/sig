@@ -102,8 +102,8 @@ before effects. See [routing commands](commands.md#route-a-track-to-multiple-out
 
 The order of `effects` for a given `track` determines its processing order.
 A `compressor` or `limiter` has an empty `asset`. A `convolver` takes a sample
-ID or `:studio`, `:hall` or `:plate`. A limiter can only be on master, and an
-active limiter must be the final active insert. The limits are 16 inserts
+ID or `:studio`, `:hall` or `:plate`. A limiter can finish any track,
+return or master chain. It must be the last active processor on that chain. The limits are 16 inserts
 overall, four per chain including master and two convolvers overall.
 Use `sig schema --json` for parameter names, ranges and defaults. Each
 override name can occur once per effect. See [native inserts](audio-effects.md).

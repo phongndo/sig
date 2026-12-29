@@ -32,7 +32,7 @@ Plan :: struct {
 	tracks:                                    int,
 	balances:                                  [METER_TRACKS][2]f32,
 	source_audible:                            [METER_TRACKS]bool, // track can supply its own clips under current routing and solos
-	latency:                                   int, // compensated master lookahead in frames
+	latency:                                   int, // longest active path to Master in frames
 	inserts:                                   ^Inserts,
 	routing:                                   ^Routing, // nil preserves direct non-routed path
 	sources:                                   []Plan_Source, // decoded data for control-thread waveform readers

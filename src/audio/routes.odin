@@ -34,7 +34,7 @@ run_routed_unmetered :: proc "contextless" (
 ) {
 	buses: [METER_TRACKS][ROUTE_STACK_TILE][2]f32
 	touched: [METER_TRACKS]bool
-	run_routed_core(plan, cursor, output, loop, &buses, &touched, false, nil, false, false)
+	run_routed_core(plan, cursor, output, loop, &buses, &touched, .Dry, nil)
 }
 
 @(private)
@@ -53,10 +53,8 @@ run_routed_metered :: proc "contextless" (
 			loop,
 			&levels.buses,
 			&levels.touched,
-			true,
+			.Preview,
 			levels,
-			true,
-			false,
 		)
 	} else {
 		run_routed_core(
@@ -66,12 +64,21 @@ run_routed_metered :: proc "contextless" (
 			loop,
 			&levels.buses,
 			&levels.touched,
-			true,
+			.Metered,
 			levels,
-			false,
-			false,
 		)
 	}
+}
+
+// Compile separate loops for the common dry path, meters and fader previews.
+// Live and aligned graphs keep processing queued audio beyond song EOF.
+@(private)
+Route_Mode :: enum {
+	Dry,
+	Metered,
+	Preview,
+	Live,
+	Aligned,
 }
 
 @(private)
@@ -82,23 +89,25 @@ run_routed_core :: proc "contextless" (
 	loop: bool,
 	buses: ^[METER_TRACKS][$TILE_CAP][2]f32,
 	touched: ^[METER_TRACKS]bool,
-	$tap: bool,
+	$mode: Route_Mode,
 	levels: ^Levels,
-	$live: bool,
-	$armed: bool,
 	feed := Live_Feed{},
 ) {
-	#assert(!live || tap)
+	tap :: mode != .Dry
+	aligned :: mode == .Aligned
+	continuous :: aligned || mode == .Live
+	live :: continuous || mode == .Preview
+	#assert(!aligned || TILE_CAP == TILE)
 	for &dst in output {
 		dst = {}
 	}
 	if len(output) == 0 {return}
 	limit := plan.length if loop else plan.frames
-	if !armed && limit == 0 {
+	if !continuous && limit == 0 {
 		when live {advance_mix(&levels.mix, len(output))}
 		return
 	}
-	if !armed && plan.voices == 0 {
+	if !continuous && plan.voices == 0 {
 		if loop {
 			if cursor.frame >= limit {cursor.frame = 0}
 			cursor.frame = (cursor.frame + len(output)) % limit
@@ -110,50 +119,70 @@ run_routed_core :: proc "contextless" (
 	}
 
 	rt := plan.routing
+	when aligned {
+		d := cursor.inserts.delay
+		timing := plan.inserts.alignment
+		scratch: [TILE][2]f32
+	}
 	when live {
 		preview_track :=
 			levels.mix.track if (levels.mix.active && levels.mix.track >= 0 && levels.mix.track < plan.tracks) else -1
 	}
 
 	voices := plan.voices
-	when armed {
+	when continuous {
 		if !feed.playing {voices = 0}
 	}
 	at := 0
 	for at < len(output) {
-		if !armed && cursor.frame >= limit {
+		if !continuous && cursor.frame >= limit {
 			if !loop {break}
 			reset_cursor(cursor, plan.voices)
 		}
 		n := min(len(output) - at, TILE_CAP)
-		when !armed {n = min(n, limit - cursor.frame)}
+		when !continuous {n = min(n, limit - cursor.frame)}
 		stop := cursor.frame + n
-		when armed {
+		when continuous {
 			stop = min(stop, limit) if feed.playing else cursor.frame
 		}
 
 		// 1. Mix pre-fader voices into each source track's tile buffer.
-		for lane, i in plan.lanes[:voices] {
-			for cursor.next[i] < len(lane) {
-				e := &lane[cursor.next[i]]
-				if e.start >= stop {break}
-				start := max(e.start, cursor.frame)
-				from := start - cursor.frame
-				to := min(e.end, stop) - cursor.frame
-				tr := e.track
-				if !touched[tr] {
-					touched[tr] = true
-					for &s in buses[tr][:n] {s = {}}
-				}
-				mix(e, start - e.start, buses[tr][from:to], e.gain, false, false, nil)
-				if e.end > stop {break}
-				cursor.next[i] += 1
+		// For very short loops, fill a whole tile across several laps.
+		// Only zero-latency stages need a split at their own loop seams.
+		offset := 0
+		for {
+			when aligned {
+				if d.span > 0 {stop = min(cursor.inserts.window.end, cursor.frame + n - offset)}
 			}
+			for lane, i in plan.lanes[:voices] {
+				for cursor.next[i] < len(lane) {
+					e := &lane[cursor.next[i]]
+					if e.start >= stop {break}
+					start := max(e.start, cursor.frame)
+					from := offset + start - cursor.frame
+					to := offset + min(e.end, stop) - cursor.frame
+					tr := e.track
+					if !touched[tr] {
+						touched[tr] = true
+						for &s in buses[tr][:n] {s = {}}
+					}
+					mix(e, start - e.start, buses[tr][from:to], e.gain, false, false, nil)
+					if e.end > stop {break}
+					cursor.next[i] += 1
+				}
+			}
+			when aligned {
+				if d.span == 0 {break}
+				offset += stop - cursor.frame
+				if offset == n {break}
+				cursor.frame = cursor.inserts.window.start
+				cursor.next = cursor.inserts.wrap_next
+			} else {break}
 		}
 
 		// Add once before the track inserts and fader, in the same
 		// buffer as any scheduled notes on this track.
-		when armed {
+		when continuous {
 			if len(feed.samples) > 0 {
 				tr := rt.live_row - 1
 				tile := buses[tr][:n]
@@ -166,13 +195,30 @@ run_routed_core :: proc "contextless" (
 			}
 		}
 
+		// Local voices must meet the latest incoming route *before* summing.
+		when aligned {
+			for line, u in d.local[:plan.tracks] {
+				if len(line) == 0 {continue}
+				buf := buses[u][:n]
+				if !touched[u] {for &s in buf {s = {}}}
+				queued := delay_read(line, buf, d.clock, len(line), &scratch)
+				delay_write(line, buf, d.clock)
+				copy(buf, queued)
+				touched[u] = true
+			}
+		}
+
 		// 2. Process tracks/buses in sources-first topological order.
 		for step in 0 ..< rt.track_count {
 			u := rt.order[step]
 			rack: ^Rack_State
 			if plan.inserts != nil {rack = cursor.inserts.tracks[u]}
 			if !touched[u] {
-				if rack == nil || !rack.started {continue}
+				when aligned {
+					if !timing.active[u] {continue}
+				} else {
+					if rack == nil || !rack.started {continue}
+				}
 				// Silence must still advance detector release and reverb tails.
 				for &s in buses[u][:n] {s = {}}
 			}
@@ -181,16 +227,12 @@ run_routed_core :: proc "contextless" (
 
 			buf := buses[u][:n]
 			if rack != nil {
-				// Stay dormant until the first excitation, including on stems
-				// that never feed this return. Align the first FFT partition
-				// to the signal independently of host block boundaries.
-				start := 0
-				if !rack.started {
-					for start < n && buf[start] == {} {start += 1}
-					if start == n {continue}
-					rack.started = true
+				when aligned {
+					aligned_rack(rack, d, timing.input[u], buf)
+				} else {
+					run_excited(rack, buf)
+					if !rack.started {continue}
 				}
-				rack_process(rack, buf[start:])
 			}
 
 			// Apply track/bus fader & pan (or live ramping preview balance).
@@ -214,7 +256,7 @@ run_routed_core :: proc "contextless" (
 			}
 
 			// Post-fader / post-bus level metering.
-			when tap {
+			when tap && !aligned {
 				meter_tile(plan, cursor, levels, u, buf)
 			}
 
@@ -224,18 +266,54 @@ run_routed_core :: proc "contextless" (
 			for edge in rt.links[edge_begin:edge_end] {
 				dst := edge.destination
 				g := edge.gain
+				send := buf
+				when aligned {
+					if d.clock + n <= timing.input[dst] {continue}
+					send = delay_read(
+						d.tap[u],
+						buf,
+						d.clock,
+						timing.input[dst] - timing.output[u],
+						&scratch,
+					)
+				}
 				if !touched[dst] {
 					touched[dst] = true
-					for j in 0 ..< n {buses[dst][j] = buf[j] * g}
+					for j in 0 ..< n {buses[dst][j] = send[j] * g}
 				} else {
-					for j in 0 ..< n {buses[dst][j] += buf[j] * g}
+					for j in 0 ..< n {buses[dst][j] += send[j] * g}
 				}
 			}
 
 			// Feed Master when this track/bus has no main submix override.
-			if rt.to_master[u] {
+			to_master := rt.to_master[u]
+			when aligned {to_master = to_master && d.clock + n > timing.master}
+			if to_master {
 				gain := rt.master_gain[u]
-				for j in 0 ..< n {output[at + j] += buf[j] * gain}
+				main := buf
+				when aligned {
+					main = delay_read(
+						d.tap[u],
+						buf,
+						d.clock,
+						timing.master - timing.output[u],
+						&scratch,
+					)
+				}
+				for j in 0 ..< n {output[at + j] += main[j] * gain}
+			}
+			when aligned {
+				// Keep the audible tile in the meter buffer for pre-master
+				// stem export. Commit only after all readers have tapped it.
+				line := d.tap[u]
+				if !d.priming {
+					audible := delay_read(line, buf, d.clock, len(line), &scratch)
+					delay_write(line, buf, d.clock)
+					if len(line) != 0 {copy(buf, audible)}
+					accumulate_meter(levels, u, buf)
+				} else {
+					delay_write(line, buf, d.clock)
+				}
 			}
 		}
 

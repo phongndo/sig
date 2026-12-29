@@ -296,7 +296,7 @@ compile_owner :: proc(
 	for &fx in effects {
 		if fx.track != owner || fx.bypassed {continue}
 		if seen_limiter {
-			return nil, "active limiter must be the last active processor on master"
+			return nil, "active limiter must be the last active processor in its chain"
 		}
 		if why := rack_validate_params(&fx); why != "" {
 			return nil, why
@@ -324,7 +324,6 @@ compile_owner :: proc(
 			stage.tail = 0
 
 		case "limiter":
-			if owner != "" {return nil, "limiter is allowed on master only"}
 			if fx.asset != "" {return nil, "limiter does not accept an asset"}
 			stage.kind = .Limiter
 			stage.limiter = dsp.Limiter_Config {

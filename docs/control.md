@@ -73,7 +73,9 @@ each owner and includes bypassed slots. Search matches ID, owner, kind or asset.
 Each track or bus and the master allow four processors, with a project limit
 of 16 processors including at most two convolvers. Convolvers accept a project
 sample ID or `:studio`, `:hall` or `:plate`. The CLI defaults to `:studio`.
-The limiter belongs on master and must be the last active effect. Set
+A limiter can finish any track, return or master chain. It must be the
+last active processor on that chain. Parallel feeds are delay-compensated.
+Set
 `true_peak` to 0 or 1. Compressor `detector_hp` accepts 0 for off or 20–500 Hz.
 
 For programmatic edits, send the same batch to `sig apply --stdin` or

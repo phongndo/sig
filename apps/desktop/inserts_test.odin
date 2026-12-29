@@ -68,6 +68,27 @@ mixer_insert_edits_and_undo :: proc(t: ^testing.T) {
 		t,
 		len(e.current.project.effects) == 2 && e.current.project.effects[1].kind == "limiter",
 	)
+	// Master and track can each end with a limiter. Undo, redo and
+	// bypass compile the corresponding latency without changing duration.
+	end := e.current.plan.frames
+	dispatch(e, mix_button(.Inspect, 0))
+	mix_page(&e.mix, .Add)
+	ch := mix_channel(e)
+	add, _, enabled, _ := mix_choice(e, &ch, 5)
+	if !testing.expect(t, enabled) {return}
+	dispatch(e, add)
+	if !testing.expect(t, !e.error && e.current.plan != nil, string(e.hint[:e.hint_size])) {return}
+	testing.expect(t, e.current.plan.latency == 384 && e.current.plan.frames == end)
+	mix_page(&e.mix, .Add)
+	_, _, enabled, _ = mix_choice(e, &ch, 5)
+	testing.expect(t, !enabled)
+	dispatch(e, {op = .Undo})
+	testing.expect_value(t, e.current.plan.latency, 192)
+	dispatch(e, {op = .Redo})
+	testing.expect_value(t, e.current.plan.latency, 384)
+	ch = mix_channel(e)
+	dispatch(e, mix_button(.Power, ch.stages[1]))
+	testing.expect_value(t, e.current.plan.latency, 192)
 }
 
 @(test)

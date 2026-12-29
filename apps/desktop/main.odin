@@ -212,7 +212,7 @@ run :: proc(
 		event: s.Event
 		if edit_busy(&e) && e.drag.action.op == .None && !e.rename.active {wait = min(wait, 1)}
 		has_event := s.WaitEventTimeout(&event, wait)
-		redraw := edit_poll(&e) || animate || has_event || wait == 0
+		redraw := edit_poll(&e) || animate || wait == 0
 		for count := 0; has_event && count < 128; count += 1 {
 			when WATCH_BUILD {
 				if event.type == .KEY_DOWN ||
@@ -226,26 +226,23 @@ run :: proc(
 				e.nav.pending = {}
 				invoke_menu(&e, int(event.user.code))
 			}
-			scrolling = event.type == .MOUSE_WHEEL
+			input := Frame_Input.Wheel if event.type == .MOUSE_WHEEL else Frame_Input.Other
 			when ODIN_OS == .Darwin {
 				if c.chrome.precise != 0 &&
 				   u32(event.type) >= c.chrome.precise &&
 				   u32(event.type) < c.chrome.precise + 2 {
-					when WATCH_BUILD {last_input = s.GetTicks()}
-					scrolling = true
-					navigation_wheel(
+					accepted := navigation_wheel(
 						&c,
 						&e,
 						event.wheel,
 						s.GetModState(),
 						.Contact if u32(event.type) == c.chrome.precise else .Momentum,
 					)
+					input = .Precise if accepted else .Discarded
+					when WATCH_BUILD {if accepted {last_input = s.GetTicks()}}
 				}
 			}
-			// A click, key, resize or display change ends any scroll wait.
-			if !scrolling {pace = {}} else if metal {
-				pace_packet(&pace, event.wheel.timestamp, event.type != .MOUSE_WHEEL)
-			}
+			scrolling = pace_event(&pace if metal else nil, &redraw, input, event.common.timestamp)
 			#partial switch event.type {
 			case .QUIT, .WINDOW_CLOSE_REQUESTED:
 				return 0

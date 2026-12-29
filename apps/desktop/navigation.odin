@@ -321,12 +321,16 @@ list_wheel :: proc(c: ^Canvas, v: ^List_Scroll, dy: f64, step, limit: int, now: 
 	return true
 }
 
+// Accepted means the packet passed the gesture gate. Even a stationary
+// begin can stop motion. A discarded tail must not request another frame.
 navigation_wheel :: proc(
 	c: ^Canvas,
 	e: ^Editor,
 	event: s.MouseWheelEvent,
 	flags: s.Keymod,
 	phase := Wheel_Phase.Wheel,
+) -> (
+	accepted: bool,
 ) {
 	if navigation_blocked(c, e) || e.nav.pinching || e.roll.menu != .Closed {
 		c.wheel = {}
@@ -338,6 +342,7 @@ navigation_wheel :: proc(
 	// Remember who owned the coast before the next touch clears its anchor.
 	interrupted := c.wheel.owner if c.wheel.phase == .Momentum else 0
 	if !wheel_begin(c, event, phase, flags, now) {return}
+	accepted = true
 	g := &c.wheel
 	mod := flags
 	mx, my := c.mx, c.my
@@ -371,7 +376,7 @@ navigation_wheel :: proc(
 	}
 	n := &e.nav
 	owner := &n.tracks if p == .Arrangement else &n.keys
-	if !wheel_claim(g, uintptr(owner)) {return}
+	if !wheel_claim(g, uintptr(owner)) {return false}
 	if mod & (s.KMOD_CTRL | s.KMOD_GUI) != {} {
 		if dy != 0 {gesture_time(e, p, f64(x) / f64(w), math.pow(2.0, clamp(dy, -24, 24) / 4), 0)}
 		return
@@ -385,6 +390,7 @@ navigation_wheel :: proc(
 	pan_step := 48.0 if phase == .Wheel else 10.0
 	if dx != 0 {gesture_time(e, p, 0, 1, pan_step * dx / f64(w))}
 	wheel_rows(e, p, dy, now, phase != .Wheel, g.device, wheel_fine(g, now))
+	return
 }
 
 navigation_pinch :: proc(c: ^Canvas, e: ^Editor, event: s.PinchFingerEvent) {

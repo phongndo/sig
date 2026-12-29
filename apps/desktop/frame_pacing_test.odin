@@ -1,6 +1,8 @@
 package main
 
+import "../../src/model"
 import "core:testing"
+import s "vendor:sdl3"
 
 @(test)
 scroll_frame_deadline :: proc(t: ^testing.T) {
@@ -80,4 +82,76 @@ scroll_first_packet_deadline :: proc(t: ^testing.T) {
 		pace_packet(&p, boot - 1, true)
 		testing.expect_value(t, p.packets[2], u64(0))
 	}
+}
+
+// The first touch may stop a fling without any delta. Keep that receipt,
+// then reject both kinds of late packet until a new gesture begins.
+@(test)
+scroll_after_grab :: proc(t: ^testing.T) {
+	e := new(Editor)
+	defer free(e)
+	e.current = &e.slots[0]
+	e.current.project = &model.Project{}
+	c := Canvas {
+		w = 1440,
+		h = 900,
+	}
+	p := &e.palette
+	palette_open(p)
+	items := command_items(e)
+	palette_draw(&c, p, items, nil)
+	ev := s.MouseWheelEvent {
+		integer_y = SCROLL_BEGAN,
+		mouse_x   = 600,
+		mouse_y   = 350,
+	}
+	testing.expect(t, navigation_wheel(&c, e, ev, {}, .Contact))
+	ev.y, ev.integer_y = -5, SCROLL_CHANGED
+	testing.expect(t, navigation_wheel(&c, e, ev, {}, .Contact))
+	palette_draw(&c, p, items, nil)
+	testing.expect(t, navigation_wheel(&c, e, ev, {}, .Momentum))
+	wheel_keyboard(&c, p)
+	key_event(e, {key = s.K_DOWN})
+	palette_draw(&c, p, items, nil)
+	selected, offset := p.selected, p.viewport.offset
+	for i in 0 ..< 12 {
+		ev.timestamp = u64(i + 1) * 8_333_333
+		testing.expect(t, !navigation_wheel(&c, e, ev, {}, .Momentum))
+		testing.expect(t, !navigation_wheel(&c, e, ev, {}, .Contact))
+	}
+	testing.expect(t, p.selected == selected && p.viewport.offset == offset && c.wheel.owner == 0)
+	ev.integer_y = SCROLL_BEGAN
+	testing.expect(t, navigation_wheel(&c, e, ev, {}, .Contact))
+	testing.expect(t, p.viewport.offset > offset)
+	ev.integer_y = SCROLL_CANCELLED
+	testing.expect(t, !navigation_wheel(&c, e, ev, {}, .Contact))
+	testing.expect(t, !navigation_wheel(&c, e, ev, {}, .Momentum))
+	c.pressed = true
+	ev.integer_y = SCROLL_BEGAN
+	testing.expect(t, !navigation_wheel(&c, e, ev, {}, .Contact))
+}
+
+@(test)
+scroll_discarded_tail :: proc(t: ^testing.T) {
+	p := Frame_Pace {
+		period = 8_333_333,
+	}
+	redraw := false
+	for i in 1 ..= 5 {
+		testing.expect(t, pace_event(&p, &redraw, .Precise, u64(i) * 4_000_000))
+	}
+	pace_present(&p, 0, 1, p.period)
+	testing.expect(t, p.shift > 0 && redraw)
+	// A discarded event cannot cancel a redraw already requested by
+	// another source in this batch, but it ends the scroll wait.
+	testing.expect(t, !pace_event(&p, &redraw, .Discarded, 24_000_000))
+	testing.expect(t, p == {} && redraw)
+	redraw = false
+	for i in 1 ..= 8 {
+		testing.expect(t, !pace_event(&p, &redraw, .Discarded, u64(i) * 8_000_000))
+	}
+	testing.expect(t, !redraw && p == {})
+	testing.expect(t, !pace_event(nil, &redraw, .Other, 0) && redraw)
+	redraw = false
+	testing.expect(t, pace_event(nil, &redraw, .Wheel, 0) && redraw)
 }

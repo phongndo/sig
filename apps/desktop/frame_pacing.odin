@@ -11,17 +11,42 @@ Frame_Pace :: struct {
 	precise, gather:         bool,
 }
 
+Frame_Input :: enum {
+	Other,
+	Wheel,
+	Precise,
+	Discarded,
+}
+
+// Only accepted scroll packets contribute to the Metal pacing window.
+// A discarded tail must neither start a redraw nor erase one requested
+// by a key, button, edit or running transport. Keep the decision identical
+// for an event-driven frame without Metal pacing.
+pace_event :: proc(p: ^Frame_Pace, redraw: ^bool, input: Frame_Input, timestamp: u64) -> bool {
+	if input != .Discarded {redraw^ = true}
+	scrolling := input == .Precise || input == .Wheel
+	if p != nil {
+		if scrolling {pace_packet(p, timestamp, input == .Precise)} else {p^ = {}}
+	}
+	return scrolling
+}
+
 pace_wait :: proc(p: Frame_Pace, now: i64) -> i32 {
 	return i32(clamp((p.deadline - now) / 1_000_000, 0, 16))
 }
 
 // A short wait requested by another job (e.g. a pending editor write)
 // takes precedence. A fresh key, button or window event always wakes SDL.
-pace_poll :: proc(event: ^s.Event, pace: Frame_Pace, wait: i32) -> bool {
+// The optional benchmark counter includes SDL dispatch time inside the wait.
+pace_poll :: proc(event: ^s.Event, pace: Frame_Pace, wait: i32, elapsed: ^i64 = nil) -> bool {
 	if s.PollEvent(event) {return true}
 	if !pace.gather || pace.shift <= 0 || wait <= 1 {return false}
-	left := pace_wait(pace, i64(s.GetTicksNS()))
-	return left > 0 && s.WaitEventTimeout(event, left)
+	start := i64(s.GetTicksNS())
+	left := pace_wait(pace, start)
+	if left <= 0 {return false}
+	ok := s.WaitEventTimeout(event, left)
+	if elapsed != nil {elapsed^ += i64(s.GetTicksNS()) - start}
+	return ok
 }
 
 pace_display :: proc(p: ^Frame_Pace, window: ^s.Window) {

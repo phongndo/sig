@@ -555,20 +555,50 @@ frame delivery still require a hands-on check.
 
 ### Metal scroll timing, 29 December 2026
 
-On macOS with an attached display, run `just bench-metal`. It creates a
-hidden 1440 × 900 Metal editor at 2×, enables synchronization on that
-window's layer, opens the command palette and posts two seconds of
-timestamped private SDL events per trial. Each trial checks packet count
-and final offset after a reversal. Continuous trials run playback into a
-local 128-frame buffer and include rates one packet/s above and below the
-reported refresh rate to vary the phase between input and redraw.
+On macOS with an attached display, run `just bench-metal`. The benchmark
+uses a hidden, synchronized 1440 × 900 Metal window at the display's
+backing scale. A worker posts private SDL events to the palette. Audio
+runs into a local 128-frame buffer in continuous trials. Audio and MIDI
+devices stay closed.
 
-After ten warm-up frames, measure the newest fresh packet to return from
-presentation on the CPU. Count frames without new input separately as
-repeats and extra packets in a frame as bundled. At 60 packets/s and 120
-fps, roughly half the frames should repeat. At equal rates, repeated
-frames followed by bundled updates indicate uneven motion. The benchmark
-excludes the digitizer, AppKit delivery and screen scanout.
+Each two-second sweep reverses direction and verifies the final offset.
+Trials include 60, 120 and 240 packets/s, plus one packet/s above and
+below refresh during playback. Additional 120 Hz runs shift the requested
+launch time by thirds of a refresh period. `launch` measures the actual
+first packet time since the last warm-up present. These are CPU timings.
+The benchmark excludes the digitizer, AppKit delivery, native menu and
+project polling, compositor and screen scanout.
+
+After ten frames, compare the oldest and newest accepted packets per
+frame from enqueue to dequeue (`pump`) and to return from SDL presentation.
+Ages use the SDL clock throughout. `build` covers resize and drawing.
+`present` includes SDL command submission and any stall inside
+`RenderPresent`. `wait calls` measures wall time inside positive-timeout
+event waits for rendered frames, including SDL dispatch. It can be near
+zero with a budget if a packet is already queued. `first` and `last`
+include startup and refer to individual accepted packets.
+
+Count frames without accepted updates as repeats and extra packets in
+a frame as bundled. At 60 packets/s and 120 fps, roughly half the frames
+should repeat. At equal rates, repeats followed by bundled updates indicate
+uneven motion. `held` counts updates whose rounded palette offset did not
+change. This is expected near the end of a slow glide.
+
+The glide trace sends 12 contact samples and 108 decaying momentum
+samples. The grab trace injects a private Down-arrow marker after 48
+samples. Both grab runs verify that the keyboard keeps its selection.
+The legacy run requests frames for the 72 discarded momentum samples.
+The editor ignores those for pacing and redraw while honoring other work.
+`tail_frames` counts renders caused solely by discarded input. Frame rate
+covers the time through the last render, excluding any idle tail.
+
+On this M4 Max at 2× and 120 Hz, the grab produced 71 tail-only renders
+under the old redraw policy and zero with the gesture gate. The glide
+produced 25 holds with no repeats. In the three paced 120 Hz playback
+sweeps, p95 age of the newest packet ranged from 4.43 to 7.18 ms at
+dequeue and 12.73 to 15.50 ms on return from presentation. Building the
+frame took 0.78 to 0.91 ms at p95. These short synthetic runs show why
+smooth frame intervals alone cannot establish low input latency.
 
 During fast input the editor can spend part of the previous drawable
 stall gathering events before drawing. It requires four packets spanning

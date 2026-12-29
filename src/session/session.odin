@@ -295,9 +295,15 @@ add_lane :: proc(d: ^Draft, id: string, notes: []model.Note) -> bool {
 	return true
 }
 
-apply :: proc(s: ^State, b: Batch, lookup := Recording_Lookup{}) -> string {
+apply :: proc(
+	s: ^State,
+	b: Batch,
+	lookup := Recording_Lookup{},
+	imported: []Note_Insert = nil,
+) -> string {
 	if err := precondition(s, b.expected_revision); err != "" {return err}
 	if len(b.commands) < 1 || len(b.commands) > MAX_COMMANDS {return "expected 1..4096 commands"}
+	if len(imported) > model.MAX_NOTES {return "too many notes"}
 	if !metadata_ok(b.origin, b.request_id) {return "invalid origin or request ID"}
 	p := s.project
 	d := Draft {
@@ -321,6 +327,23 @@ apply :: proc(s: ^State, b: Batch, lookup := Recording_Lookup{}) -> string {
 	}
 	for cmd, i in b.commands {
 		if err := edit(&d, cmd); err != "" {return fmt.aprintf("commands[%d]: %s", i, err)}
+	}
+	// Only the bounded MIDI decoder supplies this suffix, never a public
+	// batch. Reuse note.insert without allocating a command union per note.
+	for note, i in imported {
+		// Reserve once per new pattern. Growth would retain all intermediate
+		// note buffers and ID maps until the snapshot's arena is reset.
+		if i == 0 || note.pattern != imported[i - 1].pattern {
+			if l := d.lanes[note.pattern]; l != nil && len(l.notes) == 0 {
+				end := i + 1
+				for end < len(imported) && imported[end].pattern == note.pattern {end += 1}
+				reserve(&l.notes, end - i)
+				reserve(&l.by_id, end - i)
+			}
+		}
+		if err := edit(&d, note); err != "" {
+			return fmt.aprintf("commands[%d]: %s", len(b.commands) + i, err)
+		}
 	}
 	for &pat in d.patterns {
 		l := d.lanes[pat.id]

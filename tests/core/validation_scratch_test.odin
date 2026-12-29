@@ -1,7 +1,9 @@
 package core_tests
 
 import "../../src/model"
+import "core:fmt"
 import "core:mem"
+import vm "core:mem/virtual"
 import "core:testing"
 
 // Embedders may validate many immutable views without a per-request arena.
@@ -56,6 +58,51 @@ validation_scratch :: proc(t: ^testing.T) {
 			why = model.validate(&p)
 		}
 		testing.expect_value(t, why == "", i == 0)
+		testing.expect_value(t, tracker.current_memory_allocated, 0)
+	}
+}
+
+@(test)
+dense_validation_scratch :: proc(t: ^testing.T) {
+	tracker: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&tracker, context.allocator)
+	defer mem.tracking_allocator_destroy(&tracker)
+
+	// The caller owns the score in a separate arena. Indexes built while
+	// validating it may borrow IDs but must not survive the call.
+	score: vm.Arena
+	defer vm.arena_destroy(&score)
+	context.allocator = vm.arena_allocator(&score)
+	samples := make([]model.Sample, model.MAX_ITEMS)
+	for &s, i in samples {s = {
+			id   = fmt.aprintf("%064x", i),
+			name = "Source",
+		}}
+	notes := make([]model.Note, model.MAX_NOTES)
+	for &n, i in notes {
+		n = {fmt.aprintf("m%d", i), samples[i % len(samples)].id, i, 60, 127, 1}
+	}
+	p := model.Project {
+		name        = "Take",
+		tempo_milli = 120000,
+		samples     = samples,
+		patterns    = []model.Pattern{{"p", "Part", len(notes), notes}},
+	}
+
+	for i in 0 ..< 3 {
+		if i == 1 {notes[len(notes) - 1].sample = "missing"}
+		if i == 2 {samples[len(samples) - 1].id = samples[0].id}
+		why: string
+		{
+			context.allocator = mem.tracking_allocator(&tracker)
+			why = model.validate(&p)
+		}
+		expected := [?]string {
+			"",
+			"note refers to missing sample",
+			"invalid or duplicate entity ID",
+		}
+		testing.expect_value(t, why, expected[i])
 		testing.expect_value(t, tracker.current_memory_allocated, 0)
 	}
 }

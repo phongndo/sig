@@ -121,17 +121,25 @@ performance_dense_unisons :: proc(t: ^testing.T) {
 	if !testing.expect_value(t, why, "") {return}
 	repeat, issue := midi.export_performance(notes, 48000 * 600, 48000, 120000, {})
 	if !testing.expect(t, issue == "" && slice.equal(data, repeat) && len(data) < 1 << 20) {return}
-	// This exceeds the Sig project's import limit. Check every event with
-	// the independent SMF reader instead of silently shortening the take.
+	// Check all 17 lanes and the full ten-minute duration in Sig as well
+	// as every attack and release with the independent SMF reader.
+	song, result := midi.decode(data)
+	if !testing.expect_value(t, result, "") {return}
+	if !testing.expect_value(t, len(song.tracks), 17) {return}
+	testing.expect_value(t, song.total_notes, len(notes))
+	testing.expect_value(t, song.end_tick, 600 * 2 * model.PPQ)
 	smf, err := parse_smf(data)
 	if !testing.expect_value(t, err, "") {return}
 	if !testing.expect_value(t, len(smf.tracks), 18) {return}
 	for track, i in smf.tracks[1:] {
 		count := (len(notes) - i + 16) / 17
 		if !testing.expect_value(t, len(track.events), 2 * count + 2) {return}
+		if !testing.expect_value(t, len(song.tracks[i].notes), count) {return}
 		for j in 0 ..< count {
 			on, off := track.events[1 + j], track.events[1 + count + j]
+			got := song.tracks[i].notes[j]
 			if on.tick != 0 ||
+			   got != (midi.Note{0, 44, int(on.velocity), 1}) ||
 			   off.tick != 1 ||
 			   on.kind != .Note_On ||
 			   off.kind != .Note_Off ||

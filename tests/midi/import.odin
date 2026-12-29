@@ -790,7 +790,7 @@ import_limits_notes_tracks_events_bytes_and_timeline :: proc(t: ^testing.T) {
 	_, err := midi.decode(oversized)
 	testing.expect(t, err != "")
 
-	// 2. Exactly 4090 notes succeeds; 4091 notes rejected.
+	// 2. Accept a full project of notes and reject even one extra.
 	build_n_notes :: proc(count: int) -> []byte {
 		tr := make([dynamic]byte, 0, count * 8 + 8)
 		for i in 0 ..< count {
@@ -805,7 +805,7 @@ import_limits_notes_tracks_events_bytes_and_timeline :: proc(t: ^testing.T) {
 	testing.expect_value(t, s_ok.total_notes, midi.IMPORT_MAX_NOTES)
 
 	_, err_many := midi.decode(build_n_notes(midi.IMPORT_MAX_NOTES + 1))
-	testing.expect(t, strings.contains(err_many, "4090"))
+	testing.expect(t, strings.contains(err_many, "32768"))
 
 	// 3. Source track limit (129 MTrk chunks rejected).
 	empty := []byte{0x00, 0xFF, 0x2F, 0x00}
@@ -835,13 +835,18 @@ import_limits_notes_tracks_events_bytes_and_timeline :: proc(t: ^testing.T) {
 	_, err144 := midi.decode(imp_build_smf(1, 960, tracks_9))
 	testing.expect(t, strings.contains(err144, "128"))
 
-	// 5. Event limit (> 65536 events rejected even with 0 notes).
-	ev_tr := make([dynamic]byte, 0, 70000 * 3)
+	// 5. Event limit (even with 0 notes).
+	ev_tr := make([dynamic]byte, 0, midi.IMPORT_MAX_EVENTS * 2 + 8)
 	imp_put_vlq(&ev_tr, 0)
 	append(&ev_tr, 0xC0, 0x00) // Program Change sets running status
-	for _ in 0 ..< midi.IMPORT_MAX_EVENTS {
+	for _ in 0 ..< midi.IMPORT_MAX_EVENTS - 2 {
 		append(&ev_tr, 0x00, 0x00) // 2 bytes per running PC event
 	}
+	imp_put_eot(&ev_tr, 0)
+	_, at_limit := midi.decode(imp_build_smf(0, 960, [][]byte{ev_tr[:]}))
+	testing.expect_value(t, at_limit, "")
+	resize(&ev_tr, len(ev_tr) - 4)
+	append(&ev_tr, 0x00, 0x00)
 	imp_put_eot(&ev_tr, 0)
 	_, err_ev := midi.decode(imp_build_smf(0, 960, [][]byte{ev_tr[:]}))
 	testing.expect(t, strings.contains(err_ev, "event"))
@@ -917,4 +922,38 @@ import_roundtrip_with_encode :: proc(t: ^testing.T) {
 	testing.expect_value(t, song.tracks[0].notes[0], midi.Note{0, 60, 100, 480})
 	testing.expect_value(t, song.tracks[0].notes[1], midi.Note{960, 64, 90, 240})
 	testing.expect_value(t, song.tracks[0].notes[2], midi.Note{1920, 67, 110, 960})
+}
+
+@(test)
+dense_fifo_and_pedal :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+	N :: midi.IMPORT_MAX_NOTES - 2
+	tr := make([dynamic]byte, 0, 4 * midi.IMPORT_MAX_EVENTS)
+	for i in 0 ..< N {
+		imp_put_note_on(&tr, 0, 15, 127, byte(1 + i % 127))
+	}
+	// Overlapping unisons release FIFO. Sustain the rest, then send
+	// thousands of redundant All Notes Off messages with the pedal down.
+	for _ in 0 ..< N / 2 {imp_put_note_off(&tr, 1, 15, 127, 0)}
+	imp_put_note_on(&tr, 0, 15, 0, 90)
+	imp_put_cc(&tr, 0, 15, 64, 127)
+	for _ in 0 ..< N {imp_put_cc(&tr, 0, 15, 123, 0)}
+	imp_put_note_on(&tr, 10, 15, 127, 100)
+	imp_put_cc(&tr, 20, 15, 121, 0)
+	imp_put_cc(&tr, 30, 15, 120, 0)
+	imp_put_eot(&tr, 1)
+
+	song, why := midi.decode(imp_build_smf(0, 960, [][]byte{tr[:]}))
+	if !testing.expect_value(t, why, "") {return}
+	if !testing.expect_value(t, len(song.tracks), 1) {return}
+	got := song.tracks[0].notes
+	if !testing.expect_value(t, len(got), N + 2) {return}
+	for n, i in got[:N] {
+		duration := i + 1 if i < N / 2 else N / 2 + 10
+		if !testing.expect_value(t, n, midi.Note{0, 127, 1 + i % 127, duration}) {return}
+	}
+	testing.expect_value(t, got[N], midi.Note{N / 2, 0, 90, 30})
+	testing.expect_value(t, got[N + 1], midi.Note{N / 2 + 10, 127, 100, 50})
 }

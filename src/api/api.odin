@@ -543,8 +543,9 @@ mutate :: proc(
 		if method == "clip_freeze" {message = "project changed before freeze"}
 		return failure("conflict", message, r, request_id)
 	}
+	imported: []session.Note_Insert
 	if method == "midi_import" {
-		b.commands, err = arrange_midi(s, song, obj)
+		b.commands, imported, err = arrange_midi(s, song, obj)
 		if err != "" {return failure("invalid", err, r, request_id)}
 	}
 	count := 1
@@ -619,12 +620,12 @@ mutate :: proc(
 			}
 		}
 	case:
-		count = len(b.commands)
+		count = len(b.commands) + len(imported)
 		// Validate the actual final loop regions even on a dry run. Only this
 		// private draft sees the proposed project before the atomic save.
 		proposal, work := s^, b
 		work.dry_run = false
-		err = apply_edits(fd, &proposal, work)
+		err = apply_edits(fd, &proposal, work, imported)
 		if err == "" && !b.dry_run {s^ = proposal}
 	}
 	if err != "" {return failure("invalid", err, r, request_id)}

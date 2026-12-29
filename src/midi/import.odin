@@ -41,9 +41,8 @@
 //   meta or SysEx events), invalid system status bytes (0xF1..0xF6, 0xF8..0xFE),
 //   and high-bit data bytes.
 // - Resource and timeline excess: >1 MiB input, >128 source MTrk chunks or
-//   output (track, channel) lanes, >4090 notes (fits one 4096-command session
-//   transaction), >65536 events, overflowing VLQs, or ticks exceeding
-//   model.MAX_TICK.
+//   output (track, channel) lanes, >32768 notes, >131072 events, overflowing
+//   VLQs, or ticks exceeding model.MAX_TICK.
 //
 // Validated and ignored (no musical effect in Sig's model):
 // - Polyphonic key pressure (0xA0), program change (0xC0), channel pressure
@@ -61,8 +60,8 @@ import "core:unicode/utf8"
 
 IMPORT_MAX_BYTES :: 1 << 20 // 1 MiB raw SMF byte limit
 IMPORT_MAX_TRACKS :: model.MAX_ITEMS // 128 source tracks and 128 output tracks
-IMPORT_MAX_NOTES :: 4090 // fits in one 4096-command session transaction
-IMPORT_MAX_EVENTS :: 65536 // total MIDI/meta/SysEx events across all tracks
+IMPORT_MAX_NOTES :: model.MAX_NOTES
+IMPORT_MAX_EVENTS :: 131072 // Note On + Off, plus bounded metadata and controllers
 IMPORT_DEFAULT_TEMPO_US :: u32(500_000) // 120 BPM per SMF 1.0
 IMPORT_DEFAULT_TEMPO_MILLI :: 120_000
 
@@ -89,18 +88,25 @@ Song :: struct {
 }
 
 @(private = "file")
-Imp_Active :: struct {
-	index:     int,
+Imp_Voice :: struct {
+	note:      Note,
 	start_raw: i64,
-	key:       u8,
-	sustained: bool,
+	next:      int,
+}
+
+// One-based indices survive growth of the track's note buffer. Each
+// note enters and leaves each queue at most once, even with a stuck
+// pedal and many thousands of simultaneous attacks at the same pitch.
+@(private = "file")
+Imp_Queue :: struct {
+	first, last: int,
 }
 
 @(private = "file")
 Imp_Channel :: struct {
-	notes:        [dynamic]Note,
-	active:       [dynamic]Imp_Active,
-	sustain_down: bool,
+	notes:         [dynamic]Imp_Voice,
+	held, pedaled: [128]Imp_Queue,
+	sustain_down:  bool,
 }
 
 @(private = "file")
@@ -108,7 +114,7 @@ Imp_Staged_Track :: struct {
 	name:         string,
 	channel:      int,
 	source_track: int,
-	notes:        []Note,
+	notes:        []Imp_Voice,
 }
 
 @(private = "file")
@@ -168,6 +174,9 @@ decode :: proc(data: []byte) -> (Song, string) {
 	tempo: Imp_Tempo
 	meter, later_meter: model.Meter
 	staged := make([dynamic]Imp_Staged_Track, 0, min(ntrks, 16), temp)
+	// Keep the pitch queues off small worker stacks and reuse them for
+	// every track. Staged voices live separately in the scratch arena.
+	channels := make([]Imp_Channel, 16, temp)
 	song_name := ""
 	total_notes := 0
 	total_events := 0
@@ -189,7 +198,7 @@ decode :: proc(data: []byte) -> (Song, string) {
 		track_bytes := data[pos:pos + int(chunk_len)]
 		pos += int(chunk_len)
 
-		channels: [16]Imp_Channel
+		if track_idx > 0 {mem.zero_slice(channels)}
 		raw_tick: i64 = 0
 		running_status: byte = 0
 		track_name := ""
@@ -198,7 +207,7 @@ decode :: proc(data: []byte) -> (Song, string) {
 
 		for tpos < len(track_bytes) {
 			if total_events >= IMPORT_MAX_EVENTS {
-				return {}, "MIDI file exceeds 65536 event limit"
+				return {}, "MIDI file exceeds 131072 event limit"
 			}
 			total_events += 1
 
@@ -387,7 +396,7 @@ decode :: proc(data: []byte) -> (Song, string) {
 					}
 				} else {
 					if total_notes >= IMPORT_MAX_NOTES {
-						return {}, "MIDI file exceeds 4090 note limit"
+						return {}, "MIDI file exceeds 32768 note limit"
 					}
 					if cur_sig >= model.MAX_TICK {
 						return {}, "MIDI note tick exceeds timeline limit"
@@ -493,7 +502,7 @@ decode :: proc(data: []byte) -> (Song, string) {
 		out_tracks = make([]Track, len(staged))
 		for st, i in staged {
 			notes := make([]Note, len(st.notes))
-			copy(notes, st.notes)
+			for voice, j in st.notes {notes[j] = voice.note}
 			name := ""
 			if len(st.name) > 0 {
 				name = strings.clone(st.name)
@@ -635,6 +644,45 @@ imp_finish_note :: proc(
 }
 
 @(private = "file")
+imp_push :: proc(ch: ^Imp_Channel, q: ^Imp_Queue, id: int) {
+	if q.last == 0 {
+		q.first = id
+	} else {
+		ch.notes[q.last - 1].next = id
+	}
+	q.last = id
+}
+
+@(private = "file")
+imp_pop :: proc(ch: ^Imp_Channel, q: ^Imp_Queue) -> int {
+	id := q.first
+	q.first = ch.notes[id - 1].next
+	if q.first == 0 {q.last = 0}
+	ch.notes[id - 1].next = 0
+	return id
+}
+
+@(private = "file")
+imp_drain :: proc(
+	ch: ^Imp_Channel,
+	q: ^Imp_Queue,
+	raw_tick: i64,
+	source_ppq: int,
+) -> (
+	max_end: int,
+	err: string,
+) {
+	for q.first != 0 {
+		id := imp_pop(ch, q)
+		v := &ch.notes[id - 1]
+		end, why := imp_finish_note(&v.note, v.start_raw, raw_tick, source_ppq)
+		if why != "" {return 0, why}
+		max_end = max(max_end, end)
+	}
+	return max_end, ""
+}
+
+@(private = "file")
 imp_note_on :: proc(
 	ch: ^Imp_Channel,
 	key: u8,
@@ -644,57 +692,33 @@ imp_note_on :: proc(
 	source_ppq: int,
 	alloc: mem.Allocator,
 ) -> (
-	max_end: int,
-	err: string,
+	int,
+	string,
 ) {
-	// End any previously sustained (already key-released) notes of the same pitch
-	// on re-strike so repeated notes under sustain pedal do not stack duplicates.
-	keep := 0
-	for a in ch.active {
-		if a.sustained && a.key == key {
-			end_sig, ferr := imp_finish_note(&ch.notes[a.index], a.start_raw, raw_tick, source_ppq)
-			if ferr != "" {
-				return 0, ferr
-			}
-			if end_sig > max_end {
-				max_end = end_sig
-			}
-			continue
-		}
-		ch.active[keep] = a
-		keep += 1
-	}
-	resize(&ch.active, keep)
-
+	// Re-strike ends released notes of this pitch, leaving held keys intact.
+	end, why := imp_drain(ch, &ch.pedaled[key], raw_tick, source_ppq)
+	if why != "" {return 0, why}
 	if ch.notes.allocator.procedure == nil {
-		ch.notes = make([dynamic]Note, 0, 16, alloc)
+		ch.notes = make([dynamic]Imp_Voice, 0, 16, alloc)
 	}
-	if ch.active.allocator.procedure == nil {
-		ch.active = make([dynamic]Imp_Active, 0, 8, alloc)
-	}
-	idx := len(ch.notes)
-	append(&ch.notes, Note{tick = cur_sig, key = int(key), velocity = int(velocity), duration = 0})
-	append(&ch.active, Imp_Active{index = idx, start_raw = raw_tick, key = key, sustained = false})
-	if cur_sig > max_end {
-		max_end = cur_sig
-	}
-	return max_end, ""
+	append(
+		&ch.notes,
+		Imp_Voice{note = {cur_sig, int(key), int(velocity), 0}, start_raw = raw_tick},
+	)
+	imp_push(ch, &ch.held[key], len(ch.notes))
+	return max(end, cur_sig), ""
 }
 
 @(private = "file")
 imp_note_off :: proc(ch: ^Imp_Channel, key: u8, raw_tick: i64, source_ppq: int) -> (int, string) {
-	for &a, i in ch.active {
-		if a.key == key && !a.sustained {
-			if ch.sustain_down {
-				a.sustained = true
-				return 0, ""
-			}
-			end_sig, err := imp_finish_note(&ch.notes[a.index], a.start_raw, raw_tick, source_ppq)
-			ordered_remove(&ch.active, i)
-			return end_sig, err
-		}
+	if ch.held[key].first == 0 {return 0, ""}
+	id := imp_pop(ch, &ch.held[key])
+	if ch.sustain_down {
+		imp_push(ch, &ch.pedaled[key], id)
+		return 0, ""
 	}
-	return 0, ""
+	v := &ch.notes[id - 1]
+	return imp_finish_note(&v.note, v.start_raw, raw_tick, source_ppq)
 }
 
 @(private = "file")
@@ -704,33 +728,16 @@ imp_sustain :: proc(
 	raw_tick: i64,
 	source_ppq: int,
 ) -> (
-	max_end: int,
-	err: string,
+	int,
+	string,
 ) {
 	was_down := ch.sustain_down
 	ch.sustain_down = down
-	if !was_down || down {
-		return 0, ""
-	}
-	keep := 0
-	for a in ch.active {
-		if a.sustained {
-			end_sig, ferr := imp_finish_note(&ch.notes[a.index], a.start_raw, raw_tick, source_ppq)
-			if ferr != "" {
-				return 0, ferr
-			}
-			if end_sig > max_end {
-				max_end = end_sig
-			}
-			continue
-		}
-		ch.active[keep] = a
-		keep += 1
-	}
-	resize(&ch.active, keep)
-	return max_end, ""
+	if !was_down || down {return 0, ""}
+	return imp_close_all(ch, raw_tick, source_ppq, pedaled_only = true)
 }
 
+// All Notes Off (CC123) acts as one Note Off per held key, honoring CC64.
 @(private = "file")
 imp_release_held :: proc(
 	ch: ^Imp_Channel,
@@ -740,28 +747,13 @@ imp_release_held :: proc(
 	max_end: int,
 	err: string,
 ) {
-	if ch.sustain_down {
-		for &a in ch.active {
-			a.sustained = true
+	for &q, key in ch.held {
+		for q.first != 0 {
+			end, why := imp_note_off(ch, u8(key), raw_tick, source_ppq)
+			if why != "" {return 0, why}
+			max_end = max(max_end, end)
 		}
-		return 0, ""
 	}
-	keep := 0
-	for a in ch.active {
-		if !a.sustained {
-			end_sig, ferr := imp_finish_note(&ch.notes[a.index], a.start_raw, raw_tick, source_ppq)
-			if ferr != "" {
-				return 0, ferr
-			}
-			if end_sig > max_end {
-				max_end = end_sig
-			}
-			continue
-		}
-		ch.active[keep] = a
-		keep += 1
-	}
-	resize(&ch.active, keep)
 	return max_end, ""
 }
 
@@ -770,20 +762,24 @@ imp_close_all :: proc(
 	ch: ^Imp_Channel,
 	raw_tick: i64,
 	source_ppq: int,
+	pedaled_only := false,
 ) -> (
 	max_end: int,
 	err: string,
 ) {
-	for a in ch.active {
-		end_sig, ferr := imp_finish_note(&ch.notes[a.index], a.start_raw, raw_tick, source_ppq)
-		if ferr != "" {
-			return 0, ferr
+	if len(ch.notes) == 0 {return 0, ""}
+	for &q, key in ch.pedaled {
+		if q.first != 0 {
+			end, why := imp_drain(ch, &q, raw_tick, source_ppq)
+			if why != "" {return 0, why}
+			max_end = max(max_end, end)
 		}
-		if end_sig > max_end {
-			max_end = end_sig
+		if !pedaled_only && ch.held[key].first != 0 {
+			end, why := imp_drain(ch, &ch.held[key], raw_tick, source_ppq)
+			if why != "" {return 0, why}
+			max_end = max(max_end, end)
 		}
 	}
-	clear(&ch.active)
 	return max_end, ""
 }
 

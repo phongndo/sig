@@ -556,9 +556,11 @@ Sig reads format 0 and 1 files in PPQ time with a single signature and
 constant tempo. It rounds absolute events to 960 PPQ, incorporates sustain pedal
 into durations, and assigns at least one tick to each note. Pitch bend,
 pressure, program changes, other expression and external instruments are
-not reproduced. The reader bounds files to 1 MiB, 65,536 events, 128
-source tracks, 128 populated parts and 4,090 notes. The transaction must
-also fit 4,096 commands including setup and all project entity limits.
+not reproduced. The reader accepts up to 1 MiB, 131,072 events, 128
+source tracks, 128 populated parts and 32,768 notes. Project limits
+still apply, including 32,768 notes across all patterns. The receipt's
+`commands` count includes one insert per note and can exceed 4,096 for
+this single undoable import. The `apply` limit stays at 4,096 commands.
 
 Export writes format 1 at 960 PPQ with tempo and meter on the conductor
 track. Trailing empty bars after the final note can be lost on reimport.

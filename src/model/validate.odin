@@ -41,9 +41,14 @@ index :: proc(items: []$T, id: string) -> int {
 unique :: proc(items: []$T) -> bool {
 	seen := make(map[string]bool, len(items))
 	defer delete(seen)
+	return index_unique(items, &seen)
+}
+
+@(private)
+index_unique :: proc(items: []$T, seen: ^map[string]bool) -> bool {
 	for item in items {
-		if !valid_id(item.id) || item.id in seen {return false}
-		seen[item.id] = true
+		if !valid_id(item.id) || item.id in seen^ {return false}
+		seen^[item.id] = true
 	}
 	return true
 }
@@ -55,9 +60,12 @@ validate :: proc(p: ^Project) -> string {
 	   p.tempo_milli > 400000 {return "tempo must be 20000..400000 milli-BPM"}
 	if max(len(p.tracks), len(p.patterns), len(p.samples)) > MAX_ITEMS ||
 	   len(p.clips) > MAX_CLIPS {return "project entity limit exceeded"}
+	// Reuse the sample index across every note in this snapshot.
+	sample_ids := make(map[string]bool, len(p.samples))
+	defer delete(sample_ids)
 	if !unique(p.tracks) ||
 	   !unique(p.patterns) ||
-	   !unique(p.samples) ||
+	   !index_unique(p.samples, &sample_ids) ||
 	   !unique(p.clips) {return "invalid or duplicate entity ID"}
 	for t in p.tracks {
 		if !(t.output_gain_db >= -120 &&
@@ -92,7 +100,7 @@ validate :: proc(p: ^Project) -> string {
 			   n.velocity > 127 {return "invalid note position, key (0..127) or velocity (1..127)"}
 			if n.duration < 0 ||
 			   n.duration > pattern.length - n.tick {return "note duration outside pattern"}
-			if index(p.samples, n.sample) < 0 {return "note refers to missing sample"}
+			if n.sample not_in sample_ids {return "note refers to missing sample"}
 		}
 	}
 	if len(p.audio_clips) > len(p.clips) {return "too many audio clips"}

@@ -36,13 +36,18 @@ recording_info :: proc(data: rawptr, id: string) -> (rate, frames: int, err: str
 }
 
 @(private)
-apply_edits :: proc(root: files.Directory, s: ^session.State, b: session.Batch) -> string {
+apply_edits :: proc(
+	root: files.Directory,
+	s: ^session.State,
+	b: session.Batch,
+	imported: []session.Note_Insert = nil,
+) -> string {
 	cache := Recording_Cache {
 		root      = root,
 		remaining = audio.MAX_PROJECT_WAVE,
 	}
 	before := s.project
-	if err := session.apply(s, b, {recording_info, &cache}); err != "" {return err}
+	if err := session.apply(s, b, {recording_info, &cache}, imported); err != "" {return err}
 	// A linked duplicate, repeat or move can introduce a new placement
 	// without issuing a new source edit. Check only changed recordings.
 	for a in s.project.audio_clips {

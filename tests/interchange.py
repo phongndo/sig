@@ -1,10 +1,11 @@
 """Use an independent format-0 byte fixture, then drive the real CLI and MCP."""
 
+import json
 import struct
 import tempfile
 from pathlib import Path
 
-from studio import cli, mcp_call, mcp_content, mcp_exchange, mcp_tool
+from studio import batch, cli, mcp_call, mcp_content, mcp_exchange, mcp_tool
 
 
 def format_zero(events):
@@ -26,6 +27,19 @@ def melody(prefix=b""):
         87 40 ff 2f 00
     """)
     return format_zero(prefix + events)
+
+
+def full_take():
+    # Ten minutes at 120 BPM, 480 PPQ. Every delta fits in one byte.
+    events = bytearray(bytes.fromhex("00 ff 58 04 07 03 18 08"))
+    tick = 0
+    for i in range(32768):
+        ch = i % 16
+        at = i * 576000 // 32768
+        events.extend((at - tick, 0x90 | ch, 60, i % 127 + 1, 1, 0x80 | ch, 60, 0))
+        tick = at + 1
+    events.extend((576000 - tick, 0xFF, 0x2F, 0))
+    return format_zero(events)
 
 
 with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
@@ -69,7 +83,7 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     assert cli(*load, "--tick", latest + 1, "--dry-run")["commands"] == 5
     fail = cli(*source, "midi", "import", changing, "--sample", "tone", exit_code=2)
     assert "changing time signature" in fail["error"]["message"], fail
-    # Two parts with 4089 notes leave space for just one project edit.
+    # Crossing the public batch cap still yields one import receipt.
     full = root / "Full.mid"
     full.write_bytes(
         format_zero(
@@ -79,7 +93,7 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     )
     budget = (*source, "midi", "import", full, "--sample", "tone", "--adopt-meter")
     assert cli(*budget, "--dry-run")["commands"] == 4096
-    cli(*budget, "--adopt-tempo", exit_code=2)
+    assert cli(*budget, "--adopt-tempo", "--dry-run")["commands"] == 4097
     assert manifest.read_bytes() == original
     cli(*command)
     kept = cli(*source, "inspect")
@@ -180,4 +194,65 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     reset = cli(*source, "inspect")
     assert reset["meter"] == common and reset["tempo_milli"] == 100000
     assert [p["length"] for p in reset["patterns"][-2:]] == [6720, 3840]
-print("MIDI meter, duration, pedal, placement, rollback, interoperability and MCP grants passed")
+
+    # An empty score with one long sample ID. The user batch cap remains
+    # independent of the importer even for a dry run.
+    dense = root / "Dense.sigproj"
+    take = root / "full-take.mid"
+    take.write_bytes(full_take())
+    sid = "s" * 64
+    cli("new", dense)
+    target = ("--project", dense)
+    cli(*target, "sample", "import", sample, "--id", sid)
+    path = dense / "project.json"
+    before = path.read_bytes()
+    edits = [dict(op="project.tempo", tempo_milli=120000)] * 4097
+    for count, status in ((4096, 0), (4097, 2)):
+        data = json.dumps(batch(edits[:count], dry_run=True)).encode()
+        result = cli(*target, "apply", "--stdin", data=data, exit_code=status)
+        if status:
+            assert "4096 commands" in result["error"]["message"]
+        else:
+            assert result["commands"] == count
+
+    args = dict(path=take.name, sample=sid, adopt_meter=True, adopt_tempo=True, tick=123)
+    (preview,) = mcp_exchange(
+        dense,
+        mcp_tool(1, "midi_import", **args, dry_run=True, expected_revision=1),
+        grants=("--midi-dir", root),
+    )
+    assert mcp_content(preview)["commands"] == 32768 + 3 * 16 + 2
+    load = (*target, "midi", "import", take, "--sample", sid, "--adopt-meter", "--adopt-tempo")
+    cli(*load, "--expected-revision", 0, exit_code=3)
+    assert path.read_bytes() == before
+    receipt = cli(*load, "--tick", 123, "--expected-revision", 1)
+    assert receipt["revision"] == 2 and receipt["tracks"] == 16 and receipt["notes"] == 32768
+    assert receipt["commands"] == 32768 + 3 * 16 + 2
+    committed = path.read_bytes()
+    disk = json.loads(committed)
+    assert len(disk["undo"]) == 2 and disk["undo"][-1]["project"] == json.loads(before)["project"]
+    head = disk["project"]
+    assert head["meter"] == seven
+    assert len(head["clips"]) == 16 and all(c["tick"] == 123 for c in head["clips"])
+    assert len(head["patterns"]) == 16
+    for ch, pattern in enumerate(head["patterns"]):
+        assert pattern["length"] == 343 * 3360 and len(pattern["notes"]) == 2048
+        for j, note in enumerate(pattern["notes"]):
+            i = j * 16 + ch
+            assert note == dict(
+                id=f"m{j}",
+                sample=sid,
+                tick=2 * (i * 576000 // 32768),
+                key=60,
+                velocity=i % 127 + 1,
+                duration=2,
+            )
+    overflow = cli(*target, "midi", "import", score, "--sample", sid, exit_code=2)
+    assert "too many notes" in overflow["error"]["message"]
+    assert path.read_bytes() == committed
+    assert cli(*target, "undo")["revision"] == 3
+    assert json.loads(path.read_bytes())["project"] == json.loads(before)["project"]
+    assert cli(*target, "redo")["revision"] == 4
+    assert json.loads(path.read_bytes())["project"] == head
+    assert cli(*target, "inspect")["clip_count"] == 16
+print("MIDI meter, duration, pedal, placement, dense takes, rollback and MCP grants passed")

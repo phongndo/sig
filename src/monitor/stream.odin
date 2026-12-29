@@ -21,28 +21,35 @@ quiescent :: proc(port: ^Port) -> bool {
 	return !sync.atomic_load(&port.reading) && !sync.atomic_load(&port.writing)
 }
 
-push :: proc "contextless" (p: ^Page, queue: ^Commands, msg: u32) -> bool {
+// Both producers can request a panic. Events queued afterwards belong
+// to the new generation even if the worker has not run since the request.
+request_panic :: proc "contextless" (p: ^Page) {
+	sync.atomic_add(&p.note_epoch, 1)
+}
+
+push :: proc "contextless" (p: ^Page, queue: ^Commands, msg: u32, stamp_ms := u32(0)) -> bool {
 	if msg == 0 {
-		sync.atomic_store(&p.panic, true)
+		request_panic(p)
 		return true
 	}
+	epoch := sync.atomic_load(&p.note_epoch)
 	w := sync.atomic_load(&queue.write)
 	if w - sync.atomic_load(&queue.read) >= EVENTS {
 		sync.atomic_add(&p.dropped, 1)
-		sync.atomic_store(&p.panic, true)
+		request_panic(p)
 		return false
 	}
-	queue.messages[w & (EVENTS - 1)] = msg
+	queue.messages[w & (EVENTS - 1)] = {msg, stamp_ms, epoch}
 	sync.atomic_store(&queue.write, w + 1)
 	return true
 }
 
 // Return true even on overflow so a lost note-on cannot trigger the sampler.
-midi :: proc "contextless" (port: ^Port, msg: u32) -> bool {
+midi :: proc "contextless" (port: ^Port, msg: u32, stamp_ms := u32(0)) -> bool {
 	if sync.atomic_load(&port.current) == nil {return false}
 	sync.atomic_store(&port.writing, true)
 	p := sync.atomic_load(&port.current)
-	if p != nil {_ = push(p, &p.midi, msg)}
+	if p != nil {_ = push(p, &p.midi, msg, stamp_ms)}
 	sync.atomic_store(&port.writing, false)
 	return p != nil
 }

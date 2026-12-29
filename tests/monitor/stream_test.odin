@@ -39,9 +39,9 @@ queue_stress :: proc(t: ^testing.T) {
 	)
 	for i in 0 ..< m.EVENTS {testing.expect(t, m.push(&p, &p.keyboard, 0x7f0090 | u32(i) << 8))}
 	testing.expect(t, !m.push(&p, &p.keyboard, 0x003c80))
-	testing.expect(t, p.dropped == 1 && p.panic)
+	testing.expect(t, p.dropped == 1 && p.note_epoch == 1)
 	n = m.notes(&keys, &p, &scratch)
-	testing.expect(t, n == m.MAX_VOICES && p.held == 0 && !p.panic)
+	testing.expect(t, n == m.MAX_VOICES && p.held == 0 && keys.epoch == p.note_epoch)
 	for e in scratch[:n] {testing.expect(t, e.velocity == 0)}
 	testing.expect_value(t, m.notes(&keys, &p, &scratch), 0)
 }
@@ -183,4 +183,146 @@ finite_stream :: proc(t: ^testing.T) {
 	testing.expect(t, p.underruns == 1 && block == {})
 	m.connect(&port, nil)
 	testing.expect(t, m.quiescent(&port))
+}
+
+@(test)
+timestamped_gates :: proc(t: ^testing.T) {
+	p: m.Page
+	keys: m.Keys
+	events: [m.MAX_NOTES]m.Note
+	p.midi.read, p.midi.write = max(u32) - 3, max(u32) - 3
+	// Repeated key under sustain. Both the queue head and the Device ms
+	// counter wrap. Note-off at 7 ms waits for the reset at 10 ms.
+	msgs := [?]u32{0x643c91, 0x7f40b1, 0x323d91, 0x003c81, 0x503d91, 0x003d81, 0x0079b1}
+	ms := [?]u32{0, 1, 2, 3, 4, 7, 10}
+	for msg, i in msgs {m.push(&p, &p.midi, msg, max(u32) - 2 + ms[i])}
+	m.push(&p, &p.keyboard, 0x464090)
+	// Fields are id, pitch, velocity, sample offset and source channel.
+	want := [?]m.Note {
+		{0, 60, 100, 0, 1},
+		{1, 64, 70, 0, 16},
+		{2, 61, 50, 96, 1},
+		{1, 64, 0, 0, 16},
+		{2, 61, 0, 64, 1},
+		{2, 61, 80, 64, 1},
+		{0, 60, 0, 96, 1},
+		{2, 61, 0, 96, 1},
+	}
+	counts := [?]int{3, 3, 0, 2}
+	at := 0
+	for n, block in counts {
+		if block == 1 {m.push(&p, &p.keyboard, 0x004080)}
+		got: int
+		{
+			context.allocator, context.temp_allocator =
+				mem.panic_allocator(), mem.panic_allocator()
+			got = m.notes(&keys, &p, &events)
+		}
+		if !testing.expect_value(t, got, n) {return}
+		for e in events[:n] {
+			testing.expect_value(t, e, want[at])
+			at += 1
+		}
+	}
+	testing.expect(t, p.held == 0 && p.midi.read == p.midi.write)
+}
+
+@(test)
+timed_voice_stealing :: proc(t: ^testing.T) {
+	p: m.Page
+	keys: m.Keys
+	events: [m.MAX_NOTES]m.Note
+	// The immediate laptop key must steal the oldest voice before the
+	// second physical onset, even though physical input is polled first.
+	for i in 0 ..< m.MAX_VOICES {m.push(&p, &p.midi, 0x7f0090 | u32(i) << 8, 100)}
+	m.push(&p, &p.midi, 0x7f6491, 102)
+	m.push(&p, &p.keyboard, 0x7f7f90)
+	n := m.notes(&keys, &p, &events)
+	if !testing.expect_value(t, n, m.MAX_VOICES + 4) {return}
+	want := [?]m.Note {
+		{0, 0, 0, 0, 0},
+		{0, 127, 127, 0, 16},
+		{1, 1, 0, 96, 0},
+		{1, 100, 127, 96, 1},
+	}
+	for note, i in want {testing.expect_value(t, events[m.MAX_VOICES + i], note)}
+}
+
+@(test)
+burst_recovery :: proc(t: ^testing.T) {
+	p: m.Page
+	keys: m.Keys
+	events: [m.MAX_NOTES]m.Note
+	m.push(&p, &p.midi, 0x7f3c90, 100)
+	m.push(&p, &p.midi, 0x7f3d90, 103)
+	testing.expect_value(t, m.notes(&keys, &p, &events), 1)
+	// Neither a backward timestamp nor a corrupt gap before a new
+	// arrival can reorder the pending 144-frame onset or extend its burst.
+	stamps := [?]u32{102, 99, 111, 0xfffffff0, 105}
+	for stamp in stamps {m.push(&p, &p.midi, 0x7f3e90, stamp)}
+	n := m.notes(&keys, &p, &events)
+	if !testing.expect_value(t, n, 10) {return}
+	testing.expect(t, events[0].pitch == 61 && events[0].offset == 16)
+	for e in events[1:8] {testing.expect_value(t, e.offset, 16)}
+	testing.expect(t, events[8].offset == 112 && events[9].offset == 112)
+	m.push(&p, &p.midi, 0x7f4890, 106)
+	testing.expect_value(t, m.notes(&keys, &p, &events), 1)
+	testing.expect_value(t, events[0].offset, 0)
+}
+
+@(test)
+panic_epoch :: proc(t: ^testing.T) {
+	p: m.Page
+	keys: m.Keys
+	events: [m.MAX_NOTES]m.Note
+	keys.epoch, p.note_epoch = max(u32), max(u32)
+	m.push(&p, &p.midi, 0x7f3c90, 100)
+	m.push(&p, &p.midi, 0x7f3d90, 110)
+	testing.expect_value(t, m.notes(&keys, &p, &events), 1)
+	m.push(&p, &p.keyboard, 0x7f3990)
+	m.push(&p, &p.midi, 0)
+	m.push(&p, &p.midi, 0x7f4090, 109)
+	m.push(&p, &p.keyboard, 0x7f4190)
+	if !testing.expect_value(t, m.notes(&keys, &p, &events), 3) {return}
+	testing.expect(t, keys.epoch == 0 && events[0].pitch == 60 && events[0].velocity == 0)
+	testing.expect(t, events[1].pitch == 64 && events[2].pitch == 65 && p.held >> 8 == 2)
+	for e in events[:3] {testing.expect_value(t, e.offset, 0)}
+	for _ in 0 ..< m.EVENTS {m.push(&p, &p.midi, 0x7f4090)}
+	testing.expect(t, !m.push(&p, &p.midi, 0x4090))
+	m.push(&p, &p.keyboard, 0x7f4290)
+	if !testing.expect_value(t, m.notes(&keys, &p, &events), 3) {return}
+	testing.expect(t, events[2].pitch == 66 && events[2].channel == 16 && p.held >> 8 == 1)
+	// Index corruption must be detected before consuming either queue.
+	p.keyboard.write += m.EVENTS + 1
+	m.push(&p, &p.midi, 0x7f4590)
+	testing.expect_value(t, m.notes(&keys, &p, &events), 1)
+	testing.expect(t, events[0].pitch == 66 && events[0].velocity == 0 && p.held == 0)
+}
+
+@(test)
+instrument_page_layout :: proc(t: ^testing.T) {
+	parent, ok := m.create(128, 120000, {})
+	if !testing.expect(t, ok) {return}
+	defer m.close(&parent)
+	p := parent.page
+	signature := p.signature
+	p.signature = 0x5349474d_00000004
+	old, attached := m.attach(m.name(&parent))
+	if attached {m.close(&old)}
+	testing.expect(t, !attached)
+	p.signature = signature
+	p.size -= 8
+	old, attached = m.attach(m.name(&parent))
+	if attached {m.close(&old)}
+	testing.expect(t, !attached)
+	p.size = size_of(m.Page)
+	child, fresh := m.attach(m.name(&parent))
+	if !testing.expect(t, fresh) {return}
+	defer m.close(&child)
+	m.push(p, &p.midi, 0x7f3c90, 731)
+	m.push(p, &p.midi, 0x003c80, 732)
+	keys: m.Keys
+	events: [m.MAX_NOTES]m.Note
+	testing.expect_value(t, m.notes(&keys, child.page, &events), 2)
+	testing.expect(t, events[1].offset == 48 && p.midi.read == 2)
 }

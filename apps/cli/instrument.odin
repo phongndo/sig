@@ -91,6 +91,7 @@ instrument_blocks :: proc(p: ^m.Page, inst: ^host.Instance) -> string {
 		count := m.notes(&keys, p, &notes)
 		for e, i in notes[:count] {
 			events[i] = {
+				offset   = e.offset,
 				note_id  = e.id,
 				key      = e.pitch,
 				velocity = e.velocity,

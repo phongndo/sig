@@ -74,8 +74,13 @@ midi_monitor_handoff :: proc(t: ^testing.T) {
 
 	// Stop before another sampler callback. A fresh pedal must survive the
 	// transfer while stale state and instrument queue overflow stay isolated.
+	// A deferred physical release remains private to this instrument.
+	midi_sink(&e.rt, 0x7f3d93, 1000)
+	midi_sink(&e.rt, 0x003d83, 1007)
+	testing.expect_value(t, bridge.notes(&keys, &p, &events), 1)
+	testing.expect(t, p.midi.read != p.midi.write && p.held >> 8 == 1)
 	monitor_stop(e)
-	midi_sink(&e.rt, 0x7f40b4)
+	midi_sink(&e.rt, 0x7f40b4, 1009)
 	audio.controller_mix(c, nil, 0, false)
 	testing.expect(t, !c.sustain[2] && c.sustain[4])
 	testing.expect_value(t, c.active_voices, 0)

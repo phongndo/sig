@@ -1,6 +1,7 @@
 package main
 
 import "../../src/midiin"
+import bridge "../../src/monitor"
 import "core:os"
 import "core:sync"
 import "core:testing"
@@ -73,6 +74,7 @@ plugin_midi_loopback :: proc(t: ^testing.T, e: ^Editor, level: f32) -> bool {
 	defer testing.expect(t, midiin.set_test_driver(nil))
 	midi_init(e)
 	defer midi_close(e)
+	if !plugin_timed_keys(t, e) {return false}
 	midi_action(e, {op = .MidiDevice, delta = int(Midi_Command.Menu)})
 	if !testing.expect(
 		t,
@@ -224,4 +226,57 @@ midi_timed_keep :: proc(t: ^testing.T, driver: ^midiin.Driver) {
 		testing.expect_value(t, a.duration, 19)
 		testing.expect_value(t, b.duration, 14)
 	}
+}
+
+// The isolated CLAP and VST3 fixtures output a constant for each held
+// velocity. Read their raw published blocks before any mixer attenuation.
+@(private = "file")
+plugin_timed_keys :: proc(t: ^testing.T, e: ^Editor) -> bool {
+	p := e.monitor.job.region.page
+	// Only this test advances the callback. At full lead the producer
+	// cannot consume a partial burst or overwrite the last published block.
+	wait := proc(p: ^bridge.Page) -> bool {
+		start := time.tick_now()
+		for sync.atomic_load(&p.write) - sync.atomic_load(&p.read) < u32(p.lead) {
+			if sync.atomic_load(&p.phase) != .Playing ||
+			   time.tick_since(start) > time.Second {return false}
+			time.sleep(100 * time.Microsecond)
+		}
+		return true
+	}
+	if !testing.expect(t, wait(p)) {return false}
+	head := sync.atomic_load(&p.write)
+	midi_sink(&e.rt, 0x323c93, 1000)
+	midi_sink(&e.rt, 0x193f93, 1001)
+	midi_sink(&e.rt, 0x7f40b3, 1003)
+	midi_sink(&e.rt, 0x003c83, 1004)
+	midi_sink(&e.rt, 0x003f83, 1005)
+	midi_sink(&e.rt, 0x0079b3, 1007)
+	midi_sink(&e.rt, 0x3c4093, 1009)
+	midi_sink(&e.rt, 0x004083, 1010)
+	out: [bridge.BLOCK][2]f32
+	unit: f32
+	for block in 0 ..< 4 {
+		process(&e.rt, out[:])
+		if !testing.expect(
+			t,
+			wait(p) && sync.atomic_load(&p.write) == head + bridge.BLOCK,
+		) {return false}
+		for i in 0 ..< bridge.BLOCK {
+			at := block * bridge.BLOCK + i
+			x := p.samples[(head + u32(i)) & (bridge.CAPACITY - 1)]
+			if at == 0 {
+				if !testing.expect(t, x.x > 0) {return false}
+				unit = x.x / 50
+			}
+			velocity :=
+				50 if at < 48 else 75 if at < 336 else 0 if at < 432 else 60 if at < 480 else 0
+			if !testing.expect(
+				t,
+				abs(x.x - unit * f32(velocity)) < 1e-6 && x.y == -0.5 * x.x,
+			) {return false}
+		}
+		head += bridge.BLOCK
+	}
+	return true
 }

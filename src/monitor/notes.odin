@@ -1,4 +1,4 @@
-// Block-boundary MIDI input for the isolated instrument. Keep hardware
+// Live MIDI input for the isolated instrument. Keep hardware
 // channels distinct for key ownership and reserve channel 16 for typing.
 package monitor
 
@@ -6,8 +6,10 @@ import "core:sync"
 
 MAX_NOTES :: 256
 
+// Ordered keyed events after pedal, retrigger and voice stealing. Offset
+// is relative to this block. A release retains the outgoing key's channel.
 Note :: struct {
-	id, pitch, velocity: int,
+	id, pitch, velocity, offset, channel: int,
 }
 
 @(private)
@@ -21,13 +23,19 @@ Keys :: struct {
 	voices: [MAX_VOICES]Gate,
 	pedal:  [17]bool,
 	serial: u64,
+	epoch:  u32,
+	burst:  struct {
+		active:   bool,
+		stamp_ms: u32,
+		elapsed:  int,
+	},
 }
 
 @(private)
 release :: proc(keys: ^Keys, id: int, dst: []Note) -> int {
 	g := &keys.voices[id]
 	if g.order == 0 {return 0}
-	dst[0] = {id, g.pitch, 0}
+	dst[0] = {id, g.pitch, 0, 0, g.channel}
 	g^ = {}
 	return 1
 }
@@ -90,35 +98,66 @@ receive :: proc(keys: ^Keys, msg: u32, laptop: bool, dst: []Note) -> int {
 		channel = channel,
 		order   = keys.serial,
 	}
-	dst[n] = {slot, key, value}
+	dst[n] = {slot, key, value, 0, channel}
 	return n + 1
 }
 
-// Snapshot both write heads once. At most two queue capacities are visited
-// per block, even if new input arrives while a plug-in is being serviced.
-// Panic on overflow instead of losing a release or leaving the pedal down.
+// Preserve a short burst across 128-frame blocks without waiting for
+// future input. The device clock has an arbitrary origin and can wrap.
+@(private)
+offset_in_block :: proc(keys: ^Keys, stamp_ms: u32) -> int {
+	b := &keys.burst
+	if !b.active {b.active, b.stamp_ms = true, stamp_ms}
+	delta := stamp_ms - b.stamp_ms
+	if delta > 10 {return 0}
+	return int(delta) * (RATE / 1000) - b.elapsed
+}
+
+// Snapshot both write heads before the generation. A concurrent panic
+// may invalidate older events, never a fresh event behind the snapshot.
 notes :: proc(keys: ^Keys, p: ^Page, dst: ^[MAX_NOTES]Note) -> int {
-	count := 0
 	queues := [2]^Commands{&p.midi, &p.keyboard}
-	panic := sync.atomic_exchange(&p.panic, false)
+	r, w: [2]u32
+	bad := false
 	for q, i in queues {
-		r := sync.atomic_load(&q.read)
-		w := sync.atomic_load(&q.write)
-		if w - r > EVENTS || panic {
-			r = w
-			panic = true
-		}
-		for r != w && count <= MAX_NOTES - MAX_VOICES {
-			count += receive(keys, q.messages[r & (EVENTS - 1)], i == 1, dst[count:])
-			r += 1
-		}
-		sync.atomic_store(&q.read, r)
+		r[i], w[i] = sync.atomic_load(&q.read), sync.atomic_load(&q.write)
+		if w[i] - r[i] > EVENTS {bad = true}
 	}
-	if panic {
-		// A corrupt producer index must not be able to overrun this block.
-		if count > MAX_NOTES - MAX_VOICES {count = 0}
-		count += release_all(keys, dst[count:])
+	epoch := sync.atomic_load(&p.note_epoch)
+	count := 0
+	if bad || keys.epoch != epoch {
+		keys.epoch = epoch
+		keys.burst = {}
+		count = release_all(keys, dst[:])
 	}
+	if bad {r = w}
+
+	// Resolve gates in actual sample order. Preserve the historical tie
+	// break (physical before typing at zero), then process timed input.
+	// Each pass visits only the unread part of its bounded queue.
+	for pass in 0 ..< 3 {
+		i := 1 if pass == 1 else 0
+		offset := 0
+		for r[i] != w[i] && count <= MAX_NOTES - MAX_VOICES {
+			ev := queues[i].messages[r[i] & (EVENTS - 1)]
+			if ev.epoch == epoch {
+				if i == 0 {
+					offset = max(offset, offset_in_block(keys, ev.stamp_ms))
+					if offset >= BLOCK || (pass == 0 && offset > 0) {break}
+				}
+				n := receive(keys, ev.msg, i == 1, dst[count:])
+				for &note in dst[count:count + n] {note.offset = offset}
+				count += n
+			}
+			r[i] += 1
+		}
+	}
+	if r[0] == w[0] {
+		keys.burst = {}
+	} else {
+		keys.burst.elapsed = min(RATE / 100, keys.burst.elapsed + BLOCK)
+	}
+	for q, i in queues {sync.atomic_store(&q.read, r[i])}
 	if count > 0 {
 		order: u64
 		held: u32

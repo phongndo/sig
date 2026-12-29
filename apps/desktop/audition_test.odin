@@ -40,7 +40,7 @@ finite_audition :: proc(t: ^testing.T) {
 	testing.expect(t, p.read == 65 && p.underruns == 0)
 	testing.expect(t, !monitor_key(&e, s.K_F, 47, true) && !monitor_key(&e, s.K_F, 47, false))
 	monitor_panic(&e)
-	testing.expect(t, !p.panic && p.keyboard.write == 0 && p.midi.write == 0)
+	testing.expect(t, p.note_epoch == 0 && p.keyboard.write == 0 && p.midi.write == 0)
 	testing.expect(t, !bridge.midi(&e.rt.monitor, 0x7f4090))
 	testing.expect(t, monitor_save(&e, job.region.name, "") != "")
 	audition_bypass(&e)

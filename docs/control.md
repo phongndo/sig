@@ -164,7 +164,9 @@ of up to 10 ms from the first event, even across short audio blocks.
 Keep take uses the times the sampler actually played. A driver that
 reports identical timestamps can still make notes sound together. Device
 latency is uncompensated. [Live plug-ins](plugins.md#play-an-instrument-live)
-use block timing and stay outside the sampler take.
+follow the same 10 ms timing window, including across 128-frame worker
+blocks. Playing on the computer keyboard starts on a block boundary.
+Plug-in notes stay outside the sampler take.
 
 The sampler supports 32 live MIDI voices. Starting a live plug-in releases
 existing sampler notes and sustain at a block boundary. Events carry a

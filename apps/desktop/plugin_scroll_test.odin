@@ -100,7 +100,10 @@ modal_plugin_rows :: proc(t: ^testing.T, c: ^Canvas) {
 		panel_motion(c, &e)
 		testing.expect(t, !r.v.dragging && r.v.offset == f64(rows_limit(r)))
 		testing.expect(t, b.controls && b.files.row == 0 && b.params.row == 0 && plugin_ready(b))
-		testing.expect(t, b.worker == nil && b.parameter_serial == 0 && !page.stop && !page.panic)
+		testing.expect(
+			t,
+			b.worker == nil && b.parameter_serial == 0 && !page.stop && page.note_epoch == 0,
+		)
 	}
 	plugin_draw(c, &e, &a)
 	plugin_key(&e, {key = s.K_DOWN})

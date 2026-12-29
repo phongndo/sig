@@ -85,7 +85,12 @@ ring holds 8,192 frames. The worker converts one device period to whole
 request two 512-frame engine blocks at once. Live playback supports bursts up to 4,096 engine frames. If a device
 switch outgrows this queue target, start plug-in playback again.
 Hardware MIDI and typing share 64 voices. MIDI 1.0 has no per-note ID for
-overlapping notes on the same channel and pitch. Changes are block-timed.
+overlapping notes on the same channel and pitch. Typing and parameter
+changes start on block boundaries. A physical MIDI burst starts at the next
+available block. Sig preserves short timestamp intervals up to 10 ms from
+the first event, including across blocks. Controllers that report identical
+timestamps can still produce simultaneous notes. Panic releases earlier
+notes and lets you play again immediately.
 The displayed plug-in delay excludes device and queue latency. An underrun
 ramps down the last sample, and a nonresponsive process is stopped.
 The editor does not execute plug-in code in its callback.

@@ -9,7 +9,6 @@ import "../../src/workspace"
 import "core:fmt"
 import vm "core:mem/virtual"
 import "core:os"
-import "core:sync"
 import "core:testing"
 import "core:time"
 import s "vendor:sdl3"
@@ -527,12 +526,7 @@ plugin_test_live_save :: proc(
 	if !testing.expect(t, plugin_begin_choice(e, .PluginSave)) {return false}
 	plugin_dialog(e, .PluginSave, "")
 	if !testing.expect(t, monitor_view(e).ready && b.job == nil) {return false}
-	// The chooser releases any held notes. Drain that panic before playing.
-	start := time.tick_now()
-	for sync.atomic_load(&e.monitor.job.region.page.panic) {
-		if !testing.expect(t, time.tick_since(start) < 2 * time.Second) {return false}
-		if _, ok := plugin_test_level(t, e, 0); !ok {return false}
-	}
+	// An immediate key after the chooser's panic belongs to the new generation.
 	if !testing.expect(t, monitor_key(e, s.K_Z, 113, true)) {return false}
 	if _, ok := plugin_test_level(t, e, reference * 0.375); !ok {return false}
 	plugin_set(b, 0, 0.125)

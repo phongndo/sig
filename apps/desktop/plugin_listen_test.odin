@@ -86,7 +86,7 @@ plugin_listen_controls :: proc(t: ^testing.T, c: ^Canvas, e: ^Editor, p: ^bridge
 	plugin_text(e, "0.72")
 	key_event(e, {key = s.K_RETURN})
 	testing.expect_value(t, b.values[0], 0.72)
-	testing.expect(t, !p.stop && !p.panic && p.keyboard.write == 0 && p.midi.write == 0)
+	testing.expect(t, !p.stop && p.note_epoch == 0 && p.keyboard.write == 0 && p.midi.write == 0)
 	key_event(e, {key = s.K_RETURN})
 	plugin_text(e, "-")
 	key_event(e, {key = s.K_ESCAPE})

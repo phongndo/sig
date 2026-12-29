@@ -251,7 +251,7 @@ monitor_panic :: proc(e: ^Editor) {
 	m := &e.monitor
 	if m.job == nil || m.stopping || m.job.audition {return}
 	m.held = {}
-	sync.atomic_store(&m.job.region.page.panic, true)
+	bridge.request_panic(m.job.region.page)
 }
 
 // Store the pitch on key-down. Changing octave or keyboard layout while a

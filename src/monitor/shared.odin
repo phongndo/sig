@@ -17,7 +17,7 @@ EVENTS :: 128
 
 // Version + layout size reject a stale CLI from another build.
 @(private)
-SIGNATURE :: u64(0x5349474d_00000004)
+SIGNATURE :: u64(0x5349474d_00000005)
 @(private)
 PREFIX :: "sig-p-"
 
@@ -27,7 +27,9 @@ Control :: struct {
 }
 
 Commands :: struct {
-	messages:    [EVENTS]u32,
+	messages:    [EVENTS]struct {
+		msg, stamp_ms, epoch: u32,
+	},
 	write, read: u32,
 }
 
@@ -75,9 +77,10 @@ Page :: struct {
 	progress:                    u32,
 	// UI and physical MIDI are independent producers.
 	keyboard, midi:              Commands,
+	note_epoch:                  u32,
 	controls:                    [MAX_PARAMS]Control,
 	control_write, control_read: u32,
-	panic, stop:                 bool,
+	stop:                        bool,
 	heart:                       u32,
 
 	// Child -> callback stereo ring. Counters wrap modulo 2^32. Only

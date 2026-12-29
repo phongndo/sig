@@ -55,10 +55,9 @@ midi_sink :: proc "contextless" (data: rawptr, msg: u32, stamp_ms := u32(0)) {
 	rt := (^Playback)(data)
 	// Capture the route before deciding whether this belongs to the sampler.
 	epoch := audio.controller_route(rt.controller)
-	if !bridge.midi(
-		&rt.monitor,
-		msg,
-	) {audio.controller_push_at(rt.controller, msg, epoch, stamp_ms)}
+	if !bridge.midi(&rt.monitor, msg, stamp_ms) {
+		audio.controller_push_at(rt.controller, msg, epoch, stamp_ms)
+	}
 }
 
 @(private = "file")

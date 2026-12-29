@@ -274,7 +274,7 @@ command_item :: proc(
 			op    = .Zoom,
 			delta = -1,
 		}
-		item.enabled = timeline_window(e).span > f64(bar_ticks(e))
+		item.enabled = timeline_window(e).span > timeline_minimum(e)
 	case .ViewZoomOut:
 		item.action = {
 			op    = .Zoom,

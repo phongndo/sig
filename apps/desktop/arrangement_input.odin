@@ -48,9 +48,10 @@ begin_blank :: proc(c: ^Canvas, e: ^Editor, d: ^Drag, mod: s.Keymod, double: boo
 	}
 	if double {
 		width := max(1, c.w - LEFT - PAD)
-		tick = cell_tick(timeline_window(e), c.mx - LEFT, width, bar_ticks(e))
+		bar := bar_under_pointer(e, c.mx - LEFT, width)
+		tick = bar.start
 		d.clip.mode = .Bar
-		d.clip.length = bar_ticks(e)
+		d.clip.length = bar.end - bar.start
 	}
 	d.action = {
 		op    = .Move,
@@ -123,9 +124,7 @@ drag_clip :: proc(c: ^Canvas, e: ^Editor, l: Layout) {
 		return
 	}
 	w := max(1, c.w - LEFT - PAD)
-	// Snap the displacement, preserving intentional off-grid timing.
-	// Round only once, on the same scale as the pointer displacement.
-	delta := time_delta(timeline_window(e), clamp(c.mx, LEFT, c.w - PAD) - d.x, w, g.step)
+	dx := clamp(c.mx, LEFT, c.w - PAD) - d.x
 	switch g.mode {
 	case .None, .Open, .Bar:
 	case .Draw:
@@ -133,9 +132,11 @@ drag_clip :: proc(c: ^Canvas, e: ^Editor, l: Layout) {
 		d.value = min(d.action.delta, end)
 		g.length = abs(end - d.action.delta)
 	case .Resize:
-		g.length = clamp(d.initial + delta, min(d.initial, g.step), model.MAX_TICK - d.value)
+		end := grid_drag(e, d.value + d.initial, dx, w, g.step)
+		minimum := grid_min_length(e, d.value, d.initial, g.step)
+		g.length = clamp(end - d.value, minimum, model.MAX_TICK - d.value)
 	case .Move, .Copy, .Link:
-		d.value = clamp(d.action.delta + delta, 0, model.MAX_TICK - g.length)
+		d.value = clamp(grid_drag(e, d.action.delta, dx, w, g.step), 0, model.MAX_TICK - g.length)
 		rows := row_window(track_rows(e, l), LANES, len(e.current.project.tracks))
 		if rows.end > 0 {d.row = row_at(rows, c.my)}
 	}
@@ -186,19 +187,16 @@ clip_done :: proc(e: ^Editor, index: int) {
 	if e.space.geometry.visible[.Arrangement] {choose_view(e, .Arrangement)}
 }
 
-clip_feedback :: proc(d: ^Drag, meter: model.Meter) -> string {
+clip_feedback :: proc(e: ^Editor, d: ^Drag) -> string {
 	g := d.clip
 	if g.audio.edge != .None {return audio_feedback(g.audio)}
 	if g.length <
 	   g.minimum {return fmt.tprintf("Would cut notes   ·   Minimum %d ticks   ·   Esc to cancel", g.minimum)}
-	bar, beat := model.bar_ticks(meter), model.beat_ticks(meter)
 	return fmt.tprintf(
-		"%s   ·   Track %d   ·   %d:%d:%03d   ·   %d ticks   ·   Esc to cancel",
+		"%s   ·   Track %d   ·   %s   ·   %d ticks   ·   Esc to cancel",
 		clip_verb(g.mode),
 		d.row + 1,
-		d.value / bar + 1,
-		d.value % bar / beat + 1,
-		d.value % beat,
+		arrangement_position(e, d.value),
 		g.length,
 	)
 }

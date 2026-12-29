@@ -219,7 +219,8 @@ automation_controls :: proc(
 	top += height
 	if l.bottom - top >= 18 {
 		high := min(l.bottom - top, 26)
-		figures(c, {x, top, 84, high}, automation_position(e, tick), c.theme.dim)
+		// Seven bar digits plus five beat/subtick digits and two colons.
+		figures(c, {x, top, 92, high}, automation_position(e, tick), c.theme.dim)
 		if !u.pan {level_readout(c, {x + 86, top, 82, high}, value, c.theme.accent)} else {figures(c, {x + 87, top, 70, high}, automation_level(value, true), c.theme.accent)}
 		top += high
 		if l.bottom - top >= 22 {
@@ -232,7 +233,7 @@ automation_controls :: proc(
 
 automation_hit :: proc(c: ^Canvas, e: ^Editor, b: Box, points: []model.Automation_Point) -> int {
 	best, dist := -1, 8 * 8 + 1
-	lo, hi := automation_ticks(timeline_window(e))
+	lo, hi := grid_limits(timeline_window(e))
 	for i := model.point_lower_bound(points, lo); i < len(points); i += 1 {
 		pt := points[i]
 		if pt.tick > hi {break}
@@ -335,7 +336,7 @@ automation_curve :: proc(
 	}
 	pan := e.automation.pan
 	view := timeline_window(e)
-	lo, hi := automation_ticks(view)
+	lo, hi := grid_limits(view)
 	from := model.point_lower_bound(points, lo)
 	right := b.x + b.w - 1
 	value := automation_value(points, lo, base)
@@ -409,12 +410,11 @@ automation_draw :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	fill(c, {SIDE, l.split, area.w, 1}, c.theme.keyline)
 	saved := clip_rows(c, {b.x, l.split + 1, b.w, area.h - 1})
 	defer restore_rows(c, saved)
-	bar := bar_ticks(e)
-	view := timeline_window(e)
-	lo, hi := visible_ticks(view)
-	step, _ := ruler_density(view, b.w, bar)
-	for at := lo / (bar * step) * (bar * step); at < hi; at += bar * step {
-		fill(c, {timeline_x(c, e, at), l.split + 1, 1, area.h - 1}, c.theme.rule)
+	ruler := timeline_ruler(e, timeline_window(e), b.w)
+	for {
+		bar, x, _ := ruler_next(&ruler)
+		if bar.number == 0 {break}
+		fill(c, {b.x + x, l.split + 1, 1, area.h - 1}, c.theme.rule)
 	}
 	if !u.pan {
 		for level in ([2]f64{-18, -36}) {

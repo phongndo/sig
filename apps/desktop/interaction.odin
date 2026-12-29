@@ -266,7 +266,7 @@ press :: proc(
 	case .Ruler:
 		if right && mod & s.KMOD_SHIFT != {} {
 			step := 1 if mod & s.KMOD_ALT != {} else clip_grid(e)
-			tempo_open(e, ruler_tick(c, e, c.mx, max(step, 1)))
+			tempo_open(e, ruler_tick(c, e, c.mx, step))
 			return
 		}
 		if right {clear_section(&e.rt); return}

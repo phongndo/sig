@@ -2,7 +2,6 @@ package main
 
 import "../../src/model"
 import "core:fmt"
-import "core:math"
 import "core:strings"
 
 DROP_ALT :: "Option" when ODIN_OS == .Darwin else "Alt"
@@ -34,13 +33,10 @@ file_target :: proc(e: ^Editor, x, y: int, snap: bool, layer := false) -> File_T
 		layer = layer,
 		tick  = clamp(int(raw + 0.5), 0, model.MAX_TICK),
 	}
-	if step := clip_grid(e); snap && step > 1 {
+	if step := clip_grid(e); snap && step != 1 {
 		// Keep the guide on screen, allowing a downbeat on the right edge.
-		first := int(math.ceil(view.first / f64(step)))
-		last := min(int(view.first + view.span), model.MAX_TICK) / step
-		if first <= last {
-			t.tick = clamp(int(raw / f64(step) + 0.5), first, last) * step
-			t.snapped = true
+		if tick, ok := visible_grid(e, view, raw, step); ok {
+			t.tick, t.snapped = tick, true
 		}
 	}
 	if !layer || e.current == nil || e.current.project == nil {return t}
@@ -79,7 +75,7 @@ update_file_guide :: proc(e: ^Editor, snap, layer: bool) -> bool {
 drop_hint :: proc(e: ^Editor) -> string {
 	t := &e.file_target
 	grid := ""
-	if t.snapped {grid = "    ·    Release Shift for free placement"} else if clip_grid(e) > 1 {
+	if t.snapped {grid = "    ·    Release Shift for free placement"} else if clip_grid(e) != 1 {
 		grid = "    ·    Shift to snap"
 	}
 	if !t.layer {return fmt.tprintf("New tracks    ·    " + DROP_ALT + " to layer audio or mute MIDI%s", grid)}

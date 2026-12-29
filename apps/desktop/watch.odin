@@ -98,14 +98,14 @@ watch_read :: proc(e: ^Editor, dir: string) -> bool {
 	if i := model.index(p.samples, v.sample); i >= 0 {e.grid.row = i}
 	bar := model.bar_ticks(p.meter)
 	e.bars = clamp(v.bars, 1, 64)
-	e.start = clamp(v.start, 0, model.MAX_TICK / bar - 64)
+	e.start = clamp(v.start, 0, max(0, arrangement_bar(e, model.MAX_TICK).number - 65))
 	e.first_track = clamp(v.first_track, 0, max(0, len(p.tracks) - 1))
 	e.first_sound = clamp(v.first_sound, 0, max(0, len(p.samples) - 1))
 	e.nav = {}
 	if v.protocol == 2 {
 		if v.timeline.first >= 0 &&
 		   v.timeline.first <= model.MAX_TICK &&
-		   v.timeline.span >= f64(bar) &&
+		   v.timeline.span >= timeline_minimum(e) &&
 		   v.timeline.span <= model.MAX_TICK {
 			set_timeline(e, v.timeline)
 		}

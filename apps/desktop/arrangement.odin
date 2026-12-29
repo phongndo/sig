@@ -27,7 +27,6 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	p, g := e.current.project, &e.grid
 	if e.bars == 0 {e.bars = 8}
 	view := timeline_window(e)
-	bar_length, beat_length := model.bar_ticks(p.meter), model.beat_ticks(p.meter)
 	from_tick, to_tick := visible_ticks(view)
 	recording := recording_lane(e)
 	clock_height := 24 if recording && l.lane >= 128 else 0
@@ -104,7 +103,7 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 			   {nav + 106, HEADER + 2, 28, 28},
 			   .Plus,
 			   false,
-			   view.span > f64(bar_length),
+			   view.span > timeline_minimum(e),
 		   ) {a^ = {
 				op    = .Zoom,
 				delta = -1,
@@ -176,36 +175,35 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		fill(c, {first, LANES - 28, last - first, 28}, tint(c.theme.strip, c.theme.accent, 14))
 	}
 	subdivide := clip_grid(e) == STEP
-	minor, major := ruler_density(view, c.w - LEFT - PAD, bar_length)
-	start_bar := int(view.first) / bar_length
-	for bar := start_bar / minor * minor; bar <= (to_tick - 1) / bar_length; bar += minor {
-		at := bar * bar_length
-		xx := timeline_x(c, e, at)
-		end := timeline_x(c, e, at + bar_length)
+	ruler := timeline_ruler(e, view, c.w - LEFT - PAD)
+	for {
+		bar, x0, major := ruler_next(&ruler)
+		if bar.number == 0 {break}
+		at, beat_length := bar.start, bar.beat_ticks
+		xx := LEFT + x0
 		if xx >= LEFT {
-			height := 23 if bar % major == 0 else 5
+			height := 23 if major else 5
 			fill(c, {xx, LANES - height, 1, l.split - LANES + height}, c.theme.rule)
-			if bar % major == 0 {
+			if major {
 				b := Box{xx + 7, LANES - 28, min(58, c.w - PAD - xx - 7), 28}
-				text := fmt.tprint(bar + 1)
+				text := fmt.tprint(bar.number)
 				if b.w >= 8 * len(text) || b.w >= measure_width(c, .Small, text) {
 					label(c, b, text, c.theme.dim, .Small)
 				}
 			}
 		}
-		beats := bar_length / beat_length
-		if minor == 1 && end - xx >= beats * 12 {
-			for j in 1 ..< beats {
-				beat := timeline_x(c, e, at + j * beat_length)
+		if f64(beat_length * ruler.width) >= view.span * 12 {
+			for tick := at + beat_length; tick < bar.end; tick += beat_length {
+				beat := LEFT + time_x(view, tick, ruler.width)
 				if beat < LEFT || beat >= c.w - PAD {continue}
 				fill(c, {beat, LANES, 1, l.split - LANES}, tint(c.theme.panel, c.theme.rule, 58))
 				fill(c, {beat, LANES - 5, 1, 5}, c.theme.hover)
 			}
 		}
-		if subdivide && end - xx >= 8 * (bar_length / STEP) {
-			for j in 1 ..< bar_length / STEP {
-				if j * STEP % beat_length == 0 {continue}
-				subtick := timeline_x(c, e, at + j * STEP)
+		if subdivide && f64(STEP * ruler.width) >= view.span * 8 {
+			for tick := at + STEP; tick < bar.end; tick += STEP {
+				if (tick - at) % beat_length == 0 {continue}
+				subtick := LEFT + time_x(view, tick, ruler.width)
 				if subtick < LEFT || subtick >= c.w - PAD {continue}
 				fill(
 					c,
@@ -416,8 +414,14 @@ draw_file_guide :: proc(c: ^Canvas, e: ^Editor, l: Layout, rows: Row_Window) {
 	// reserve the same width even when the bar or beat gains a digit.
 	fill(c, {SIDE, y, GUTTER - 1, 28}, c.theme.focus)
 	label(c, {SIDE + 11, y, 45, 28}, verb, ink, .Bold)
-	bar, beat := bar_ticks(e), beat_ticks(e)
-	stamp := fmt.tprintf("%03d.%02d.%04d", 1 + at / bar, 1 + at % bar / beat, at % beat)
+	b := arrangement_bar(e, at)
+	offset := at - b.start
+	stamp := fmt.tprintf(
+		"%03d.%02d.%04d",
+		b.number,
+		1 + offset / b.beat_ticks,
+		offset % b.beat_ticks,
+	)
 	figures(c, {SIDE + 55, y, GUTTER - 66, 28}, stamp, c.theme.fg, .Body)
 
 	fill(c, {x, y + 8, 1, l.bottom - y - 8}, ink)

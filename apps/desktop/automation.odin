@@ -1,7 +1,6 @@
 package main
 
 import "../../src/model"
-import "core:fmt"
 import "core:math"
 import s "vendor:sdl3"
 
@@ -234,14 +233,8 @@ automation_move :: proc(points: []model.Automation_Point, d: ^Automation_Drag, t
 	d.tick = clamp(tick, minimum, maximum)
 }
 
-// Unlike clip onsets, an envelope can end exactly on the last bar line.
-// Keep both boundaries reachable when zoom hides the adjacent bars.
-automation_ticks :: proc(v: Time_Window) -> (int, int) {
-	return int(math.ceil(v.first)), min(model.MAX_TICK, int(math.floor(v.first + v.span)))
-}
-
 automation_tick :: proc(c: ^Canvas, e: ^Editor, step: int) -> int {
-	lo, hi := automation_ticks(timeline_window(e))
+	lo, hi := grid_limits(timeline_window(e))
 	return clamp(ruler_tick(c, e, c.mx, step), lo, hi)
 }
 
@@ -294,8 +287,8 @@ automation_motion :: proc(c: ^Canvas, e: ^Editor) {
 	dx, dy := clamp(c.mx, b.x, b.x + b.w) - d.x, c.my - d.y
 	points := automation_current(e).points
 	view := timeline_window(e)
-	lo, hi := automation_ticks(view)
-	automation_move(points, g, clamp(g.start_tick + time_delta(view, dx, b.w, g.step), lo, hi))
+	lo, hi := grid_limits(view)
+	automation_move(points, g, clamp(grid_drag(e, g.start_tick, dx, b.w, g.step), lo, hi))
 	pan := e.automation.pan
 	if dy == 0 {g.value = g.start_value} else if g.fine {
 		step: f64 = 0.01 if pan else 0.1
@@ -377,7 +370,7 @@ automation_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 	coarse := event.mod & s.KMOD_SHIFT != {}
 	dir := -1 if event.key == s.K_LEFT || event.key == s.K_DOWN else 1
 	if event.key == s.K_LEFT || event.key == s.K_RIGHT {
-		automation_move(lane.points, &d, pt.tick + dir * (clip_grid(e) if coarse else 1))
+		automation_move(lane.points, &d, grid_nudge(e, pt.tick, dir) if coarse else pt.tick + dir)
 	} else {
 		unit := 0.01 if u.pan else 0.1
 		d.value = automation_clamp(d.value + f64(dir) * unit * (10 if coarse else 1), u.pan)
@@ -389,6 +382,5 @@ automation_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 }
 
 automation_position :: proc(e: ^Editor, tick: int) -> string {
-	bar, beat := bar_ticks(e), beat_ticks(e)
-	return fmt.tprintf("%d:%d:%03d", tick / bar + 1, tick % bar / beat + 1, tick % beat)
+	return arrangement_position(e, tick)
 }

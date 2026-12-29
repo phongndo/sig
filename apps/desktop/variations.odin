@@ -115,10 +115,9 @@ next_free_bar :: proc(p: ^model.Project, track_id: string) -> (int, string) {
 		}
 	}
 	if !found {return 0, "no clips on track"}
-	bar := i64(model.bar_ticks(p.meter))
-	next := ((max_end + bar - 1) / bar) * bar
-	if next > i64(model.MAX_TICK) {return 0, "clip would exceed timeline limit"}
-	return int(next), ""
+	next := model.bar_at(model.meter_map(p), int(max_end) - 1).end
+	if next > model.MAX_TICK {return 0, "clip would exceed timeline limit"}
+	return next, ""
 }
 
 // Build canonical comma-separated command strings for `edit` without mutating
@@ -154,6 +153,14 @@ variation_commands :: proc(
 				op, id, track, pattern: string,
 				tick:                   int,
 			}{"clip.insert", clip_id, track_id, pattern_id, 0}), sep = ",")
+		// Pattern bars are nominal. A signature change can cut the first
+		// placed bar short, so finish its exact length in the same edit.
+		if b := model.bar_at(model.meter_map(p), 0); b.end < model.bar_ticks(p.meter) {
+			commands = fmt.tprint(commands, encode(struct {
+					op, id: string,
+					length: int,
+				}{"pattern.resize", pattern_id, b.end}), sep = ",")
+		}
 		return commands, len(p.clips), ""
 
 	case .Repeat, .Clone, .Unique, .Remove:

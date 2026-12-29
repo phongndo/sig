@@ -26,7 +26,7 @@ Settings_State :: struct {
 	report:                                                   [256]byte,
 	report_n:                                                 int,
 	failed:                                                   bool,
-	last_bar:                                                 int,
+	last_tick:                                                int,
 	scanned_midi:                                             bool,
 	initialized:                                              bool,
 }
@@ -56,27 +56,36 @@ default_velocity :: proc(e: ^Editor) -> int {
 clip_grid :: proc(e: ^Editor) -> int {
 	switch pref.get(&e.settings.current, "clip_snap") {
 	case "bar":
-		return bar_ticks(e)
+		return arrangement_step(e, true)
 	case "step":
 		return STEP
 	case "off":
 		return 1
 	}
-	return beat_ticks(e)
+	return arrangement_step(e, false)
 }
 
-// Page only on crossing a bar boundary, leaving manual scrolling possible.
+// Follow downbeats, or page inside a bar too long to fit the zoomed view.
 // Transport follow never moves editor selection or steals focus.
 follow_position :: proc(e: ^Editor) {
 	st := &e.settings
 	if e.file_target.valid {return}
 	if !st.current.follow_playhead || !transport_running(&e.rt) {st.initialized = false; return}
-	bar := e.tick / bar_ticks(e)
-	if !st.initialized || bar != st.last_bar {
-		if e.drag.action.op == .None && !st.active && e.bars > 0 {follow_timeline(e, bar)}
-		st.last_bar = bar
-		st.initialized = true
+	b := arrangement_bar(e, e.tick)
+	v := e.nav.timeline
+	last := st.last_tick
+	page := timeline_page(e, b, e.tick)
+	end := b.end if v.span <= 0 else min(b.end, page + int(v.span))
+	// A fractional pan may put the visible edge between page boundaries.
+	exited :=
+		v.span < f64(b.end - b.start) &&
+		f64(last) >= v.first &&
+		f64(last) < v.first + v.span &&
+		(f64(e.tick) < v.first || f64(e.tick) >= v.first + v.span)
+	if !st.initialized || last < page || last >= end || exited {
+		if e.drag.action.op == .None && !st.active && e.bars > 0 {follow_timeline(e, b.number - 1)}
 	}
+	st.last_tick, st.initialized = e.tick, true
 }
 
 settings_report :: proc(st: ^Settings_State, msg: string, failed := false) {

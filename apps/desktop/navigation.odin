@@ -71,14 +71,31 @@ restore_time :: proc(e: ^Editor, p: ws.Panel) {
 timeline_window :: proc(e: ^Editor) -> Time_Window {
 	if e.nav.timeline.span > 0 {return e.nav.timeline}
 	bars := e.bars if e.bars > 0 else 8
-	bar := bar_ticks(e)
-	return {f64(e.start * bar), f64(bars * bar)}
+	m := arrangement_meters(e)
+	if len(m.points) == 0 {
+		bar := model.bar_ticks(m.base)
+		return {f64(e.start * bar), f64(bars * bar)}
+	}
+	first := model.bar_number(m, e.start + 1).start
+	end := model.bar_number(m, e.start + bars + 1)
+	last := end.start if end.number > 0 else model.MAX_TICK
+	span := max(STEP, last - first)
+	return {f64(min(first, model.MAX_TICK - span)), f64(span)}
+}
+
+// Panning or pinching across a time change must not change the zoom floor.
+// Every written signature is at least a sixteenth long.
+timeline_minimum :: proc(e: ^Editor) -> f64 {
+	m := arrangement_meters(e)
+	return STEP if len(m.points) > 0 else f64(model.bar_ticks(m.base))
 }
 
 // Small projects have room for writing beyond the end. Long projects can
 // always fit from tick zero through the end of their last clip.
 timeline_limit :: proc(e: ^Editor) -> f64 {
-	return f64(max(64 * bar_ticks(e), e.arranged_ticks))
+	m := arrangement_meters(e)
+	bar := model.MAX_BAR_STEPS * STEP if len(m.points) > 0 else model.bar_ticks(m.base)
+	return f64(max(64 * bar, e.arranged_ticks))
 }
 
 initial_timeline :: proc(e: ^Editor) {
@@ -119,15 +136,15 @@ fit_timeline :: proc(e: ^Editor, selection_only: bool) -> bool {
 	}
 	if target.last <= target.first {return false}
 	length := f64(target.last - target.first)
-	span := max(f64(bar_ticks(e)), length)
+	b := arrangement_bar(e, target.first)
+	span := max(f64(b.end - b.start), length)
 	first := f64(target.first) - (span - length) * 0.5
 	set_timeline(e, {first, span})
 	e.nav.hold_follow = s.GetTicks() + 550
 	return true
 }
 
-// Space labels by powers of two, anchored to the first bar of the project.
-// The maximum project spans over 260,000 bars. Iterate visible marks only.
+// Space labels by powers of two, anchored to the first bar of each meter run.
 ruler_density :: proc(view: Time_Window, width: int, bar := model.BAR) -> (minor, major: int) {
 	span := clamp(view.span, 1, model.MAX_TICK)
 	pixels := f64(max(width, 1) * bar) / span
@@ -158,13 +175,6 @@ time_at :: proc(view: Time_Window, x, width: int) -> f64 {
 	return view.first + view.span * f64(clamp(x, 0, width)) / f64(max(1, width))
 }
 
-// A tick that projects between two pixels is drawn on the left pixel.
-// Include that tick when resolving the cell containing a pointer.
-cell_tick :: proc(view: Time_Window, x, width, step: int) -> int {
-	right := time_at(view, x + 1, width)
-	return max(0, (int(math.ceil(right / f64(step))) - 1) * step)
-}
-
 zoomed :: proc(
 	view: Time_Window,
 	anchor, scale, pan, minimum, maximum, extent: f64,
@@ -189,11 +199,19 @@ set_timeline :: proc(
 	scale: f64 = 1,
 	pan: f64 = 0,
 ) {
-	bar := bar_ticks(e)
-	e.nav.timeline = zoomed(view, anchor, scale, pan, f64(bar), timeline_limit(e), model.MAX_TICK)
+	v := zoomed(view, anchor, scale, pan, timeline_minimum(e), timeline_limit(e), model.MAX_TICK)
+	e.nav.timeline = v
 	// Preserve whole-bar navigation and watch handoff for legacy callers.
-	e.start = int(e.nav.timeline.first) / bar
-	e.bars = int(math.ceil(e.nav.timeline.span / f64(bar)))
+	m := arrangement_meters(e)
+	if len(m.points) == 0 {
+		bar := model.bar_ticks(m.base)
+		e.start = int(v.first) / bar
+		e.bars = int(math.ceil(v.span / f64(bar)))
+		return
+	}
+	e.start = model.bar_at(m, int(v.first)).number - 1
+	last := int(math.ceil(v.first + v.span)) - 1
+	e.bars = max(1, model.bar_at(m, last).number - e.start)
 }
 
 timeline_to :: proc(e: ^Editor, tick: int) {
@@ -249,7 +267,7 @@ follow_timeline :: proc(e: ^Editor, bar: int) {
 	   e.tick >= e.arranged_ticks &&
 	   v.first + v.span >= f64(e.arranged_ticks) {return}
 	if f64(e.tick) < v.first || f64(e.tick) >= v.first + v.span {
-		timeline_to(e, bar * bar_ticks(e))
+		timeline_reveal(e, e.tick)
 	}
 }
 
@@ -516,4 +534,16 @@ constant_head :: proc(view: Time_Window, frame, tempo, width: int) -> int {
 
 time_delta :: proc(view: Time_Window, dx, width, step: int) -> int {
 	return int(math.round(f64(dx) * view.span / f64(max(1, width) * step))) * step
+}
+
+// A zoomed window can be shorter than one bar after a signature change.
+// Give long bars extra pages without continuously chasing manual scroll.
+timeline_page :: proc(e: ^Editor, b: model.Bar, tick: int) -> int {
+	span := int(e.nav.timeline.span)
+	if span <= 0 || span >= b.end - b.start {return b.start}
+	return b.start + (tick - b.start) / span * span
+}
+
+timeline_reveal :: proc(e: ^Editor, tick: int) {
+	timeline_to(e, timeline_page(e, arrangement_bar(e, tick), tick))
 }

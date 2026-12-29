@@ -120,7 +120,7 @@ present :: proc(e: ^Editor, slot: ^Snapshot, force: bool, armed: ^Snapshot = nil
 		len(slot.project.tracks) == 1 &&
 		len(slot.project.audio_clips) > 0
 	reset_selection(e)
-	meter_changed := model.resolved_meter(e.grid.meter) != model.resolved_meter(slot.project.meter)
+	meter_changed := arrangement_meter_change(e, slot.project)
 	e.takes.count = 0
 	index_blends(e, slot.project)
 	e.current = slot
@@ -447,8 +447,7 @@ select_and_reveal_clip :: proc(e: ^Editor, index: int) {
 	select_clip(e, index)
 	if g := &e.grid; g.clip != nil {
 		first, last := visible_ticks(timeline_window(e))
-		if g.clip.tick < first ||
-		   g.clip.tick >= last {timeline_to(e, g.clip.tick / bar_ticks(e) * bar_ticks(e))}
+		if g.clip.tick < first || g.clip.tick >= last {timeline_reveal(e, g.clip.tick)}
 		reveal_track(e, model.index(e.current.project.tracks, g.clip.track))
 	}
 }

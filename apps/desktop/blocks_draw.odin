@@ -1,7 +1,6 @@
 package main
 
 import "../../src/blocks"
-import "../../src/model"
 import "core:fmt"
 import "core:math"
 
@@ -174,13 +173,14 @@ block_value :: proc(e: ^Editor, source: blocks.Source, track: int) -> Block_Valu
 		return {text = fmt.tprint(e.current.revision), numeric = true}
 	case .Position:
 		t := e.tick
-		bar, beat := model.bar_ticks(p.meter), model.beat_ticks(p.meter)
+		b := arrangement_bar(e, t)
+		beat, offset := b.beat_ticks, t - b.start
 		return {
 			text = fmt.tprintf(
-				"%03d.%02d.%02d" if bar / beat >= 10 || t / bar >= 999 else "%03d . %d . %02d",
-				t / bar + 1,
-				t % bar / beat + 1,
-				t % beat / STEP + 1,
+				"%03d.%02d.%02d" if b.meter.numerator >= 10 || b.number >= 1000 else "%03d . %d . %02d",
+				b.number,
+				offset / beat + 1,
+				offset % beat / STEP + 1,
 			),
 			numeric = true,
 		}

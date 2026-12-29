@@ -566,7 +566,7 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 		if e.drag.action.op == .Seek {hint = "Drag to seek   ·   Esc restores position and loop"}
 		if e.drag.roll.mode != .None {hint = roll_feedback(e)}
 		if e.drag.clip.mode != .None {
-			hint = clip_feedback(&e.drag, p.meter)
+			hint = clip_feedback(e, &e.drag)
 			if e.drag.action.blend && !e.drag.moved {
 				hint = "Release to select the pair and its range   ·   Esc   Cancel"
 				if pair_selected(

@@ -82,7 +82,7 @@ repeat_done :: proc(e: ^Editor, result: Repeat_Result) {
 	select_section(e, cut.last, cut.last + span)
 	first, last := visible_ticks(timeline_window(e))
 	if cut.last < first || cut.last + span > last {
-		timeline_to(e, cut.last / bar_ticks(e) * bar_ticks(e))
+		timeline_reveal(e, cut.last)
 	}
 	notice(
 		e,
@@ -96,12 +96,12 @@ repeat_done :: proc(e: ^Editor, result: Repeat_Result) {
 ruler_tick :: proc(c: ^Canvas, e: ^Editor, x, step: int) -> int {
 	w := max(1, c.w - LEFT - PAD)
 	raw := time_at(timeline_window(e), x - LEFT, w)
-	return clamp(int(raw / f64(step) + 0.5) * step, 0, model.MAX_TICK)
+	return min(nearest_grid(arrangement_meters(e), raw, step), model.MAX_TICK)
 }
 
 ruler_press :: proc(c: ^Canvas, e: ^Editor, d: ^Drag, mod: s.Keymod) {
-	d.col = bar_ticks(e)
-	if mod & s.KMOD_SHIFT != {} {d.col = beat_ticks(e)}
+	d.col = arrangement_step(e, true)
+	if mod & s.KMOD_SHIFT != {} {d.col = arrangement_step(e, false)}
 	if mod & s.KMOD_ALT != {} {d.col = STEP}
 	if mod & s.KMOD_SHIFT != {} && mod & s.KMOD_ALT != {} {d.col = 1}
 	d.row = song_end(e.current.project)
@@ -141,14 +141,32 @@ range_toolbar :: proc(c: ^Canvas, e: ^Editor, x, room: int, a: ^Action) {
 	}
 	if room >= 318 + 132 {
 		area := display_section(e)
-		ticks := area.last - area.first
-		title := fmt.tprintf("%d ticks", ticks)
-		bar, beat := bar_ticks(e), beat_ticks(e)
-		if ticks % bar == 0 {
-			title = "1 bar" if ticks == bar else fmt.tprintf("%d bars", ticks / bar)
-		} else if ticks % beat == 0 {
-			title = "1 beat" if ticks == beat else fmt.tprintf("%d beats", ticks / beat)
-		}
+		title := section_duration(e, area)
 		label(c, {at + 16, HEADER + 3, 116, 28}, title, c.theme.accent, .Caption)
 	}
+}
+
+// Count whole placed bars even if their durations differ. For an off-grid
+// range crossing a change there is no single unit, so retain exact ticks.
+section_duration :: proc(e: ^Editor, area: Section) -> string {
+	ticks := area.last - area.first
+	m := arrangement_meters(e)
+	b := model.bar_at(m, area.first)
+	end := model.bar_at(m, area.last)
+	if area.first == b.start && area.last == end.start {
+		n := end.number - b.number
+		return "1 bar" if n == 1 else fmt.tprintf("%d bars", n)
+	}
+	if model.meter_index(m, area.first) == model.meter_index(m, area.last - 1) {
+		bar := model.bar_ticks(b.meter)
+		if ticks % bar == 0 {
+			return "1 bar" if ticks == bar else fmt.tprintf("%d bars", ticks / bar)
+		}
+		if ticks % b.beat_ticks == 0 {
+			return(
+				"1 beat" if ticks == b.beat_ticks else fmt.tprintf("%d beats", ticks / b.beat_ticks) \
+			)
+		}
+	}
+	return fmt.tprintf("%d ticks", ticks)
 }

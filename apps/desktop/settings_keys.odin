@@ -199,15 +199,12 @@ settings_step_value :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	case .Velocity:
 		value += 1
 	case .Output:
-		st.devices = {}
-		st.first_output = clamp(st.first_output, max(0, next - OUTPUT_ROWS + 1), next)
+		rows_reveal(settings_list(e, {}, .Audio), next)
 		value -= 1
 	case .CaptureDevice:
-		st.devices = {}
-		st.capture.first = clamp(st.capture.first, max(0, next - CAPTURE_ROWS + 1), next)
+		rows_reveal(settings_list(e, {}, .Recording), next)
 	case .Input:
-		st.devices = {}
-		st.first_midi = clamp(st.first_midi, max(0, next - MIDI_ROWS + 1), next)
+		rows_reveal(settings_list(e, {}, .MIDI), next)
 		value -= 1
 	}
 	if current != next {settings_action(e, settings_option(cmd, value))}

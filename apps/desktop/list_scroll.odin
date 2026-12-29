@@ -6,9 +6,10 @@ import "core:math"
 // stream of subpixel movements has the same effect as a single larger one.
 List_Scroll :: struct {
 	offset, goal, origin:   f64,
+	painted:                f64, // last list position available for hit testing
 	duration, tangent:      f64,
 	started, precise_until: u64,
-	dragging:               bool,
+	dragging, has_paint:    bool,
 	grab:                   int,
 }
 

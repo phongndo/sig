@@ -109,7 +109,7 @@ palette_move :: proc(p: ^Palette, items: []Palette_Item, delta: int) {
 		return
 	}
 	p.browsing = false
-	if !sync_selection(p, items, matches[:count], visible) {return}
+	if !sync_selection(p, items, matches[:count], visible, reveal = false) {return}
 	for _ in 0 ..< abs(delta) {
 		idx := p.selected
 		for _ in 0 ..< count {
@@ -170,7 +170,7 @@ palette_draw :: proc(c: ^Canvas, p: ^Palette, items: []Palette_Item, a: ^Action)
 	// Hit-test the frame the user saw, even if a wheel animation would
 	// otherwise advance under the pointer before this press is dispatched.
 	if c.pressed && p.browsing && !p.viewport.dragging && over(c, lay.list) {
-		scroll_direct(&p.viewport, f64(p.drawn_y), count * PALETTE_ROW_H - lay.list.h)
+		scroll_direct(&p.viewport, p.viewport.painted, count * PALETTE_ROW_H - lay.list.h)
 	}
 	bar := palette_position(p, lay, count, s.GetTicks())
 	y := int(math.round(p.viewport.offset))
@@ -188,6 +188,9 @@ palette_draw :: proc(c: ^Canvas, p: ^Palette, items: []Palette_Item, a: ^Action)
 			item := items[matches[rank].index]
 			if item.enabled && a != nil {a^ = item.action}
 			if pointer || p.browsing && changed {
+				// Hover can target the exposed edge of a row. Never treat
+				// that as a keyboard request to reveal the entire row.
+				if pointer && partial != 0 {p.browsing = true}
 				if item.enabled {
 					p.selected, has_enabled = rank, true
 				} else if p.browsing {
@@ -353,17 +356,13 @@ palette_draw :: proc(c: ^Canvas, p: ^Palette, items: []Palette_Item, a: ^Action)
 @(private)
 clamp_scroll :: proc(p: ^Palette, count, visible: int) {
 	if count <= 0 || visible <= 0 {
-		p.scroll = 0
+		p.scroll, p.viewport = 0, {}
 		return
 	}
-	max_scroll := max(0, count - visible)
-	p.scroll = clamp(p.scroll, 0, max_scroll)
-	if p.selected < p.scroll {
-		p.scroll = p.selected
-	} else if p.selected >= p.scroll + visible {
-		p.scroll = p.selected - visible + 1
-	}
-	p.scroll = clamp(p.scroll, 0, max_scroll)
+	rows_reveal(
+		{{h = visible * PALETTE_ROW_H}, PALETTE_ROW_H, count, &p.scroll, &p.viewport},
+		p.selected,
+	)
 }
 
 @(private)
@@ -372,6 +371,7 @@ sync_selection :: proc(
 	items: []Palette_Item,
 	matches: []Palette_Match,
 	visible: int,
+	reveal := true,
 ) -> bool {
 	count := len(matches)
 	if count == 0 {
@@ -392,7 +392,7 @@ sync_selection :: proc(
 	// Typing a disabled command's exact name must never run a fuzzy match.
 	first := items[matches[0].index]
 	if !first.enabled && strings.equal_fold(strings.trim_space(palette_query(p)), first.title) {
-		p.selected, p.scroll = 0, 0
+		p.selected, p.scroll, p.viewport = 0, 0, {}
 		return false
 	}
 	if !items[matches[p.selected].index].enabled {
@@ -406,12 +406,12 @@ sync_selection :: proc(
 		}
 		if found < 0 {
 			p.selected = 0
-			p.scroll = 0
+			p.scroll, p.viewport = 0, {}
 			return false
 		}
 		p.selected = found
 	}
-	clamp_scroll(p, count, visible)
+	if reveal {clamp_scroll(p, count, visible)}
 	return true
 }
 

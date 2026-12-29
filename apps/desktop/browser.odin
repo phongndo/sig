@@ -211,12 +211,17 @@ browser_focus :: proc(e: ^Editor) {
 }
 
 @(private = "file")
-hear_library :: proc(e: ^Editor, row: int) {
+hear_library :: proc(e: ^Editor, row: int, reveal := true) {
 	b := &e.browser
 	if b.list == nil || b.list.count == 0 || b.rescan || b.job.list != nil {return}
-	b.library_scroll = {}
 	b.row = clamp(row, 0, b.list.count - 1)
-	b.first = clamp(b.first, max(0, b.row - max(1, b.rows) + 1), b.row)
+	if reveal {
+		if r := browser_dock_rows(e); r.v != nil {
+			rows_reveal(r, b.row)
+		} else {
+			b.first = clamp(b.first, max(0, b.row - max(1, b.rows) + 1), b.row)
+		}
+	}
 	b.generation += 1
 	b.audition, b.focused = true, true
 	browser_tick(e)
@@ -314,7 +319,7 @@ browser_action :: proc(e: ^Editor, a: Action) {
 	case .Refresh:
 		if b.job.list == nil {b.rescan = true; b.generation += 1; browser_tick(e)}
 	case .Hear:
-		hear_library(e, a.row)
+		hear_library(e, a.row, reveal = false)
 	case .Use:
 		use_sound(e)
 	}

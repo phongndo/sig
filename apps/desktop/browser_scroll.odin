@@ -26,11 +26,26 @@ rows_sync :: proc(r: List_Rows) {
 	if r.first^ != int(math.round(v.offset)) / r.step {
 		v^ = {}
 		scroll_direct(v, f64(clamp(r.first^, 0, r.count) * r.step), limit)
+		v.painted = v.offset
 	} else if v.goal > f64(limit) || v.offset > f64(limit) {
 		scroll_direct(v, v.offset, limit)
 	}
 	if limit == 0 {v^ = {}}
 	r.first^ = int(math.round(v.offset)) / r.step
+}
+
+// Keyboard navigation reveals just the clipped edge. Keep the exact
+// displayed fraction when the target is already fully in view.
+rows_reveal :: proc(r: List_Rows, target: int) {
+	if r.v == nil || target < 0 || target >= r.count {return}
+	// Read a supplied first row only on initial placement. A queued
+	// scroll can already have crossed a row since the last paint.
+	if !r.v.has_paint {rows_sync(r)}
+	top := target * r.step
+	y := clamp(r.v.painted, f64(top + r.step - max(r.step, r.view.h)), f64(top))
+	scroll_direct(r.v, y, rows_limit(r))
+	r.v.painted, r.v.precise_until = r.v.offset, 0
+	r.first^ = int(math.round(r.v.offset)) / r.step
 }
 
 rows_wheel :: proc(c: ^Canvas, r: List_Rows, dy: f64, now: u64) -> bool {
@@ -67,12 +82,14 @@ Rows_Paint :: struct {
 // rectangles, including inside the already translated Sounds dock.
 rows_begin :: proc(c: ^Canvas, r: List_Rows) -> Rows_Paint {
 	rows_sync(r)
-	// Press the row that was drawn, even during an eased wheel step.
-	if c.pressed && over(c, r.view) {
-		scroll_direct(r.v, r.v.offset, rows_limit(r))
+	// Precise motion or a second detent may have advanced offset since
+	// the last paint in the same event batch as this button press.
+	if c.pressed && !r.v.dragging && r.v.has_paint && over(c, r.view) {
+		scroll_direct(r.v, r.v.painted, rows_limit(r))
 	} else {
 		scroll_advance(r.v, s.GetTicks())
 	}
+	r.v.painted, r.v.has_paint = r.v.offset, true
 	offset := int(math.round(r.v.offset))
 	r.first^ = offset / r.step
 	view := r.view

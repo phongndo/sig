@@ -3,7 +3,10 @@ package main
 import lib "../../src/library"
 import "../../src/midiin"
 import "../../src/model"
+import "core:fmt"
+import vm "core:mem/virtual"
 import "core:testing"
+import "core:time"
 import s "vendor:sdl3"
 import ttf "vendor:sdl3/ttf"
 
@@ -59,8 +62,16 @@ list_viewports :: proc(t: ^testing.T) {
 	c: Canvas
 	defer close_canvas(&c)
 	if !testing.expect(t, open_canvas(&c, true)) {return}
-	for scale in 1 ..= 2 {
-		if !testing.expect(t, configure_snapshot(&c, 1060, 680, scale)) {return}
+	for scale in ([3]f32{1, 1.25, 2}) {
+		if !testing.expect(t, configure_snapshot(&c, 1060, 680, 1 if scale == 1 else 2)) {return}
+		// A 2x target also has room for fractional display geometry.
+		if scale != c.scale {
+			c.scale = scale
+			sizes := SIZES
+			for font, i in c.fonts {
+				if font != nil {testing.expect(t, ttf.SetFontSize(font, f32(sizes[i]) * scale))}
+			}
+		}
 		samples: [30]model.Sample
 		entries: [30]lib.Entry
 		matches: [30]int
@@ -111,10 +122,37 @@ list_viewports :: proc(t: ^testing.T) {
 			testing.expect(t, !s.RenderViewportSet(c.renderer) && !s.RenderClipEnabled(c.renderer))
 			if surf := s.RenderReadPixels(c.renderer, nil); testing.expect(t, surf != nil) {
 				defer s.DestroySurface(surf)
-				x := i32(scale * (dock.x + 1))
-				footer := i32(scale * (dock.y + dock.h - 32))
+				px, _ := px_span(dock.x, 1, scale)
+				py, _ := px_span(dock.y, 1, scale)
+				line, height := px_span(dock.h - 32, 1, scale)
+				x, footer := i32(px) + 1, i32(py + line)
 				testing.expect(t, pixel_matches(surf, x, footer, c.theme.line))
-				testing.expect(t, pixel_matches(surf, x, footer + 1 + i32(scale), c.theme.bg))
+				testing.expect(t, pixel_matches(surf, x, footer + i32(height), c.theme.bg))
+			}
+			// The queue may contain a coast event immediately followed by a
+			// button press. The user saw row zero at this pointer position.
+			at := r.v.offset
+			wheel.integer_y, wheel.y = SCROLL_BEGAN, -0.25
+			navigation_wheel(&c, &e, wheel, {}, .Contact)
+			wheel.y = -2.4
+			navigation_wheel(&c, &e, wheel, {}, .Momentum)
+			testing.expect(t, r.v.offset > at + SOUND_HEIGHT && r.v.goal == r.v.offset)
+			c.wheel, c.pressed, a = {}, true, {}
+			v = enter_panel(&c, .Sounds, dock, true)
+			draw_sounds(&c, &e, &a)
+			leave_panel(&c, v, true)
+			testing.expect(t, a.row == 0 && a.op == (.BrowserAction if shared else .Preview))
+			testing.expect(t, r.v.offset == at && r.v.goal == at)
+			if shared {
+				// A click on a visible fragment keeps it under the pointer.
+				// A keyboard return to the same row reveals it completely.
+				e.browser.dir = "synthetic"
+				browser_action(&e, a)
+				testing.expect(t, e.browser.focused && r.v.offset == at)
+				browser_key(&e, {key = s.K_DOWN})
+				testing.expect(t, e.browser.row == 1 && r.v.offset == at)
+				browser_key(&e, {key = s.K_UP})
+				testing.expect(t, e.browser.row == 0 && r.v.offset == 0)
 			}
 			bar := rows_bar(r)
 			c.mx, c.my = bar.thumb.x + 1, bar.thumb.y + 1
@@ -139,6 +177,18 @@ list_viewports :: proc(t: ^testing.T) {
 		draw_shortcuts(&c, &e, b, &a)
 		panel := &e.shortcuts.panel
 		testing.expect(t, panel.selected == 0 && panel.browsing && r.v.offset > 0)
+		// Selecting an interior row and moving by one key should leave
+		// the exposed fraction of the first row exactly where it was.
+		at := r.v.offset
+		c.my = r.view.y + r.step + 1
+		c.pressed, a = true, {}
+		draw_shortcuts(&c, &e, b, &a)
+		testing.expect(t, a.op == .ShortcutAction && a.row == 1)
+		shortcut_panel_action(&e, a)
+		c.pressed = false
+		shortcut_panel_key(&e, {key = s.K_DOWN})
+		draw_shortcuts(&c, &e, b, &a)
+		testing.expect(t, panel.selected == 2 && r.v.offset == at)
 		c.my = r.view.y - 1
 		a = {}
 		draw_shortcuts(&c, &e, b, &a)
@@ -163,9 +213,106 @@ list_viewports :: proc(t: ^testing.T) {
 		a = {}
 		settings_midi(&c, &e, b, &a)
 		testing.expect(t, a == settings_option(.Input, -1))
+		// Repeated mouse detents can also advance between the displayed
+		// frame and a press. The disconnected row must stay under it.
+		at = r.v.offset
+		settings_wheel(&c, &e, -1, 800)
+		settings_wheel(&c, &e, -1, 890)
+		testing.expect(t, r.v.offset > 28 && lists_animating(&e))
+		c.pressed, a = true, {}
+		settings_midi(&c, &e, b, &a)
+		testing.expect(
+			t,
+			a == settings_option(.Input, -1) && r.v.offset == at && !lists_animating(&e),
+		)
+		c.pressed = false
+		e.settings.focus = {.Input, 0}
+		devices[0].name = "First"
+		settings_step_value(&e, {key = s.K_RIGHT})
+		testing.expect(t, r.v.offset == at)
+		settings_step_value(&e, {key = s.K_HOME})
+		testing.expect(t, r.v.offset == 0)
 		c.my = r.view.y + r.view.h
 		a = {}
 		settings_midi(&c, &e, b, &a)
 		testing.expect(t, a.op == .None && !s.RenderViewportSet(c.renderer))
+	}
+	when #config(SIG_FRAME_BENCH, false) {benchmark_list_motion(t, &c)}
+}
+
+// Time just the wheel route and panel draw into an SDL software target.
+// No sample scans, device enumeration, window server or display sync.
+@(private)
+benchmark_list_motion :: proc(t: ^testing.T, c: ^Canvas) {
+	entries := make([]lib.Entry, 1000, context.temp_allocator)
+	matches := make([]int, len(entries), context.temp_allocator)
+	for &entry, i in entries {
+		entry.path = fmt.tprintf("Drums/Studio kit %04d.wav", i)
+		matches[i] = i
+	}
+	list := Sound_List {
+		catalog = {entries = entries},
+		matches = matches,
+		count = len(matches),
+	}
+	e := new(Editor)
+	defer free(e)
+	e.current = &Snapshot{project = &model.Project{}}
+	g := &e.space.geometry
+	g.visible[.Sounds] = true
+	g.panel_rects[.Sounds] = {91, 120, 305, 471}
+	g.group_count = 1
+	g.groups[0].active, g.groups[0].rect = .Sounds, g.panel_rects[.Sounds]
+	dock := panel_bounds(.Sounds, g.panel_rects[.Sounds])
+	scratch: vm.Arena
+	defer vm.arena_destroy(&scratch)
+	context.temp_allocator = vm.arena_allocator(&scratch)
+	for scale in 1 ..= 2 {
+		if !testing.expect(t, configure_snapshot(c, 1060, 680, scale)) {return}
+		for shortcuts in ([2]bool{false, true}) {
+			c.wheel = {}
+			e.settings.active = shortcuts
+			e.browser = {
+				library = true,
+				list    = &list,
+			}
+			r := browser_dock_rows(e)
+			area := settings_area(c)
+			a: Action
+			if shortcuts {
+				settings_page(e, .Shortcuts)
+				shortcut_panel_reset(e)
+				draw_shortcuts(c, e, area, &a)
+				r = settings_rows(e, area)
+			}
+			ev := s.MouseWheelEvent {
+				mouse_x = f32(r.view.x + 25),
+				mouse_y = f32(r.view.y + 15),
+			}
+			samples: [240]i64
+			for i in -20 ..< len(samples) {
+				free_all(context.temp_allocator)
+				j := (i + 20) % 60
+				ev.y = -0.85 if j < 30 else 0.85
+				ev.integer_y = SCROLL_BEGAN if j % 30 == 0 else SCROLL_CHANGED
+				start := time.tick_now()
+				navigation_wheel(c, e, ev, {}, .Contact)
+				if shortcuts {
+					draw_shortcuts(c, e, area, &a)
+				} else {
+					v := enter_panel(c, .Sounds, dock, true)
+					draw_sounds(c, e, &a)
+					leave_panel(c, v, true)
+				}
+				s.FlushRenderer(c.renderer)
+				if i >= 0 {samples[i] = time.duration_nanoseconds(time.tick_since(start))}
+				if i == -1 && !testing.expect(t, r.v.offset > 169 && !lists_animating(e)) {return}
+			}
+			name := "Shortcuts" if shortcuts else "Library"
+			percentiles(
+				fmt.tprintf("Software list %s %d rows @%dx", name, r.count, scale),
+				samples[:],
+			)
+		}
 	}
 }

@@ -16,13 +16,12 @@ palette_position :: proc(p: ^Palette, lay: Palette_Layout, count: int, now: u64)
 	height := count * PALETTE_ROW_H
 	limit := max(0, height - lay.list.h)
 	v := &p.viewport
-	if !p.browsing {
-		scroll_direct(v, f64(p.scroll * PALETTE_ROW_H), limit)
-	} else {
+	if p.browsing {
 		scroll_advance(v, now)
 		if v.goal > f64(limit) || v.offset > f64(limit) {scroll_direct(v, v.offset, limit)}
 		p.scroll = int(math.round(v.offset)) / PALETTE_ROW_H
 	}
+	v.painted, v.has_paint = v.offset, true
 	return scroll_bar(lay.list, height, v.offset)
 }
 
@@ -59,7 +58,7 @@ palette_jump :: proc(
 	for d in ([2]int{dir, -dir}) {
 		for i := clamp(start, 0, len(matches) - 1); i >= 0 && i < len(matches); i += d {
 			if items[matches[i].index].enabled {
-				p.selected, p.browsing, p.viewport = i, false, {}
+				p.selected, p.browsing = i, false
 				clamp_scroll(p, len(matches), visible)
 				return
 			}

@@ -71,7 +71,7 @@ shortcut_panel_move :: proc(e: ^Editor, direction: int) {
 	if p.binding {return}
 	_, n := shortcut_matches(e)
 	p.feedback_n = 0
-	p.browsing, p.viewport = false, {}
+	p.browsing = false
 	p.selected = clamp(p.selected - direction, 0, max(0, n - 1))
 }
 
@@ -81,7 +81,7 @@ shortcut_panel_action :: proc(e: ^Editor, a: Action) {
 	if op == .Cancel {shortcut_panel_blur(e); return}
 	if p.binding {return}
 	p.feedback_n = 0
-	p.browsing, p.viewport = false, {}
+	p.browsing = op == .Select
 	switch op {
 	case .Select:
 		p.selected = a.row
@@ -119,7 +119,7 @@ shortcut_panel_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 	case s.K_RETURN, s.K_KP_ENTER:
 		matches, n := shortcut_matches(e)
 		if !event.repeat && n > 0 {
-			p.browsing, p.viewport = false, {}
+			p.browsing = false
 			start_binding(p, matches[clamp(p.selected, 0, n - 1)].index)
 		}
 	}
@@ -135,7 +135,7 @@ draw_shortcuts :: proc(c: ^Canvas, e: ^Editor, b: Box, a: ^Action) {
 	r := settings_list(e, b, .Shortcuts)
 	p.visible = r.view.h / r.step
 	p.selected = clamp(p.selected, 0, max(0, n - 1))
-	if !p.browsing {clamp_scroll(p, n, p.visible)}
+	if !p.browsing {rows_reveal(r, p.selected)}
 	x, w := b.x, b.w
 	right := x + w
 	top := b.y

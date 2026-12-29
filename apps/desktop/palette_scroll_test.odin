@@ -61,9 +61,20 @@ palette_partial_rows_capture_and_keyboard :: proc(t: ^testing.T) {
 	palette_draw(&c, &p, items[:], &a)
 	testing.expect(t, p.drawn_y > 2 && p.drawn_y < PALETTE_ROW_H && p.scroll == 0)
 	testing.expect(t, p.selected == 1 && a.row == 1)
+	// Taking keyboard control in the middle keeps partial rows and
+	// leaves a stationary pointer out of selection until it moves.
+	at := p.viewport.offset
+	// This unpainted packet crosses a row before the key arrives.
+	palette_wheel(&c, &p, -4.5, 60)
+	testing.expect(t, p.viewport.offset > at + PALETTE_ROW_H)
+	palette_move(&p, items[:], 1)
+	palette_draw(&c, &p, items[:], &a)
+	testing.expect(t, p.selected == 2 && a.row == 1 && p.viewport.offset == at)
 	// Bottom partial row belongs to the list, the footer does not.
 	c.my = list.y + list.h - 1
 	palette_draw(&c, &p, items[:], &a)
+	palette_draw(&c, &p, items[:], &a)
+	testing.expect(t, p.selected == 10 && p.viewport.offset == at)
 	testing.expect_value(t, a.row, 10)
 	c.my += 1
 	palette_draw(&c, &p, items[:], &a)

@@ -377,6 +377,12 @@ def smoke_in(root, launcher, cli, editor, env, fixtures=None, version=None):
     saved = invoke(cli, "settings", "show", "--json")["settings"]
     if saved["audio_output"] != "@offline" or saved["buffer_frames"] != 128:
         raise SystemExit("Settings did not survive a process restart")
+    # A second transaction must replace the existing manifest while the
+    # directory is locked, preserving the previous unrelated field.
+    invoke(cli, "settings", "set", "buffer_frames", "256", "--json")
+    saved = invoke(cli, "settings", "show", "--json")["settings"]
+    if saved["audio_output"] != "@offline" or saved["buffer_frames"] != 256:
+        raise SystemExit("Replacing existing settings did not preserve the offline output")
     source = invoke(cli, "config", "example", "--json")
     (root / "Workspace.lua").write_text(source["source"], encoding="utf-8", newline="")
     configured = invoke(cli, "config", "install", "Workspace.lua", "--json")

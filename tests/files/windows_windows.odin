@@ -382,6 +382,12 @@ windows_unicode_streaming_publish_replace_and_no_overwrite :: proc(t: ^testing.T
 	testing.expect_value(t, r_err2, "")
 	testing.expect_value(t, string(got2), "replaced")
 
+	// Both rename classes must leave the original writer lock intact.
+	other, conflict := files.acquire(uni_dir)
+	testing.expect_value(t, conflict, "busy")
+	testing.expect_value(t, other, files.INVALID)
+	files.close(other)
+
 	// Single-char filename exercises minimum FILE_RENAME_INFORMATION buffer size.
 	testing.expect_value(t, files.publish_leaf(fd, "a", transmute([]byte)string("ok"), false), "")
 	got_a, a_err := files.read_leaf(fd, "a", 16)

@@ -1142,6 +1142,30 @@ create_temp_at :: proc(dir: Directory, buf: ^[28]byte) -> (win32.HANDLE, bool) {
 }
 
 @(private = "file")
+rename_sibling :: proc(
+	set_info: Nt_Set_Information_File_Proc,
+	h: win32.HANDLE,
+	dir: Directory,
+	info: ^FILE_RENAME_INFORMATION,
+	size: win32.ULONG,
+	kind: win32.FILE_INFORMATION_CLASS,
+) -> win32.NTSTATUS {
+	// Both names live in the same directory. With a validated single leaf,
+	// a null root means the open file's own parent. Supplying a directory
+	// here can make Windows reopen it for write and hit our own writer lock.
+	info.root_directory = nil
+	iosb: win32.IO_STATUS_BLOCK
+	status := set_info(h, &iosb, info, size, kind)
+	if u32(status) == STATUS_OBJECT_PATH_SYNTAX_BAD {
+		// Wine 11 requires an explicit base for a relative name.
+		info.root_directory = dir_handle(dir)
+		iosb = {}
+		status = set_info(h, &iosb, info, size, kind)
+	}
+	return status
+}
+
+@(private = "file")
 rename_handle_relative :: proc(
 	h: win32.HANDLE,
 	dir: Directory,
@@ -1153,42 +1177,30 @@ rename_handle_relative :: proc(
 		return false
 	}
 
-	HEADER_BYTES :: int(offset_of(FILE_RENAME_INFORMATION, file_name))
 	name_bytes := len(leaf) * size_of(u16)
-	total_bytes := max(size_of(FILE_RENAME_INFORMATION), HEADER_BYTES + name_bytes)
+	total_bytes := size_of(FILE_RENAME_INFORMATION) + name_bytes
 	words := (total_bytes + size_of(u64) - 1) / size_of(u64)
 	buf := make([]u64, words, context.allocator)
 	defer delete(buf)
 
 	info := (^FILE_RENAME_INFORMATION)(raw_data(buf))
-	info.root_directory = dir_handle(dir)
 	info.file_name_length = win32.ULONG(name_bytes)
 	dst := ([^]win32.WCHAR)(&info.file_name[0])[:len(leaf)]
 	copy(dst, leaf)
 
-	iosb: win32.IO_STATUS_BLOCK
+	size := win32.ULONG(total_bytes)
 	if replace {
 		info.flags = FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS
-		status := set_info(h, &iosb, info, win32.ULONG(total_bytes), .FileRenameInformationEx)
-		if nt_success(status) {
-			return true
-		}
+		status := rename_sibling(set_info, h, dir, info, size, .FileRenameInformationEx)
 		switch u32(status) {
 		case STATUS_INVALID_PARAMETER, STATUS_INVALID_INFO_CLASS, STATUS_NOT_SUPPORTED:
-			// Fallback to classic descriptor-relative FileRenameInformation on
-			// filesystems or older Windows builds lacking FileRenameInformationEx.
-			info.flags = 1
-			iosb = {}
-			status = set_info(h, &iosb, info, win32.ULONG(total_bytes), .FileRenameInformation)
-			return nt_success(status)
+		// Classic replacement on older Windows builds and file systems.
 		case:
-			return false
+			return nt_success(status)
 		}
 	}
-
-	info.flags = 0
-	status := set_info(h, &iosb, info, win32.ULONG(total_bytes), .FileRenameInformation)
-	return nt_success(status)
+	info.flags = FILE_RENAME_REPLACE_IF_EXISTS if replace else 0
+	return nt_success(rename_sibling(set_info, h, dir, info, size, .FileRenameInformation))
 }
 
 @(private = "file")

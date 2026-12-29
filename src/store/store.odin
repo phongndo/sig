@@ -66,9 +66,15 @@ load :: proc(
 	}
 	// Restore the seek index once per independent snapshot. No derived
 	// value from an external document participates in clock arithmetic.
+	if !model.index_meters(
+		model.meter_map(&disk.project),
+	) {return nil, "invalid project meter map"}
 	if !model.index_tempos(model.clock(&disk.project)) {return nil, "invalid project tempo map"}
 	for stack in ([2][]Disk_Snapshot{disk.undo, disk.redo}) {
 		for &snap in stack {
+			if !model.index_meters(
+				model.meter_map(&snap.project),
+			) {return nil, "invalid history meter map"}
 			if !model.index_tempos(
 				model.clock(&snap.project),
 			) {return nil, "invalid history tempo map"}

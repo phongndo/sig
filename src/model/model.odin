@@ -17,6 +17,7 @@ Project :: struct {
 	blends:         []Blend,
 	prints:         []Channel_Print `json:",omitempty"`,
 	tempo_points:   []Tempo_Point `json:",omitempty"`,
+	meter_points:   []Meter_Point `json:",omitempty"`,
 }
 
 Track :: struct {

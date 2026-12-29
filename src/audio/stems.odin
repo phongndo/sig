@@ -249,6 +249,8 @@ stems :: proc(
 			tempo_milli  = plan.tempo_milli,
 			tempo_points = plan.tempo_points,
 			tempo_id     = plan.tempo_id,
+			meter_points = plan.meter_points,
+			meter_id     = plan.meter_id,
 			beat_ticks   = plan.beat_ticks,
 			bar_ticks    = plan.bar_ticks,
 			frames       = plan.frames,

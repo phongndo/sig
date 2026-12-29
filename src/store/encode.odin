@@ -12,10 +12,10 @@ import "core:io"
 MAX_ENCODE_BYTES :: 16 << 20
 MAX_ENCODE_CONTAINERS :: 140_000
 
-#assert(session.SCHEMA == 17)
+#assert(session.SCHEMA == 18)
 #assert(intrinsics.type_struct_field_count(Disk_State) == 7)
 #assert(intrinsics.type_struct_field_count(Disk_Snapshot) == 4)
-#assert(intrinsics.type_struct_field_count(model.Project) == 16)
+#assert(intrinsics.type_struct_field_count(model.Project) == 17)
 #assert(intrinsics.type_struct_field_count(model.Tempo_Point) == 3)
 #assert(intrinsics.type_struct_field_count(model.Channel_Print) == 7)
 #assert(intrinsics.type_struct_field_count(model.Blend) == 5)
@@ -84,6 +84,12 @@ add_clamped :: proc(acc: ^int, delta: int) {
 preflight_project :: proc(p: ^model.Project, containers, min_bytes, est: ^int) -> bool {
 	// Every head and snapshot has a project object, eleven arrays and a meter object.
 	if !add_cap(containers, 13, MAX_ENCODE_CONTAINERS) {return false}
+	if len(p.meter_points) > 0 {
+		n := len(p.meter_points)
+		if n > model.MAX_METER_POINTS ||
+		   !add_cap(containers, n + 1, MAX_ENCODE_CONTAINERS) {return false}
+		add_clamped(est, 18 + n * 56)
+	}
 	if len(p.tempo_points) > 0 {
 		n := len(p.tempo_points)
 		if n > model.MAX_TEMPO_POINTS || !add_cap(containers, n + 1, MAX_ENCODE_CONTAINERS) {
@@ -455,6 +461,20 @@ write_project :: proc(e: ^Encoder, p: ^model.Project) {
 			write_int(e, point.tick)
 			write_raw(e, `,"tempo_milli":`)
 			write_int(e, point.tempo_milli)
+			write_raw(e, "}")
+		}
+		write_raw(e, "]")
+	}
+	if len(p.meter_points) > 0 {
+		write_raw(e, `,"meter_points":[`)
+		for point, i in p.meter_points {
+			if i > 0 {write_raw(e, ",")}
+			write_raw(e, `{"tick":`)
+			write_int(e, point.tick)
+			write_raw(e, `,"numerator":`)
+			write_int(e, point.numerator)
+			write_raw(e, `,"denominator":`)
+			write_int(e, point.denominator)
 			write_raw(e, "}")
 		}
 		write_raw(e, "]")

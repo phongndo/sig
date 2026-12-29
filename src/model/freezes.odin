@@ -109,6 +109,15 @@ freeze_text :: proc(h: ^sha2.Context_256, text: string) {
 // remains byte-for-byte identical to the original constant-tempo one.
 @(private)
 freeze_tempos :: proc(h: ^sha2.Context_256, p: ^Project) {
+	if len(p.meter_points) != 0 {
+		freeze_text(h, "Sig meter points v1")
+		freeze_word(h, len(p.meter_points))
+		for pt in p.meter_points {
+			freeze_word(h, pt.tick)
+			freeze_word(h, pt.numerator)
+			freeze_word(h, pt.denominator)
+		}
+	}
 	if len(p.tempo_points) == 0 {return}
 	freeze_text(h, "Sig tempo points v1")
 	freeze_word(h, len(p.tempo_points))
@@ -162,6 +171,7 @@ freeze_digest :: proc(p: ^Project, track, sample: string) -> (Freeze_Digest, str
 	if p == nil || len(p.patterns) > MAX_ITEMS || len(p.clips) > MAX_CLIPS {
 		return {}, "invalid freeze project"
 	}
+	if !valid_meters(meter_map(p)) {return {}, "invalid meter map"}
 	if len(p.tempo_points) > 0 && !valid_clock(clock(p)) {return {}, "invalid tempo map"}
 	ti := index(p.tracks, track)
 	if ti < 0 {return {}, "unknown frozen lane track"}

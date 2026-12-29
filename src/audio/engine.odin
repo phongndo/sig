@@ -30,6 +30,8 @@ Plan :: struct {
 	prints:                                    [METER_TRACKS]Print_Status,
 	tempo_points:                              []Tempo_Point,
 	tempo_id:                                  u64,
+	meter_points:                              []Meter_Point,
+	meter_id:                                  u64,
 	beat_ticks, bar_ticks:                     int,
 	rate, tempo_milli, frames, length, voices: int,
 	lanes:                                     [MAX_VOICES][]Event,

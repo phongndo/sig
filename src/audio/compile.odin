@@ -108,7 +108,7 @@ compile_plan :: proc(
 	defer if result == nil {release_assets(lease)}
 	if p == nil {return nil, "missing project"}
 	if feed != nil && (input < 0 || input >= len(p.tracks)) {return nil, "invalid return track"}
-	if !model.valid_meter(model.resolved_meter(p.meter)) {return nil, "invalid time signature"}
+	if !model.valid_meters(model.meter_map(p)) {return nil, "invalid time signature"}
 	if len(p.samples) > model.MAX_ITEMS {return nil, "too many samples"}
 	tempo := model.clock(p)
 	if !model.valid_clock(tempo) || model.frame(0, tempo, rate) < 0 {
@@ -511,6 +511,10 @@ compile_plan :: proc(
 		plan.tempo_points = slice.clone(tempo.points)
 		plan.tempo_id = tempo_id(tempo)
 	}
+	if len(p.meter_points) > 0 {
+		plan.meter_points = slice.clone(p.meter_points)
+		plan.meter_id = meter_id(model.meter_map(p))
+	}
 	plan.beat_ticks, plan.bar_ticks = model.beat_ticks(p.meter), model.bar_ticks(p.meter)
 	plan.length, plan.frames = length, length
 	lanes := make([]int, len(events), temp)
@@ -522,6 +526,8 @@ compile_plan :: proc(
 			tempo_milli  = p.tempo_milli,
 			tempo_points = plan.tempo_points,
 			tempo_id     = plan.tempo_id,
+			meter_points = plan.meter_points,
+			meter_id     = plan.meter_id,
 			tracks       = plan.tracks,
 			beat_ticks   = plan.beat_ticks,
 			bar_ticks    = plan.bar_ticks,

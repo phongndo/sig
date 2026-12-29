@@ -55,7 +55,7 @@ index_unique :: proc(items: []$T, seen: ^map[string]bool) -> bool {
 
 validate :: proc(p: ^Project) -> string {
 	if !valid_name(p.name) {return "invalid project name"}
-	if !valid_meter(resolved_meter(p.meter)) {return "invalid time signature"}
+	if !valid_meters(meter_map(p)) {return "invalid time signature"}
 	if p.tempo_milli < 20000 ||
 	   p.tempo_milli > 400000 {return "tempo must be 20000..400000 milli-BPM"}
 	if !valid_clock(clock(p)) {return "invalid or unindexed tempo map"}

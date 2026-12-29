@@ -192,7 +192,7 @@ def durations():
             run(*target, "redo")
             migrated = json.loads(path.read_bytes())
             assert (
-                migrated["schema"] == 17
+                migrated["schema"] == 18
                 and migrated["project"]["routes"] == []
                 and head()["duration"] == 0
             )

@@ -12,7 +12,7 @@ import "core:reflect"
 // allocating arrays. Intersect the versions allowed by each object so
 // schema may appear anywhere and a mixed head/history cannot pass.
 manifest :: proc(data: []byte) -> bool {
-	#assert(session.SCHEMA == 17)
+	#assert(session.SCHEMA == 18)
 	if !wire.safe(data) {return false}
 	t := json.make_tokenizer(string(data), .JSON, true)
 	ms := Manifest_State {
@@ -55,6 +55,7 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 		// Reject oversized envelopes before the general decoder allocates
 		// point arrays. A project owns its own budget, including in history.
 		for count := 1;; count += 1 {
+			if elem == model.Meter_Point && count > model.MAX_METER_POINTS {return false}
 			if elem == model.Tempo_Point && count > model.MAX_TEMPO_POINTS {return false}
 			if elem == model.Channel_Print && count > model.MAX_PRINTS {return false}
 			if elem == model.Blend && count > model.MAX_BLENDS {return false}
@@ -135,6 +136,8 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 					ms.schema = 16
 				case "17":
 					ms.schema = 17
+				case "18":
+					ms.schema = 18
 				case:
 					return false
 				}
@@ -159,19 +162,19 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 		}
 	}
 	all := (u64(1) << uint(count)) - 1
-	if id == model.Tempo_Point {
-		// Only the input tuple is serialized. Never accept a derived time.
+	if id == model.Tempo_Point || id == model.Meter_Point {
+		// Never accept a derived seek index from a file.
 		for name, i in names {
-			if name == "elapsed" {all &~= u64(1) << uint(i)}
+			if name == "elapsed" || name == "bar" {all &~= u64(1) << uint(i)}
 		}
 		return seen == all
 	}
 	if id == model.Project {
 		// A declared optional array, even empty, needs its feature version.
 		for name, i in names {
-			if name != "prints" && name != "tempo_points" {continue}
+			if name != "prints" && name != "tempo_points" && name != "meter_points" {continue}
 			bit := u64(1) << uint(i)
-			since := 17 if name == "tempo_points" else 16
+			since := 18 if name == "meter_points" else 17 if name == "tempo_points" else 16
 			if seen & bit != 0 {ms.oldest = max(ms.oldest, since)}
 			seen &~= bit
 			all &~= bit

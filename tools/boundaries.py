@@ -137,6 +137,7 @@ hot = (
     + playback[playback.index("transport_consume :: proc") : playback.index("start_device :: proc")]
 )
 hot += Path("src/model/clock.odin").read_text()
+hot += Path("src/model/meters.odin").read_text()
 plugin_tempo = Path("src/pluginhost/tempo.odin").read_text()
 hot += plugin_tempo[plugin_tempo.index("tempo_span :: proc") :]
 hot += Path("apps/desktop/click.odin").read_text()

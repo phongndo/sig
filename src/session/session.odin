@@ -6,7 +6,7 @@ import "../model"
 import "core:fmt"
 import "core:slice"
 
-SCHEMA :: 17
+SCHEMA :: 18
 MAX_HISTORY :: 16
 MAX_COMMANDS :: 4096
 MAX_NOTE_SCANS :: 8 * model.MAX_NOTES
@@ -253,6 +253,9 @@ Command :: union {
 	Tempo_Remove,
 	Tempo_Import,
 	Meter,
+	Meter_Set,
+	Meter_Remove,
+	Meter_Import,
 	Import,
 	Lane_Freeze,
 	Lane_Bypass,
@@ -336,7 +339,8 @@ Lane :: struct {
 Draft :: struct {
 	tempo:                model.Clock,
 	tempo_edit:           [dynamic]model.Tempo_Point,
-	meter:                model.Meter,
+	meters:               model.Meter_Map,
+	meter_edit:           [dynamic]model.Meter_Point,
 	tracks:               [dynamic]model.Track,
 	patterns:             [dynamic]model.Pattern,
 	clips:                [dynamic]model.Clip,
@@ -388,7 +392,7 @@ apply :: proc(
 	p := s.project
 	d := Draft {
 		tempo          = model.clock(&p),
-		meter          = model.resolved_meter(p.meter),
+		meters         = model.meter_map(&p),
 		tracks         = slice.clone_to_dynamic(p.tracks),
 		patterns       = slice.clone_to_dynamic(p.patterns),
 		clips          = slice.clone_to_dynamic(p.clips),
@@ -455,13 +459,14 @@ apply :: proc(
 		d.routes[:],
 		d.effects[:],
 		regions,
-		d.meter,
+		d.meters.base,
 		d.automation[:],
 		d.plugin_presets[:],
 		d.freezes[:],
 		d.blends[:],
 		d.prints[:],
 		d.tempo.points,
+		d.meters.points,
 	}
 	// Dropping a lane's last placement cannot strand an unselectable
 	// print. Compact only the draft, once after all moves and inserts.
@@ -510,13 +515,14 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 	if cmd == nil {return "empty edit"}
 	switch c in cmd {
 	case Meter:
-		meter := model.Meter{c.numerator, c.denominator}
-		if !model.valid_meter(meter) {
-			return(
-				"meter needs 1..16 beats of 1/2, 1/4, 1/8 or 1/16, up to 64 sixteenth notes per bar" \
-			)
-		}
-		d.meter = meter
+		return change_meter(d, 0, {c.numerator, c.denominator}, false)
+	case Meter_Set:
+		if c.tick == 0 {return "use project.meter at the song start"}
+		return change_meter(d, c.tick, {c.numerator, c.denominator}, false)
+	case Meter_Remove:
+		return change_meter(d, c.tick, {}, true)
+	case Meter_Import:
+		return replace_meters(d, c)
 	case Tempo:
 		return change_tempo(d, 0, c.tempo_milli, false)
 	case Tempo_Import:
@@ -595,7 +601,7 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 	case Parameter_Set:
 		return edit_parameter_set(d, c)
 	case Pattern_Create:
-		bar := model.bar_ticks(d.meter)
+		bar := model.bar_ticks(d.meters.base)
 		if bar <= 0 || c.bars < 1 || c.bars > model.MAX_TICK / bar {return "invalid bar count"}
 		return new_pattern(d, c.id, c.name, c.bars * bar)
 	case Pattern_Clone:

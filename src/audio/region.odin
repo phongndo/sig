@@ -3,10 +3,35 @@ package audio
 import "../model"
 
 Tempo_Point :: model.Tempo_Point
+Meter_Point :: model.Meter_Point
 
 // Borrow only from a retained plan. Clock reads never visit the editor's document.
 clock :: #force_inline proc "contextless" (plan: ^Plan) -> model.Clock {
 	return {plan.tempo_milli, plan.tempo_points}
+}
+
+meter_map :: proc "contextless" (plan: ^Plan) -> model.Meter_Map {
+	base := model.Meter{4, 4}
+	if plan != nil && plan.beat_ticks > 0 && plan.bar_ticks >= plan.beat_ticks {
+		base = {plan.bar_ticks / plan.beat_ticks, 4 * model.PPQ / plan.beat_ticks}
+	}
+	if plan == nil {return {base, nil}}
+	return {base, plan.meter_points}
+}
+
+@(private)
+clock_tag :: proc(h: u64, value: int) -> u64 {
+	v := h
+	for i in 0 ..< 4 {v = (v ~ u64(u8(value >> u32(8 * i)))) * 1099511628211}
+	return v
+}
+
+meter_id :: proc(m: model.Meter_Map) -> u64 {
+	if len(m.points) == 0 {return 0}
+	base := model.resolved_meter(m.base)
+	id := clock_tag(clock_tag(14695981039346656037, base.numerator), base.denominator)
+	for p in m.points {id = clock_tag(clock_tag(clock_tag(id, p.tick), p.numerator), p.denominator)}
+	return max(id, 1)
 }
 
 // Local queue tag for retrospective MIDI capture, never a file identity
@@ -14,13 +39,8 @@ clock :: #force_inline proc "contextless" (plan: ^Plan) -> model.Clock {
 // excluding the derived fixed-point prefix and any address or padding.
 tempo_id :: proc(c: model.Clock) -> u64 {
 	if len(c.points) == 0 {return 0}
-	add :: proc(h: u64, value: int) -> u64 {
-		v := h
-		for i in 0 ..< 4 {v = (v ~ u64(u8(value >> u32(8 * i)))) * 1099511628211}
-		return v
-	}
-	id := add(14695981039346656037, c.base_milli)
-	for point in c.points {id = add(add(id, point.tick), point.tempo_milli)}
+	id := clock_tag(14695981039346656037, c.base_milli)
+	for point in c.points {id = clock_tag(clock_tag(id, point.tick), point.tempo_milli)}
 	return max(id, 1)
 }
 

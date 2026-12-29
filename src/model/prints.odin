@@ -149,6 +149,7 @@ print_source :: proc(p: ^Project, track, preset: string) -> (Print_Source, strin
 	   len(p.audio_clips) > len(p.clips) ||
 	   len(p.freezes) > MAX_FREEZES ||
 	   len(p.blends) > MAX_BLENDS {return {}, "invalid channel print project"}
+	if !valid_meters(meter_map(p)) {return {}, "invalid meter map"}
 	if len(p.tempo_points) > 0 && !valid_clock(clock(p)) {return {}, "invalid tempo map"}
 	if index(p.tracks, track) < 0 {return {}, "unknown channel print track"}
 	for &r in p.routes {

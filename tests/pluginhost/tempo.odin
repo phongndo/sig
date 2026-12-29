@@ -25,6 +25,16 @@ tempo_map :: proc "contextless" (
 	   bar != f64(i64(want / 5.5)) * 5.5 ||
 	   playing && n > next - frame {return false}
 	if cycle {
+		if last == 5.5 {
+			// The bar-loop probe wraps after 48 samples. The native clock
+			// continues through the jump while the project returns to tick 3.
+			return(
+				playing &&
+				frame == 75 + (105612 + int(steady)) % 105660 &&
+				n <= 105735 - frame &&
+				abs(first - 3.0 / 960) < 1e-9 \
+			)
+		}
 		// Live worker starts 48 frames before the first tempo change.
 		return(
 			playing &&

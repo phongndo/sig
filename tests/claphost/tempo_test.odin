@@ -34,7 +34,7 @@ tempo_instrument_clock :: proc(t: ^testing.T) {
 // A live child receives the map once. The tempo change hits the same
 // frame as CC1. The loop and change then recur mid-block. No device I/O.
 @(private = "file")
-tempo_child :: proc(t: ^testing.T, root, kind, path, id: string) {
+tempo_child :: proc(t: ^testing.T, root, kind, path, id: string, bar_loop := false) {
 	cli, ok := os.lookup_env("SIG_LISTEN_TEST_CLI", context.allocator)
 	if !ok || cli == "" {return}
 	region, created := m.create(
@@ -49,7 +49,13 @@ tempo_child :: proc(t: ^testing.T, root, kind, path, id: string) {
 	p := region.page
 	port: m.Port
 	m.connect(&port, p)
-	m.publish_motion(p, 0, {27, 25, 208, true, true})
+	if bar_loop {
+		// Jump from 150 to 60 BPM on the mod-wheel sample. Both ends are
+		// tempo points. The 120 BPM bar on the right is outside the loop.
+		m.publish_motion(p, 0, {105687, 75, 105735, true, true})
+	} else {
+		m.publish_motion(p, 0, {27, 25, 208, true, true})
+	}
 	m.midi(&port, 0x7f3c9f, 100)
 	m.midi(&port, 0x7f01bf, 101)
 	m.midi(&port, 0x003c8f, 102)
@@ -159,6 +165,7 @@ tempo_native_clock :: proc(t: ^testing.T) {
 		testing.expect(t, report.peak > 0)
 		tempo_rehearsal(t, root, kind, fh.path, id)
 		tempo_child(t, root, kind, fh.path, id)
+		tempo_child(t, root, kind, fh.path, id, bar_loop = true)
 	}
 	invalid := `{"version":3,"tempo_milli":120000,"tempo_points":[{"tick":7,"tempo_milli":80000},{"tick":3,"tempo_milli":60000}]}`
 	testing.expect(t, os.write_entire_file(score, transmute([]byte)invalid) == nil)

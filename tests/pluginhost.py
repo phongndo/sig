@@ -325,6 +325,135 @@ def lane_print(root, kind, path, tone_id):
     assert "10 minutes" in result["error"]["message"] and not bad.exists()
 
 
+def tempo_song(root, kind, path, tone_id):
+    from query import mcp
+
+    # At 48 kHz this reserved 11/8 fixture checks the host's meter, beat,
+    # bar position and tempo on every call. Both processors delay by 512
+    # frames, longer than the first two spans together, and add 3 silent frames.
+    folder = root / f"Mapped {kind}"
+    folder.mkdir()
+    project = folder / "Song.sigproj"
+    run("new", project)
+    env = dict(os.environ, SIG_TEST_FREEZE="delay")
+
+    def call(*args, code=0):
+        return run("--project", project, *args, env=env, code=code)
+
+    def edit(*commands):
+        return mcp(project, "apply", version=1, commands=list(commands))["revision"]
+
+    def pin(rev):
+        return "--expected-revision", str(rev)
+
+    def note(key, tick, duration):
+        return dict(
+            op="note.insert",
+            pattern="p",
+            sample="m",
+            id=f"n{key}",
+            key=key,
+            velocity=127,
+            tick=tick,
+            duration=duration,
+        )
+
+    for preset, plugin, setting in [
+        ("soft", tone_id, "10=0.25"),
+        ("half", run(kind, "inspect", path)["id"], "1=0.5"),
+    ]:
+        state = folder / f"{preset}.sigstate"
+        run(kind, "save-state", path, "--plugin-id", plugin, "--set", setting, "--output", state)
+        call("preset", "import", state, "--id", preset)
+
+    points = [dict(tick=t, tempo_milli=b) for t, b in [(3, 60000), (7, 150000), (5280, 120000)]]
+    meter = dict(numerator=11, denominator=8)
+    rev = edit(
+        dict(op="project.meter", **meter),
+        dict(op="project.tempo", tempo_milli=120000),
+        *(dict(op="tempo.set", **point) for point in points),
+        dict(op="track.create", id="src", name="Source"),
+        dict(op="sound.create", id="m", name="MIDI", kind="midi"),
+        dict(op="sound.preset", sample="m", preset="soft"),
+        dict(op="pattern.create", id="p", name="Pulse", bars=1),
+        dict(op="pattern.resize", id="p", length=5279),
+        note(60, 0, 10),
+        note(67, 2, 4),
+        note(62, 5278, 1),
+        note(69, 5278, 1),
+        dict(op="clip.insert", id="a", track="src", pattern="p", tick=1),
+        dict(op="clip.insert", id="b", track="src", pattern="p", tick=5280),
+    )
+    # Count 25 frames/tick to tick 3, 50 to tick 7,
+    # 20 to the bar line (also the clip join), then 25 for the repeated part.
+    tempos = call("query", "tempos")
+    assert tempos == mcp(project, "query", kind="tempos")
+    assert [p["frame_48k"] for p in tempos["items"]] == [0, 75, 275, 105735]
+    score, part = folder / "part.json", folder / "part.wav"
+    call("sample", "score", "a", "--sample", "m", "--output", score)
+    doc = json.loads(score.read_bytes())
+    assert doc["version"] == 3 and doc["meter"] == meter and doc["tempo_points"] == points
+    bounce = [kind, "bounce", path]
+    report = call(
+        *bounce, "--preset", "soft", "--score", score, "--rate", "48000", "--output", part
+    )
+    assert (report["latency_frames"], report["tail_frames"]) == (512, 3)
+    # The pickup lasts 105710 frames, shorter than the 131975 frames
+    # suggested by the base tempo. Sample freeze must accept this score too.
+    call("sample", "freeze", "a", part, "--sample", "m", "--id", "take", *pin(rev))
+    assert (project / "assets" / "take.wav").read_bytes() == part.read_bytes()
+    rev = call("undo")["revision"]
+    track = [*bounce, "--track", "src"]
+    frozen = call(*track, "--lane", "m", "--preset", "soft", "--freeze", *pin(rev))
+    printed = call(*track, "--preset", "half", "--print-effect", *pin(frozen["revision"]))
+
+    def asset(receipt):
+        return project / "assets" / (receipt["wav_sha256"] + ".freeze.wav")
+
+    def check(path, level, counts):
+        expected = b"".join(
+            struct.pack("<hh", n * level, -n * level // 2) * count for n, count in counts
+        )
+        with wave.open(str(path), "rb") as f:
+            assert f.getframerate() == 48000 and f.getnchannels() == 2 and f.getsampwidth() == 2
+            frames = len(expected) // 4
+            assert f.getnframes() == frames, (path.name, f.getnframes(), frames)
+            assert f.readframes(frames) == expected, path.name
+
+    # Each pair gives active voices and duration in frames. One gate spans
+    # both early changes. The last chord drops to one voice on the next bar.
+    first = [(1, 50), (2, 200), (1, 80), (0, 105360), (2, 20)]
+    second = [(1, 50), (2, 100), (1, 100), (0, 131700), (2, 25)]
+    full = [(0, 25), *first, *second]
+    check(part, 8192, [*first, (0, 3)])
+    check(asset(frozen), 8192, [*full, (0, 3)])
+    check(asset(printed), 4096, [*full, (0, 6)])
+
+    def status(state):
+        overview = call("inspect")
+        for table in ("freezes", "prints"):
+            rows = mcp(project, "query", kind=table)["items"]
+            assert rows == call("query", table)["items"]
+            assert len(rows) == 1 and rows[0]["state"] == state, rows
+            assert rows[0]["current"] == (state == "ready")
+            assert overview[table][0]["state"] == state
+
+    status("ready")
+    for change in (
+        dict(op="tempo.remove", tick=7),
+        dict(note(67, 2, 5), op="note.update"),
+    ):
+        edit(change)
+        status("stale")
+        rejected = folder / "rejected.wav"
+        call("render", "--output", rejected, code=1)
+        assert not rejected.exists()
+        call("undo")
+        status("ready")
+    mcp(project, "render", output="mix.wav", rate=48000)
+    assert (project / "renders" / "mix.wav").read_bytes() == asset(printed).read_bytes()
+
+
 def lane_freeze(folder, kind, path, tone_id):
     # Keep the ordinary lane bounce fixture untouched. This branch uses the
     # same expressive part at a level low enough to stay exact through PCM16.
@@ -995,6 +1124,7 @@ def exercise(root, kind, path):
     state_roundtrip(root, kind, path, info, source)
     track_print(root, kind, path, tone_id)
     lane_print(root, kind, path, tone_id)
+    tempo_song(root, kind, path, tone_id)
     short_mix(root, kind, path)
     initial_timing(root, kind, path, tone_id)
     dense_scores(root, kind, path, tone_id)

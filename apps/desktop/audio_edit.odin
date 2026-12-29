@@ -32,7 +32,7 @@ clip_audio :: proc(e: ^Editor, clip: model.Clip, pattern: int) -> model.Audio_Cl
 		a, ok := model.initial_audio_clip(
 			clip,
 			p.patterns[pattern],
-			p.tempo_milli,
+			model.clock(p),
 			wave.rate,
 			wave.frames,
 		)
@@ -52,8 +52,7 @@ selected_audio :: proc(e: ^Editor) -> model.Audio_Clip {
 // the sub-tick offset when a recording was split, panned or resampled.
 @(private)
 split_position :: proc(e: ^Editor, a: model.Audio_Clip) -> int {
-	origin := model.frame(a.origin_tick, e.current.project.tempo_milli, RATE)
-	return a.origin_frame + int(math.round(f64(e.frame - origin) * f64(a.rate) / RATE))
+	return int(math.round(wave_head(e, a)))
 }
 
 can_split_audio :: proc(e: ^Editor) -> bool {
@@ -104,6 +103,7 @@ Audio_Drag :: struct {
 	edge:                         Audio_Edge,
 	initial, value, lo, hi, rate: int,
 	frames_per_point:             f64,
+	anchor_tick, ticks_per_point: f64,
 }
 
 @(private)
@@ -114,12 +114,11 @@ audio_drag :: proc(
 	edge: Audio_Edge,
 	fine: bool,
 ) -> Audio_Drag {
-	tempo := e.current.project.tempo_milli
-	_, step := clip_source_axis(timeline_window(e), tempo, c.w - LEFT - PAD, a)
+	tempo := model.clock(e.current.project)
 	d := Audio_Drag {
 		edge             = edge,
 		rate             = a.rate,
-		frames_per_point = 1 if fine else step,
+		frames_per_point = 1,
 	}
 	length := a.end_frame - a.start_frame
 	switch edge {
@@ -141,7 +140,36 @@ audio_drag :: proc(
 	case .None:
 	}
 	d.value = d.initial
+	if !fine {
+		axis := clip_source_axis(timeline_window(e), tempo, c.w - LEFT - PAD, a)
+		if len(tempo.points) == 0 {
+			d.frames_per_point = axis.step
+		} else {
+			// The handle can be inset or clamped. Anchor displacement to
+			// the actual source edge instead of the pointer's down pixel.
+			frame := d.initial
+			if edge == .FadeIn {frame = a.start_frame + d.initial}
+			if edge == .FadeOut {frame = a.end_frame - d.initial}
+			d.anchor_tick = frame_time(tempo, axis.origin + (f64(frame) - axis.phase) / axis.ratio)
+			d.ticks_per_point = axis.step
+		}
+	}
 	return d
+}
+
+@(private)
+audio_drag_delta :: proc(e: ^Editor, d: ^Audio_Drag, dx: int) -> int {
+	change := f64(dx) * d.frames_per_point
+	if d.ticks_per_point != 0 {
+		if e.current == nil || e.drag.clip.revision != e.current.revision {return 0}
+		tempo := model.clock(e.current.project)
+		target := d.anchor_tick + f64(dx) * d.ticks_per_point
+		change =
+			(time_frame(tempo, target) - time_frame(tempo, d.anchor_tick)) *
+			clip_source_step(d.rate)
+	}
+	frames := int(math.round(change))
+	return -frames if d.edge == .FadeOut else frames
 }
 
 @(private)
@@ -222,9 +250,9 @@ apply_audio_drag :: proc(e: ^Editor, d: Audio_Drag) {
 @(private)
 audio_bounds :: proc(c: ^Canvas, e: ^Editor, a: model.Audio_Clip) -> (int, int) {
 	width := c.w - LEFT - PAD
-	first, step := clip_source_axis(timeline_window(e), e.current.project.tempo_milli, width, a)
-	return LEFT + int(math.round((f64(a.start_frame) - first) / step)),
-		LEFT + int(math.round((f64(a.end_frame) - first) / step))
+	axis := clip_source_axis(timeline_window(e), model.clock(e.current.project), width, a)
+	return LEFT + int(math.round(clip_x(axis, f64(a.start_frame)))),
+		LEFT + int(math.round(clip_x(axis, f64(a.end_frame))))
 }
 
 @(private)

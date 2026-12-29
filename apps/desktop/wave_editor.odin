@@ -126,7 +126,7 @@ wave_bounds :: proc(c: ^Canvas) -> Box {
 
 @(private)
 wave_head :: proc(e: ^Editor, a: model.Audio_Clip) -> f64 {
-	origin := model.frame(a.origin_tick, e.current.project.tempo_milli, RATE)
+	origin := model.frame(a.origin_tick, model.clock(e.current.project), RATE)
 	return f64(a.origin_frame) + f64(e.frame - origin) * clip_source_step(a.rate)
 }
 
@@ -137,7 +137,7 @@ wave_seek :: proc(c: ^Canvas, e: ^Editor) {
 	b := wave_bounds(c)
 	v := wave_window(e, a)
 	frame := time_at(v, clamp(c.mx - b.x, 0, b.w), max(1, b.w))
-	origin := model.frame(a.origin_tick, e.current.project.tempo_milli, RATE)
+	origin := model.frame(a.origin_tick, model.clock(e.current.project), RATE)
 	// Invert the same rounded 32.32 clock used by the clip renderer.
 	step := clip_source_step(a.rate)
 	scrub_frame(e, origin + int(math.round((frame - f64(a.origin_frame)) / step)))
@@ -148,7 +148,8 @@ wave_press :: proc(c: ^Canvas, e: ^Editor, d: ^Drag, mod: s.Keymod) {
 	x := selected_audio(e)
 	if x.rate <= 0 || trim_locked(e, d.action.audio_edge) {return}
 	fine := mod & (s.KMOD_CTRL | s.KMOD_GUI) != {}
-	edge := audio_drag(c, e, x, d.action.audio_edge, fine)
+	// The source ruler is always linear, even when the arrangement is not.
+	edge := audio_drag(c, e, x, d.action.audio_edge, true)
 	if !fine {edge.frames_per_point = wave_window(e, x).span / f64(max(1, wave_bounds(c).w))}
 	d.clip = {
 		mode     = .Resize,

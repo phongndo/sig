@@ -162,9 +162,16 @@ verify_clip_wave :: proc(t: ^testing.T, c: ^Canvas) {
 	w := make_clip_wave(frames, 44100)
 	defer delete(w.storage)
 	c.ox, c.oy, c.w = LEFT - 4, HEADER, LEFT + PAD + 320
+	changes := []model.Tempo_Point {
+		{tick = 7098, tempo_milli = 60_000},
+		{tick = 7099, tempo_milli = 240_000},
+		{tick = 7100, tempo_milli = 90_000},
+	}
+	if !testing.expect(t, model.index_tempos({p.tempo_milli, changes})) {return}
 	for scale in ([4]f32{1, 1.5, 2, 3}) {
 		c.scale = scale
-		for bars in ([4]f64{1, 1.5, 4, 64}) {
+		for bars, i in ([6]f64{1, 1.5, 4, 64, 1, 64}) {
+			p.tempo_points = changes if i >= 4 else nil
 			e.nav.timeline = {model.BAR + 3 * model.PPQ + 0.375, model.BAR * bars}
 			fill(c, {LEFT - 4, HEADER, 328, 48}, 0)
 			draw_clip_wave(c, e, &w, {LEFT, HEADER + 4, 320, 40}, model.BAR, 0xffffff)
@@ -177,7 +184,7 @@ verify_clip_wave :: proc(t: ^testing.T, c: ^Canvas) {
 				frame := (sec + 2) * RATE
 				want :=
 					int(4 * scale) +
-					window_head(timeline_window(e), frame, p.tempo_milli, int(320 * scale))
+					window_head(timeline_window(e), frame, model.clock(&p), int(320 * scale))
 				hits := 0
 				for x in 0 ..< int(r.w) {
 					red, _, _ := surface_rgb(surf, i32(x), y)
@@ -198,6 +205,7 @@ verify_clip_wave :: proc(t: ^testing.T, c: ^Canvas) {
 			}
 		}
 	}
+	p.tempo_points = nil
 	// Moving a cut re-anchors source second 1 to project zero. The left
 	// pulse now falls at project second 1, halfway through a two-second fade.
 	slice := model.Audio_Clip {
@@ -274,10 +282,10 @@ benchmark_clip_wave :: proc(t: ^testing.T, c: ^Canvas) {
 	v := enter_panel(c, .Arrangement, {0, 0, c.w, c.h}, true)
 	defer leave_panel(c, v, true)
 	times: [240]i64
-	for bars, pass in ([3]f64{1, 60, 60}) {
+	for bars, pass in ([4]f64{1, 60, 60, 60}) {
 		slice: model.Audio_Clip
 		name := "source"
-		if pass == 2 {
+		if pass >= 2 {
 			name = "trim + fades"
 			slice = {
 				rate         = RATE,
@@ -291,6 +299,20 @@ benchmark_clip_wave :: proc(t: ^testing.T, c: ^Canvas) {
 				fade_out     = RATE * 4,
 			}
 		}
+		if pass == 3 {
+			name = "trim + fades + 4096 changes"
+			// 100 and 150 BPM average the same elapsed time as 120 BPM.
+			p.tempo_milli = 100000
+			p.tempo_points = make([]model.Tempo_Point, model.MAX_TEMPO_POINTS)
+			defer delete(p.tempo_points)
+			for &pt, i in p.tempo_points {
+				pt = {
+					tick        = (i + 1) * 60 * model.BAR / len(p.tempo_points),
+					tempo_milli = 150000 if i % 2 == 0 else 100000,
+				}
+			}
+			if !testing.expect(t, model.index_tempos(model.clock(&p))) {return}
+		}
 		for i in -20 ..< len(times) {
 			e.nav.timeline = {f64(i + 20) * 2.25, bars * model.BAR}
 			start := time.tick_now()
@@ -303,7 +325,7 @@ benchmark_clip_wave :: proc(t: ^testing.T, c: ^Canvas) {
 				c.theme.accent,
 				0,
 				slice,
-				pass == 2,
+				pass >= 2,
 			)
 			s.FlushRenderer(c.renderer)
 			if i >= 0 {times[i] = i64(time.tick_since(start))}
@@ -343,10 +365,8 @@ verify_recording_lane :: proc(t: ^testing.T, c: ^Canvas) {
 	v := enter_panel(c, .Arrangement, {136, 27, 906, 381}, true)
 	defer leave_panel(c, v, true)
 	l := layout(c, e)
-	testing.expect(
-		t,
-		l.lane > 250 && clock_spacing(timeline_window(e), 120000, c.w - LEFT - PAD) == 2000,
-	)
+	_, last, step := clock_marks(timeline_window(e), model.clock(&p), c.w - LEFT - PAD)
+	testing.expect(t, l.lane > 250 && last == 16_000 && step == 2000)
 	plan.recording = false
 	testing.expect_value(t, layout(c, e), l)
 	c.mx, c.my = LEFT + (c.w - LEFT - PAD) / 2, LANES + 8
@@ -409,7 +429,10 @@ clip_wave_slice :: proc(t: ^testing.T) {
 	view := Time_Window{120, 320} // 8000 source frames, not aligned to the cut.
 	tick := model.tick_at_source(a, 120000, a.start_frame)
 	left, right := a.start_frame - a.origin_frame, a.end_frame - a.origin_frame
-	cols := clip_columns(&w, view, tick, 120000, 8000, a, frames)
+	tempo := model.Clock {
+		base_milli = 120000,
+	}
+	cols := clip_columns(&w, view, tick, tempo, 8000, a, frames)
 	for x in ([2]int{left - 1, right}) {
 		_, ok := clip_column(cols, x, x + 1)
 		testing.expect(t, !ok)
@@ -426,7 +449,7 @@ clip_wave_slice :: proc(t: ^testing.T) {
 	// Compare one overview column through one pixel per source frame.
 	a.fade_in, a.fade_out = 0, 0
 	for width in ([5]int{1, 3, 19, 1024, 8000}) {
-		cols = clip_columns(&w, view, tick, 120000, width, a, frames)
+		cols = clip_columns(&w, view, tick, tempo, width, a, frames)
 		for i in 0 ..< width {
 			peak, ok := clip_column(cols, i, i + 1)
 			visible := (i + 1) * 8000 > left * width && i * 8000 < right * width
@@ -438,7 +461,7 @@ clip_wave_slice :: proc(t: ^testing.T) {
 		}
 	}
 	a.end_frame = a.start_frame + 1
-	cols = clip_columns(&w, view, tick, 120000, 1, a, frames)
+	cols = clip_columns(&w, view, tick, tempo, 1, a, frames)
 	peak, ok := clip_column(cols, 0, 1)
 	testing.expect(t, ok && peak.high == frames[a.start_frame] && peak.low == peak.high)
 }

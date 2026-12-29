@@ -2,7 +2,6 @@ package main
 
 import "../../src/model"
 import "core:fmt"
-import "core:math"
 import s "vendor:sdl3"
 
 // Keep selection and document ownership with the current snapshot until
@@ -119,8 +118,7 @@ drag_clip :: proc(c: ^Canvas, e: ^Editor, l: Layout) {
 	if g.mode == .None {return}
 	if a := &g.audio; a.edge != .None {
 		dx := clamp(c.mx, LEFT, c.w - PAD) - d.x
-		if a.edge == .FadeOut {dx = -dx}
-		delta := int(math.round(f64(dx) * a.frames_per_point))
+		delta := audio_drag_delta(e, a, dx)
 		a.value = clamp(a.initial + delta, a.lo, a.hi)
 		return
 	}

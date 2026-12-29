@@ -106,8 +106,8 @@ take_status :: proc(e: ^Editor, cut: Section) -> Take_Status {
 		clip := p.clips[index]
 		a, ok := model.audio_clip(p, clip.id)
 		if !ok {return .Stale}
-		first := model.source_at_tick(a, p.tempo_milli, cut.first)
-		last := model.source_at_tick(a, p.tempo_milli, cut.last)
+		first := model.source_at_tick(a, model.clock(p), cut.first)
+		last := model.source_at_tick(a, model.clock(p), cut.last)
 		if first < a.start_frame || last > a.end_frame || first >= last {return .Short}
 		extra += int(first > a.start_frame) + int(last < a.end_frame)
 		if clip.muted == (int(index) == e.grid.clip_index) {changed = true}
@@ -282,7 +282,7 @@ take_mark :: proc(
 	tone := c.theme.accent
 	cut := display_section(e)
 	if cut.last > cut.first {
-		tempo := e.current.project.tempo_milli
+		tempo := model.clock(e.current.project)
 		if model.source_at_tick(source, tempo, cut.first) < source.start_frame ||
 		   model.source_at_tick(source, tempo, cut.last) > source.end_frame {
 			tone = c.theme.warn

@@ -61,7 +61,7 @@ fade_choice :: proc(e: ^Editor, cut: Section, status: Take_Status) -> (from, pro
 	p := e.current.project
 	if !model.valid_blend_time(
 		{start_tick = cut.first, end_tick = cut.last, milliseconds = TAKE_FADE},
-		p.tempo_milli,
+		model.clock(p),
 	) {
 		return "", "5 ms at both ends needs a range of at least 12 ms"
 	}
@@ -104,6 +104,17 @@ trim_locked :: proc(e: ^Editor, edge: Audio_Edge) -> bool {
 	return (edge == .TrimStart || edge == .TrimEnd) && pair_at(e, e.grid.clip_index) != nil
 }
 
+// The two ramps have equal duration but may occupy different numbers
+// of ticks. A tempo boundary may even fall inside one ramp.
+@(private)
+blend_spans :: proc(tempo: model.Clock, pair: ^model.Blend, pixels_per_tick: f64) -> (int, int) {
+	frames := f64(pair.milliseconds * (RATE / 1000))
+	left, right := f64(pair.start_tick), f64(pair.end_tick)
+	rise := frame_time(tempo, time_frame(tempo, left) + frames) - left
+	fall := right - frame_time(tempo, time_frame(tempo, right) - frames)
+	return int(math.round(rise * pixels_per_tick)), int(math.round(fall * pixels_per_tick))
+}
+
 // This take is silent between its two ramps. Use the projected source
 // bounds, not the scrolled viewport edges. A four-point cap remains
 // visible when the fade itself occupies less than a pixel.
@@ -117,13 +128,16 @@ draw_outgoing :: proc(
 ) {
 	if b.w < 1 || b.h < 4 {return}
 	view := timeline_window(e)
-	ticks := f64(pair.milliseconds * e.current.project.tempo_milli * model.PPQ) / 60_000_000
-	span := int(math.round(ticks * f64(c.w - LEFT - PAD) / view.span))
-	lo, hi := max(b.x, start + span), min(b.x + b.w, end - span)
+	left_span, right_span := blend_spans(
+		model.clock(e.current.project),
+		pair,
+		f64(c.w - LEFT - PAD) / view.span,
+	)
+	lo, hi := max(b.x, start + left_span), min(b.x + b.w, end - right_span)
 	if hi > lo {
 		shade(c, {lo - c.ox, b.y - c.oy, hi - lo, b.h}, c.theme.panel, 164)
 	}
-	for interval in ([2][2]int{{start, start + max(6, span)}, {end - max(6, span), end}}) {
+	for interval in ([2][2]int{{start, start + max(6, left_span)}, {end - max(6, right_span), end}}) {
 		left, right := max(b.x, interval[0]), min(b.x + b.w, interval[1])
 		if right > left {fill(c, {left, b.y + b.h - 3, right - left, 3}, col)}
 	}

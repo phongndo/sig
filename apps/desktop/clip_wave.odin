@@ -92,7 +92,7 @@ sync_clip_waves :: proc(e: ^Editor) {
 					_, show = model.initial_audio_clip(
 						clip,
 						p.patterns[j],
-						p.tempo_milli,
+						model.clock(p),
 						src.rate,
 						len(src.frames) - 1,
 					)
@@ -143,7 +143,8 @@ sync_clip_waves :: proc(e: ^Editor) {
 // assigns a transient to one column, even during fractional pan.
 Clip_Columns :: struct {
 	bins:                                              []Clip_Peak,
-	first, step, lower, limit:                         f64,
+	axis:                                              Clip_Axis,
+	lower, limit:                                      f64,
 	edge:                                              [2]Clip_Peak,
 	fade_start, fade_in_end, fade_out_start, fade_end: f64,
 }
@@ -151,23 +152,38 @@ Clip_Columns :: struct {
 clip_columns :: proc(
 	w: ^Clip_Wave,
 	view: Time_Window,
-	tick, tempo, width: int,
+	tick: int,
+	tempo: model.Clock,
+	width: int,
 	a := model.Audio_Clip{},
 	samples: [][2]f32 = nil,
 ) -> Clip_Columns {
 	if width < 1 || view.span <= 0 {return {}}
-	first, step: f64
 	lo, hi := 0, w.frames
+	src := a
 	if a.rate > 0 {
 		if w.rate != a.rate || w.frames != a.frames {return {}}
-		first, step = clip_source_axis(view, tempo, width, a)
 		lo, hi = a.start_frame, a.end_frame
-	} else {
-		per_tick := f64(w.rate) * 60000 / (f64(tempo) * model.PPQ)
+	} else if len(tempo.points) == 0 {
+		per_tick := f64(w.rate) * 60000 / (f64(tempo.base_milli) * model.PPQ)
 		start := f64(model.frame(tick, tempo, RATE)) * f64(w.rate) / RATE
-		first, step = view.first * per_tick - start, view.span * per_tick / f64(width)
+		first, step := view.first * per_tick - start, view.span * per_tick / f64(width)
+		return source_columns(w, first, step, lo, hi, a, samples)
+	} else {
+		src = {
+			rate        = w.rate,
+			origin_tick = tick,
+		}
 	}
-	return source_columns(w, first, step, lo, hi, a, samples)
+	axis := clip_source_axis(view, tempo, width, src)
+	step := axis.step
+	if len(tempo.points) > 0 {
+		// One level for the entire view keeps shared bin boundaries exact
+		// across changes. Even a 400 BPM section gets full resolution.
+		// At 20 BPM a pixel then spans at most 80 bins.
+		step *= axis.ratio * (RATE * 60000) / (400000 * model.PPQ)
+	}
+	return source_columns(w, axis.first, step, lo, hi, a, samples, axis)
 }
 
 source_columns :: proc(
@@ -176,6 +192,7 @@ source_columns :: proc(
 	lo, hi: int,
 	a: model.Audio_Clip,
 	samples: [][2]f32,
+	projection := Clip_Axis{},
 ) -> Clip_Columns {
 	if lo < 0 || hi <= lo || hi > w.frames {return {}}
 	level := 0
@@ -195,11 +212,17 @@ source_columns :: proc(
 		edge[1] = clip_edge_peak(w, samples, last * stride, hi)
 	}
 	size, offset := f64(stride), f64(base * stride)
+	axis := projection
+	if len(axis.tempo.points) == 0 {
+		axis.first, axis.step = (first - offset) / size, step / size
+	} else {
+		axis.phase = (axis.phase - offset) / size
+		axis.ratio /= size
+	}
 	return {
 		bins = bins,
 		edge = edge,
-		first = (first - offset) / size,
-		step = step / size,
+		axis = axis,
 		lower = (f64(lo) - offset) / size,
 		limit = (f64(hi) - offset) / size,
 		fade_start = (f64(a.fade_start) - offset) / size,
@@ -210,8 +233,13 @@ source_columns :: proc(
 }
 
 clip_column :: proc(cols: Clip_Columns, x, right: int) -> (Clip_Peak, bool) {
-	from := max(cols.lower, cols.first + f64(x) * cols.step)
-	to := min(cols.limit, cols.first + f64(right) * cols.step)
+	return clip_bin_peak(cols, clip_at_x(cols.axis, f64(x)), clip_at_x(cols.axis, f64(right)))
+}
+
+@(private)
+clip_bin_peak :: proc(cols: Clip_Columns, left, right: f64) -> (Clip_Peak, bool) {
+	from := max(cols.lower, left)
+	to := min(cols.limit, right)
 	if to <= from {return {}, false}
 	center := (from + to) * 0.5
 	i := min(int(center), len(cols.bins) - 1)
@@ -275,7 +303,7 @@ draw_clip_wave :: proc(
 		w,
 		timeline_window(e),
 		tick,
-		e.current.project.tempo_milli,
+		model.clock(e.current.project),
 		int(width),
 		a,
 		samples,
@@ -289,12 +317,14 @@ draw_clip_wave :: proc(
 	half := math.floor((height - 1) / 2)
 	amp := (half - 1) * 0.5
 	s.SetRenderDrawColor(c.renderer, u8(col >> 16), u8(col >> 8), u8(col), 255)
+	// Project the shared boundary once, even with several changes per pixel.
+	from := clip_at_x(cols.axis, f64(max(0, int(left - x0))))
 	for i in 0 ..< int(span) {
-		start := int(x - x0) + i
-		end := start + 1
-		if i == 0 {start = max(0, int(left - x0))}
+		end := int(x - x0) + i + 1
 		if i == int(span) - 1 {end = min(int(width), int(left + total - x0))}
-		peak, ok := clip_column(cols, start, end)
+		to := clip_at_x(cols.axis, f64(end))
+		peak, ok := clip_bin_peak(cols, from, to)
+		from = to
 		if !ok {continue}
 		for j in 0 ..< 2 {
 			base := y + f32(j) * (height - half)
@@ -311,8 +341,25 @@ draw_clip_wave :: proc(
 
 // Pick a human clock interval that leaves a fixed label budget. Times
 // are indexed from project zero, never accumulated from the left edge.
-clock_spacing :: proc(view: Time_Window, tempo, width: int) -> int {
-	ms := view.span * 60_000_000 / (f64(tempo) * model.PPQ)
+clock_marks :: proc(
+	view: Time_Window,
+	tempo: model.Clock,
+	width: int,
+) -> (
+	first, last, step: int,
+) {
+	start := time_frame(tempo, view.first) / (RATE / 1000)
+	end := time_frame(tempo, view.first + view.span) / (RATE / 1000)
+	step = clock_spacing(end - start, width)
+	// Start with the first mark inside the view. window_head returns a
+	// single sentinel (-1) for *all* earlier frames, not their pixel offset.
+	period := step * (RATE / 1000)
+	first = (sample_at_tick(tempo, view.first) + period - 1) / period * step
+	return first, int(end), step
+}
+
+@(private)
+clock_spacing :: proc(ms: f64, width: int) -> int {
 	minimum := 72 * ms / f64(max(1, width))
 	for step in ([?]int{10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000, 15_000, 20_000, 30_000, 60_000, 120_000, 300_000, 600_000}) {
 		if f64(step) >= minimum {return step}
@@ -369,18 +416,18 @@ recording_scale :: proc(
 	}
 	view := timeline_window(e)
 	width := c.w - LEFT - PAD
-	tempo := e.current.project.tempo_milli
-	step := clock_spacing(view, tempo, width)
-	first := int(view.first * 60_000_000 / (f64(tempo) * model.PPQ))
-	// At most one extra mark beyond either edge, even on a narrow split.
-	for ms := first / step * step;
-	    ms <= first + int(view.span * 60_000_000 / (f64(tempo) * model.PPQ)) + step;
-	    ms += step {
+	tempo := model.clock(e.current.project)
+	first, last, step := clock_marks(view, tempo, width)
+	// Bound the number of marks by elapsed time across the whole view.
+	// In slower passages skip labels that would overlap a previous one.
+	next_label := b.x
+	for ms := first; ms <= last; ms += step {
 		x := LEFT + window_head(view, ms * (RATE / 1000), tempo, width)
 		if x < b.x - 2 || x >= b.x + b.w {continue}
 		x = max(x, b.x)
 		fill(c, {x, y, 1, 6}, ink)
-		if x + (39 if step >= 1000 else 62) > b.x + b.w {continue}
+		if x < next_label || x + (39 if step >= 1000 else 62) > b.x + b.w {continue}
+		next_label = x + 72
 		text :=
 			fmt.bprintf(buf[:], "%02d:%02d", ms / 60_000, ms / 1000 % 60) if step >= 1000 else fmt.bprintf(buf[:], "%02d:%02d.%02d", ms / 60_000, ms / 1000 % 60, ms / 10 % 100)
 		label(c, {x + 5, y, min(61, b.x + b.w - x - 5), 22}, text, c.theme.dim, .Small)

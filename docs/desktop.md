@@ -111,8 +111,10 @@ whole target row. Resizing the panel preserves the fraction in view.
 The command palette follows precise trackpad motion. On macOS, Sig enables
 [native momentum](https://wiki.libsdl.org/SDL3/SDL_HINT_MAC_SCROLL_MOMENTUM)
 before video startup. Your gesture and its momentum stay in the original
-panel. A key, click or pinch cancels the glide. A click on a moving command
-uses its last displayed position. Precise scrolling over BPM leaves the
+panel. A fresh contact holds a moving list where it was painted, even
+before the trackpad reports movement. A key, click or pinch cancels the
+glide. A click on a moving command uses its last displayed position.
+Precise scrolling over BPM leaves the
 tempo alone. Drag the BPM number to change it. In a list, each mouse wheel
 detent moves one row and carries forward the velocity from the previous
 detent. Repeated turns against an edge finish at the original landing time.

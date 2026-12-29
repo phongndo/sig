@@ -81,16 +81,19 @@ pitch_rows :: proc(e: ^Editor, l: Layout) -> ^Row_Axis {
 	return axis
 }
 
-stop_rows :: proc(e: ^Editor) {
-	for axis in ([2]^Row_Axis{&e.nav.tracks, &e.nav.keys}) {
-		m := &axis.motion
-		if axis.span == 0 || m.goal == axis.painted && m.offset == axis.painted {continue}
-		// A wheel packet may have retargeted motion since the last paint.
-		scroll_direct(m, axis.painted, axis.limit)
-		if axis == &e.nav.tracks {e.first_track = row_goal(axis)} else {
-			e.base = 128 - e.visible_keys - row_goal(axis)
-		}
+stop_row_axis :: proc(e: ^Editor, axis: ^Row_Axis) {
+	m := &axis.motion
+	if axis.span == 0 || m.goal == axis.painted && m.offset == axis.painted {return}
+	// A wheel packet may have retargeted motion since the last paint.
+	scroll_direct(m, axis.painted, axis.limit)
+	if axis == &e.nav.tracks {e.first_track = row_goal(axis)} else {
+		e.base = 128 - e.visible_keys - row_goal(axis)
 	}
+}
+
+stop_rows :: proc(e: ^Editor) {
+	stop_row_axis(e, &e.nav.tracks)
+	stop_row_axis(e, &e.nav.keys)
 }
 
 advance_rows :: proc(c: ^Canvas, e: ^Editor, axis: ^Row_Axis, now: u64 = 0) {

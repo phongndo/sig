@@ -7,7 +7,7 @@ import s "vendor:sdl3"
 // across an event pump (a resize can invalidate its size).
 Frame_Pace :: struct {
 	period, shift, deadline: i64,
-	packets:                 [4]i64,
+	packets:                 [4]u64,
 }
 
 pace_wait :: proc(p: Frame_Pace, now: i64) -> i32 {
@@ -34,12 +34,15 @@ pace_display :: proc(p: ^Frame_Pace, window: ^s.Window) {
 // screen need no gathering time. Use a short rolling window so a single
 // burst from the event pump doesn't delay the next input after a pause.
 pace_packet :: proc(p: ^Frame_Pace, timestamp: u64) {
-	p.packets = {p.packets[1], p.packets[2], p.packets[3], i64(timestamp)}
+	// SDL and private AppKit events may have different time origins.
+	if timestamp < p.packets[3] {p.packets = {}}
+	p.packets = {p.packets[1], p.packets[2], p.packets[3], timestamp}
 }
 
 pace_dense :: proc(p: Frame_Pace) -> bool {
-	span := p.packets[3] - p.packets[0]
-	return p.packets[0] > 0 && span > 0 && span * 5 < p.period * 12
+	if p.packets[0] == 0 || p.packets[3] <= p.packets[0] || p.period <= 0 {return false}
+	// Multiply the bounded refresh period instead of a potentially huge gap.
+	return p.packets[3] - p.packets[0] < u64(p.period * 12 + 4) / 5
 }
 
 pace_present :: proc(p: ^Frame_Pace, start, submit, end: i64) {

@@ -291,6 +291,10 @@ navigation_wheel :: proc(
 	mx, my := c.mx, c.my
 	defer {c.mx, c.my = mx, my}
 	if phase != .Wheel {c.mx, c.my, mod = g.x, g.y, g.mod}
+	if phase == .Contact && event.integer_y == SCROLL_BEGAN && dy == 0 {
+		grip_wheel(c, e, mod)
+		if dx == 0 {return}
+	}
 	if e.swap.active {
 		// The sound picker remains available during A/B. Its scroll must
 		// never change the current comparison, loop, or play position.

@@ -120,6 +120,10 @@ title_pointer :: proc "c" (event: ^Pointer_Event, c: ^Canvas) -> ^Pointer_Event 
 		   ev.wheel.y == 0 &&
 		   ev.wheel.integer_y != SCROLL_BEGAN &&
 		   ev.wheel.integer_y != SCROLL_CANCELLED {return nil}
+		// Preserve spacing within a batch. SDL_PushEvent would timestamp all
+		// queued packets at dispatch, making a slow gesture look high-rate.
+		// These private timestamps are boot-relative and used only for gaps.
+		ev.wheel.timestamp = u64(intrinsics.objc_send(f64, event, "timestamp") * 1e9)
 		if s.PushEvent(&ev) {return nil}
 		return event
 	}

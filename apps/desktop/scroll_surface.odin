@@ -18,7 +18,7 @@ Wheel_Gesture :: struct {
 	x, y:     int,
 	mod:      s.Keymod,
 	fraction: f64,
-	last:     u64,
+	last:     u64, // time of last unphased sample, zero for phased contact
 }
 
 wheel_begin :: proc(
@@ -36,11 +36,13 @@ wheel_begin :: proc(
 		}
 	case .Contact:
 		if ev.integer_y == SCROLL_CANCELLED {g^ = {}; return false}
-		if ev.integer_y == SCROLL_CHANGED && g.phase != .Contact {return false}
-		// Some precise devices supply no native phases.
+		if ev.integer_y == SCROLL_CHANGED && (g.phase != .Contact || g.last != 0) {return false}
+		// A phase-less input cannot continue another device's phased swipe.
+		// Use sample time even when a busy frame delayed delivery.
+		stamp := max(1, ev.timestamp / 1_000_000 if ev.timestamp != 0 else now)
 		if g.phase != .Contact ||
 		   ev.integer_y == SCROLL_BEGAN ||
-		   ev.integer_y == 0 && now - g.last > 250 {
+		   ev.integer_y == 0 && (g.last == 0 || stamp < g.last || stamp - g.last > 250) {
 			g^ = {
 				phase = .Contact,
 				x     = int(ev.mouse_x),
@@ -48,7 +50,9 @@ wheel_begin :: proc(
 				mod   = mod,
 			}
 		}
-		g.last = now
+		g.last = stamp if ev.integer_y == 0 else 0
+		// A stationary contact anchors the gesture without changing hover.
+		if ev.x == 0 && ev.y == 0 {return true}
 	case .Momentum:
 		if g.owner == 0 {return false}
 		g.phase = .Momentum
@@ -62,6 +66,43 @@ wheel_claim :: proc(g: ^Wheel_Gesture, owner: uintptr) -> bool {
 	if g.phase == .Wheel {return true}
 	if g.phase == .Contact && g.owner == 0 {g.owner = owner}
 	return g.owner == owner
+}
+
+// A trackpad can announce contact before the first vertical delta. Freeze
+// only the animation under that contact, without selecting a row or
+// advancing a discrete control. Movement still follows the original anchor.
+@(private)
+grip_wheel :: proc(c: ^Canvas, e: ^Editor, mod: s.Keymod) {
+	r: List_Rows
+	if e.swap.active {
+		r = browser_dock_rows(e)
+	} else if e.palette.active {
+		p := &e.palette
+		if !p.binding && p.count > p.visible {
+			lay := palette_layout(c, p.count)
+			r = {lay.list, PALETTE_ROW_H, p.count, nil, &p.viewport}
+		}
+	} else if e.starter.active {
+		r = starter_pointer_rows(c, &e.starter)
+	} else if e.settings.active {
+		if e.settings.page == .Shortcuts && e.shortcuts.panel.binding {return}
+		r = settings_rows(e, settings_area(c))
+	} else if e.plugin.active {
+		r = plugin_pointer_rows(c, &e.plugin)
+	} else if panel, _, _, ok := navigation_target(c, e); ok {
+		if mod & (s.KMOD_SHIFT | s.KMOD_GUI | s.KMOD_CTRL) != {} {return}
+		axis := &e.nav.tracks if panel == .Arrangement else &e.nav.keys
+		if axis.motion.goal != axis.motion.offset {stop_row_axis(e, axis)}
+		return
+	} else if !navigation_overlay(e) {
+		r = browser_dock_rows(e)
+	}
+	v := r.v
+	if v == nil || v.dragging || v.goal == v.offset {return}
+	// The palette takes wheel input anywhere and derives its first row at draw time.
+	if r.first != nil && !over(c, r.view) {return}
+	scroll_direct(v, v.painted if v.has_paint else v.offset, rows_limit(r))
+	if r.first != nil {r.first^ = rows_first(r)}
 }
 
 // Discrete controls advance by a row only after a row of finger travel.

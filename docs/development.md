@@ -41,6 +41,16 @@ derivation runs `just check` and installs both binaries. On Darwin it also
 installs an ad hoc signed `Applications/Sig.app` using pinned rcodesign. No source download
 is required inside the build.
 
+## Check native scroll input on macOS
+
+From the pinned shell in a graphical login session, run
+`bash tests/native_wheel/check.sh`. The test opens a hidden window and sends
+synthetic contact and momentum events inside its own AppKit process. It
+checks the actual SDL queue for lost or duplicate deltas, stops a wheel
+animation on contact, and verifies 60, 120 and 240 Hz input spacing after
+batch delivery. Physical trackpad behavior and display latency still need
+separate measurements.
+
 ## Check playback handoffs on Linux x64
 
 ThreadSanitizer can print a race even when the Odin test runner reports

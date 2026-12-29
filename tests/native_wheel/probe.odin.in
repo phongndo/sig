@@ -1,0 +1,76 @@
+package main
+
+import "core:fmt"
+import "core:testing"
+import s "vendor:sdl3"
+
+foreign import obj "../../packet.o"
+foreign obj {
+	sig_wheel_packet :: proc "c" (win: rawptr, stamp, dy: f64, index: u32) -> bool ---
+}
+
+@(test)
+native_wheel :: proc(t: ^testing.T) {
+	#assert(testing.INLINE)
+	desktop_hints()
+	s.SetHintWithPriority("SDL_MAC_BACKGROUND_APP", "1", .OVERRIDE)
+	if !testing.expect(t, s.Init({.VIDEO})) {return}
+	defer s.Quit()
+	c := new(Canvas)
+	defer free(c)
+	c.w, c.h = 960, 640
+	c.window = s.CreateWindow("Sig hidden input test", 960, 640, {.HIDDEN, .HIGH_PIXEL_DENSITY})
+	if !testing.expect(t, c.window != nil && .HIDDEN in s.GetWindowFlags(c.window)) {return}
+	defer s.DestroyWindow(c.window)
+	if !testing.expect(t, unified_chrome(c) && c.chrome.precise != 0) {return}
+	defer release_chrome(c)
+	e := new(Editor)
+	defer free(e)
+	e.current = &e.slots[0]
+	palette_open(&e.palette)
+	e.palette.count, e.palette.visible = 64, 10
+	ev: s.Event
+	for s.PollEvent(&ev) {}
+
+	for hz in ([3]int{60, 120, 240}) {
+		v := &e.palette.viewport
+		v^ = {
+			has_paint = true,
+			goal      = 28,
+			duration  = 122,
+		}
+		for dy, i in ([5]f64{0, -10, -1, -0.5, -0.25}) {
+			if !testing.expect(
+				t,
+				sig_wheel_packet(c.chrome.native, 10000 + f64(i) / f64(hz), dy, u32(i)),
+			) {return}
+		}
+		p := Frame_Pace {
+			period = 1_000_000_000 / 120,
+		}
+		n := 0
+		for s.PollEvent(&ev) {
+			if u32(ev.type) != c.chrome.precise && u32(ev.type) != c.chrome.precise + 1 {
+				testing.expect(t, ev.type != .MOUSE_WHEEL)
+				continue
+			}
+			phase :=
+				Wheel_Phase.Contact if u32(ev.type) == c.chrome.precise else Wheel_Phase.Momentum
+			navigation_wheel(c, e, ev.wheel, {}, phase)
+			if n == 0 {testing.expect(t, v.offset == 0 && v.goal == 0)}
+			pace_packet(&p, ev.wheel.timestamp)
+			n += 1
+		}
+		testing.expect(t, n == 5 && abs(v.offset - 11.75) < 1e-6 && v.offset == v.goal)
+		testing.expect_value(t, pace_dense(p), hz > 120)
+		span := p.packets[3] - p.packets[0]
+		testing.expect(t, abs(f64(span) - 3e9 / f64(hz)) < 2)
+		fmt.printfln(
+			"%d Hz, %d packets, last four span %.3f ms, %.2f points",
+			hz,
+			n,
+			f64(span) / 1e6,
+			v.offset,
+		)
+	}
+}

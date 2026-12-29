@@ -281,6 +281,11 @@ arrangement_commands :: proc(p: ^model.Project, d: Drag, revision: int) -> (stri
 			linked:                bool,
 		}{"clip.duplicate", id, p.clips[i].id, track, d.value, d.clip.mode == .Link}), len(p.clips)
 	case .Move:
+		if d.value == p.clips[i].tick {
+			return encode(struct {
+					op, id, track: string,
+				}{"clip.retrack", p.clips[i].id, track}), i
+		}
 		return encode(struct {
 				op, id, track: string,
 				tick:          int,

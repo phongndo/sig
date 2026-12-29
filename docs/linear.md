@@ -149,6 +149,10 @@ A dry run checks the requested ranges against the project WAV.
   tempo change. Repeated edits start at absolute frames without accumulating
   rounding error. If the entire source is so short that no tick falls
   inside it at that position, Sig rejects the edit.
+- **Retrack** with `{"op":"clip.retrack","id":"reference","track":"vocals"}`
+  to change only the destination track. Dragging vertically in the
+  arrangement uses this operation when horizontal movement snaps to zero.
+  Both halves of a split stay in phase across tracks.
 - **Move** places the first retained frame at the specified project tick.
   To close the gap after trimming an intro, include
   `{"op":"clip.move","id":"reference","track":"reference","tick":0}`.

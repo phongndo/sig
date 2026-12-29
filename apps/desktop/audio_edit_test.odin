@@ -13,7 +13,12 @@ import s "vendor:sdl3"
 // Drive the same rendered controls and input routing that a detached
 // arrangement uses. Only this test's generated project is ever edited.
 verify_audio_gestures :: proc(t: ^testing.T, c: ^Canvas) {
-	if !testing.expect(t, configure_snapshot(c, 1060, 680, 1)) {return}
+	for scale in 1 ..= 2 {verify_audio_at_scale(t, c, scale)}
+}
+
+@(private = "file")
+verify_audio_at_scale :: proc(t: ^testing.T, c: ^Canvas, scale: int) {
+	if !testing.expect(t, configure_snapshot(c, 1060, 680, scale)) {return}
 	dir, err := os.mkdir_temp("", "sig-audio-edges-*", context.allocator)
 	if !testing.expect(t, err == nil) {return}
 	defer {os.remove_all(dir); delete(dir)}
@@ -116,11 +121,50 @@ verify_audio_gestures :: proc(t: ^testing.T, c: ^Canvas) {
 		t,
 		restored.end_frame == frames && restored.fade_in == 3200 && restored.fade_out == 47,
 	)
+	// A sub-tick edge can straddle a pixel rounding boundary. Verify
+	// both the drag outline and the waveform use the same exact anchor.
+	commands := fmt.tprint(
+		`{"op":"track.create","id":"second","name":"Second"},`,
+		`{"op":"clip.align","id":"`,
+		restored.id,
+		`","frame":12061}`,
+		sep = "",
+	)
+	ok := edit(e, commands)
+	if !testing.expectf(t, ok, "%s / %s", commands, string(e.hint[:e.hint_size])) {return}
+	set_timeline(e, {0, 2 * model.BAR})
+	src := selected_audio(e)
+	id := mix_id(src.id)
+	src.id, src.sample = string(id.data[:id.n]), "reference"
+	start, end := audio_bounds(c, e, src)
+	testing.expect_value(t, start, LEFT + 302)
+	testing.expect(t, timeline_x(c, e, e.grid.clip.tick) != start)
+	before := e.current.revision
+	l = layout(c, e)
+	c.mx, c.my = LEFT + 400, LANES + 12
+	arrangement(c, e, l, &a)
+	if !testing.expect(t, a.op == .Move && a.col == e.grid.clip_index) {return}
+	press(c, e, a, false)
+	c.mx += 1
+	c.my += l.lane
+	motion(c, e)
+	if !testing.expect(t, e.drag.row == 1 && e.drag.value == e.grid.clip.tick) {return}
+	arrangement(c, e, l, &a)
+	left, right, ghost := clip_ghost_bounds(c, e, &e.drag)
+	testing.expect(t, start == left && end == right && ghost == src)
+	pending := e.drag
+	release(e)
+	testing.expect(t, e.grid.clip.track == "second" && selected_audio(e) == src)
+	finish_clip(e, pending)
+	testing.expect_value(t, e.current.revision, before + 1)
+	key_event(e, {key = s.K_Z, mod = s.KMOD_CTRL})
+	testing.expect(t, e.grid.clip.track == "reference" && selected_audio(e) == src)
+
 	dispatch(e, {op = .Variation, delta = int(Variation.Repeat)})
 	repeat := selected_audio(e)
 	testing.expect(
 		t,
-		repeat.id != restored.id &&
+		repeat.id != src.id &&
 		repeat.start_frame == 12001 &&
 		repeat.fade_in == 3200 &&
 		repeat.fade_out == 47,

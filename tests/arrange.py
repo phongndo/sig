@@ -192,6 +192,20 @@ def linear_clips(root):
     mcp(project, "history", action="undo")
     assert cli(*local, "inspect")["patterns"][-1]["length"] == 240
 
+    cli(*local, "track", "add", "dest")
+    before = manifest.read_bytes()
+    retrack = ("clip", "retrack", "a", "--track", "dest")
+    assert cli(*local, *retrack, "--dry-run")["dry_run"]
+    cli(*local, *retrack, "--expected-revision", 0, exit_code=3)
+    cli(*local, *retrack, "--tick", 0, exit_code=2)
+    apply_mcp(project, dict(op="clip.retrack", id="a", track="missing"), ok=False)
+    assert manifest.read_bytes() == before
+    cli(*local, *retrack)
+    original = result["clips"][0]
+    assert mcp(project, "inspect")["clips"][0] == {**original, "track": "dest"}
+    apply_mcp(project, dict(op="clip.retrack", id="a", track="t"))
+    assert cli(*local, "inspect")["clips"][0] == original
+
 
 def main():
     with tempfile.TemporaryDirectory(prefix="sig-arrange-") as tmp:
@@ -213,6 +227,7 @@ def main():
         assert schema["clip.create"]["pattern"] == "string?"
         assert schema["clip.duplicate"]["linked"] == "boolean?"
         assert schema["clip.resize"]["length"] == "integer"
+        assert schema["clip.retrack"] == {"id": "string", "track": "string"}
         for op in (
             "arrangement.repeat",
             "clip.mute",

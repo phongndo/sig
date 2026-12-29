@@ -191,6 +191,53 @@ linear_frame_alignment :: proc(t: ^testing.T) {
 }
 
 @(test)
+linear_retrack :: proc(t: ^testing.T) {
+	arena: vm.Arena
+	defer vm.arena_destroy(&arena)
+	context.allocator = vm.arena_allocator(&arena)
+	tmp, err := os.mkdir_temp("", "sig-retrack-*", context.allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer os.remove_all(tmp)
+	root, _ := linear_take(t, tmp)
+	linear_apply(
+		t,
+		root,
+		`{"op":"track.create","id":"dest","name":"Second"},
+		{"op":"clip.align","id":"reference","frame":13},
+		{"op":"clip.fade","id":"reference","fade_in":380,"fade_out":50}`,
+	)
+	full, _ := store.load(root)
+	linear_apply(t, root, `{"op":"clip.split","id":"reference","right_id":"tail","frame":117}`)
+	before, _ := store.load(root)
+	linear_apply(t, root, `{"op":"clip.retrack","id":"tail","track":"dest"}`)
+	after, why := store.load(root)
+	if !testing.expect_value(t, why, "") {return}
+	tail := before.project.clips[1]
+	tail.track = "dest"
+	testing.expect_value(t, after.project.clips[1], tail)
+	testing.expect(t, slice.equal(before.project.audio_clips, after.project.audio_clips))
+	for rate in ([3]int{44100, 48000, 96000}) {
+		original := linear_mix(t, &full.project, root, rate, 512)
+		placed := linear_mix(t, &after.project, root, rate, 17)
+		testing.expectf(
+			t,
+			slice.equal(original, placed),
+			"track change shifted audio at %d Hz",
+			rate,
+		)
+	}
+	_, ok := api.call(root, "undo", transmute([]byte)string("{}"), "cli")
+	restored, _ := store.load(root)
+	testing.expect(t, ok && slice.equal(before.project.clips, restored.project.clips))
+	testing.expect(t, slice.equal(before.project.audio_clips, restored.project.audio_clips))
+	// A move to the very same displayed tick still requests a hard snap.
+	linear_apply(t, root, `{"op":"clip.move","id":"reference","track":"dest","tick":0}`)
+	moved, _ := store.load(root)
+	a, _ := model.audio_clip(&moved.project, "reference")
+	testing.expect(t, a.origin_frame == a.start_frame && a.origin_tick == 0)
+}
+
+@(test)
 linear_guards :: proc(t: ^testing.T) {
 	a: vm.Arena
 	defer vm.arena_destroy(&a)
@@ -333,6 +380,13 @@ linear_placement_history_and_templates :: proc(t: ^testing.T) {
 	h := audio.header(48000, 2, 4417)
 	copy(raw, h[:])
 	testing.expect(t, os.write_entire_file(path, raw) == nil)
+	linear_apply(
+		t,
+		root,
+		`{"op":"track.create","id":"dest","name":"Second"},
+		{"op":"clip.retrack","id":"tail","track":"dest"}`,
+		false,
+	)
 	_, broken := audio.compile(&changed.project, root, 44100)
 	testing.expect(t, broken != "" && api.template_save(tmp, root, "Broken") != "")
 	linear_apply(

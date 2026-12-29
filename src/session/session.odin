@@ -115,6 +115,9 @@ Clip_Move :: struct {
 	id, track: string,
 	tick:      int,
 }
+Clip_Retrack :: struct {
+	id, track: string,
+}
 Clip_Remove :: struct {
 	id: string,
 }
@@ -202,6 +205,7 @@ Command :: union {
 	Clip_Assign,
 	Clip_Mute,
 	Clip_Move,
+	Clip_Retrack,
 	Clip_Remove,
 	Arrangement_Repeat,
 	Mixer_Set,
@@ -731,6 +735,15 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		d.clips[i].pattern = c.pattern
 	case Arrangement_Repeat:
 		return repeat_section(d, c)
+	case Clip_Retrack:
+		i := model.index(d.clips[:], c.id)
+		if i < 0 {return "unknown clip"}
+		// Audio_Clip stays identical, so the final changed-window check
+		// won't see this placement. Check its source through the batch cache.
+		if c.id in d.audio {
+			if _, why := recording(d, d.clips[i]); why != "" {return why}
+		}
+		d.clips[i].track = c.track
 	case Clip_Move:
 		i := model.index(d.clips[:], c.id)
 		if i < 0 {return "unknown clip"}

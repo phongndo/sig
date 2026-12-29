@@ -26,7 +26,8 @@ sig mcp --project New.sigproj --allow-new --import-dir ./incoming
   the current revision. Use either `start_tick` (defaults to zero) or
   `start_frame` measured in the input rate. Negative `start_frame` hides the
   pre-roll before zero. Reposition a recording with `clip.align` in
-  `sig_apply`. The original WAV remains unchanged. Supply `name`
+  `sig_apply`. To keep exact timing when changing tracks, use
+  `{"op":"clip.retrack","id":"take","track":"lead"}`. The original WAV remains unchanged. Supply `name`
   and a fresh `id` to override the default label and generated ID. The
   result gives the saved revision, placement, rate, frame count and IDs
   for the destination track and the new clip, sample and pattern.

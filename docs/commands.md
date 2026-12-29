@@ -161,6 +161,7 @@ See [the document contract](project-format.md) for ranges and units.
 | clip.resize | id, length, optional pattern when detaching |
 | clip.insert | id, track, pattern, tick, optional muted |
 | clip.move | id, track, tick |
+| clip.retrack | id, track |
 | clip.mute | id, value (boolean) |
 | clip.assign | id, pattern |
 | arrangement.repeat | start_tick, end_tick, copies (1–64) |
@@ -489,6 +490,12 @@ for another track, `--tick N` for an absolute start, or `--offset N` for a
 signed displacement from the source start. Choose one timing option.
 `--linked` shares the original pattern so later note edits affect both.
 All three commands allow layered clips on the same track, like `clip.move`.
+
+Use `sig clip retrack pickup --track drums` to send a clip to an existing
+track at its exact current position. This keeps a recording's sub-tick
+timing. Use `sig clip move pickup --track drums --tick 0` to align its
+first retained frame to a tick, even if the displayed tick was already 0.
+Both edits use the destination track's mixer settings.
 
 `clip.resize` changes the end while keeping the start. If the length changes
 and other clips use the pattern, Sig detaches this clip first. Otherwise

@@ -100,6 +100,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   clip resize ID --length N [--pattern ID]
   clip insert ID --track ID --pattern ID --tick N
   clip move ID --track ID --tick N
+  clip retrack ID --track ID    Keep exact timing, including sub-tick placement
   clip assign ID --pattern ID    Keep the clip's position and identity
   clip mute ID on|off            Silence one instance of a pattern
   clip remove ID
@@ -819,6 +820,7 @@ run :: proc(args: []string) -> int {
 		     "clip.resize",
 		     "clip.insert",
 		     "clip.move",
+		     "clip.retrack",
 		     "clip.assign",
 		     "clip.remove":
 			if n != 3 {return usage(machine, "one ID required")}

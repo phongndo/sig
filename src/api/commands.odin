@@ -53,6 +53,7 @@ registry :: proc() -> []Registration {
 			{"clip.assign", session.Clip_Assign{}},
 			{"clip.mute", session.Clip_Mute{}},
 			{"clip.move", session.Clip_Move{}},
+			{"clip.retrack", session.Clip_Retrack{}},
 			{"clip.remove", session.Clip_Remove{}},
 			{"arrangement.repeat", session.Arrangement_Repeat{}},
 			{"project.tempo", session.Tempo{}},

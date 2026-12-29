@@ -405,6 +405,26 @@ timeline_head :: proc(c: ^Canvas, e: ^Editor) -> int {
 	)
 }
 
+// A purely vertical drag preserves the source anchor. Explicit new
+// ticks put the first visible frame on that tick, just like clip.move.
+@(private)
+clip_ghost_bounds :: proc(c: ^Canvas, e: ^Editor, d: ^Drag) -> (int, int, model.Audio_Clip) {
+	mode := d.clip.mode
+	if mode == .Move || mode == .Copy || mode == .Link {
+		p := e.current.project
+		clip := p.clips[d.action.col]
+		source := clip_audio(e, clip, model.index(p.patterns, clip.pattern))
+		if source.rate > 0 {
+			if clip.tick != d.value {
+				source.origin_frame, source.origin_tick = source.start_frame, d.value
+			}
+			start, end := audio_bounds(c, e, source)
+			return start, end, source
+		}
+	}
+	return timeline_x(c, e, d.value), timeline_x(c, e, d.value + d.clip.length), {}
+}
+
 // Leave the original clip and note projection intact. Only the destination
 // changes during a gesture, including an invalid resize across a held note.
 draw_clip_ghost :: proc(c: ^Canvas, e: ^Editor, l: Layout, clock_height: int, rows: Row_Window) {
@@ -417,8 +437,7 @@ draw_clip_ghost :: proc(c: ^Canvas, e: ^Editor, l: Layout, clock_height: int, ro
 	   g.revision != e.current.revision {return}
 	if !d.moved && g.mode != .Bar || d.moved && g.mode == .Bar {return}
 	if d.row < rows.first || d.row >= rows.end {return}
-	start := timeline_x(c, e, d.value)
-	end := timeline_x(c, e, d.value + g.length)
+	start, end, source := clip_ghost_bounds(c, e, d)
 	if start >= c.w - PAD || end < LEFT {return}
 	x := clamp(start, LEFT, c.w - PAD - 2)
 	w := max(2, min(c.w - PAD, end) - x)
@@ -440,11 +459,6 @@ draw_clip_ghost :: proc(c: ^Canvas, e: ^Editor, l: Layout, clock_height: int, ro
 			p := e.current.project
 			idx := model.index(p.patterns, p.clips[d.action.col].pattern)
 			if wave := e.clip_waves[idx]; wave != nil {
-				clip := p.clips[d.action.col]
-				source := clip_audio(e, clip, idx)
-				if g.mode == .Move || clip.tick != d.value {
-					source.origin_frame, source.origin_tick = source.start_frame, d.value
-				}
 				draw_clip_wave(
 					c,
 					e,

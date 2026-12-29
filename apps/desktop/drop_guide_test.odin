@@ -15,7 +15,7 @@ drop_layer_projection :: proc(t: ^testing.T) {
 	defer free(e)
 	tracks: [9]model.Track
 	for &track, i in tracks {track.id = fmt.tprintf("row%d", i)}
-	e.current = &e.slots[0]
+	e.current = &Snapshot{}
 	e.current.project = &model.Project{tracks = tracks[:]}
 	e.nav.timeline = {130, 3360}
 	g := &e.space.geometry

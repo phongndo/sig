@@ -90,7 +90,7 @@ scroll_first_packet_deadline :: proc(t: ^testing.T) {
 scroll_after_grab :: proc(t: ^testing.T) {
 	e := new(Editor)
 	defer free(e)
-	e.current = &e.slots[0]
+	e.current = &Snapshot{}
 	e.current.project = &model.Project{}
 	c := Canvas {
 		w = 1440,

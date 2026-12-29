@@ -9,7 +9,7 @@ import s "vendor:sdl3"
 palette_contact_takeover :: proc(t: ^testing.T) {
 	e := new(Editor)
 	defer free(e)
-	e.current = &e.slots[0]
+	e.current = &Snapshot{}
 	c := Canvas {
 		w = 1440,
 		h = 900,
@@ -96,7 +96,7 @@ contact_grips_only_visible_list :: proc(t: ^testing.T) {
 	project := model.Project {
 		samples = samples[:],
 	}
-	e.current = &e.slots[0]
+	e.current = &Snapshot{}
 	e.current.project = &project
 	c := Canvas {
 		w  = 1280,
@@ -174,7 +174,7 @@ contact_axis_and_clock_switch :: proc(t: ^testing.T) {
 	pattern: model.Pattern
 	e := new(Editor)
 	defer free(e)
-	e.current = &e.slots[0]
+	e.current = &Snapshot{}
 	e.current.project = &p
 	e.grid.pattern = &pattern
 	g := &e.space.geometry

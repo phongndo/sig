@@ -46,7 +46,7 @@ row_fixture :: proc(e: ^Editor) {
 		pattern = "p",
 		track   = "3",
 	}
-	e.current = &e.slots[0]
+	e.current = new(Snapshot, context.temp_allocator)
 	e.current.project, e.current.revision = p, 17
 	e.base, e.bars, e.view = 53, 8, .Roll
 	reindex(&e.grid, p)

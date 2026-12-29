@@ -49,7 +49,7 @@ Editor :: struct {
 	// Two additional reservations cover the punch-in source and placement
 	// worker while a live instrument retires and playback crossfades.
 	// A mix measurement can retain one more revision through cancellation.
-	slots:                                       [13]Snapshot,
+	slots:                                       ^Snapshot_Pool,
 	swap:                                        Compare,
 	sound_rows:                                  int,
 	current:                                     ^Snapshot,

@@ -115,7 +115,7 @@ compare_sound :: proc(e: ^Editor, index: int) {
 		if state.selected_b {publish(&e.rt, e.current); state.selected_b = false}
 	} else {
 		if index != state.target {
-			slot := vacant(&e.slots, e.current, state.variant)
+			slot := vacant(snapshot_pool(e), e.current, state.variant)
 			vm.arena_free_all(&slot.arena)
 			slot.validated = {}
 			context.allocator = vm.arena_allocator(&slot.arena)

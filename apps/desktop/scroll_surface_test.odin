@@ -202,7 +202,7 @@ scroll_unphased_surface :: proc(t: ^testing.T) {
 	e := new(Editor)
 	defer free(e)
 	samples: [40]model.Sample
-	e.current = &e.slots[0]
+	e.current = &Snapshot{}
 	e.current.project = &model.Project{tempo_milli = 120000, samples = samples[:]}
 	reindex(&e.grid, e.current.project)
 	defer delete(e.grid.rows)

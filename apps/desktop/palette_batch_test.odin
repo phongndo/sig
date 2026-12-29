@@ -8,7 +8,7 @@ import s "vendor:sdl3"
 palette_batched_keyboard :: proc(t: ^testing.T) {
 	e := new(Editor)
 	defer free(e)
-	e.current = &e.slots[0]
+	e.current = &Snapshot{}
 	e.current.project = &model.Project{}
 	c := Canvas {
 		w = 1440,
@@ -80,7 +80,7 @@ palette_batched_keyboard :: proc(t: ^testing.T) {
 palette_batched_first_flick :: proc(t: ^testing.T) {
 	e := new(Editor)
 	defer free(e)
-	e.current = &e.slots[0]
+	e.current = &Snapshot{}
 	e.current.project = &model.Project{}
 	c := Canvas {
 		w     = 1440,
@@ -150,7 +150,7 @@ palette_batched_first_flick :: proc(t: ^testing.T) {
 palette_first_full_row :: proc(t: ^testing.T) {
 	e := new(Editor)
 	defer free(e)
-	e.current = &e.slots[0]
+	e.current = &Snapshot{}
 	e.current.project = &model.Project{}
 	items := command_items(e)
 	p := &e.palette
@@ -193,7 +193,7 @@ palette_first_full_row :: proc(t: ^testing.T) {
 palette_flick_cadence :: proc(t: ^testing.T) {
 	e := new(Editor)
 	defer free(e)
-	e.current = &e.slots[0]
+	e.current = &Snapshot{}
 	e.current.project = &model.Project{}
 	items := command_items(e)
 	for pattern in ([3][6]int{{2, 2, 2, 2, 2, 2}, {1, 1, 1, 1, 1, 1}, {1, 2, 2, 1, 1, 2}}) {
@@ -245,7 +245,7 @@ palette_flick_cadence :: proc(t: ^testing.T) {
 palette_modifier_grip :: proc(t: ^testing.T) {
 	e := new(Editor)
 	defer free(e)
-	e.current = &e.slots[0]
+	e.current = &Snapshot{}
 	e.current.project = &model.Project{}
 	p := &e.palette
 	items := command_items(e)

@@ -15,7 +15,7 @@ midi_monitor_handoff :: proc(t: ^testing.T) {
 	midi_init(e)
 	defer midi_close(e)
 	e.device = true
-	e.current = &e.slots[0]
+	e.current = &Snapshot{}
 	catalog, source: Plugin_Job
 	items: [1]plugins.Descriptor
 	catalog.catalog.items = items[:]
@@ -28,7 +28,7 @@ midi_monitor_handoff :: proc(t: ^testing.T) {
 	}
 	job := Monitor_Job {
 		base  = e.current,
-		armed = &e.slots[1],
+		armed = &Snapshot{},
 	}
 	p := bridge.Page {
 		phase = .Playing,

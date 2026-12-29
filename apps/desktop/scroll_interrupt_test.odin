@@ -8,7 +8,7 @@ import s "vendor:sdl3"
 scroll_contact_interrupt :: proc(t: ^testing.T) {
 	e := new(Editor)
 	defer free(e)
-	e.current = &e.slots[0]
+	e.current = &Snapshot{}
 	c := Canvas {
 		w     = 1060,
 		h     = 680,
@@ -78,7 +78,7 @@ scroll_rail_reverse :: proc(t: ^testing.T) {
 palette_scroll_shortcut_capture :: proc(t: ^testing.T) {
 	e := new(Editor)
 	defer free(e)
-	e.current = &e.slots[0]
+	e.current = &Snapshot{}
 	e.current.project = &model.Project{}
 	items := command_items(e)
 	c := Canvas {
@@ -117,7 +117,7 @@ scroll_interrupt_track_rows :: proc(t: ^testing.T) {
 	e := new(Editor)
 	defer free(e)
 	tracks: [12]model.Track
-	e.current = &e.slots[0]
+	e.current = &Snapshot{}
 	e.current.project = &model.Project{tracks = tracks[:]}
 	g := &e.space.geometry
 	g.group_count = 1

@@ -230,7 +230,7 @@ monitor_start_or_stop :: proc(e: ^Editor, audition: bool) {
 		job.track = strings.clone(plugin_audition_track(b), alloc)
 		job.lane = strings.clone(plugin_audition_lane(b), alloc)
 	} else {
-		job.armed = vacant(&e.slots, e.current, e.swap.variant)
+		job.armed = vacant(snapshot_pool(e), e.current, e.swap.variant)
 		sync.atomic_add(&job.armed.borrows, 1)
 		job.armed.input, job.armed.tap = {}, {}
 		if e.grid.track != nil {job.track = e.grid.track.id}

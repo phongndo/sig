@@ -16,6 +16,33 @@ import "../../src/audio"
 import "../../src/model"
 
 @(test)
+snapshot_lifetime :: proc(t: ^testing.T) {
+	e := new(Editor)
+	defer free(e)
+	// The first load can run in a short-lived import request.
+	{
+		scratch: vm.Arena
+		defer vm.arena_destroy(&scratch)
+		context.allocator = vm.arena_allocator(&scratch)
+		e.current = snapshot_slot(e)
+		e.current.revision = 17
+	}
+	bank := e.slots
+	held := snapshot_slot(e)
+	held.borrows = 1
+	held.revision = 18
+	for i in 0 ..< 2 * len(bank) {
+		slot := snapshot_slot(e)
+		testing.expect(t, slot != held && slot != e.current && e.slots == bank)
+		slot.revision = 19 + i
+	}
+	testing.expect(t, e.current.revision == 17 && held.revision == 18)
+	held.borrows = 0
+	close_editor(e)
+	testing.expect(t, e.slots == nil && e.current == nil)
+}
+
+@(test)
 handoff :: proc(t: ^testing.T) {
 	rt: Playback
 	a := audio.Plan {

@@ -21,7 +21,7 @@ meter_step_pages_and_snap :: proc(t: ^testing.T) {
 		},
 		clips       = []model.Clip{{track = "a", pattern = "p", id = "c"}},
 	}
-	e.current = &e.slots[0]
+	e.current = &Snapshot{}
 	e.current.project = &p
 	g := &e.grid
 	defer delete(g.rows)
@@ -209,7 +209,7 @@ meter_dense_panel_hits :: proc(t: ^testing.T) {
 		},
 		clips       = []model.Clip{{track = "a", pattern = "p", id = "c"}},
 	}
-	e.current = &e.slots[0]
+	e.current = &Snapshot{}
 	e.current.project = &p
 	e.base, e.bars, e.roll.zoom = 56, 8, 2
 	reindex(&e.grid, &p)

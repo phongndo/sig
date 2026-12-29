@@ -1,5 +1,6 @@
 package main
 
+import "base:runtime"
 import "core:encoding/json"
 import "core:fmt"
 import vm "core:mem/virtual"
@@ -19,11 +20,21 @@ notice :: proc(e: ^Report, message: string, failed := false) {
 	e.error = failed
 }
 
+Snapshot_Pool :: [13]Snapshot
+
+// Allocate once on the control thread. All pointers stay valid until
+// device shutdown and the final worker join in close_editor. A refresh
+// may run under a request arena, so the pool needs its own heap lifetime.
+snapshot_pool :: proc(e: ^Editor) -> ^Snapshot_Pool {
+	if e.slots == nil {e.slots = new(Snapshot_Pool, runtime.heap_allocator())}
+	return e.slots
+}
+
 // Reserve a separate borrow before passing a slot to a background compiler.
 snapshot_slot :: proc(e: ^Editor) -> ^Snapshot {
 	// A finished audition can be the last user of a large recording.
 	_ = vacant_preview(&e.rt.preview_slots)
-	slot := vacant(&e.slots, e.current, e.swap.variant)
+	slot := vacant(snapshot_pool(e), e.current, e.swap.variant)
 	slot.assets.cache = &e.assets
 	e.rt.preview_cache = &e.assets
 	return slot
@@ -168,9 +179,13 @@ close_editor :: proc(e: ^Editor) {
 	delete(e.marks.storage)
 	delete(e.roll.clipboard)
 	delete(e.roll.data.points)
-	for &slot in e.slots {
-		audio.release_assets(&slot.assets)
-		vm.arena_destroy(&slot.arena)
+	if e.slots != nil {
+		for &slot in e.slots {
+			audio.release_assets(&slot.assets)
+			vm.arena_destroy(&slot.arena)
+		}
+		free(e.slots, runtime.heap_allocator())
+		e.slots, e.current = nil, nil
 	}
 }
 

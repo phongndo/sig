@@ -293,6 +293,8 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 						row[key] = s.id
 					case .Name:
 						row[key] = s.name
+					case .Kind:
+						row[key] = s.kind
 					case .Loop_Start:
 						row[key] = i64(s.loop_start)
 					case .Loop_End:
@@ -636,6 +638,7 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 	@(static) sample_specs := [?]Query_Field_Spec {
 		{"id", .Id},
 		{"name", .Name},
+		{"kind", .Kind},
 		{"loop_start", .Loop_Start},
 		{"loop_end", .Loop_End},
 		{"notes", .Notes},
@@ -702,7 +705,7 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 	case .Patterns:
 		return pattern_specs[:], 4
 	case .Samples:
-		return sample_specs[:], 4
+		return sample_specs[:], 5
 	case .Clips:
 		return clip_specs[:], 6
 	case .Notes:

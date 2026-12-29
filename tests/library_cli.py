@@ -50,6 +50,11 @@ def exercise(tmp, library):
     cli("library", "list", "--limit", 513, code=2)
     cli("library", "add", sample, "--as", "../escape.wav", code=2)
     assert not (tmp / "escape.wav").exists()
+    # Same-ID media from an abandoned take must not leak through a virtual lane.
+    cli(*source, "sound", "add", "score", "--kind", "midi")
+    (src / "assets" / "score.wav").write_bytes(raw)
+    cli(*source, "library", "save", "score", code=2)
+    assert not (library / "score.wav").exists()
 
     # Neither the default directory nor an unrelated import grant enables MCP use.
     for grants in [(), ("--import-dir", tmp)]:

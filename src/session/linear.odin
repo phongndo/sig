@@ -38,7 +38,9 @@ recording :: proc(d: ^Draft, c: model.Clip) -> (model.Audio_Clip, string) {
 	pat := d.patterns[model.index(d.patterns[:], c.pattern)]
 	for _, i in l.by_id {pat.notes = l.notes[i:i + 1]}
 	id := pat.notes[0].sample
-	if !model.valid_id(id) || model.index(d.samples[:], id) < 0 {return {}, "unknown sample"}
+	i := model.index(d.samples[:], id)
+	if !model.valid_id(id) || i < 0 {return {}, "unknown sample"}
+	if d.samples[i].kind != "" {return {}, "audio clips require a WAV"}
 	if d.lookup.read == nil {return {}, "missing recording metadata"}
 	rate, frames, err := d.lookup.read(d.lookup.data, id)
 	if err != "" {return {}, err}

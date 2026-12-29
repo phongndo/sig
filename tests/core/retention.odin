@@ -35,6 +35,7 @@ r_collect_project_ptrs :: proc(out: ^[dynamic]rawptr, p: ^model.Project) {
 	for sm in p.samples {
 		r_add_str(out, sm.id)
 		r_add_str(out, sm.name)
+		r_add_str(out, sm.kind)
 	}
 	r_add_slice(out, p.clips)
 	for c in p.clips {
@@ -217,6 +218,7 @@ r_seed_rich_project :: proc(t: ^testing.T, root: string, note_count: int) {
 		session.Automation_Set{"drums", "gain_db", {{0, -5, "linear"}, {960, -3, "step"}}, nil},
 		session.Import{"kick", "Kick1"},
 		session.Import{"snare", "Snare"},
+		session.Sound_Create{"lead", "Lead", model.SOUND_KEYS},
 		session.Sample_Loop{"kick", 32, 256},
 		session.Pattern_Create{"lane", "MainLane", 4},
 		session.Pattern_Create{"tiny", "TinyPat", 1},

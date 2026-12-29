@@ -1,4 +1,4 @@
-"""CLI and MCP stdio equivalence tests for arrangement edits, schema 12,
+"""CLI and MCP stdio equivalence tests for arrangement edits, schema 13,
 clip mute/assign, pattern rename/resize, undo/redo, and ranged render/analyze."""
 
 import json
@@ -206,8 +206,8 @@ def main():
 
         # Schema 11 on disk, capabilities, and CLI/MCP schema parity.
         for proj in (p_cli, p_mcp):
-            assert json.loads((proj / "project.json").read_bytes())["schema"] == 12
-        assert cli("capabilities")["schema"] == mcp(p_mcp, "capabilities")["schema"] == 12
+            assert json.loads((proj / "project.json").read_bytes())["schema"] == 13
+        assert cli("capabilities")["schema"] == mcp(p_mcp, "capabilities")["schema"] == 13
         schema = cli("schema")["commands"]
         assert schema == mcp(p_mcp, "schema")["commands"]
         assert schema["clip.create"]["pattern"] == "string?"
@@ -315,7 +315,7 @@ def main():
         cli("--project", p_cli, "clip", "assign", "main-2", "--pattern", "fill")
         apply_mcp(p_mcp, {"op": "clip.assign", "id": "main-2", "pattern": "fill"})
 
-        # CLI/MCP equivalence + fresh-process reload + disk schema 12.
+        # CLI/MCP equivalence + fresh-process reload + disk schema 13.
         after = cli("--project", p_cli, "inspect")
         assert after == mcp(p_mcp, "inspect") and [c["id"] for c in after["clips"]] == before_ids
         c_map = {c["id"]: c for c in after["clips"]}
@@ -325,7 +325,7 @@ def main():
         assert p_map["call"]["name"] == "Lead Call" and p_map["call"]["length"] == 4800
         d_cli = json.loads((p_cli / "project.json").read_bytes())
         d_mcp = json.loads((p_mcp / "project.json").read_bytes())
-        assert d_cli["schema"] == d_mcp["schema"] == 12 and d_cli["project"] == d_mcp["project"]
+        assert d_cli["schema"] == d_mcp["schema"] == 13 and d_cli["project"] == d_mcp["project"]
 
         # Undo/redo across all 7 edit transactions on both CLI and MCP.
         for _ in range(7):

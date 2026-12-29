@@ -1,4 +1,4 @@
-# Project format 12
+# Project format 13
 
 A portable project is a directory ending in `.sigproj`. Copy it as a unit.
 `project.json` is UTF-8 JSON with a stable field order on save and no
@@ -6,7 +6,7 @@ platform data. A blank bundle has this logical content.
 
 ```json
 {
-  "schema": 12,
+  "schema": 13,
   "revision": 0,
   "project": {
     "name": "Session",
@@ -29,11 +29,12 @@ platform data. A blank bundle has this logical content.
 }
 ```
 
-All fields are required exactly once, with literal ASCII keys. Unknown
+Aside from optional sample `kind`, fields are required exactly once.
+Use literal ASCII keys. Unknown
 fields, nulls, quoted numeric values and unsupported schemas are rejected.
 The reader checks the manifest shape against the declared value types
 before decoding, then checks invariants on the current and historical
-documents. Schemas 1 through 11 remain readable. Every snapshot must use
+documents. Schemas 1 through 12 remain readable. Every snapshot must use
 the declared schema, including entries in undo and redo. Loading supplies
 these defaults for fields absent from older schemas.
 
@@ -50,8 +51,9 @@ these defaults for fields absent from older schemas.
 | 10 | Project `meter` with integer `numerator` and `denominator` | 4/4 in every snapshot |
 | 11 | Project `automation` | Empty array, static fader and pan |
 | 12 | Project `plugin_presets` | Empty array, no saved plug-in sounds |
+| 13 | Optional sample `kind` | Empty string, backed by WAV |
 
-Only a successful write upgrades the manifest to schema 12. Keep a copy
+Only a successful write upgrades the manifest to schema 13. Keep a copy
 before editing if you need to reopen a project with an older binary.
 
 ## Saved plug-in sounds
@@ -103,7 +105,7 @@ toggle a lane without invalidating the gain bound.
 | Note | `id`, `sample`, `tick` from zero up to but excluding pattern length, `key` 0–127, `velocity` 1–127, `duration` in ticks, 0 for one-shot, positive up to `length - tick` for held notes |
 | Clip | `id`, `track`, `pattern`, `tick` as absolute start, boolean `muted`. Spans the pattern once unless an audio range specifies the duration |
 | Audio clip | [Source range and fades](linear.md) for a clip by `id`. Sorted by ID. Source sample, rate and frame count identify the expected media |
-| Sample | `id`, `name` for display, `loop_start` and `loop_end` in source frames. Both zero disables looping. The half-open region must span at least 32 frames and fit the source WAV. Consolidated bytes are in `assets/<id>.wav` |
+| Sample | `id`, display `name`, `loop_start` and `loop_end` in source frames, optional `kind`. Set both bounds to zero to disable looping. A loop must span at least 32 frames and fit the source WAV |
 | Route | Track IDs `source` and `destination`, numeric `gain_db`, boolean `send` |
 | Effect | `id`, `track` (empty string for master), `kind`, `asset`, boolean `bypassed`, `parameters` array of overrides |
 | Parameter | `name` and numeric `value` within the effect's range |
@@ -119,6 +121,19 @@ one track. [Clip edits](commands.md#edit-individual-clips) use ordinary
 patterns. Independent duplicates create a new pattern, and changing one
 shared clip's length detaches it with a copy. Samples belong to notes,
 allowing multiple sounds on one track and one pattern across many tracks.
+
+Sample IDs share one namespace for WAVs and [sample-free sounds](commands.md#compose-without-a-sample-file).
+The optional `kind` field determines how to interpret the ID in each snapshot.
+
+- Empty or absent selects `assets/<id>.wav`. The writer omits the empty field.
+- `keys-v1` selects Sig's built-in keys. `midi` holds notes silently for scoring
+  and MIDI export. Neither kind reads a file or sends MIDI to external devices.
+  Both require zero loop bounds. Neither can back a recording or an impulse
+  response, even if a file with a matching ID remains from an earlier edit.
+
+Other kinds are rejected, including in history. All three sources count
+toward the same 128-sample limit. Note `sample` IDs and note timing have the
+same meaning across all sources.
 
 A recorded audio clip keeps a half-open source range. The musical start
 comes from the clip. The source runs at its original speed when tempo
@@ -145,7 +160,7 @@ Combined path gain from a single source to master may not exceed +48 dB
 before effects. See [routing commands](commands.md#route-a-track-to-multiple-outputs).
 
 The order of `effects` for a given `track` determines its processing order.
-A `compressor` or `limiter` has an empty `asset`. A `convolver` takes a sample
+A `compressor` or `limiter` has an empty `asset`. A `convolver` takes a WAV sample
 ID or `:studio`, `:hall` or `:plate`. A limiter can finish any track,
 return or master chain. It must be the last active processor on that chain. The limits are 16 inserts
 overall, four per chain including master and two convolvers overall.

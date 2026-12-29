@@ -68,6 +68,14 @@ async def exercise(root):
         manifest = project / "project.json"
         before = manifest.read_bytes()
         schema = await call("schema")
+        assert schema["sound_kinds"] == ["keys-v1", "midi"]
+        sound = dict(op="sound.create", id="score", name="Score", kind="midi")
+        assert schema["commands"]["sound.create"] == dict.fromkeys(("id", "name", "kind"), "string")
+        edits = dict(version=1, expected_revision=1, commands=[sound])
+        diff = await call("diff", edits=edits)
+        assert diff["items"][0]["after"]["kind"] == "midi"
+        await call("apply", **edits, dry_run=True)
+        assert manifest.read_bytes() == before
         columns = schema["queries"]["clips"]["fields"]
         clips = await call("query", kind="clips", fields=",".join(columns))
         assert clips["items"][0]["audio"] == overview["audio_clips"][0]
@@ -156,7 +164,11 @@ async def exercise(root):
         spec = midi["sig_midi_import"].input_schema
         Draft202012Validator.check_schema(spec)
         data = dict(path=note.name, sample="tap", tick=73, muted=True, expected_revision=3)
-        Draft202012Validator(spec).validate(data)
+        validator = Draft202012Validator(spec)
+        validator.validate(data)
+        assert not validator.is_valid(dict(data, instrument="midi"))
+        assert not validator.is_valid(dict(path=note.name))
+        assert not validator.is_valid(dict(path=note.name, instrument="wav"))
         before = manifest.read_bytes()
         draft = await client.call_tool("sig_midi_import", dict(data, dry_run=True))
         assert not draft.is_error and manifest.read_bytes() == before
@@ -189,6 +201,17 @@ async def exercise(root):
             assert raw[pos : pos + 3] == bytes([0, 255, tag]) and raw[pos + 3] < 128
             pos += 4 + raw[pos + 3]
         assert raw[pos:] == bytes.fromhex("49 903c5a 8740 803c00 00ff2f00")
+
+        args = dict(path=note.name, instrument="keys-v1", expected_revision=4)
+        validator.validate(args)
+        created = (await client.call_tool("sig_midi_import", args)).structured_content
+        assert created["revision"] == 5 and created["commands"] == 5
+        query = dict(kind="samples", fields="id,kind,notes", expected_revision=5)
+        result = await client.call_tool("sig_query", query)
+        assert (
+            dict(id=created["sample"], kind="keys-v1", notes=1)
+            in result.structured_content["items"]
+        )
 
 
 if __name__ == "__main__":

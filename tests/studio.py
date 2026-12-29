@@ -130,7 +130,7 @@ def measure_wav(path, expected_frames=None):
 
 def track_map(project):
     disk = json.loads((project / "project.json").read_text())
-    assert disk["schema"] == 12
+    assert disk["schema"] == 13
     by_disk = {t["id"]: t for t in disk["project"]["tracks"]}
     by_cli = {t["id"]: t for t in cli("inspect", "--project", project)["tracks"]}
     assert by_disk == by_cli
@@ -143,7 +143,7 @@ def check_sync(cli_proj, mcp_proj):
     assert c_ins == m_ins
     c_disk = json.loads((cli_proj / "project.json").read_text())
     m_disk = json.loads((mcp_proj / "project.json").read_text())
-    assert c_disk["schema"] == m_disk["schema"] == 12
+    assert c_disk["schema"] == m_disk["schema"] == 13
     assert c_disk["revision"] == m_disk["revision"] == c_ins["revision"]
     assert c_disk["project"] == m_disk["project"]
     return c_ins

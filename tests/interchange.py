@@ -48,6 +48,113 @@ def full_take():
     return format_zero(events)
 
 
+def compose(root, sample):
+    # Compose through sig_apply without any file grants or preexisting assets.
+    project = root / "Notes.sigproj"
+    cli("new", project)
+    sound = dict(op="sound.create", id="score", name="Score", kind="midi")
+    edits = [
+        sound,
+        dict(op="track.create", id="t", name="Lead"),
+        dict(op="pattern.create", id="p", name="Theme", bars=1),
+        dict(op="note.insert", id="n", pattern="p", sample="score", tick=0, key=60, velocity=90),
+        dict(op="clip.insert", id="c", pattern="p", track="t", tick=0),
+    ]
+    bad = [dict(sound, id="x", kind=value) for value in ("", "wav", 1, None)]
+    responses = mcp_exchange(
+        project,
+        *(mcp_tool(i, "apply", **batch([*edits, cmd])) for i, cmd in enumerate(bad)),
+        mcp_tool(4, "apply", **batch(edits, expected_revision=0, request_id="score-1")),
+        mcp_tool(5, "midi_export", output="score.mid", expected_revision=1),
+    )
+    for reply in responses[:-2]:
+        assert mcp_content(reply, ok=False)["error"]["code"] == "invalid"
+    added = mcp_content(responses[-2])
+    assert added["request_id"] == "score-1" and added["revision"] == 1
+    mcp_content(responses[-1])
+    assert bytes.fromhex("90 3c 5a") in parts((project / "renders" / "score.mid").read_bytes())
+    # Recording budget checks must ignore stale same-ID WAVs even under a placed note.
+    orphan = project / "assets" / "score.wav"
+    orphan.write_bytes(b"orphan")
+    out = cli("--project", project, "audio", "import", sample, "--expected-revision", 1)
+    assert out["revision"] == 2 and orphan.read_bytes() == b"orphan"
+
+
+def sample_free(root, score):
+    # A single transaction provisions one sound shared by two populated channels.
+    project = root / "Score.sigproj"
+    cli("new", project)
+    target = ("--project", project)
+    manifest = project / "project.json"
+    before = manifest.read_bytes()
+    load = (*target, "midi", "import", score)
+    cli(*load, exit_code=2)
+    cli(*load, "--instrument", "piano", exit_code=2)
+    cli(*load, "--instrument", "midi", "--sample", "lead", exit_code=2)
+    cli(*load, "--instrument", "midi", "--expected-revision", 1, exit_code=3)
+    opts = dict(
+        path=score.name, instrument="keys-v1", expected_revision=0, muted=True, request_id="draft"
+    )
+    grants = ("--midi-dir", root)
+    bad = [{}, {"instrument": None}, {"instrument": "wav"}, {**opts, "sample": "lead"}]
+    replies = mcp_exchange(
+        project,
+        *(mcp_tool(i, "midi_import", **dict(args, path=score.name)) for i, args in enumerate(bad)),
+        mcp_tool(4, "midi_import", **opts, dry_run=True),
+        grants=grants,
+    )
+    for reply in replies[:-1]:
+        assert mcp_content(reply, ok=False)["error"]["code"] == "invalid"
+    assert mcp_content(replies[3], ok=False)["request_id"] == "draft"
+    draft = mcp_content(replies[-1])
+    assert draft["request_id"] == "draft"
+    assert draft["dry_run"] and draft["tracks"] == 2 and draft["commands"] == draft["notes"] + 7
+    assert manifest.read_bytes() == before
+    committed = cli(*load, "--instrument", "keys-v1", "--muted", "--expected-revision", 0)
+    sound = committed["sample"]
+    assert committed["revision"] == 1 and sound == draft["sample"]
+    head = json.loads(manifest.read_bytes())["project"]
+    assert len(head["samples"]) == 1 and head["samples"][0]["kind"] == "keys-v1"
+    assert {n["sample"] for p in head["patterns"] for n in p["notes"]} == {sound}
+    assert all(c["muted"] for c in head["clips"])
+    assert not any((project / "assets").iterdir())
+    assert cli(*target, "inspect")["missing"] == []
+    cli(*target, "undo")
+    assert json.loads(manifest.read_bytes())["project"] == json.loads(before)["project"]
+    cli(*target, "redo")
+    assert json.loads(manifest.read_bytes())["project"] == head
+
+    # Reuse the same ID, then import with fresh MIDI-only lanes through MCP.
+    reused = cli(*load, "--sample", sound)
+    assert "sample" not in reused and reused["commands"] == draft["commands"] - 1
+    args = dict(path=score.name, instrument="midi")
+    one, two, page = mcp_exchange(
+        project,
+        mcp_tool(1, "midi_import", **args, expected_revision=4),
+        mcp_tool(2, "midi_import", **args, expected_revision=5),
+        mcp_tool(3, "query", kind="samples", fields="id,kind,notes"),
+        grants=grants,
+    )
+    ids = [sound, mcp_content(one)["sample"], mcp_content(two)["sample"]]
+    rows = mcp_content(page)["items"]
+    assert len(set(ids)) == 3 and [row["id"] for row in rows] == ids
+    assert [row["kind"] for row in rows] == ["keys-v1", "midi", "midi"]
+    assert [row["notes"] for row in rows] == [draft["notes"] * i for i in (2, 1, 1)]
+
+    # Reserve the next generated ID, then fill all but one sound slot.
+    fill = [
+        dict(op="sound.create", id=f"midi-{i}", name=f"Layer {i}", kind="midi")
+        for i in range(8, 132)
+    ]
+    cli(*target, "apply", "--stdin", data=json.dumps(batch(fill)).encode())
+    made = cli(*load, "--instrument", "midi")["sample"]
+    assert made not in {row["id"] for row in fill}
+    saved = manifest.read_bytes()
+    cli(*load, "--instrument", "midi", exit_code=2)
+    assert manifest.read_bytes() == saved
+    assert cli(*load, "--sample", made, "--dry-run")["dry_run"]
+
+
 with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     root = Path(name)
     score = root / "Idea 1.mid"
@@ -99,6 +206,8 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
             + bytes.fromhex("00 91 3c 50 01 81 3c 00 00 ff 2f 00")
         )
     )
+    compose(root, sample)
+    sample_free(root, full)
     budget = (*source, "midi", "import", full, "--sample", "tone", "--adopt-meter")
     assert cli(*budget, "--dry-run")["commands"] == 4096
     assert cli(*budget, "--adopt-tempo", "--dry-run")["commands"] == 4097

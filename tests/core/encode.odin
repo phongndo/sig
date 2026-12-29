@@ -54,8 +54,8 @@ encode_differential_empty_and_all_fields :: proc(t: ^testing.T) {
 		{"t6", "LargeFloat", 1e20, -0.0000005, true, false, 0},
 	}
 	samples := []model.Sample {
-		{"s0", "OneShot", 0, 0},
-		{"s1", "Loop \"pad\"\t\u0300", 32, 16 << 20},
+		{"s0", "OneShot", 0, 0, ""},
+		{"s1", "Loop \"pad\"\t\u0300", 32, 16 << 20, ""},
 	}
 	clips := []model.Clip {
 		{"c0", "t0", "p0", 0, false},
@@ -149,7 +149,7 @@ encode_differential_10k_compressed :: proc(t: ^testing.T) {
 			tracks = []model.Track{{"t1", "Drums", -3.25, 0.125, false, true, 0}},
 			patterns = []model.Pattern{{"lane", "Lane", 16 * model.BAR, notes}},
 			clips = []model.Clip{{"c1", "t1", "lane", 0, true}},
-			samples = []model.Sample{{"kick", "Kick", 32, 512}},
+			samples = []model.Sample{{"kick", "Kick", 32, 512, ""}},
 		},
 	}
 	for step in 0 ..< session.MAX_HISTORY {

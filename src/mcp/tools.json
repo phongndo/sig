@@ -1,7 +1,7 @@
 [
   {
     "name": "sig_query",
-    "description": "Filter and page entities. Discover columns via sig_schema. Use clips for the arrangement and notes for a pattern. Clip ranges test overlap in arrangement ticks. Note ranges test onset in pattern ticks. Automation ranges test individual points in arrangement ticks. Presets contain metadata only, with no paths or state blobs. The end is exclusive.",
+    "description": "Filter and page entities. Discover columns via sig_schema. In samples, kind is keys-v1, midi or the empty string for a WAV. Use clips for the arrangement and notes for a pattern. Clip ranges test overlap in arrangement ticks. Note ranges test onset in pattern ticks. Automation ranges test individual points in arrangement ticks. Presets contain metadata only, with no paths or state blobs. The end is exclusive.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -144,13 +144,13 @@
   },
   {
     "name": "sig_schema",
-    "description": "Discover sig_query fields and defaults by kind, sig_apply operations and field types, automation point shapes and limits, effect parameters, units, ranges, defaults, impulses and chain rules.",
+    "description": "Discover sig_query fields and defaults by kind, sig_apply operations and field types, sound_kinds, automation point shapes and limits, effect parameters, units, ranges, defaults, impulses and chain rules.",
     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
     "annotations": {"readOnlyHint": true, "openWorldHint": false}
   },
   {
     "name": "sig_apply",
-    "description": "Validate and commit one atomic edit batch. Use dry_run to preview and expected_revision to guard against concurrent edits. Discover command fields with sig_schema. automation.set replaces a whole lane of absolute tick/value/shape points. automation.splice replaces only points in [start_tick,end_tick). Supply [] to erase points.",
+    "description": "Validate and commit one atomic edit batch. Use dry_run to preview and expected_revision to guard against concurrent edits. Discover command fields with sig_schema. sound.create uses id, name and kind (keys-v1 or midi). automation.set replaces a whole lane of absolute tick/value/shape points. automation.splice replaces only points in [start_tick,end_tick). Supply [] to erase points.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -395,12 +395,17 @@
   },
   {
     "name": "sig_midi_import",
-    "description": "Import the notes of a .mid file from the host's MIDI directory. Assign an existing sample. Set adopt_tempo and adopt_meter independently to change the whole project. Returns source_tempo_milli and source_meter.",
+    "description": "Import the notes of a .mid file from the host's MIDI directory. Choose sample for an existing ID or instrument to create one sound for the whole file and return its sample ID. Set adopt_tempo and adopt_meter independently to change the whole project. Returns source_tempo_milli and source_meter.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "path": {"type": "string"},
-        "sample": {"type": "string"},
+        "sample": {"type": "string", "description": "Existing WAV or sound ID."},
+        "instrument": {
+          "type": "string",
+          "enum": ["keys-v1", "midi"],
+          "description": "New built-in keys or silent MIDI lane."
+        },
         "tick": {"type": "integer", "minimum": 0},
         "muted": {
           "type": "boolean",
@@ -413,7 +418,8 @@
         "request_id": {"type": "string"},
         "expected_revision": {"type": "integer", "minimum": 0}
       },
-      "required": ["path", "sample"],
+      "required": ["path"],
+      "oneOf": [{"required": ["sample"]}, {"required": ["instrument"]}],
       "additionalProperties": false
     }
   },

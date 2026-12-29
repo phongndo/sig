@@ -157,13 +157,13 @@ preset_manifest_migration_and_limits :: proc(t: ^testing.T) {
 	if !testing.expect(t, ok && store.manifest(fresh)) {return}
 	mixed, _ := strings.replace(string(fresh), `,"plugin_presets":[]`, "", 1)
 	testing.expect(t, !store.manifest(transmute([]byte)mixed))
-	legacy, _ := strings.replace_all(string(fresh), `"schema":12`, `"schema":11`)
+	legacy, _ := strings.replace_all(string(fresh), `"schema":13`, `"schema":11`)
 	testing.expect(t, !store.manifest(transmute([]byte)legacy))
 	legacy, _ = strings.replace_all(legacy, `,"plugin_presets":[]`, "")
 	if !testing.expect(t, os.write_entire_file(path, legacy) == nil) {return}
 	loaded, why := store.load(root)
 	if !testing.expect_value(t, why, "") {return}
-	testing.expect(t, loaded.schema == 12 && len(loaded.project.plugin_presets) == 0)
+	testing.expect(t, loaded.schema == 13 && len(loaded.project.plugin_presets) == 0)
 	for stack in ([2][]session.Snapshot{loaded.undo, loaded.redo}) {
 		testing.expect(t, len(stack) == 1 && len(stack[0].project.plugin_presets) == 0)
 	}

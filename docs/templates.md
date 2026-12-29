@@ -69,8 +69,10 @@ Use a name of up to 128 UTF-8 bytes. Spaces inside names are fine. Avoid
 leading or trailing spaces or dots and filename punctuation such as
 slashes. Listing scans up to 1,024 directory entries.
 
-Sig copies the current project, referenced samples and [saved plug-in
-sounds](plugins.md#project-presets). Both template modes preserve their
+Sig copies the current project, referenced WAVs and [saved plug-in
+sounds](plugins.md#project-presets). Both template modes keep [built-in
+keys and MIDI lanes](commands.md#compose-without-a-sample-file) by ID
+without looking for matching WAV files. Saved plug-in sounds keep their
 track associations. Sig checks each state file and copies identical
 content once. Opaque state may include personal data. Review it before
 sharing. Starting from the template never arms a live instrument.

@@ -36,9 +36,20 @@ Clip :: struct {
 	tick:               int,
 	muted:              bool,
 }
+
+// A stable sample ID can also address a built-in voice or a silent MIDI lane.
+// Empty kind is the original WAV-backed representation.
+SOUND_KEYS :: "keys-v1"
+SOUND_MIDI :: "midi"
+
+valid_sound :: proc(kind: string) -> bool {
+	return kind == SOUND_KEYS || kind == SOUND_MIDI
+}
+
 Sample :: struct {
 	id, name:             string,
 	loop_start, loop_end: int, // optional source frames [start, end) for held notes
+	kind:                 string `json:",omitempty"`,
 }
 
 PPQ :: 960

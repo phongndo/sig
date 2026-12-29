@@ -6,7 +6,7 @@ import "../model"
 import "core:fmt"
 import "core:slice"
 
-SCHEMA :: 12
+SCHEMA :: 13
 MAX_HISTORY :: 16
 MAX_COMMANDS :: 4096
 // Account for both the initial draft and a full replacement. Repeated
@@ -75,6 +75,9 @@ Note_Quantize :: struct {
 Note_Duration :: struct {
 	pattern, id: string,
 	duration:    int,
+}
+Sound_Create :: struct {
+	id, name, kind: string,
 }
 Sample_Loop :: struct {
 	sample:               string,
@@ -153,6 +156,7 @@ Command :: union {
 	Note_Transform,
 	Note_Remove,
 	Note_Duration,
+	Sound_Create,
 	Sample_Loop,
 	Clip_Create,
 	Clip_Duplicate,
@@ -566,9 +570,13 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		i, exists := l.by_id[c.id]
 		if !exists {return "unknown note"}
 		l.notes[i].duration = c.duration
+	case Sound_Create:
+		if !model.valid_sound(c.kind) {return "expected sound kind keys-v1 or midi"}
+		append(&d.samples, model.Sample{id = c.id, name = c.name, kind = c.kind})
 	case Sample_Loop:
 		i := model.index(d.samples[:], c.sample)
 		if i < 0 {return "unknown sample"}
+		if d.samples[i].kind != "" {return "sample loops require a WAV"}
 		d.samples[i].loop_start, d.samples[i].loop_end = c.loop_start, c.loop_end
 	case Note_Remove:
 		l := d.lanes[c.pattern]

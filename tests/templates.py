@@ -120,6 +120,41 @@ def exercise(root):
     cli("template", "new", "Session 01", "Malformed", code=1)
     assert not (root / "Malformed.sigproj").exists()
 
+    # Virtual sounds have no corresponding media, even if an old WAV exists.
+    source = root / "Keys.sigproj"
+    p = ("--project", source)
+    cli("new", source)
+    add = (*p, "sound", "add", "keys", "--kind", "keys-v1", "--name", "Guide")
+    assert cli(*add, "--dry-run")["revision"] == 0
+    assert cli(*add, "--expected-revision", "0")["revision"] == 1
+    cli(*add, "--expected-revision", "0", code=3)
+    cli(*p, "sound", "add", "score", "--kind", "midi")
+    rows = cli(*p, "query", "samples")["items"]
+    assert [(r["kind"], r["name"]) for r in rows] == [("keys-v1", "Guide"), ("midi", "score")]
+    assets = source / "assets"
+    assets.rmdir()
+    cli(*p, "template", "save", "No media", "--setup-only")
+    cli("template", "new", "No media", "Setup")
+    assets.mkdir()
+    (assets / "keys.wav").write_bytes(b"orphan")
+    cli(*p, "sketch", "Kit")
+    cli(*p, "template", "save", "Score")
+    cli("template", "new", "Score", "Copy")
+    for name in ("Setup", "Kit", "Copy"):
+        path = root / f"{name}.sigproj"
+        assert cli("--project", path, "query", "samples")["items"] == rows
+        assert not any((path / "assets").iterdir())
+
+    # A missing WAV after one successful copy must clean up the right file.
+    cli("fixture", "test.wav")
+    for sid in ("first", "last"):
+        cli(*p, "sample", "import", "test.wav", "--id", sid)
+    (assets / "last.wav").unlink()
+    assert cli(*p, "inspect")["missing"] == ["last"]
+    cli(*p, "template", "save", "Partial", code=1)
+    assert not (config / "templates" / "Partial.sigtemplate").exists()
+    assert (assets / "keys.wav").read_bytes() == b"orphan"
+
 
 with tempfile.TemporaryDirectory(prefix="sig-templates-") as tmp:
     exercise(Path(tmp).resolve())

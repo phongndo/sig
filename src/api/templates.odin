@@ -158,10 +158,11 @@ template_copy :: proc(
 	state.project = p
 	state.project.name = title
 	if err := session.validate(&state); err != "" {return err}
-	assets := files.directory_child(src, "assets")
-	if assets == files.INVALID &&
-	   (len(p.samples) > 0 ||
-			   len(p.plugin_presets) > 0) {return "missing or symlinked source assets"}
+	assets := files.INVALID
+	if has_wav(p.samples) || len(p.plugin_presets) > 0 {
+		assets = files.directory_child(src, "assets")
+		if assets == files.INVALID {return "missing or symlinked source assets"}
+	}
 	defer files.close(assets)
 	if err := files.create_child(parent, leaf); err != "" {return err}
 	complete := false
@@ -176,18 +177,20 @@ template_copy :: proc(
 	output := files.directory_child(dst, "assets")
 	if output == files.INVALID {return "cannot open new assets directory"}
 	defer files.close(output)
-	copied, remaining := 0, audio.MAX_PROJECT_WAVE
+	copied := make([dynamic]string, 0, len(p.samples))
+	remaining := audio.MAX_PROJECT_WAVE
 	defer if !complete {
-		for sample in p.samples[:copied] {files.remove_leaf(output, fmt.aprintf("%s.wav", sample.id))}
+		for filename in copied {files.remove_leaf(output, filename)}
 	}
 	for sample in p.samples {
+		if sample.kind != "" {continue}
 		filename := fmt.aprintf("%s.wav", sample.id)
 		r, err := files.open_leaf_reader(assets, filename, remaining)
 		if err != "" {return err}
 		defer files.close_reader(&r)
 		pcm, wav_err := audio.copy_project_wave(&r, output, filename, remaining)
 		if wav_err != "" {return wav_err}
-		copied += 1
+		append(&copied, filename)
 		if sample.loop_end > pcm.frames {return "sample loop exceeds frame count"}
 		for a in p.audio_clips {
 			if a.sample == sample.id && (a.rate != pcm.rate || a.frames != pcm.frames) {

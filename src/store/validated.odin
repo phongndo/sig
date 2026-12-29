@@ -51,7 +51,10 @@ detach_project :: proc(p: ^model.Project) -> model.Project {
 		plugin_presets = slice.clone(p.plugin_presets),
 	}
 	for &t in result.tracks {t.id, t.name = strings.clone(t.id), strings.clone(t.name)}
-	for &s in result.samples {s.id, s.name = strings.clone(s.id), strings.clone(s.name)}
+	for &s in result.samples {
+		s.id, s.name = strings.clone(s.id), strings.clone(s.name)
+		s.kind = strings.clone(s.kind)
+	}
 	for &r in result.routes {
 		r.source, r.destination = strings.clone(r.source), strings.clone(r.destination)
 	}

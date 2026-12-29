@@ -11,6 +11,35 @@ use the local CLI. These commands take filesystem paths or operate on a
 personal library outside the musical command batch. [Transport, effects
 and the sample library](control.md) have separate examples for CLI and MCP.
 
+## Compose without a sample file
+
+Start with the built-in keys. The following commands create a one-bar
+pattern, place two notes on it and export the score.
+
+```sh
+sig new Study
+cd Study.sigproj
+sig sound add piano --kind keys-v1 --name Piano
+sig track add lead
+sig pattern create theme --bars 1
+sig note insert theme a --sample piano --tick 0 --key 60 --duration 480
+sig note insert theme b --sample piano --tick 480 --key 64 --duration 960
+sig clip insert first --track lead --pattern theme --tick 0
+sig midi export --output renders/theme.mid
+```
+
+Use `sig sound add score --kind midi` to write notes silently for a MIDI
+file or [a trusted instrument](plugins.md). This sends no MIDI to devices
+and loads no plug-in. To hear an existing score with the piano, use
+`sig note replace-sample theme score piano` on a pattern containing score notes.
+
+A sound shares the sample ID space with imported WAVs. Its name defaults
+to the ID in the CLI. Choose a unique ID and use it anywhere a note takes
+`--sample`. Use `sig query samples --fields id,name,kind,notes` to see which
+sounds are in use. A WAV has an empty `kind` in queries and no `kind` field
+in `inspect.samples`. Only WAVs can have sample loops, back recording clips,
+serve as sample impulses or be copied to the sample library.
+
 ## Watch committed changes
 
 Run `sig watch` inside a project for a compact summary of its current saved
@@ -96,6 +125,7 @@ See [the document contract](project-format.md) for ranges and units.
 | note.insert, note.update | pattern, id, sample, tick, key, velocity, optional duration |
 | note.duration | pattern, id, duration |
 | note.replace_sample | pattern, source, sample (replacement) |
+| sound.create | id, name, kind (`keys-v1` or `midi`) |
 | sample.loop | sample, loop_start, loop_end |
 | note.quantize | pattern, sample, from_tick, to_tick, grid, strength |
 | note.remove | pattern, id |
@@ -540,6 +570,8 @@ accepts the same `tap` values. Stem export is unavailable over MCP.
 ## Standard MIDI files
 
 ```sh
+sig midi import idea.mid --instrument keys-v1
+sig midi import score.mid --instrument midi
 sig midi import idea.mid --sample keys --tick 3840 --dry-run
 sig midi import idea.mid --sample keys --tick 3840
 sig midi import take.mid --sample keys --muted
@@ -548,7 +580,11 @@ sig midi export --notes-only --output performance.mid
 ```
 
 Import creates one track, pattern and clip per populated file track and
-MIDI channel. All voices use the chosen project sample. The default start
+MIDI channel. Choose exactly one source for all imported notes. Use
+`--sample ID` for an existing WAV or sound. Use `--instrument keys-v1`
+or `--instrument midi` to create one new sound in the same edit. In this
+case the JSON receipt includes its generated ID as `sample`. A dry run
+returns the same ID as a commit at the same revision. The default start
 is tick zero. Imports keep project tempo and meter by default. Use
 `--adopt-tempo` or `--adopt-meter` independently to change them across
 the whole project. A missing MIDI signature means 4/4. Undo reverses

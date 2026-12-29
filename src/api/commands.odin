@@ -31,6 +31,7 @@ registry :: proc() -> []Registration {
 			{"note.transform", session.Note_Transform{}},
 			{"note.remove", session.Note_Remove{}},
 			{"note.duration", session.Note_Duration{}},
+			{"sound.create", session.Sound_Create{}},
 			{"sample.loop", session.Sample_Loop{}},
 			{"clip.create", session.Clip_Create{}},
 			{"clip.duplicate", session.Clip_Duplicate{}},

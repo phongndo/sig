@@ -227,9 +227,11 @@ validate_effects :: proc(tracks: []Track, samples: []Sample, effects: []Effect) 
 			if convolver_count > MAX_CONVOLVERS {return "too many convolvers"}
 			if fx.asset == "" {return "convolver requires an impulse asset"}
 			if !effect_valid_builtin_ir(fx.asset) {
-				if !valid_id(fx.asset) || index(samples, fx.asset) < 0 {
+				si := index(samples, fx.asset)
+				if !valid_id(fx.asset) || si < 0 {
 					return "convolver refers to missing sample or unknown built-in IR"
 				}
+				if samples[si].kind != "" {return "convolver requires a WAV or built-in IR"}
 			}
 		}
 

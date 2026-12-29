@@ -70,11 +70,12 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   audio import FILE --expected-revision N [--start-tick N | --start-frame N]
     [--track ID] [--name TEXT] [--id ID]  Add to a mixer track or create one.
     Frames use the source rate. Negative starts hide pre-roll.
+  sound add ID --kind keys-v1|midi [--name TEXT]   Create a sample-free sound
   sample import FILE.wav --id ID Copy a PCM WAV into the project
   sample score CLIP (--sample ID | --whole-pattern) --output FILE
   sample freeze CLIP FILE.wav (--sample ID | --whole-pattern) --id ID --expected-revision N
   sample loop ID START END       Sustain between WAV frames, 0 0 disables
-  midi import FILE.mid --sample ID [--tick N] [--muted] [--adopt-tempo] [--adopt-meter] [--dry-run]
+  midi import FILE.mid (--sample ID | --instrument keys-v1|midi) [--tick N] [--muted] [--adopt-tempo] [--adopt-meter] [--dry-run]
   midi export --output FILE.mid [--notes-only] [--one-shot-ticks N]
   note insert PATTERN ID --sample ID --tick N [--key 60] [--velocity 127] [--duration TICKS]
   note update PATTERN ID --sample ID --tick N [--key 60] [--velocity 127] [--duration TICKS]
@@ -229,6 +230,7 @@ run :: proc(args: []string) -> int {
 		     "parameter",
 		     "pattern",
 		     "sample",
+		     "instrument",
 		     "offset",
 		     "limit",
 		     "rate",
@@ -591,7 +593,7 @@ run :: proc(args: []string) -> int {
 			}
 		} else {return usage(
 				machine,
-				"use sig midi import FILE --sample ID [--muted] or sig midi export --output FILE [--notes-only]",
+				"use sig midi import FILE (--sample ID | --instrument keys-v1|midi) [--muted] or sig midi export --output FILE [--notes-only]",
 			)}
 	case "sample":
 		if sub == "score" || sub == "freeze" {
@@ -701,18 +703,21 @@ run :: proc(args: []string) -> int {
 		}
 		batch["commands"] = json.Array{options}
 		options, method = batch, "apply"
-	case "track", "pattern", "note", "clip":
+	case "track", "pattern", "note", "clip", "sound":
 		if n < 3 || "id" in options {return usage(machine, "expected an action and positional ID")}
 		batch := edit_batch(&options)
 		id := pos[2]
 		options["id"] = id
 		op := fmt.aprintf("%s.%s", cmd, sub)
 		switch op {
-		case "track.add", "pattern.create":
+		case "track.add", "sound.add", "pattern.create":
 			if n != 3 {return usage(machine, "one ID required")}
 			if !("name" in options) {options["name"] = id}
-			if cmd ==
-			   "track" {op = "track.create"} else if !("bars" in options) {options["bars"] = i64(1)}
+			if cmd == "pattern" {
+				if "bars" not_in options {options["bars"] = i64(1)}
+			} else {
+				op = fmt.aprintf("%s.create", cmd)
+			}
 		case "track.rename", "pattern.rename", "pattern.clone":
 			if n != 4 ||
 			   "name" in options {return usage(machine, "expected source ID and destination")}
@@ -901,6 +906,7 @@ execute :: proc(root, method: string, args: []byte, machine: bool) -> int {
 			obj["tracks"].(i64),
 			obj["revision"].(i64),
 		)
+		if id, made := obj["sample"].(string); made {fmt.printf("Sound ID   %s\n", id)}
 	case "render", "analyze", "loudness":
 		if audition, _ := obj["audition"].(bool); audition {
 			fmt.printf("Audition · revision %v unchanged\n", obj["revision"])
@@ -1018,7 +1024,10 @@ show_project :: proc(obj: json.Object, data: []byte) {
 			pat.name,
 		)
 	}
-	for sample in overview.samples {fmt.printf("  sample   %-18s %s\n", sample.id, sample.name)}
+	for sample in overview.samples {
+		kind := sample.kind if sample.kind != "" else "sample"
+		fmt.printf("  %-8s %-18s %s\n", kind, sample.id, sample.name)
+	}
 	for clip in overview.clips {
 		fmt.printf(
 			"  clip     %-18s tick %d    %s on %s%s\n",

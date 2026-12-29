@@ -7,12 +7,12 @@ import "core:encoding/json"
 import "core:reflect"
 
 // Odin's general JSON decoder also accepts quoted numbers, integral floats
-// for integers and null for scalars. The on-disk schema requires every field
-// exactly once, with the indicated type. Walk the bounded token stream before
+// for integers and null for scalars. Check required fields, unique keys and
+// exact types for each schema. Walk the bounded token stream before
 // allocating arrays. Intersect the versions allowed by each object so
 // schema may appear anywhere and a mixed head/history cannot pass.
 manifest :: proc(data: []byte) -> bool {
-	#assert(session.SCHEMA == 12)
+	#assert(session.SCHEMA == 13)
 	if !wire.safe(data) {return false}
 	t := json.make_tokenizer(string(data), .JSON, true)
 	ms := Manifest_State {
@@ -117,6 +117,8 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 					ms.schema = 11
 				case "12":
 					ms.schema = 12
+				case "13":
+					ms.schema = 13
 				case:
 					return false
 				}
@@ -208,7 +210,21 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 		}
 		ms.newest = min(ms.newest, 7)
 		since = 2
-	case model.Note, model.Sample:
+	case model.Sample:
+		// Only v13 can name a virtual sound. WAV rows still have the
+		// same shape as v3, even alongside virtual sounds in history.
+		for name, i in names {
+			if name == "kind" {
+				bit := u64(1) << uint(i)
+				if seen & bit != 0 {
+					ms.oldest = max(ms.oldest, 13)
+					return seen == all
+				}
+				all &~= bit
+			}
+		}
+		since = 3
+	case model.Note:
 		since = 3
 	case Disk_Snapshot:
 		since = 4

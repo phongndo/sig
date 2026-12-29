@@ -78,6 +78,11 @@ validate :: proc(p: ^Project) -> string {
 	}
 	for s in p.samples {
 		if !valid_name(s.name) {return "invalid sample name"}
+		if s.kind != "" {
+			if !valid_sound(s.kind) {return "unknown sound kind"}
+			if s.loop_start != 0 || s.loop_end != 0 {return "sample loops require a WAV"}
+			sample_ids[s.id] = false // Present and playable as notes, never as recording data.
+		}
 		if !valid_loop(
 			s.loop_start,
 			s.loop_end,
@@ -108,6 +113,7 @@ validate :: proc(p: ^Project) -> string {
 	defer delete(sources)
 	for &a, i in p.audio_clips {
 		if i > 0 && p.audio_clips[i - 1].id >= a.id {return "unsorted or duplicate audio clip"}
+		if !sample_ids[a.sample] {return "audio clips require a WAV"}
 		if prev, ok := sources[a.sample]; ok && (prev.rate != a.rate || prev.frames != a.frames) {
 			return "inconsistent recording metadata"
 		}

@@ -156,8 +156,8 @@ sketch_preserves_kit_and_resets_music :: proc(t: ^testing.T) {
 	}
 
 	if !testing.expect_value(t, len(p.samples), 2) {return}
-	testing.expect_value(t, p.samples[0], model.Sample{"kick", "Velvet Kick", 0, 0})
-	testing.expect_value(t, p.samples[1], model.Sample{"snare", "Paper Snare", 0, 0})
+	testing.expect_value(t, p.samples[0], model.Sample{"kick", "Velvet Kick", 0, 0, ""})
+	testing.expect_value(t, p.samples[1], model.Sample{"snare", "Paper Snare", 0, 0, ""})
 	testing.expect(t, !os.exists(fmt.aprintf("%s/assets/orphan.wav", dst)))
 
 	// Verify WAV bytes match and are independent files (different inodes).

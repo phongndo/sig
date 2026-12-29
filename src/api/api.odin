@@ -281,6 +281,7 @@ call_object :: proc(
 			obj,
 			"path",
 			"sample",
+			"instrument",
 			"tick",
 			"expected_revision",
 			"dry_run",
@@ -384,6 +385,7 @@ call_object :: proc(
 			ok:                    bool,
 			version, max_commands: int,
 			commands:              Schemas,
+			sound_kinds:           [2]string,
 			effects:               Effect_Schema,
 			automation:            Automation_Schema,
 			queries:               map[string]Query_Schema,
@@ -392,6 +394,7 @@ call_object :: proc(
 			1,
 			session.MAX_COMMANDS,
 			schemas(),
+			{model.SOUND_KEYS, model.SOUND_MIDI},
 			effect_schema(),
 			automation_schema(),
 			query_schema(),
@@ -552,8 +555,9 @@ mutate :: proc(
 		return failure("conflict", message, r, request_id)
 	}
 	imported: []session.Note_Insert
+	created_sound: string
 	if method == "midi_import" {
-		b.commands, imported, err = arrange_midi(s, song, obj)
+		b.commands, imported, created_sound, err = arrange_midi(s, song, obj)
 		if err != "" {return failure("invalid", err, r, request_id)}
 	}
 	count := 1
@@ -660,6 +664,7 @@ mutate :: proc(
 			request_id, origin:                string,
 			tracks, notes, source_tempo_milli: int,
 			source_meter:                      model.Meter,
+			sample:                            string `json:",omitempty"`,
 		} {
 			true,
 			s.revision,
@@ -671,6 +676,7 @@ mutate :: proc(
 			song.total_notes,
 			song.tempo_milli,
 			song.meter,
+			created_sound,
 		})
 	}
 	return reply(struct {
@@ -812,8 +818,9 @@ inspect :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([
 		out.duration_ticks = max(out.duration_ticks, end)
 	}
 	missing: [dynamic]string
-	valid_dir := files.real_dir(fmt.aprintf("%s/assets", root))
+	valid_dir := has_wav(p.samples) && files.real_dir(fmt.aprintf("%s/assets", root))
 	for sample in p.samples {
+		if sample.kind != "" {continue}
 		if valid_dir {
 			file, err := os.lstat(
 				fmt.aprintf("%s/assets/%s.wav", root, sample.id),

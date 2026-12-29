@@ -32,8 +32,11 @@ sig mcp --project New.sigproj --allow-new --import-dir ./incoming
   for the destination track and the new clip, sample and pattern.
 
 - `--midi-dir` exposes `sig_midi_import` for plain .mid basenames in a
-  separate host-selected directory. Provide `path` and a project `sample`
-  ID. Set `muted` to `true` to import editable notes alongside an audio
+  separate host-selected directory. Provide `path` and exactly one of
+  `sample` (existing sound or WAV ID) or `instrument` (`keys-v1` or `midi`).
+  The latter creates one sound for all imported tracks in the same edit.
+  Its generated ID appears as `sample` in the receipt, including dry runs.
+  Set `muted` to `true` to import editable notes alongside an audio
   take without doubling playback. Only the new clips are muted. The
   default is `false`. Other options include `tick`, `adopt_tempo`,
   `adopt_meter`, `request_id`, `expected_revision` and `dry_run`.
@@ -133,6 +136,18 @@ an `outputSchema` for their structured replies.
 6. `sig_history` supports `{"action":"undo"}` and `{"action":"redo"}`.
    Guard either operation with `expected_revision` to avoid undoing a
    concurrent edit.
+
+### Compose in an empty project
+
+Use `sig_apply` with
+`{"op":"sound.create","id":"lead","name":"Lead","kind":"keys-v1"}`
+in the commands array. Reference `"sample":"lead"` in `note.insert` in
+the same batch. No file grants are required. Discover the available
+`sound_kinds` with `sig_schema`. Built-in `keys-v1` produces sound and
+`midi` is silent for score work and MIDI export. Neither loads a plug-in
+or connects to hardware. Query `{"kind":"samples","fields":"id,name,kind,notes"}`
+with `sig_query` to see the sources. A WAV returns an empty kind in this
+projection. See the [CLI walkthrough](commands.md#compose-without-a-sample-file).
 
 ### Read the arrangement
 

@@ -16,6 +16,12 @@ import "core:strings"
 SKETCH_AUDIO_LIMIT :: 128 << 20
 SKETCH_BARS :: 2
 
+@(private)
+has_wav :: proc(samples: []model.Sample) -> bool {
+	for sample in samples {if sample.kind == "" {return true}}
+	return false
+}
+
 @(private = "file")
 copy_wav :: proc(
 	media: ^vm.Arena,
@@ -73,7 +79,7 @@ sketch :: proc(
 	}
 
 	src_assets := fmt.aprintf("%s/assets", source)
-	if len(project.samples) > 0 && !files.real_dir(src_assets) {
+	if has_wav(project.samples) && !files.real_dir(src_assets) {
 		return "missing or symlinked source assets directory"
 	}
 
@@ -88,6 +94,10 @@ sketch :: proc(
 		session.Meter{meter.numerator, meter.denominator},
 	)
 	for sample in project.samples {
+		if sample.kind != "" {
+			append(&edits, session.Sound_Create{sample.id, sample.name, sample.kind})
+			continue
+		}
 		append(&edits, session.Import{sample.id, sample.name})
 		if sample.loop_end >
 		   0 {append(&edits, session.Sample_Loop{sample.id, sample.loop_start, sample.loop_end})}
@@ -134,6 +144,7 @@ sketch :: proc(
 
 	copied := 0
 	for sample in project.samples {
+		if sample.kind != "" {continue}
 		filename := fmt.aprintf("%s.wav", sample.id)
 		dst_path := fmt.aprintf("%s/%s", dst_assets, filename)
 		n, copy_err := copy_wav(

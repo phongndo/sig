@@ -10,6 +10,12 @@ import "core:strings"
 
 @(private)
 read_midi :: proc(options: json.Object, origin: string, grants: Grants) -> (midi.Song, string) {
+	if ("sample" in options) == ("instrument" in options) {
+		return {}, "choose one existing sample or a new instrument"
+	}
+	if kind, ok := options["instrument"].(string); ok && !model.valid_sound(kind) {
+		return {}, "expected instrument keys-v1 or midi"
+	}
 	path, _ := options["path"].(string)
 	data: []byte
 	err: string
@@ -22,6 +28,19 @@ read_midi :: proc(options: json.Object, origin: string, grants: Grants) -> (midi
 	return midi.decode(data)
 }
 
+// Allocate one sound for the whole file, even when the decoder separates
+// channels into multiple tracks. Revision and current IDs fix dry-run results.
+@(private)
+midi_sound :: proc(s: ^session.State, kind: string) -> session.Sound_Create {
+	name, stem := "Keys", "keys"
+	if kind == model.SOUND_MIDI {name, stem = "MIDI only", "midi"}
+	for n in 1 ..= len(s.project.samples) + 1 {
+		id := fmt.aprintf("%s-%d", stem, s.revision + n)
+		if model.index(s.project.samples, id) < 0 {return {id, name, kind}}
+	}
+	unreachable()
+}
+
 // Convert a score to the same typed transaction as hand-entered notes.
 // All tracks have a common start and duration, including leading rest.
 @(private)
@@ -30,22 +49,24 @@ arrange_midi :: proc(
 	song: midi.Song,
 	options: json.Object,
 ) -> (
-	[]session.Command,
-	[]session.Note_Insert,
-	string,
+	edits: []session.Command,
+	imported: []session.Note_Insert,
+	created, why: string,
 ) {
-	if song.total_notes == 0 {return nil, nil, "MIDI file has no notes"}
+	if song.total_notes == 0 {return nil, nil, "", "MIDI file has no notes"}
 	sample, _ := options["sample"].(string)
 	p := &s.project
-	if model.index(p.samples, sample) <
-	   0 {return nil, nil, "select a project sample for the imported notes"}
+	kind, provision := options["instrument"].(string)
+	if !provision && model.index(p.samples, sample) < 0 {
+		return nil, nil, "", "select a project sample for the imported notes"
+	}
 	muted, _ := options["muted"].(bool)
 	adopt_tempo, _ := options["adopt_tempo"].(bool)
 	adopt_meter, _ := options["adopt_meter"].(bool)
-	size := int(adopt_tempo) + int(adopt_meter) + 3 * len(song.tracks)
+	size := int(provision) + int(adopt_tempo) + int(adopt_meter) + 3 * len(song.tracks)
 	remaining := model.MAX_NOTES
 	for pattern in p.patterns {remaining -= len(pattern.notes)}
-	if song.total_notes > remaining {return nil, nil, "too many notes"}
+	if song.total_notes > remaining {return nil, nil, "", "too many notes"}
 	at := number(options, "tick", 0)
 	end := song.end_tick
 	for track in song.tracks {
@@ -54,11 +75,17 @@ arrange_midi :: proc(
 	// Preserve PPQ positions and the source's trailing rest. Pattern_Create
 	// uses the effective project meter at its position in the batch.
 	bar := model.bar_ticks(song.meter if adopt_meter else p.meter)
-	if bar <= 0 {return nil, nil, "invalid time signature"}
+	if bar <= 0 {return nil, nil, "", "invalid time signature"}
 	bars := (end + bar - 1) / bar
-	if at > model.MAX_TICK - bars * bar {return nil, nil, "imported MIDI exceeds project timeline"}
+	if at >
+	   model.MAX_TICK - bars * bar {return nil, nil, "", "imported MIDI exceeds project timeline"}
 	commands := make([dynamic]session.Command, 0, size)
 	notes := make([dynamic]session.Note_Insert, 0, song.total_notes)
+	if provision {
+		sound := midi_sound(s, kind)
+		append(&commands, sound)
+		sample, created = sound.id, sound.id
+	}
 	if adopt_tempo {append(&commands, session.Tempo{song.tempo_milli})}
 	if adopt_meter {append(&commands, session.Meter{song.meter.numerator, song.meter.denominator})}
 	seq := 0
@@ -96,7 +123,7 @@ arrange_midi :: proc(
 			)
 		}
 	}
-	return commands[:], notes[:], ""
+	return commands[:], notes[:], created, ""
 }
 
 @(private)

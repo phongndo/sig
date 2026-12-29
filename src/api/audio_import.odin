@@ -60,7 +60,9 @@ recording_budget :: proc(p: ^model.Project, assets: files.Directory) -> (int, st
 		if used[i] {for note in pattern.notes {needed[note.sample] = true}}
 	}
 	remaining := audio.MAX_PROJECT_WAVE
-	for id in needed {
+	for sample in p.samples {
+		if sample.kind != "" || !needed[sample.id] {continue}
+		id := sample.id
 		r, err := files.open_leaf_reader(assets, fmt.aprintf("%s.wav", id), audio.MAX_PROJECT_WAVE)
 		if err != "" {continue}
 		defer files.close_reader(&r)

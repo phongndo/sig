@@ -78,7 +78,9 @@ library_save :: proc(
 	bool,
 ) {
 	id, _ := obj["id"].(string)
-	if model.index(p.samples, id) < 0 {return failure("invalid", "unknown sample", revision)}
+	i := model.index(p.samples, id)
+	if i < 0 {return failure("invalid", "unknown sample", revision)}
+	if p.samples[i].kind != "" {return failure("invalid", "library save requires a WAV", revision)}
 	assets := files.directory_child(fd, "assets")
 	if assets == files.INVALID {return failure("project", "cannot open project assets", revision)}
 	defer files.close(assets)

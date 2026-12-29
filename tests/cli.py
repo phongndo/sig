@@ -39,7 +39,12 @@ def compete(i):
 
 with tempfile.TemporaryDirectory(prefix="sig tests ") as tmp:
     start = os.getcwd()
+    # Keep the public creation example in sync with the complete on-disk schema.
+    guide = Path("docs/project-format.md").read_text(encoding="utf-8")
+    blank = json.loads(guide.split("```json\n", 1)[1].split("```", 1)[0])
     os.chdir(tmp)
+    run("new", "Session")
+    assert json.loads(Path("Session.sigproj/project.json").read_bytes()) == blank
     run("new", "Studio α")
     project = Path("Studio α.sigproj")
     assert run("inspect", "--project", project)["name"] == "Studio α"

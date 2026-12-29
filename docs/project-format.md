@@ -1,4 +1,4 @@
-# Project format 8
+# Project format 9
 
 A portable project is a directory ending in `.sigproj`. Copy it as a unit.
 `project.json` is UTF-8 JSON with a stable field order on save and no
@@ -6,7 +6,7 @@ platform data. A blank bundle has this logical content.
 
 ```json
 {
-  "schema": 8,
+  "schema": 9,
   "revision": 0,
   "project": {
     "name": "Session",
@@ -16,7 +16,8 @@ platform data. A blank bundle has this logical content.
     "clips": [],
     "samples": [],
     "routes": [],
-    "effects": []
+    "effects": [],
+    "audio_clips": []
   },
   "undo": [],
   "redo": [],
@@ -29,7 +30,7 @@ All fields are required exactly once, with literal ASCII keys. Unknown
 fields, nulls, quoted numeric values and unsupported schemas are rejected.
 The reader checks the manifest shape against the declared value types
 before decoding, then checks invariants on the current and historical
-documents. Schemas 1 through 7 remain readable. Every snapshot must use
+documents. Schemas 1 through 8 remain readable. Every snapshot must use
 the declared schema, including entries in undo and redo. Loading supplies
 these defaults for fields absent from older schemas.
 
@@ -42,8 +43,9 @@ these defaults for fields absent from older schemas.
 | 6 | Project `routes` | Empty array, each track feeds master directly |
 | 7 | Project `effects` | Empty array, no inserts |
 | 8 | Track `output_gain_db` | 0 dB, unity on the primary output |
+| 9 | Project `audio_clips` | Empty array, no source ranges or fades |
 
-Only a successful write upgrades the manifest to schema 8. Keep a copy
+Only a successful write upgrades the manifest to schema 9. Keep a copy
 before editing if you need to reopen a project with an older binary.
 
 ## Musical values
@@ -53,7 +55,8 @@ before editing if you need to reopen a project with an older binary.
 | Track | `id`, `name`, `gain_db` from −120 to +12, `pan` from −1 left to +1 right, booleans `muted` and `solo`, `output_gain_db` from −120 to 0 for the primary output |
 | Pattern | `id`, `name`, `length` in ticks, `notes` in stable insertion order |
 | Note | `id`, `sample`, `tick` from zero up to but excluding pattern length, `key` 0–127, `velocity` 1–127, `duration` in ticks, 0 for one-shot, positive up to `length - tick` for held notes |
-| Clip | `id`, `track`, `pattern`, `tick` as absolute start, boolean `muted`. Spans the full pattern once |
+| Clip | `id`, `track`, `pattern`, `tick` as absolute start, boolean `muted`. Spans the pattern once unless an audio range specifies the duration |
+| Audio clip | [Source range and fades](linear.md) for a clip by `id`. Sorted by ID. Source sample, rate and frame count identify the expected media |
 | Sample | `id`, `name` for display, `loop_start` and `loop_end` in source frames. Both zero disables looping. The half-open region must span at least 32 frames and fit the source WAV. Consolidated bytes are in `assets/<id>.wav` |
 | Route | Track IDs `source` and `destination`, numeric `gain_db`, boolean `send` |
 | Effect | `id`, `track` (empty string for master), `kind`, `asset`, boolean `bypassed`, `parameters` array of overrides |
@@ -70,6 +73,13 @@ one track. [Clip edits](commands.md#edit-individual-clips) use ordinary
 patterns. Independent duplicates create a new pattern, and changing one
 shared clip's length detaches it with a copy. Samples belong to notes,
 allowing multiple sounds on one track and one pattern across many tracks.
+
+A recorded audio clip keeps a half-open source range. The musical start
+comes from the clip. The source runs at its original speed when tempo
+changes. A split preserves the old fade anchors and can cut through a
+fade without restarting it. Imported PCM lives in `assets/`. Record also
+keeps the unedited take in `recordings/` for recovery, outside undo history.
+See [recording capacity](recording-capacity.md) for memory and file limits.
 
 ### Mixer routing and effects
 

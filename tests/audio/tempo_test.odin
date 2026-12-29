@@ -144,6 +144,48 @@ tempo_long_seek :: proc(t: ^testing.T) {
 }
 
 @(test)
+tempo_handoff_inside_tick :: proc(t: ^testing.T) {
+	old := audio.Plan {
+		rate        = 48000,
+		tempo_milli = 120000,
+	}
+	next := audio.Plan {
+		rate        = 48000,
+		tempo_milli = 120000,
+	}
+	old.tempo_points = {{tick = 960, tempo_milli = 20000}}
+	next.tempo_points = {{tick = 960, tempo_milli = 400000}}
+	testing.expect(t, model.index_tempos(audio.clock(&old)))
+	testing.expect(t, model.index_tempos(audio.clock(&next)))
+	// One frame before a one-bar loop ends, shortening the tick from 150
+	// frames to 7 must not round the playhead up and wrap it to song zero.
+	testing.expect_value(t, audio.retime_frame(&old, &next, 455999), 45599)
+	testing.expect_value(t, audio.retime_frame(&old, &next, 456000), 45600)
+	// At 8 kHz the destination tick is just one sample wide.
+	next.rate = 8000
+	testing.expect_value(t, audio.retime_frame(&old, &next, 455999), 7599)
+	testing.expect_value(t, audio.retime_frame(&old, &next, 456000), 7600)
+	// A constant tempo project must not wrap on its last frame either.
+	old.tempo_points, next.tempo_points = nil, nil
+	old.tempo_milli, next.tempo_milli, next.rate = 20000, 400000, 48000
+	testing.expect_value(t, audio.retime_frame(&old, &next, 575999), 28799)
+	testing.expect_value(t, audio.retime_frame(&old, &next, 576000), 28800)
+	// No sub-tick adjustment may skip the note at the start of the next tick.
+	for rate in ([3]int{8000, 44100, 192000}) {
+		old.rate, next.rate = rate, rate
+		for tick in 1 ..= 4096 {
+			f := model.frame(tick, old.tempo_milli, rate)
+			to := model.frame(tick, next.tempo_milli, rate)
+			if !testing.expect(
+				t,
+				audio.retime_frame(&old, &next, f - 1) == to - 1 &&
+				audio.retime_frame(&old, &next, f) == to,
+			) {return}
+		}
+	}
+}
+
+@(test)
 tempo_automation_and_handoff :: proc(t: ^testing.T) {
 	a: vm.Arena
 	defer vm.arena_destroy(&a)

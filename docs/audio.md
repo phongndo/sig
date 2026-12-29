@@ -52,6 +52,11 @@ the active tempo. `process_region` restores the starting lane cursors on
 wrap, including notes that began before the region. The period is exactly
 `frame(end) - frame(start)` even if a block contains several wraps.
 
+On a tempo edit, the transport keeps its current musical tick. The offset
+inside the old tick scales to the width of the new tick with nearest-frame
+rounding, capped at its last sample. A faster tempo cannot push the cursor
+into the next note or wrap a loop one frame early. See [the clock](tempo.md).
+
 ## Routing and inserts
 
 Tracks mix their own voices with incoming buses before inserts, gain

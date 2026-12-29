@@ -46,11 +46,13 @@ snapshot_lifetime :: proc(t: ^testing.T) {
 handoff :: proc(t: ^testing.T) {
 	rt: Playback
 	a := audio.Plan {
+		rate        = RATE,
 		length      = 48000,
 		frames      = 48000,
 		tempo_milli = 120000,
 	}
 	b := audio.Plan {
+		rate        = RATE,
 		length      = 96000,
 		frames      = 96000,
 		tempo_milli = 60000,

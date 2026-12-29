@@ -33,15 +33,10 @@ retime_frame :: proc "contextless" (old, next: ^Plan, frame: int) -> int {
 	   old.tempo_milli <= 0 ||
 	   next.tempo_milli <= 0 ||
 	   frame <= 0 {return frame}
-	if len(old.tempo_points) == 0 && len(next.tempo_points) == 0 {
-		// Preserve the original constant-tempo handoff, including half-frame ties.
-		if old.rate == next.rate {
-			return int(
-				(i128(frame) * i128(old.tempo_milli) + i128(next.tempo_milli) / 2) /
-				i128(next.tempo_milli),
-			)
-		}
-	}
+	if len(old.tempo_points) == 0 &&
+	   len(next.tempo_points) == 0 &&
+	   old.rate == next.rate &&
+	   old.tempo_milli == next.tempo_milli {return frame}
 	a, b := clock(old), clock(next)
 	tick := model.tick_at_frame(frame, a, old.rate)
 	if tick < 0 {return frame}
@@ -56,7 +51,8 @@ retime_frame :: proc "contextless" (old, next: ^Plan, frame: int) -> int {
 	}
 	width := model.frame(tick + 1, a, old.rate) - from
 	other := model.frame(tick + 1, b, next.rate) - to
-	return to + ((frame - from) * other + width / 2) / width
+	// Rounding into a shorter tick must stay inside its half-open span.
+	return to + min(other - 1, ((frame - from) * other + width / 2) / width)
 }
 
 // Half-open absolute playback frame range [start, end).

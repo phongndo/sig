@@ -87,6 +87,8 @@ import_recording :: proc(
 	source, _ := obj["path"].(string)
 	name, _ := obj["name"].(string)
 	requested, _ := obj["id"].(string)
+	track, existing := obj["track"].(string)
+	if existing && model.index(s.project.tracks, track) < 0 {return {}, "unknown destination track"}
 	at := number(obj, "start_tick", 0)
 	if source == "" {return {}, "recording path required"}
 	if at >= model.MAX_TICK {return {}, "start_tick outside timeline"}
@@ -128,13 +130,14 @@ import_recording :: proc(
 		trim = max(0, -from)
 	}
 	b := batch
+	if !existing {track = id}
 	ops := [?]session.Command {
-		session.Import{id, name},
 		session.Track_Create{id, name},
+		session.Import{id, name},
 		session.Pattern_Create{id, name, 1},
 		session.Pattern_Resize{id, ticks},
 		session.Note_Insert{pattern = id, id = id, sample = id, key = 60, velocity = 127},
-		session.Clip_Insert{id, id, id, at, nil},
+		session.Clip_Insert{id, track, id, at, nil},
 		session.Clip_Trim{id, trim, pcm.frames},
 		session.Clip_Align{id, max(0, from)},
 	}
@@ -143,6 +146,9 @@ import_recording :: proc(
 		b.commands = ops[:]
 		at = model.tick_at_frame(max(0, from), s.project.tempo_milli, pcm.rate)
 	}
+	// Only the optional first command creates a strip. Layer the new
+	// clip without disturbing existing sends, gain or automation.
+	if existing {b.commands = b.commands[1:]}
 	// Validate the complete edit before publishing anything. Supply the
 	// measured header in lieu of opening a file that does not yet exist.
 	cache: Recording_Cache
@@ -155,7 +161,7 @@ import_recording :: proc(
 			revision = s.revision,
 			commands = len(b.commands),
 			sample = id,
-			track = id,
+			track = track,
 			pattern = id,
 			clip = id,
 			start_tick = at,

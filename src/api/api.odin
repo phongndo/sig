@@ -317,6 +317,7 @@ call_object :: proc(
 		why = arguments(
 			obj,
 			"path",
+			"track",
 			"id",
 			"name",
 			"start_tick",

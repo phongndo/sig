@@ -261,6 +261,47 @@ def compare_take(source, original):
     assert filecmp.cmp(original / "assets/reference.wav", project / "assets/dub.wav", shallow=False)
 
 
+def recording_layer(tmp):
+    project, source = tmp / "Double.sigproj", tmp / "Double A.wav"
+    cli("new", project)
+    write_wave(source, 4801, taps=[(12, 2000, -1000)])
+    p = ("--project", project)
+    add = (*p, "audio", "import", source)
+    cli(*add, "--expected-revision", 0, "--id", "lead")
+    cli(*p, "track", "add", "vocals")
+    cli(*p, "mixer", "output", "lead", "vocals")
+    cli(*p, "mixer", "set", "vocals", "--gain", "-6")
+    before = cli(*p, "inspect")
+    mix = cli(*p, "mixer", "list")["tracks"]
+    manifest = project / "project.json"
+    saved = manifest.read_bytes()
+    take = (*add, "--id", "overdub", "--start-frame", 43)
+    cli(*take, "--track", "vocals", "--expected-revision", 1, exit_code=3)
+    cli(*take, "--track", "missing", "--expected-revision", 4, exit_code=2)
+    assert manifest.read_bytes() == saved
+    assert not (project / "assets/overdub.wav").exists()
+    placed = cli(*take, "--track", "lead", "--expected-revision", 4, "--name", "Double")
+    assert placed["track"] == "lead" and placed["clip"] == "overdub"
+    assert placed["start_frame"] == 43 and placed["commands"] == 7
+    state = cli(*p, "inspect")
+    assert state["tracks"] == before["tracks"] and cli(*p, "mixer", "list")["tracks"] == mix
+    assert len(state["clips"]) == 2 and all(c["track"] == "lead" for c in state["clips"])
+    output = tmp / "Layered.wav"
+    cli(*p, "render", "--output", output)
+    with wave.open(str(output)) as w:
+        w.setpos(12)
+        left, right = struct.unpack("<hh", w.readframes(1))
+        assert abs(left - 1002) <= 1 and abs(right + 501) <= 1
+        w.setpos(55)
+        assert struct.unpack("<hh", w.readframes(1)) == (left, right)
+    cli(*p, "undo")
+    undone = cli(*p, "inspect")
+    for key in ("tracks", "clips", "audio_clips", "patterns", "samples"):
+        assert undone[key] == before[key]
+    cli(*p, "redo")
+    assert cli(*p, "inspect")["clips"] == state["clips"]
+
+
 def compressed(tmp):
     """SoX and LAME encode only our impulse fixtures, never project media."""
     source = tmp / "impulse.wav"
@@ -508,6 +549,7 @@ if __name__ == "__main__":
         mono_wav(root)
         recording_track(root)
         recording_alignment(root)
+        recording_layer(root)
         compressed(root)
         long_reference(root)
         aggregate_limit(root)

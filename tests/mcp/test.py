@@ -406,6 +406,17 @@ def main():
         # Rate and project tempo determine the absolute frame of the integer tick.
         anchor = (dub["origin_tick"] * dub["rate"] + 960) // 1920
         assert anchor + dub["start_frame"] - dub["origin_frame"] == 47
+        missing, layer, state = exchange(
+            takes,
+            tool(1, method, path="sample.wav", track="absent", id="voice", expected_revision=4),
+            tool(2, method, path="sample.wav", track="lead", id="voice", expected_revision=4),
+            tool(3, "inspect"),
+            grants=("--import-dir", root),
+        )
+        assert content(missing, False)["error"]["code"] == "invalid"
+        assert content(layer)["track"] == "lead" and content(layer)["commands"] == 6
+        assert content(state)["tracks"] == content(again)["tracks"]
+        assert content(state)["clips"][-1]["track"] == "lead"
     print("MCP stdio and CLI equivalence passed")
 
 

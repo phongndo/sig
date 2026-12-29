@@ -65,7 +65,8 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   pattern clone SOURCE ID        Copy notes into a new pattern
   pattern remove ID              Remove an unused pattern
   audio import FILE --expected-revision N [--start-tick N | --start-frame N]
-    [--name TEXT] [--id ID]  Frames use the source rate. Negative starts hide pre-roll.
+    [--track ID] [--name TEXT] [--id ID]  Add to a mixer track or create one.
+    Frames use the source rate. Negative starts hide pre-roll.
   sample import FILE.wav --id ID Copy a PCM WAV into the project
   sample score CLIP (--sample ID | --whole-pattern) --output FILE
   sample freeze CLIP FILE.wav (--sample ID | --whole-pattern) --id ID --expected-revision N
@@ -538,7 +539,7 @@ run :: proc(args: []string) -> int {
 		if n != 3 || sub != "import" || "expected_revision" not_in options {
 			return usage(
 				machine,
-				"use sig audio import FILE --expected-revision N [--start-tick N | --start-frame N] [--id ID] [--name TEXT]",
+				"use sig audio import FILE --expected-revision N [--start-tick N | --start-frame N] [--track ID] [--id ID] [--name TEXT]",
 			)
 		}
 		method = "audio_import"
@@ -856,8 +857,9 @@ execute :: proc(root, method: string, args: []byte, machine: bool) -> int {
 		}
 	case "audio_import":
 		fmt.printf(
-			"Imported %s at frame %d (tick %d) · %d frames at %d Hz · revision %d\n",
+			"Imported %s on %s at frame %d (tick %d) · %d frames at %d Hz · revision %d\n",
 			obj["clip"].(string),
+			obj["track"].(string),
 			obj["start_frame"].(i64),
 			obj["start_tick"].(i64),
 			obj["frames"].(i64) - obj["source_start"].(i64),

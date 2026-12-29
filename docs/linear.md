@@ -26,6 +26,18 @@ sig --project Song.sigproj audio import "Voice.wav" --expected-revision 3 \
   --start-tick 3840 --name "Lead vocal" --id lead --json
 ```
 
+To overdub on that strip, use the returned revision and its track ID. For
+example, after revision 3 advances to 4, add a harmony to `lead` with
+
+```sh
+sig --project Song.sigproj audio import "Harmony.wav" --expected-revision 4 \
+  --track lead --start-tick 3840 --json
+```
+
+Both clips play together through the track’s current gain, sends, automation
+and effects. A missing destination fails the edit. A distinct clip ID
+lets you mute or trim the harmony independently.
+
 For precise timing, replace `--start-tick` with `--start-frame`. Use
 the source sample rate. At 48 kHz, `--start-frame 48007` places the first
 sample seven frames after one second. A negative value hides any pre-roll
@@ -42,11 +54,11 @@ start at zero. Omit `--name` to use the filename. Omit `--id` to generate a
 free ID. An explicit ID must be available for the sample, track, pattern,
 clip and WAV in `assets/`.
 
-One edit creates all four entities and a full-length audio clip with
-independent source edges. The result includes `sample`, `track`, `pattern`,
+One edit adds a sample, pattern and full-length clip with independent
+source edges. Omitting `--track` also creates a track. The result includes `sample`, `track`, `pattern`,
 `clip`, `revision`, `start_tick`, `rate` and `frames`. The original file can
-then move or disappear. Undo removes the new track and keeps the internal
-WAV for redo. A stale revision leaves the project untouched. The source
+then move or disappear. Undo removes only what this import created and
+keeps the internal WAV for redo. A stale revision leaves the project untouched. The source
 must span at least one tick and fit the ten-minute limit and the remaining
 [768 MiB project audio budget](recording-capacity.md), including a
 256 MiB limit per asset.

@@ -20,6 +20,8 @@ sig mcp --project New.sigproj --allow-new --import-dir ./incoming
   nested paths and symlinks. Use a directory containing only approved samples.
   To add a [new recording track](linear.md#add-a-track), call `sig_audio_import`
   with `{"path":"voice.wav","expected_revision":1,"start_tick":3840}`.
+  Add `"track":"lead"` to that request to place the clip on an existing
+  track and retain its routing. Overlapping clips are summed.
   Both tools accept only regular `.wav` basenames. Recording import requires
   the current revision. Use either `start_tick` (defaults to zero) or
   `start_frame` measured in the input rate. Negative `start_frame` hides the
@@ -27,7 +29,7 @@ sig mcp --project New.sigproj --allow-new --import-dir ./incoming
   `sig_apply`. The original WAV remains unchanged. Supply `name`
   and a fresh `id` to override the default label and generated ID. The
   result gives the saved revision, placement, rate, frame count and IDs
-  for selecting the new clip, track, sample and pattern.
+  for the destination track and the new clip, sample and pattern.
 
 - `--midi-dir` exposes `sig_midi_import` for plain .mid basenames in a
   separate host-selected directory. Provide `path` and a project `sample`

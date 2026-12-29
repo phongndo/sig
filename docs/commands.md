@@ -406,11 +406,12 @@ with no clips can still have an audible return.
   two-bar project. Local project paths are unavailable to MCP.
   `sig mixer mute TRACK on` and `sig mixer solo TRACK off` set explicit flags.
 - `sig audio import PATH --expected-revision N` adds a WAV, FLAC or MP3 as a
-  [new recording track](linear.md#add-a-track) in one edit. Choose a musical
+  [new recording track](linear.md#add-a-track) in one edit. Include
+  `--track ID` to layer a new clip on an existing track. Choose a musical
   position with `--start-tick` or an exact position with `--start-frame`
   in the file's sample rate. Use `clip.align` for later frame placement.
   Set `--name` and `--id` for the label and a shared fresh ID for
-  the sample, track, pattern and clip. Defaults are tick zero, the source
+  the sample, pattern, clip and optional new track. Defaults are tick zero, the source
   filename and an automatically generated ID.
 - `sig sample import PATH --id ID` consolidates a WAV as one transaction.
   `sig fixture PATH --kind kick` creates a synthetic sample outside history.

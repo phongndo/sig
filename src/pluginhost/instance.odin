@@ -247,7 +247,7 @@ prepare_native :: proc(inst: ^Instance, rate, max_frames: int, overrides: []Sett
 }
 
 @(private)
-offline_timing :: proc(inst: ^Instance) -> (latency, tail: int) {
+processor_timing :: proc(inst: ^Instance) -> (latency, tail: int) {
 	if p := inst.vst_instance; p != nil {return vst.timing(p)}
 	return clap.timing(inst.clap_instance)
 }

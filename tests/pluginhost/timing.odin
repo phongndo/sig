@@ -30,6 +30,14 @@ timing_setup :: proc "contextless" (t: ^Timing, rate: f64) {
 	}
 }
 
+// The finite worker has a fixed rate. Reserve 100 BPM in live mode for
+// a transport probe with a delay longer than two blocks and an odd tail.
+listening :: proc "contextless" (t: ^Timing, tempo: f64) -> bool {
+	if t.rate != 48000 || tempo != 100 {return false}
+	t.latency, t.tail = 301, 3
+	return true
+}
+
 timing_process :: proc "contextless" (t: ^Timing, left, right: [^]f32, n: int) -> bool {
 	before := t.latency
 	t.blocks += 1
@@ -49,12 +57,12 @@ timing_process :: proc "contextless" (t: ^Timing, left, right: [^]f32, n: int) -
 	case 44007:
 		t.tail = 500000
 	}
-	if t.latency == len(t.delay) {
+	if t.latency > 0 && t.latency <= len(t.delay) {
 		for i in 0 ..< n {
 			old := t.delay[t.write]
 			t.delay[t.write] = {left[i], right[i]}
 			left[i], right[i] = old[0], old[1]
-			t.write = (t.write + 1) % len(t.delay)
+			t.write = (t.write + 1) % int(t.latency)
 		}
 	}
 	return t.latency != before

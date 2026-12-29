@@ -79,6 +79,60 @@ sort_events :: proc(events: []Event) {
 	})
 }
 
+@(private)
+track_position :: proc(project: ^model.Project, rate: int) -> Position {
+	return {
+		tempo_milli = project.tempo_milli,
+		tempo = f64(project.tempo_milli) / 1000,
+		meter = project.meter,
+		rate = f64(rate),
+	}
+}
+
+// The first real block sets timing for the whole pass. Both the file
+// writer and the finite audition publish exactly this compensated length.
+@(private)
+check_timing :: proc(inst: ^Instance, report: ^Report, first: bool) -> string {
+	latency, tail := processor_timing(inst)
+	if first {
+		rate := report.sample_rate
+		if latency > rate * 10 {return "plug-in latency exceeds 10 seconds"}
+		inst.latency, inst.tail = latency, tail
+		report.latency_frames = latency
+		report.tail_frames = min(tail, rate * 10)
+		report.tail_capped = report.tail_frames < tail
+		report.rendered_frames = report.input_frames + report.tail_frames
+		if report.rendered_frames > rate * 600 {return "render with tail exceeds 10 minutes"}
+	} else if latency != inst.latency {
+		return "plug-in latency changed after the first block"
+	} else if tail != inst.tail {
+		return "plug-in tail changed after the first block"
+	}
+	return ""
+}
+
+// frame is the wet timeline, negative during the effect's initial delay.
+// Feed only compensated samples and discard the mixer's own leading delay.
+@(private)
+mix_aligned :: proc(
+	mix: ^audio.Track_Mix,
+	wet: [2][]f32,
+	master: ^[2][BLOCK_FRAMES]f32,
+	frame: int,
+) -> (
+	[2][]f32,
+	string,
+) {
+	skip := max(0, -frame)
+	n := len(wet[0]) - skip
+	if n <= 0 {return {}, ""}
+	input := [2][]f32{wet[0][skip:], wet[1][skip:]}
+	output := [2][]f32{master[0][:n], master[1][:n]}
+	if !audio.process_track_mix(mix, input, output) {return {}, "track mix processing failed"}
+	start := clamp(mix.latency - (frame + skip), 0, n)
+	return {output[0][start:], output[1][start:]}, ""
+}
+
 // Validate input before entering native code. The caller supplies an empty
 // writer and must discard it on every exit. Publication follows teardown and
 // any project revision checks, outside the native module's lifetime.
@@ -164,9 +218,7 @@ stage_bounce :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
 	origin := score_position(&score, src.rate)
 	if stream != nil {
 		report.track, report.tap, report.revision = req.track, "post-fader", req.revision
-		origin.tempo_milli = req.project.tempo_milli
-		origin.tempo = f64(origin.tempo_milli) / 1000
-		origin.meter = req.project.meter
+		origin = track_position(req.project, src.rate)
 	}
 	// Some processors discover their timing on the first nonempty block.
 	// Process the actual input once, with its controls, events and clock.
@@ -212,19 +264,10 @@ stage_bounce :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
 			at_frame(origin, pos),
 		) {return {}, "plug-in processing failed"}
 		events = events[count:]
-		latency, tail := offline_timing(inst)
+		if err := check_timing(inst, &report, pos == 0); err != "" {return {}, err}
 		if pos == 0 {
-			if latency > src.rate * 10 {return {}, "plug-in latency exceeds 10 seconds"}
-			inst.latency, inst.tail = latency, tail
-			report.latency_frames = latency
-			report.tail_frames = min(tail, src.rate * 10)
-			report.tail_capped = report.tail_frames < tail
-			report.rendered_frames = frames + report.tail_frames
-			if report.rendered_frames >
-			   src.rate * 600 {return {}, "render with tail exceeds 10 minutes"}
-			// The native module gets only its own latency and tail. Any
-			// additional downstream drain stays in the mixer.
-			total = report.rendered_frames + latency
+			// Additional downstream drain stays in the mixer.
+			total = report.rendered_frames + inst.latency
 			if req.in_mix {
 				mix, why = audio.open_track_mix(stream, report.tail_frames)
 				if why != "" {return {}, why}
@@ -234,12 +277,8 @@ stage_bounce :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
 			}
 			header := audio.header(src.rate, 2, report.rendered_frames)
 			if !files.write(writer, header[:]) {return {}, "cannot write WAV header"}
-		} else if latency != inst.latency {
-			return {}, "plug-in latency changed after the first block"
-		} else if tail != inst.tail {
-			return {}, "plug-in tail changed after the first block"
 		}
-		if err := write_block(writer, &report, mix, output, pos - latency);
+		if err := write_block(writer, &report, mix, output, pos - inst.latency);
 		   err != "" {return {}, err}
 		pos += n
 	}
@@ -271,17 +310,11 @@ write_block :: proc(
 	output := wet
 	master: [2][BLOCK_FRAMES]f32
 	if mix != nil {
-		for channel in wet {
-			for x in channel {
-				if math.is_nan(x) || math.is_inf(x) {return "plug-in produced non-finite samples"}
-			}
-		}
-		if skip == n {return ""}
-		n -= skip
-		input := [2][]f32{wet[0][skip:], wet[1][skip:]}
-		output = {master[0][:n], master[1][:n]}
-		if !audio.process_track_mix(mix, input, output) {return "track mix processing failed"}
-		skip = clamp(mix.latency - (frame + skip), 0, n)
+		if !finite_audio(wet) {return "plug-in produced non-finite samples"}
+		why: string
+		output, why = mix_aligned(mix, wet, &master, frame)
+		if why != "" {return why}
+		n, skip = len(output[0]), 0
 	}
 	pcm: [BLOCK_FRAMES * 4]byte
 	for i in 0 ..< n {

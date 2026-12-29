@@ -7,9 +7,40 @@ MAX_LIVE_SETTINGS :: 64
 
 @(private)
 // Reload, bus layout, latency, parameter flags/steps, or ID mapping changed.
-REOPEN_FLAGS :: (1 << 0) | (1 << 1) | (1 << 3) | (1 << 4) | (1 << 11)
+REOPEN_FLAGS :: (1 << 0) | (1 << 1) | LATENCY_CHANGED | (1 << 4) | (1 << 11)
 
-// Structural restart flags stay latched until a new instance is opened.
+@(private)
+LATENCY_CHANGED :: 1 << 3
+
+// A finite audition can retry once before exposing any samples. Only
+// kLatencyChanged permits retaining the selected buses and parameters.
+// Lifecycle calls stay in the isolated worker's preparation phase.
+restart_latency :: proc(inst: ^Instance) -> bool {
+	if inst == nil || inst.mode != REALTIME || !inst.processing {return false}
+	flags := intrinsics.atomic_load(&inst.handler.restart_flags)
+	if flags & REOPEN_FLAGS != LATENCY_CHANGED {return false}
+	if !deactivate(inst) || activate(inst) != "" {return false}
+	// The original parameter queues survive the first process call.
+	// Restore them for the same block with the same automation values.
+	inst.changes.queues = inst.queue_storage[:inst.prepared_count]
+	intrinsics.atomic_and(&inst.handler.restart_flags, ~i32(LATENCY_CHANGED))
+	return !reopen_requested(inst)
+}
+
+// A processor can announce zero on activation, then announce its original
+// latency again as soon as the same input arrives. Fold those notifications
+// into the startup negotiation only if the two measured timings match.
+confirm_latency :: proc(inst: ^Instance, expected_latency, expected_tail: int) -> bool {
+	intrinsics.atomic_and(&inst.handler.restart_flags, ~i32(LATENCY_CHANGED))
+	inst.latency, inst.tail = timing(inst)
+	return(
+		inst.latency == expected_latency &&
+		inst.tail == expected_tail &&
+		!reopen_requested(inst) \
+	)
+}
+
+// Outside the initial activation, structural flags stay latched until reopen.
 reopen_requested :: proc(inst: ^Instance) -> bool {
 	return(
 		inst.mode == REALTIME &&
@@ -107,7 +138,7 @@ prepare :: proc(inst: ^Instance, rate, max_frames: int, settings: []Setting) -> 
 	   max_frames < 1 ||
 	   max_frames > 16384 ||
 	   len(settings) > 512 {return "invalid VST3 setup"}
-	p, c := inst.processor, inst.component
+	p := inst.processor
 	if p.v.can_process(p, 0) != 0 {return "VST3 processor requires 32-bit float support"}
 	if err := select_buses(inst); err != "" {return err}
 	setup := Setup{inst.mode, 0, i32(max_frames), f64(rate)}
@@ -129,9 +160,7 @@ prepare :: proc(inst: ^Instance, rate, max_frames: int, settings: []Setting) -> 
 		inst.changes.queues[i].id = s.id
 		inst.changes.queues[i].value = s.value
 	}
-	if c.v.set_active(c, true) != 0 {return "cannot activate VST3 component"}
-	inst.active = true
-	inst.latency, inst.tail = timing(inst)
+	inst.prepared_count = len(settings)
 	inst.max_frames = max_frames
 	// Standalone bounces default to 120 BPM in 4/4. Only claim valid
 	// fields that can be derived exactly from the output sample position.
@@ -142,6 +171,15 @@ prepare :: proc(inst: ^Instance, rate, max_frames: int, settings: []Setting) -> 
 		numerator   = 4,
 		denominator = 4,
 	}
+	return activate(inst)
+}
+
+@(private)
+activate :: proc(inst: ^Instance) -> string {
+	c, p := inst.component, inst.processor
+	if c.v.set_active(c, true) != 0 {return "cannot activate VST3 component"}
+	inst.active = true
+	inst.latency, inst.tail = timing(inst)
 	state := p.v.set_processing(p, true)
 	if state != 0 && state != NOT_IMPLEMENTED {return "cannot start VST3 processor"}
 	inst.processing = true

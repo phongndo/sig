@@ -184,6 +184,14 @@ component_table := v.Component_VTable {
 	},
 	set_active = proc "c" (self: ^v.Component, state: bool) -> i32 {
 		if !initialized || active == state || processing {return 1}
+		// Some processors (e.g. Nebula) announce zero delay on reset and
+		// discover it all over again in their next first block.
+		if !state && mode == v.REALTIME && timing.latency == 301 && handler != nil {
+			frame = 0
+			fixture.timing_setup(&timing, rate)
+			h := (^^v.Handler_VTable)(handler)^
+			_ = h.restart(handler, 1 << 3)
+		}
 		active = state
 		return 0
 	},
@@ -270,7 +278,12 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 	   data.transport.continuous_frame != data.transport.project_frame {return 1}
 	clock := data.transport
 	fractional := mode == v.OFFLINE && rate == 31728
-	from_track := mode == v.OFFLINE && rate == 44008
+	from_track :=
+		mode == v.OFFLINE && rate == 44008 ||
+		mode == v.REALTIME &&
+			!tone &&
+			clock.numerator == 7 &&
+			fixture.listening(&timing, clock.tempo)
 	probe :=
 		from_track ||
 		fractional ||
@@ -368,7 +381,8 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 			for ch in 0 ..< 2 {out[ch][i] = data.input[0].buffers[ch][i] * gain}
 		}
 	}
-	if fixture.timing_process(&timing, out[0], out[1], int(data.frames)) && handler != nil {
+	changed := fixture.timing_process(&timing, out[0], out[1], int(data.frames))
+	if (changed || (from_track && mode == v.REALTIME && frame == 0)) && handler != nil {
 		h := (^^v.Handler_VTable)(handler)^
 		_ = h.restart(handler, 1 << 3)
 	}

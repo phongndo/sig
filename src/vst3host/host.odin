@@ -39,6 +39,7 @@ Instance :: struct {
 	handler:                                                          Handler,
 	mode:                                                             i32,
 	queue_storage:                                                    []Queue,
+	prepared_count:                                                   int,
 	initialized, separate, controller_initialized, handler_installed: bool,
 	active, processing:                                               bool,
 	vendor:                                                           string,

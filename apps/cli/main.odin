@@ -145,6 +145,7 @@ usage :: proc(machine: bool, message: string) -> int {
 }
 
 run :: proc(args: []string) -> int {
+	if len(args) != 0 && args[0] == "_listen" {return listen_child(args[1:])}
 	if len(args) != 0 && args[0] == "_instrument" {return instrument_child(args[1:])}
 	machine := false
 	for arg in args {

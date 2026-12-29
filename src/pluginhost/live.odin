@@ -136,6 +136,18 @@ process_live :: proc(
 	frame: int,
 	tempo: f64,
 ) -> bool {
+	return process_live_at(inst, input, output, events, settings, frame, {tempo = tempo})
+}
+
+@(private)
+process_live_at :: proc(
+	inst: ^Instance,
+	input, output: [2][]f32,
+	events: []Event,
+	settings: []Setting,
+	frame: int,
+	clock: Position,
+) -> bool {
 	n := len(output[0])
 	if inst == nil {return false}
 	// Keep the first fatal reason until close. A rejected packet can be
@@ -146,11 +158,13 @@ process_live :: proc(
 	   n > inst.max_frames ||
 	   frame < 0 ||
 	   (inst.next_frame >= 0 && frame != inst.next_frame) ||
-	   !(tempo >= 20 && tempo <= 400) ||
+	   !(clock.tempo >= 20 && clock.tempo <= 400) ||
 	   !valid_buffers(input, output, inst.info.has_audio_input) {
 		return reject_live(inst, .Bad_Block)
 	}
-	pos := at_frame({rate = f64(inst.rate), tempo = tempo}, frame)
+	origin := clock
+	origin.rate = f64(inst.rate)
+	pos := at_frame(origin, frame)
 	// CLAP timestamps are signed 33.31 fixed point. Bound seconds as well
 	// as beats before rounding, including when a worker gets a bad frame.
 	if pos.beat >= 1 << 32 || f64(frame) / pos.rate >= 1 << 32 {

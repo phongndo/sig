@@ -897,6 +897,7 @@ def desktop(root, clap, vst):
     env = dict(
         os.environ,
         SIG_CLI=str(sig),
+        SIG_LISTEN_TEST_CLI=str(sig),
         SIG_PLUGIN_DIR=str(root),
         SIG_CONFIG_HOME=str(root / "cfg"),
         SIG_SAMPLE_LIBRARY=str(root / "Samples"),

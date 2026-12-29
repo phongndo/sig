@@ -9,6 +9,7 @@ import "core:slice"
 SCHEMA :: 13
 MAX_HISTORY :: 16
 MAX_COMMANDS :: 4096
+MAX_NOTE_SCANS :: 8 * model.MAX_NOTES
 // Account for both the initial draft and a full replacement. Repeated
 // clone/remove cycles must not amplify a short request into unbounded copies.
 NOTE_BUDGET :: 2 * model.MAX_NOTES + MAX_COMMANDS
@@ -65,6 +66,11 @@ Note_Insert :: struct {
 	duration:            Maybe(int),
 }
 Note_Update :: distinct Note_Insert
+Note_Patch :: struct {
+	pattern, id:                   string,
+	sample:                        Maybe(string),
+	tick, key, velocity, duration: Maybe(int),
+}
 Note_Replace_Sample :: struct {
 	pattern, source, sample: string,
 }
@@ -151,9 +157,11 @@ Command :: union {
 	Pattern_Remove,
 	Note_Insert,
 	Note_Update,
+	Note_Patch,
 	Note_Replace_Sample,
 	Note_Quantize,
 	Note_Transform,
+	Note_Phrase,
 	Note_Remove,
 	Note_Duration,
 	Sound_Create,
@@ -516,6 +524,26 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 			if !exists {return "unknown note"}
 			l.notes[i] = note
 		}
+	case Note_Patch:
+		lane := d.lanes[c.pattern]
+		if lane == nil {return "unknown pattern"}
+		i, exists := lane.by_id[c.id]
+		if !exists {return "unknown note"}
+		if c.sample == nil &&
+		   c.tick == nil &&
+		   c.key == nil &&
+		   c.velocity == nil &&
+		   c.duration == nil {
+			return "note.patch requires sample, tick, key, velocity or duration"
+		}
+		// As with note.update, validate references and bounds on the final
+		// draft so a resize or sound creation can follow in the same batch.
+		n := &lane.notes[i]
+		if v, ok := c.sample.?; ok {n.sample = v}
+		if v, ok := c.tick.?; ok {n.tick = v}
+		if v, ok := c.key.?; ok {n.key = v}
+		if v, ok := c.velocity.?; ok {n.velocity = v}
+		if v, ok := c.duration.?; ok {n.duration = v}
 	case Note_Replace_Sample:
 		lane := d.lanes[c.pattern]
 		if lane == nil {return "unknown pattern"}
@@ -523,7 +551,7 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		if model.index(d.samples[:], c.source) < 0 ||
 		   model.index(d.samples[:], c.sample) < 0 {return "unknown sample"}
 		d.scanned_notes += len(lane.notes)
-		if d.scanned_notes > 8 * model.MAX_NOTES {return "note operation budget exceeded"}
+		if d.scanned_notes > MAX_NOTE_SCANS {return "note operation budget exceeded"}
 		changed := false
 		for &n in lane.notes {
 			if n.id != "" && n.sample == c.source {
@@ -547,7 +575,7 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 			return "invalid quantization range, grid or strength"
 		}
 		d.scanned_notes += len(lane.notes)
-		if d.scanned_notes > 8 * model.MAX_NOTES {return "note operation budget exceeded"}
+		if d.scanned_notes > MAX_NOTE_SCANS {return "note operation budget exceeded"}
 		last := (c.to_tick - c.from_tick - 1) / c.grid
 		for &note in lane.notes {
 			if note.id == "" ||
@@ -564,6 +592,8 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		}
 	case Note_Transform:
 		return transform_notes(d, c)
+	case Note_Phrase:
+		return transform_phrase(d, c)
 	case Note_Duration:
 		l := d.lanes[c.pattern]
 		if l == nil {return "unknown pattern"}

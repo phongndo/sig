@@ -192,7 +192,10 @@ def main():
         for op, fields in expected_ops.items():
             signature = ", ".join(f"{name}: {kind}" for name, kind in sorted(fields.items()))
             assert f"{op:<20} {{{signature}}}" in txt, (cmd, op, txt)
-    assert "note.transform" in run_json("note", "--help")["operations"]
+    guide = run_json("note", "--help")
+    assert {"note.transform", "note.phrase", "note.patch"} <= guide["operations"].keys()
+    for flag in ("--ids", "--amount", "--end-tick", "--min-key", "--max-velocity"):
+        assert flag in str(guide), flag
 
     # 5. Execute the documented apply note.transform JSON example against a studio project.
     with tempfile.TemporaryDirectory(prefix="sig-guide-") as tmp:

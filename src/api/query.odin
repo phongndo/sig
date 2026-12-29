@@ -1,6 +1,7 @@
 package api
 
 import "../model"
+import "../session"
 import "core:encoding/json"
 import "core:fmt"
 import "core:strings"
@@ -84,10 +85,9 @@ Query_Reply :: struct {
 	items:    []json.Object,
 }
 
-// Read-only filtered, projected, paginated entity query over a validated project.
-query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
-	if p == nil {return failure("project", "no project", r)}
-	if why := arguments(
+@(private)
+query_arguments :: proc(obj: json.Object) -> string {
+	return arguments(
 		obj,
 		"kind",
 		"fields",
@@ -95,13 +95,23 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 		"track",
 		"parameter",
 		"sample",
+		"min_key",
+		"max_key",
+		"min_velocity",
+		"max_velocity",
 		"search",
 		"start_tick",
 		"end_tick",
 		"offset",
 		"limit",
 		"expected_revision",
-	); why != "" {
+	)
+}
+
+// Read-only filtered, projected, paginated entity query over a validated project.
+query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
+	if p == nil {return failure("project", "no project", r)}
+	if why := query_arguments(obj); why != "" {
 		return failure("invalid", why, r)
 	}
 
@@ -131,6 +141,27 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 	start_tick := number(obj, "start_tick", 0)
 	end_tick := number(obj, "end_tick", 0)
 
+	notes := session.Note_Filter {
+		sample       = sample_id,
+		start_tick   = start_tick,
+		end_tick     = end_tick if has_end else model.MAX_TICK,
+		min_key      = number(obj, "min_key", 0),
+		max_key      = number(obj, "max_key", 127),
+		min_velocity = number(obj, "min_velocity", 1),
+		max_velocity = number(obj, "max_velocity", 127),
+	}
+	if "min_key" in obj || "max_key" in obj || "min_velocity" in obj || "max_velocity" in obj {
+		if kind != .Notes || !has_pattern {
+			return failure("invalid", "key and velocity filters require notes and a pattern", r)
+		}
+		if !session.valid_note_bounds(notes) {
+			return failure(
+				"invalid",
+				"expected ordered key (0..127) and velocity (1..127) bounds",
+				r,
+			)
+		}
+	}
 	if has_pattern && kind != .Clips && kind != .Notes {
 		return failure("invalid", "pattern filter is only supported for clips and notes", r)
 	}
@@ -370,9 +401,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 		for pi in first_pat ..< last_pat {
 			pat := p.patterns[pi]
 			for n in pat.notes {
-				if has_sample && n.sample != sample_id {continue}
-				if has_start && n.tick < start_tick {continue}
-				if has_end && n.tick >= end_tick {continue}
+				if !session.note_matches(notes, n) {continue}
 				if has_search && !query_contains_fold(n.id, search) {continue}
 				if total >= offset && len(items) < limit {
 					row := make(json.Object, len(field_ids))

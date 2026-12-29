@@ -67,7 +67,8 @@ transform_schema_decode_and_malformed_json :: proc(t: ^testing.T) {
 	all := api.schemas()
 	tf, ok := all["note.transform"]
 	testing.expect(t, ok)
-	testing.expect_value(t, len(tf), 4)
+	testing.expect_value(t, len(tf), 5)
+	testing.expect_value(t, tf["end_tick"], "integer?")
 	testing.expect_value(t, tf["pattern"], "string")
 	testing.expect_value(t, tf["ids"], "string[]")
 	testing.expect_value(t, tf["mode"], "string")

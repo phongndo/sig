@@ -213,6 +213,34 @@ async def exercise(root):
             in result.structured_content["items"]
         )
 
+        # Select the imported sound by note onset, key and velocity.
+        pattern = (
+            await client.call_tool("sig_query", dict(kind="notes", sample=created["sample"]))
+        ).structured_content["items"][0]["pattern"]
+        selection = dict(
+            pattern=pattern,
+            sample=created["sample"],
+            start_tick=0,
+            end_tick=960,
+            min_key=60,
+            max_key=60,
+            min_velocity=90,
+            max_velocity=90,
+        )
+        validate = Draft202012Validator(midi["sig_query"].input_schema)
+        validate.validate(dict(kind="notes", **selection))
+        assert not validate.is_valid(dict(kind="notes", min_key=60))
+        assert not validate.is_valid(dict(kind="clips", **selection))
+        page = await client.call_tool("sig_query", dict(kind="notes", **selection))
+        assert page.structured_content["total"] == 1
+        command = dict(op="note.phrase", mode="transpose", amount=1, **selection)
+        edits = dict(version=1, expected_revision=5, commands=[command])
+        changed = await client.call_tool("sig_diff", dict(edits=edits))
+        assert changed.structured_content["items"][0]["after"]["key"] == 61
+        before = manifest.read_bytes()
+        preview = await client.call_tool("sig_apply", dict(**edits, dry_run=True))
+        assert not preview.is_error and manifest.read_bytes() == before
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="sig-sdk-") as tmp:

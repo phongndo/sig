@@ -57,9 +57,125 @@ def mcp(project, name, ok=True, **args):
     return body
 
 
+def phrases(project):
+    cli_json("new", project)
+    root = ("--project", project)
+    manifest = project / "project.json"
+    spec = cli_json("schema")["note_transforms"]
+    assert spec == mcp(project, "schema")["note_transforms"]
+    assert spec["max_notes"] == 4096 and spec["max_scanned_notes"] == 262144
+    assert {m["name"] for m in spec["modes"]} == {
+        "legato",
+        "reverse",
+        "strum",
+        "transpose",
+        "velocity",
+        "humanize",
+    }
+
+    seed = [
+        dict(op="sound.create", id="keys", name="Keys", kind="keys-v1"),
+        dict(op="pattern.create", id="p", name="Theme", bars=1),
+    ]
+    for note_id, tick, key, velocity in (
+        ("a", 0, 67, 88),
+        ("b", 240, 67, 87),
+        ("c", 480, 70, 95),
+        ("d", 960, 67, 95),
+    ):
+        seed.append(
+            dict(
+                op="note.insert",
+                pattern="p",
+                id=note_id,
+                sample="keys",
+                tick=tick,
+                key=key,
+                velocity=velocity,
+                duration=120,
+            )
+        )
+    assert mcp(project, "apply", version=1, commands=seed)["revision"] == 1
+    select = dict(
+        pattern="p",
+        start_tick=0,
+        end_tick=960,
+        sample="keys",
+        min_key=67,
+        max_key=70,
+        min_velocity=88,
+        max_velocity=95,
+    )
+    flags = [
+        v
+        for k, value in select.items()
+        if k != "pattern"
+        for v in ("--" + k.replace("_", "-"), value)
+    ]
+    page = cli_json(*root, "query", "notes", "--pattern", "p", *flags, "--limit", 1)
+    assert page == mcp(project, "query", kind="notes", limit=1, **select)
+    assert page["total"] == 2 and page["has_more"] and page["items"][0]["id"] == "a"
+    phrase = dict(op="note.phrase", mode="legato", amount=0, **select)
+    explicit = dict(
+        op="note.transform", pattern="p", mode="legato", amount=0, ids=["c", "a"], end_tick=960
+    )
+
+    def draft(command):
+        return dict(version=1, expected_revision=1, commands=[command])
+
+    before = manifest.read_bytes()
+    diff = mcp(project, "diff", edits=draft(phrase))
+    assert diff == mcp(project, "diff", edits=draft(explicit))
+    assert [r["id"] for r in diff["items"]] == ["a", "c"]
+    for bad in (
+        dict(phrase, ids=["a"]),
+        dict(explicit, min_key=0),
+        dict(phrase, max_velocity=None),
+        dict(phrase, min_key=False),
+        dict(phrase, amount=1),
+        dict(phrase, mode="bad"),
+        dict(op="note.patch", pattern="p", id="a", tick=None),
+        dict(op="note.update", pattern="p", id="a", velocity=99),
+    ):
+        mcp(project, "apply", ok=False, **draft(bad))
+    cli_json(*root, "note", "phrase", "p", "legato", *flags, "--ids", "a", exit_code=2)
+    cli_json(
+        *root, "note", "transform", "p", "legato", "--ids", "a,b", "--sample", "keys", exit_code=2
+    )
+    cli_json(*root, "note", "patch", "p", "a", exit_code=2)
+    cli_json(
+        *root, "note", "transform", "p", "legato", "--ids", "a,c", "--end-tick", 960, "--dry-run"
+    )
+    assert manifest.read_bytes() == before
+
+    assert (
+        cli_json(*root, "note", "phrase", "p", "legato", *flags, "--expected-revision", 1)[
+            "revision"
+        ]
+        == 2
+    )
+    cli_json(*root, "note", "patch", "p", "a", "--tick", 7, "--expected-revision", 1, exit_code=3)
+    cli_json(*root, "note", "patch", "p", "a", "--tick", 7)
+
+    def read():
+        return cli_json(
+            *root, "query", "notes", "--pattern", "p", "--fields", "tick,key,velocity,duration"
+        )["items"]
+
+    rows = read()
+    assert [n["duration"] for n in rows] == [480, 120, 480, 120]
+    assert rows[0] == dict(tick=7, key=67, velocity=88, duration=480)
+    # CLI update replaces key and velocity with defaults but preserves an omitted duration.
+    cli_json(*root, "note", "update", "p", "a", "--sample", "keys", "--tick", 8)
+    assert read()[0] == dict(tick=8, key=60, velocity=127, duration=480)
+    cli_json(*root, "note", "transform", "p", "transpose", "--ids", "c,a", "--amount", -2)
+    assert [n["key"] for n in read()] == [58, 67, 68, 67]
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="sig-query-") as tmp:
         root = Path(tmp)
+        phrases(root / "Phrase.sigproj")
         proj = root / "Studio α.sigproj"
         cli_json("studio", proj)
         before_disk = (proj / "project.json").read_bytes()
@@ -294,6 +410,10 @@ def main():
             {"kind": "notes", "pattern": "missing"},
             {"kind": "clips", "track": "missing"},
             {"kind": "notes", "sample": "missing"},
+            {"kind": "notes", "min_key": 60},
+            {"kind": "clips", "pattern": "call", "min_key": 60},
+            {"kind": "notes", "pattern": "call", "min_key": 64, "max_key": 63},
+            {"kind": "notes", "pattern": "call", "min_velocity": 0},
             {"kind": "notes", "start_tick": 960, "end_tick": 960},
             {"kind": "notes", "start_tick": 1920, "end_tick": 960},
             {"kind": "notes", "end_tick": 0},

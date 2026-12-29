@@ -1,7 +1,7 @@
 [
   {
     "name": "sig_query",
-    "description": "Filter and page entities. Discover columns via sig_schema. In samples, kind is keys-v1, midi or the empty string for a WAV. Use clips for the arrangement and notes for a pattern. Clip ranges test overlap in arrangement ticks. Note ranges test onset in pattern ticks. Automation ranges test individual points in arrangement ticks. Presets contain metadata only, with no paths or state blobs. The end is exclusive.",
+    "description": "Filter and page entities. Discover columns via sig_schema. In samples, kind is keys-v1, midi or the empty string for a WAV. Use clips for the arrangement and notes for a pattern. Clip ranges test overlap in arrangement ticks. Note ranges test onset in pattern ticks. Inclusive key or velocity filters require notes and a pattern. Automation ranges test individual points in arrangement ticks. Presets contain metadata only, with no paths or state blobs. The end is exclusive.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -21,6 +21,10 @@
         },
         "parameter": {"type": "string", "enum": ["gain_db", "pan"], "description": "Filter automation by parameter."},
         "sample": {"type": "string", "description": "Filter notes by sample ID."},
+        "min_key": {"type": "integer", "minimum": 0, "maximum": 127},
+        "max_key": {"type": "integer", "minimum": 0, "maximum": 127},
+        "min_velocity": {"type": "integer", "minimum": 1, "maximum": 127},
+        "max_velocity": {"type": "integer", "minimum": 1, "maximum": 127},
         "search": {"type": "string", "minLength": 1, "maxLength": 128},
         "start_tick": {"type": "integer", "minimum": 0, "maximum": 1000000000},
         "end_tick": {
@@ -34,6 +38,10 @@
         "limit": {"type": "integer", "minimum": 1, "maximum": 512, "default": 64}
       },
       "required": ["kind"],
+      "if": {
+        "anyOf": [{"required": ["min_key"]}, {"required": ["max_key"]}, {"required": ["min_velocity"]}, {"required": ["max_velocity"]}]
+      },
+      "then": {"properties": {"kind": {"const": "notes"}}, "required": ["pattern"]},
       "additionalProperties": false
     },
     "outputSchema": {
@@ -144,13 +152,13 @@
   },
   {
     "name": "sig_schema",
-    "description": "Discover sig_query fields and defaults by kind, sig_apply operations and field types, sound_kinds, automation point shapes and limits, effect parameters, units, ranges, defaults, impulses and chain rules.",
+    "description": "Discover sig_query fields and defaults by kind, sig_apply operations and field types, sound_kinds, note_transforms modes and limits, automation point shapes and limits, effect parameters, units, ranges, defaults, impulses and chain rules.",
     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
     "annotations": {"readOnlyHint": true, "openWorldHint": false}
   },
   {
     "name": "sig_apply",
-    "description": "Validate and commit one atomic edit batch. Use dry_run to preview and expected_revision to guard against concurrent edits. Discover command fields with sig_schema. sound.create uses id, name and kind (keys-v1 or midi). automation.set replaces a whole lane of absolute tick/value/shape points. automation.splice replaces only points in [start_tick,end_tick). Supply [] to erase points.",
+    "description": "Validate and commit one atomic edit batch. Use dry_run to preview and expected_revision to guard against concurrent edits. Discover command fields with sig_schema. note.patch needs pattern and id plus at least one of sample, tick, key, velocity, duration. It preserves omitted fields. note.transform selects explicit IDs and note.phrase selects onsets by range in a pattern. sound.create uses id, name and kind (keys-v1 or midi). automation.set replaces a whole lane of absolute tick/value/shape points. automation.splice replaces only points in [start_tick,end_tick). Supply [] to erase points.",
     "inputSchema": {
       "type": "object",
       "properties": {

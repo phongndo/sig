@@ -123,6 +123,9 @@ See [the document contract](project-format.md) for ranges and units.
 | pattern.rename | id, name |
 | pattern.resize | id, length (ticks) |
 | note.insert, note.update | pattern, id, sample, tick, key, velocity, optional duration |
+| note.patch | pattern, id, at least one of sample, tick, key, velocity, duration |
+| note.transform | pattern, ids (string array), mode, amount, optional end_tick for legato |
+| note.phrase | pattern, start_tick, end_tick, mode, amount, optional sample, min_key, max_key, min_velocity, max_velocity |
 | note.duration | pattern, id, duration |
 | note.replace_sample | pattern, source, sample (replacement) |
 | sound.create | id, name, kind (`keys-v1` or `midi`) |
@@ -172,8 +175,7 @@ the range, anchored at its start. Nearest-grid ties go forward. The last
 target stays inside the interval. Strength is an integer percentage from
 1 to 100. Movement rounds to whole ticks, ties away from zero. Stacked
 notes keep their IDs. Onsets stop at the last tick that fits the original
-duration. One batch can scan at most 262,144 note entries across
-quantizations and sound replacements.
+duration. The [shared note scan limit](#edit-a-phrase) applies.
 
 `sig note replace-sample main kick clap` reassigns all kick notes in
 `main`, including stacked and off-grid notes, to clap in one undo step.
@@ -200,6 +202,56 @@ without promising that audio compilation or a filesystem write will succeed.
 Revision checks happen under lock. A stale `expected_revision` fails with
 `conflict`. Omit it to edit the latest head. Request IDs are optional
 correlation labels. They do not deduplicate retries. Use revision guards.
+
+## Edit a phrase
+
+In the [piano example](#compose-without-a-sample-file), change one
+velocity, inspect the notes in the first half of the bar and try legato.
+
+```sh
+sig note patch theme a --velocity 88
+sig query notes --pattern theme --start-tick 0 --end-tick 1920 --min-key 60
+sig note phrase theme legato --start-tick 0 --end-tick 1920 --min-key 60 --dry-run
+sig note transform theme legato --ids a,b --end-tick 1920
+```
+
+Use `note.patch` to keep every omitted field. `note.update` replaces the
+sound, tick, key and velocity together. Its CLI defaults are key 60 and
+velocity 127, even on update. JSON requires all four. Both preserve an
+omitted duration. An explicit zero is a one-shot.
+
+Choose one selector per transform. `note.transform` takes unique IDs.
+`note.phrase` matches starts in `[start_tick, end_tick)` inside one
+pattern, after earlier commands in the batch. A note held across the
+start is excluded. Combine `--sample` with any of `--min-key`,
+`--max-key`, `--min-velocity` and `--max-velocity`. Key bounds (0–127)
+and velocity bounds (1–127) are inclusive. Use the same options with
+`query notes --pattern ID` and guard the edit with `--expected-revision`.
+Query pagination and text search do not narrow an edit.
+
+| Mode | Integer amount | Result for selected notes |
+| --- | --- | --- |
+| `legato` | 0 | End each chord at the next distinct selected onset. End the last chord at `end_tick`. |
+| `reverse` | 0 | Reflect starts between the first and last selected onsets. Keep durations. |
+| `strum` | ±1–240 ticks | Delay successive chord tones low to high for positive amounts or high to low for negative. Keep gate ends when possible. |
+| `transpose` | ±1–127 semitones | Shift keys. Reject the batch if any result leaves 0–127. |
+| `velocity` | ±1–126 | Add to each velocity and clamp to 1–127. |
+| `humanize` | 1–48 ticks | Vary onsets by up to the amount and velocities by up to `ceil(amount / 4)`, deterministically by note ID. |
+
+Pass `--amount` except for legato and reverse, where zero is the default.
+JSON always requires `amount`. See `sig schema --json` under `note_transforms`.
+Unselected notes stay unchanged, even within a chord. They neither end
+a legato gate nor count towards strum spacing. For explicit IDs, only
+legato accepts `end_tick`. It must follow every selected onset and
+defaults to the pattern end. The phrase range selects the original
+onsets. Strum and humanize may move notes beyond that range within the
+pattern. Gate lengths and starts must fit the pattern.
+
+Each transform requires 1–4,096 matching notes. The batch may scan up to
+262,144 note entries. Each phrase counts all pattern rows, including
+pending removals. Explicit selections count each ID. Quantization,
+sample replacement and recording lookups share the same budget.
+A rejected command rolls back the batch. Linked clips share the edit.
 
 ## Review history
 

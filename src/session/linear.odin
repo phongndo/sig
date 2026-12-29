@@ -34,7 +34,7 @@ recording :: proc(d: ^Draft, c: model.Clip) -> (model.Audio_Clip, string) {
 	if l == nil || len(l.by_id) != 1 {return {}, "expected a single recording note"}
 	// Tombstones may outnumber active notes in a long batch.
 	d.scanned_notes += len(l.notes)
-	if d.scanned_notes > 8 * model.MAX_NOTES {return {}, "note operation budget exceeded"}
+	if d.scanned_notes > MAX_NOTE_SCANS {return {}, "note operation budget exceeded"}
 	pat := d.patterns[model.index(d.patterns[:], c.pattern)]
 	for _, i in l.by_id {pat.notes = l.notes[i:i + 1]}
 	id := pat.notes[0].sample

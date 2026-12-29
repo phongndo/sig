@@ -26,9 +26,11 @@ registry :: proc() -> []Registration {
 			{"pattern.remove", session.Pattern_Remove{}},
 			{"note.insert", session.Note_Insert{}},
 			{"note.update", session.Note_Update{}},
+			{"note.patch", session.Note_Patch{}},
 			{"note.replace_sample", session.Note_Replace_Sample{}},
 			{"note.quantize", session.Note_Quantize{}},
 			{"note.transform", session.Note_Transform{}},
+			{"note.phrase", session.Note_Phrase{}},
 			{"note.remove", session.Note_Remove{}},
 			{"note.duration", session.Note_Duration{}},
 			{"sound.create", session.Sound_Create{}},
@@ -69,6 +71,23 @@ registry :: proc() -> []Registration {
 			{"parameter.set", session.Parameter_Set{}},
 		},
 	)
+}
+
+Transform_Schema :: struct {
+	modes:                        []session.Transform_Mode,
+	max_notes, max_scanned_notes: int,
+	selection, legato:            string,
+}
+
+@(private)
+transform_schema :: proc() -> Transform_Schema {
+	return {
+		session.transform_modes(),
+		session.MAX_TRANSFORM_IDS,
+		session.MAX_NOTE_SCANS,
+		"Use note.transform for unique IDs or note.phrase for onsets in [start_tick,end_tick) inside one pattern. Supply at least one target. Other chord tones stay untouched. Optional sample ID and inclusive key (0..127) and velocity (1..127) filters match query notes. The batch scan budget counts every pattern row for each phrase, or each explicit ID.",
+		"Only selected onsets end preceding notes. The final chord ends at end_tick, defaulting to pattern length for explicit IDs. Only legato accepts end_tick with explicit IDs.",
+	}
 }
 
 Schemas :: map[string]map[string]string

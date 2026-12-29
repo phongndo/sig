@@ -26,6 +26,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   query tracks|patterns|clips|notes|samples|routes|effects|automation|presets
         [--fields LIST] [--search TEXT] [--parameter gain_db|pan]
         [--pattern ID] [--track ID] [--sample ID] [--start-tick N] [--end-tick N]
+        [--min-key N] [--max-key N] [--min-velocity N] [--max-velocity N]
         [--offset N] [--limit N]
   plugin list [DIRECTORY]        List AU, VST3 and CLAP plugin descriptors
   reference SOURCE DEST [--bpm BPM] [--linear]   Start with WAV, MP3 or FLAC
@@ -79,6 +80,10 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   midi export --output FILE.mid [--notes-only] [--one-shot-ticks N]
   note insert PATTERN ID --sample ID --tick N [--key 60] [--velocity 127] [--duration TICKS]
   note update PATTERN ID --sample ID --tick N [--key 60] [--velocity 127] [--duration TICKS]
+  note patch PATTERN ID [--sample ID] [--tick N] [--key N] [--velocity N] [--duration TICKS]
+  note transform PATTERN MODE --ids ID,... [--amount N] [--end-tick N]
+  note phrase PATTERN MODE --start-tick N --end-tick N [--amount N] [--sample ID]
+        [--min-key N] [--max-key N] [--min-velocity N] [--max-velocity N]
   note duration PATTERN ID --duration TICKS  Zero restores one-shot playback
   note remove PATTERN ID
   note replace-sample PATTERN SOURCE TARGET   Change a sound on every matching note
@@ -231,6 +236,12 @@ run :: proc(args: []string) -> int {
 		     "pattern",
 		     "sample",
 		     "instrument",
+		     "ids",
+		     "amount",
+		     "min-key",
+		     "max-key",
+		     "min-velocity",
+		     "max-velocity",
 		     "offset",
 		     "limit",
 		     "rate",
@@ -270,6 +281,11 @@ run :: proc(args: []string) -> int {
 			     "end-tick",
 			     "copies",
 			     "bars",
+			     "amount",
+			     "min-key",
+			     "max-key",
+			     "min-velocity",
+			     "max-velocity",
 			     "key",
 			     "velocity",
 			     "duration",
@@ -421,11 +437,18 @@ run :: proc(args: []string) -> int {
 		if why != "" {return usage(machine, why)}
 		options["edits"] = proposal
 	}
-	for key in ([2]string{"start-tick", "end-tick"}) {
-		if value, ok := options[key]; ok {
-			dest := "start_tick" if key == "start-tick" else "end_tick"
-			options[dest] = value
-			delete_key(&options, key)
+	aliases := [?][2]string {
+		{"start-tick", "start_tick"},
+		{"end-tick", "end_tick"},
+		{"min-key", "min_key"},
+		{"max-key", "max_key"},
+		{"min-velocity", "min_velocity"},
+		{"max-velocity", "max_velocity"},
+	}
+	for pair in aliases {
+		if value, ok := options[pair[0]]; ok {
+			options[pair[1]] = value
+			delete_key(&options, pair[0])
 		}
 	}
 	switch cmd {
@@ -751,7 +774,23 @@ run :: proc(args: []string) -> int {
 				"source"  = pos[3],
 				"sample"  = pos[4],
 			}
-		case "note.insert", "note.update", "note.remove", "note.duration":
+		case "note.transform", "note.phrase":
+			if n != 4 || "pattern" in options {return usage(machine, "expected pattern and mode")}
+			delete_key(&options, "id")
+			options["pattern"], options["mode"] = pos[2], pos[3]
+			if (pos[3] == "legato" || pos[3] == "reverse") && "amount" not_in options {
+				options["amount"] = i64(0)
+			}
+			if op == "note.transform" {
+				raw, ok := options["ids"].(string)
+				if !ok ||
+				   strings.count(raw, ",") >=
+					   4096 {return usage(machine, "expected --ids with 1..4096 comma-separated note IDs")}
+				ids: json.Array
+				for entry in strings.split(raw, ",") {append(&ids, entry)}
+				options["ids"] = ids
+			}
+		case "note.insert", "note.update", "note.patch", "note.remove", "note.duration":
 			if n != 4 ||
 			   "pattern" in options {return usage(machine, "expected pattern and note IDs")}
 			options["pattern"], options["id"] = id, pos[3]

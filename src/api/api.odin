@@ -90,6 +90,10 @@ arguments :: proc(obj: json.Object, allowed: ..string) -> string {
 		     "rate",
 		     "version",
 		     "expected_revision",
+		     "min_key",
+		     "max_key",
+		     "min_velocity",
+		     "max_velocity",
 		     "one_shot_ticks",
 		     "tick",
 		     "start_tick",
@@ -244,21 +248,7 @@ call_object :: proc(
 	case "diff":
 		why = arguments(obj, "undo", "redo", "edits", "offset", "limit", "expected_revision")
 	case "query":
-		why = arguments(
-			obj,
-			"kind",
-			"fields",
-			"pattern",
-			"track",
-			"parameter",
-			"sample",
-			"search",
-			"start_tick",
-			"end_tick",
-			"offset",
-			"limit",
-			"expected_revision",
-		)
+		why = query_arguments(obj)
 	case "apply", "validate":
 		why = arguments(obj, "version", "expected_revision", "request_id", "dry_run", "commands")
 	case "undo", "redo":
@@ -386,6 +376,7 @@ call_object :: proc(
 			version, max_commands: int,
 			commands:              Schemas,
 			sound_kinds:           [2]string,
+			note_transforms:       Transform_Schema,
 			effects:               Effect_Schema,
 			automation:            Automation_Schema,
 			queries:               map[string]Query_Schema,
@@ -395,6 +386,7 @@ call_object :: proc(
 			session.MAX_COMMANDS,
 			schemas(),
 			{model.SOUND_KEYS, model.SOUND_MIDI},
+			transform_schema(),
 			effect_schema(),
 			automation_schema(),
 			query_schema(),

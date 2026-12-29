@@ -149,6 +149,41 @@ or connects to hardware. Query `{"kind":"samples","fields":"id,name,kind,notes"}
 with `sig_query` to see the sources. A WAV returns an empty kind in this
 projection. See the [CLI walkthrough](commands.md#compose-without-a-sample-file).
 
+### Shape a phrase
+
+Discover `note_transforms` with `sig_schema`. Each mode lists its
+`unit`, `min_amount`, `max_amount`, `nonzero` and `description`.
+Read `max_notes` per edit and `max_scanned_notes` per batch.
+`sig_query` accepts musical bounds for notes in a single pattern.
+
+```json
+{"kind":"notes","pattern":"theme","start_tick":0,"end_tick":1920,"min_key":60,"max_velocity":100}
+```
+
+Copy those selectors into a `note.phrase` command, omitting `kind`.
+Both match onsets in the half-open interval and include both key and
+velocity bounds. Use the query revision for `expected_revision`.
+For example, pass this proposal as `edits` to `sig_diff` and then as
+the arguments of `sig_apply` after review.
+
+```json
+{
+  "version": 1,
+  "expected_revision": 8,
+  "commands": [
+    {"op":"note.phrase","pattern":"theme","start_tick":0,"end_tick":1920,"min_key":60,"max_velocity":100,"mode":"legato","amount":0},
+    {"op":"note.patch","pattern":"theme","id":"a","velocity":92}
+  ]
+}
+```
+
+Legato ignores unselected notes and stops the last selected chord at
+1920. To target exact IDs instead, use `note.transform` with `ids`.
+Only explicit legato accepts an optional `end_tick`. A `note.patch`
+changes only the supplied fields and requires at least one change field.
+Use `note.update` for a full replacement with optional duration.
+See [phrase edits and limits](commands.md#edit-a-phrase).
+
 ### Read the arrangement
 
 `sig_inspect` reports `ppq`, `tempo_milli`, the arrangement's

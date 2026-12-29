@@ -603,8 +603,8 @@ retention_external_same_length_same_revision_edits :: proc(t: ^testing.T) {
 		}
 	}
 
-	// Verify api.call with stale same-length cached previous preserves external
-	// project name ("Beta_2") rather than clobbering it with cached "Alpha1".
+	// A retained editor snapshot pins the project it came from even if a
+	// replacement happens to have the same byte count and revision.
 	{
 		call_arena: vm.Arena
 		defer vm.arena_destroy(&call_arena)
@@ -619,7 +619,27 @@ retention_external_same_length_same_revision_edits :: proc(t: ^testing.T) {
 			`{"version":1,"expected_revision":1,"commands":[{"op":"note.update","pattern":"lane","id":"n0","sample":"kick","tick":0,"key":60,"velocity":99}]}`,
 		)
 		c: api.Commit
-		resp, ok := api.call(root, "apply", req, "desktop", committed = &c, previous = &cached)
+		for method in ([3]string{"apply", "undo", "redo"}) {
+			args :=
+				req if method == "apply" else transmute([]byte)string(`{"expected_revision":1}`)
+			resp, ok := api.call(root, method, args, "desktop", committed = &c, previous = &cached)
+			code, rev := r_error_info(resp)
+			testing.expectf(
+				t,
+				!ok && code == "conflict" && rev == 1,
+				"unexpected %s response %s",
+				method,
+				string(resp),
+			)
+			testing.expect(t, c.state.project == nil && len(c.validated.manifest) == 0)
+			data, err := os.read_entire_file(mpath, context.allocator)
+			testing.expect(t, err == nil && string(data) == mutated)
+		}
+		// A fresh gesture against the reloaded project succeeds.
+		fresh: api.Validated
+		_, why := api.head(root, keep = &fresh)
+		if !testing.expect_value(t, why, "") {return}
+		resp, ok := api.call(root, "apply", req, "desktop", committed = &c, previous = &fresh)
 		testing.expectf(t, ok, "api.call failed: %s", string(resp))
 		if !ok || c.state.project == nil {return}
 		testing.expect_value(t, c.state.revision, 2)

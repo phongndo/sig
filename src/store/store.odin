@@ -18,10 +18,12 @@ load :: proc(
 	dir: files.Directory = files.INVALID,
 	previous: ^Validated = nil,
 	keep: ^Validated = nil,
+	matches_previous: ^bool = nil,
 ) -> (
 	^session.State,
 	string,
 ) {
+	if matches_previous != nil {matches_previous^ = false}
 	data: []byte
 	err: string
 	if dir == files.INVALID {
@@ -31,6 +33,7 @@ load :: proc(
 	}
 	if err != "" {return nil, err}
 	if previous != nil && len(data) > 0 && string(data) == string(previous.manifest) {
+		if matches_previous != nil {matches_previous^ = true}
 		copy := detach(previous)
 		state, why := expand(&copy)
 		if keep != nil && why == "" {keep^ = {data, copy}}

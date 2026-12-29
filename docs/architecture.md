@@ -85,7 +85,9 @@ One writer at a time per project is enforced by a nonblocking directory
 lock. Readers can finish an old immutable snapshot while a new one is
 published. The desktop polls for a replacement every 250 ms and defers
 refresh during gestures. A stale revision fails even if a newer commit
-has yet to reach the window.
+has yet to reach the window. For editor writes the retained snapshot also
+pins the exact manifest bytes under the lock. A replacement with an identical
+revision, file size or modification time still requires a fresh gesture.
 
 `ipc` carries [transport requests](control.md#control-an-open-desktop-session)
 to a running editor. On macOS and Linux a project directory's device and

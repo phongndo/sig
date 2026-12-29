@@ -136,6 +136,8 @@ parse_object :: proc(args: []byte) -> (json.Object, string) {
 	return obj, ""
 }
 
+// A retained snapshot supplied for a write pins the manifest bytes as well
+// as the revision. Refuse same-revision replacements before any side effects.
 call :: proc(
 	root, method: string,
 	args: []byte,
@@ -490,21 +492,19 @@ mutate :: proc(
 	defer files.close(fd)
 	// The desktop may be holding a preview across an external replacement
 	// of the bundle with a different project at the same revision.
-	current: Validated
-	check_snapshot :=
-		(method == "clip_freeze" || method == "audio_import") &&
-		previous != nil &&
-		len(previous.manifest) > 0
-	s, err := store.load(root, fd, previous, &current if check_snapshot else nil)
+	check_snapshot := previous != nil && len(previous.manifest) > 0
+	matches_previous: bool
+	s, err := store.load(root, fd, previous, matches_previous = &matches_previous)
 	if err != "" {return failure("project", err, -1, request_id)}
 	r := s.revision
-	if check_snapshot && string(current.manifest) != string(previous.manifest) {
-		if method ==
-		   "audio_import" {return failure("conflict", "project changed before recording import", r)}
-		return failure("conflict", "project changed before freeze", r)
-	}
 	if conflict := session.precondition(s, b.expected_revision);
 	   conflict != "" {return failure("conflict", conflict, r, request_id)}
+	if check_snapshot && !matches_previous {
+		message := "Project changed before edit. Reload and try again."
+		if method == "audio_import" {message = "project changed before recording import"}
+		if method == "clip_freeze" {message = "project changed before freeze"}
+		return failure("conflict", message, r, request_id)
+	}
 	if method == "midi_import" {
 		b.commands, err = arrange_midi(s, song, obj)
 		if err != "" {return failure("invalid", err, r, request_id)}

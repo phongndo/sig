@@ -458,16 +458,21 @@ def check_snapshot(path, width, height):
         raise SystemExit(f"Unexpected snapshot header in {path}")
 
 
-def smoke_listen(root, launcher, cli, env, fixtures, invoke):
-    """Test the matching desktop code with the release's worker, font and DLLs."""
-    check_pe(fixtures / LISTEN_TEST, CONSOLE)
+def stage_listen(root, release, fixtures):
     stage = root / "Listen"
     stage.mkdir()
     for name in (WORKER, "Inter.ttc", *(Path(dll).name for dll in DLLS)):
-        shutil.copyfile(cli.parent / name, stage)
+        shutil.copyfile(release / name, stage / name)
     for name in FIXTURE_FILES:
         (stage / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(fixtures / name, stage / name)
+    return stage
+
+
+def smoke_listen(root, launcher, cli, env, fixtures, invoke):
+    """Test the matching desktop code with the release's worker, font and DLLs."""
+    check_pe(fixtures / LISTEN_TEST, CONSOLE)
+    stage = stage_listen(root, cli.parent, fixtures)
     with wave.open(str(stage / "input.wav"), "wb") as source:
         source.setparams((2, 2, 48000, 48000, "NONE", ""))
         source.writeframes(struct.pack("<hh", 8192, -4096) * 48000)

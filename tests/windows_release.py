@@ -25,6 +25,15 @@ def test_fixtures():
         release.unpack_fixtures(source, target)
         for name in names:
             assert (target / name).read_text() == name
+        # Exercise the real stage layout even on a host that cannot run the PE files.
+        package = Path(temp) / "Release folder"
+        package.mkdir()
+        shipped = [windows.WORKER, "Inter.ttc", *(Path(lib).name for lib in windows.DLLS)]
+        for item in shipped:
+            (package / item).write_bytes(item.encode())
+        stage = windows.stage_listen(Path(temp), package, target)
+        for item in [*names, *shipped]:
+            assert (stage / item).read_bytes() == item.encode()
         for members, size, method in (
             (names[:-1], 1, zipfile.ZIP_STORED),
             ([*names, "../unexpected"], 1, zipfile.ZIP_STORED),

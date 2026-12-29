@@ -1,7 +1,9 @@
 package main
 
+import "../../src/audio"
 import "../../src/model"
 import "core:fmt"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 import s "vendor:sdl3"
@@ -14,6 +16,8 @@ Take :: struct {
 	notes:                    [TAKE_HITS]Hit,
 	wheel:                    ^Take_Wheel, // borrowed from MIDI device on the UI thread
 	count, head, last, tempo: int,
+	points:                   []model.Tempo_Point, // owned by the UI alongside the MIDI wheel log
+	tempo_id:                 u64,
 	started:                  u64,
 	running:                  bool,
 	next_seq:                 u64,
@@ -23,7 +27,7 @@ Hit :: struct {
 	source:                              model.Sound_Class,
 	sample:                              [64]byte,
 	size, key, tick, duration, velocity: int,
-	seq, started_ns:                     u64,
+	seq, started_ns, ended_ns:           u64,
 	gated:                               bool,
 }
 Held_Hit :: struct {
@@ -33,12 +37,57 @@ Held_Hit :: struct {
 	seq:    u64,
 }
 
+// Use the compiled tag for the common path. An empty or unplayable
+// arrangement can still receive stopped takes from the keyboard.
+@(private)
+take_tempo_id :: proc(e: ^Editor) -> u64 {
+	if e.current.plan != nil {return e.current.plan.tempo_id}
+	return audio.tempo_id(model.clock(e.current.project))
+}
+
+// Copy once on the first attack under a new map. The editor may recycle
+// its project arena before a delayed release or Keep take acknowledgement.
+@(private)
+take_start_clock :: proc(e: ^Editor, id: u64) {
+	t := &e.take
+	if t.tempo_id == id {return}
+	points := e.current.project.tempo_points
+	if len(e.midi.take_points) != len(points) {
+		delete(e.midi.take_points)
+		e.midi.take_points = slice.clone(points)
+	} else {copy(e.midi.take_points, points)}
+	t^ = {
+		next_seq = t.next_seq,
+		points   = e.midi.take_points,
+		tempo_id = id,
+	}
+}
+
+@(private)
+take_release_tick :: proc(e: ^Editor) -> int {
+	if e.take.tempo_id != take_tempo_id(e) {return -1}
+	return model.tick_at_frame(sync.atomic_load(&e.rt.frame), model.clock(e.current.project), RATE)
+}
+
 @(private)
 elapsed_ticks :: proc(started, now: u64, tempo: int) -> int {
 	if now <= started || tempo <= 0 {return 0}
 	ticks := i128(now - started) * i128(tempo) * model.PPQ / 60_000_000_000_000
 	if ticks > i128(model.MAX_TICK) {return model.MAX_TICK + 1}
 	return int(ticks)
+}
+
+// Stopped takes begin at song tick zero. For a held gate crossing a
+// transport wrap, count actual elapsed samples forward from the attack.
+@(private)
+take_elapsed :: proc(t: ^Take, started, now: u64, origin := 0) -> int {
+	if len(t.points) == 0 {return elapsed_ticks(started, now, t.tempo)}
+	if now <= started {return 0}
+	c := model.Clock{t.tempo, t.points}
+	first := model.frame(origin, c, RATE)
+	frames := int((i128(now - started) * RATE + 500_000_000) / 1_000_000_000)
+	if first + frames > model.frame(model.MAX_TICK, c, RATE) {return model.MAX_TICK + 1}
+	return model.tick_at_frame(first + frames, c, RATE) - origin
 }
 
 @(private = "file")
@@ -60,6 +109,8 @@ remember_hit :: proc(
 		// Hit IDs must survive loop wraps and transport changes.
 		t^ = {
 			next_seq = t.next_seq,
+			points   = t.points,
+			tempo_id = t.tempo_id,
 			started  = now,
 			tempo    = tempo,
 			running  = playing,
@@ -67,10 +118,12 @@ remember_hit :: proc(
 	}
 	at := tick
 	if !playing {
-		elapsed := elapsed_ticks(t.started, now, tempo)
+		elapsed := take_elapsed(t, t.started, now)
 		if elapsed > model.MAX_TICK {
 			t^ = {
 				next_seq = t.next_seq,
+				points   = t.points,
+				tempo_id = t.tempo_id,
 				started  = now,
 				tempo    = tempo,
 			}
@@ -127,16 +180,17 @@ finalize_held_hit :: proc(
 	}
 	dur := 0
 	if !t.running {
-		end_tick := elapsed_ticks(t.started, now, t.tempo)
+		h.ended_ns = now
+		end_tick := take_elapsed(t, t.started, now)
 		if end_tick > h.tick {dur = end_tick - h.tick}
 	} else if tempo == t.tempo && tick >= h.tick {
 		dur = tick - h.tick
 		if dur == 0 && now > h.started_ns {
-			dur = elapsed_ticks(h.started_ns, now, t.tempo)
+			dur = take_elapsed(t, h.started_ns, now, h.tick)
 		}
 	} else {
 		// Transport wrapped, stopped (rewound to 0), or tempo changed while held.
-		dur = elapsed_ticks(h.started_ns, now, t.tempo)
+		dur = take_elapsed(t, h.started_ns, now, h.tick)
 	}
 	max_dur := model.MAX_TICK - h.tick
 	if max_dur < 1 {
@@ -237,7 +291,7 @@ play_pitch :: proc(e: ^Editor, key: int) {
 	sample := keyboard_source(e)
 	now := s.GetTicksNS()
 	frame := sync.atomic_load(&e.rt.frame)
-	tick := int(i128(frame) * i128(p.tempo_milli) * model.PPQ / (RATE * 60000))
+	tick := model.tick_at_frame(frame, model.clock(p), RATE)
 	playing := transport_running(&e.rt)
 	if err := play_key(
 		&e.rt.keys,
@@ -248,7 +302,7 @@ play_pitch :: proc(e: ^Editor, key: int) {
 		sample.loop_end,
 		sample.kind,
 	); err != "" {notice(e, err, true); return}
-	if e.typing {remember(&e.take, sample.id, key, tick, p.tempo_milli, playing, now, model.sound_class(sample.kind))}
+	if e.typing {take_start_clock(e, take_tempo_id(e)); remember(&e.take, sample.id, key, tick, p.tempo_milli, playing, now, model.sound_class(sample.kind))}
 }
 
 play_typing :: proc(e: ^Editor, code: s.Keycode, key: int) -> bool {
@@ -257,11 +311,11 @@ play_typing :: proc(e: ^Editor, code: s.Keycode, key: int) -> bool {
 	sample := keyboard_source(e)
 	now := s.GetTicksNS()
 	frame := sync.atomic_load(&e.rt.frame)
-	tick := int(i128(frame) * i128(p.tempo_milli) * model.PPQ / (RATE * 60000))
+	tick := model.tick_at_frame(frame, model.clock(p), RATE)
 	playing := transport_running(&e.rt)
 	// Close any stale binding if a previous key-up for this key was dropped.
 	release_key_voice(&e.rt.keys, code)
-	release_held_hit(&e.take, code, tick, p.tempo_milli, playing, now)
+	release_held_hit(&e.take, code, take_release_tick(e), p.tempo_milli, playing, now)
 	gated := hold_notes(e)
 	handle, err := trigger_key(
 		&e.rt.keys,
@@ -276,6 +330,7 @@ play_typing :: proc(e: ^Editor, code: s.Keycode, key: int) -> bool {
 	if err != "" {notice(e, err, true); return false}
 	if gated {hold_key_voice(&e.rt.keys, code, handle)}
 	if e.typing {
+		take_start_clock(e, take_tempo_id(e))
 		if gated {
 			remember_held(
 				&e.take,
@@ -309,8 +364,7 @@ end_typing_note :: proc(e: ^Editor, code: s.Keycode) {
 	if e.current == nil || e.current.project == nil {return}
 	p := e.current.project
 	now := s.GetTicksNS()
-	frame := sync.atomic_load(&e.rt.frame)
-	tick := int(i128(frame) * i128(p.tempo_milli) * model.PPQ / (RATE * 60000))
+	tick := take_release_tick(e)
 	playing := transport_running(&e.rt)
 	release_held_hit(&e.take, code, tick, p.tempo_milli, playing, now)
 }
@@ -324,8 +378,7 @@ end_typing :: proc(e: ^Editor) {
 	}
 	p := e.current.project
 	now := s.GetTicksNS()
-	frame := sync.atomic_load(&e.rt.frame)
-	tick := int(i128(frame) * i128(p.tempo_milli) * model.PPQ / (RATE * 60000))
+	tick := take_release_tick(e)
 	playing := transport_running(&e.rt)
 	// Losing computer keyboard focus leaves physical MIDI notes alone.
 	for &held in e.take.held {
@@ -346,7 +399,8 @@ take_batch :: proc(
 	string,
 ) {
 	if t.count == 0 {return "", 0, "Play notes with Keys or a MIDI controller first"}
-	if t.tempo != p.tempo_milli {return "", 0, "Tempo changed since this take"}
+	if t.tempo != p.tempo_milli ||
+	   !slice.equal(t.points, p.tempo_points) {return "", 0, "Tempo changed since this take"}
 	bar := model.bar_ticks(p.meter)
 	start := max(0, t.last / bar + 1 - bars) * bar
 	extent := t.last / bar + 1 - start / bar
@@ -506,8 +560,7 @@ keep_take :: proc(e: ^Editor) {
 	}
 	p := e.current.project
 	now := s.GetTicksNS()
-	frame := sync.atomic_load(&e.rt.frame)
-	tick := int(i128(frame) * i128(p.tempo_milli) * model.PPQ / (RATE * 60000))
+	tick := take_release_tick(e)
 	playing := transport_running(&e.rt)
 	release_all_held_hits(draft, tick, p.tempo_milli, playing, now)
 	rev := e.current.revision
@@ -571,7 +624,14 @@ take_saved :: proc(t: ^Take, through: u64) {
 		t.started = t.notes[first % len(t.notes)].started_ns
 		for i in 0 ..< t.count {
 			h := &t.notes[(first + i) % len(t.notes)]
-			h.tick = elapsed_ticks(t.started, h.started_ns, t.tempo)
+			h.tick = take_elapsed(t, t.started, h.started_ns)
+			if len(t.points) > 0 && h.ended_ns > 0 {
+				h.duration = clamp(
+					take_elapsed(t, t.started, h.ended_ns) - h.tick,
+					1,
+					model.MAX_TICK - h.tick,
+				)
+			}
 			t.last = h.tick
 		}
 	}

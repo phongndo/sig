@@ -34,6 +34,10 @@ instrument_capture_begin :: proc(
 	}
 	if sync.atomic_load(&slot.tap.current) != nil {return "Finish the current take first"}
 	plan := slot.plan
+	// record_prepare latched the complete project clock. Refuse a stale
+	// instrument graph even if it still has the same starting BPM.
+	if plan.tempo_id !=
+	   rt.click.map_id {return "Tempo changed before recording. Reopen the instrument."}
 	clock := Capture_Clock {
 		lead   = lead,
 		anchor = &rt.click.anchor,

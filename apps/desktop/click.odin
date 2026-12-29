@@ -21,9 +21,14 @@ Click_Anchor :: struct {
 Click :: struct {
 	count:                 Count_In,
 	// UI publishes one gain + level word and one take anchor. Zeroed
-	// playback starts silent. No table or plan is shared across threads.
+	// playback starts silent. The recorded map is independent of plan lifetimes.
 	settings:              u64,
 	anchor:                Click_Anchor,
+	// Control thread prepares a private clock before arming. Stop invalidates
+	// its epoch; the next arm may reuse the copy only after the reader exits.
+	points:                []model.Tempo_Point,
+	map_id:                u64,
+	reading:               bool,
 	// Callback-owned continuation when a take outlasts the arrangement.
 	seen:                  u64,
 	frame, tempo, rate:    int,
@@ -87,23 +92,51 @@ click_record_stop :: proc(rt: ^Playback) {
 	sync.atomic_store(&rt.click.anchor.word, epoch << CLICK_EPOCH_SHIFT)
 }
 
+// A late block must not read a map being prepared for another take.
+// Announce before verifying the epoch. Only the output callback reads it.
+@(private)
+click_acquire :: proc "contextless" (c: ^Click, anchor: u64) -> bool {
+	sync.atomic_store(&c.reading, true)
+	if sync.atomic_load(&c.anchor.word) == anchor {return true}
+	sync.atomic_store(&c.reading, false)
+	return false
+}
+
+// The lead can reach before frame zero. Extend the base tempo backwards,
+// reflecting the rounded grid. Invert it using a strict one-frame cutoff.
+@(private)
+click_tick :: proc "contextless" (frame: int, c: model.Clock, rate: int) -> int {
+	if frame < 0 {return -1 - model.tick_at_frame(-1 - frame, c.base_milli, rate)}
+	return model.tick_at_frame(frame, c, rate)
+}
+
+@(private)
+click_frame :: proc "contextless" (tick: int, c: model.Clock, rate: int) -> int {
+	if tick < 0 {return -model.frame(-tick, c.base_milli, rate)}
+	return model.frame(tick, c, rate)
+}
+
 // Damped, rounded pulse. Phase and envelope both use the sample index
 // within the beat. Partial blocks and seeks reproduce the same waveform.
 @(private)
 click_span :: proc "contextless" (
 	out: [][2]f32,
-	frame, tempo, rate: int,
+	frame: int,
+	tempo: $T,
+	rate: int,
 	gain: f32,
 	beat := model.PPQ,
 	bar := model.BAR,
 ) {
 	if len(out) == 0 || gain <= 0 {return}
-	tick := model.tick_at_frame(frame, tempo, rate)
-	if tick < 0 {return}
+	c: model.Clock
+	when T == model.Clock {c = tempo} else {c.base_milli = tempo}
+	tick := click_tick(frame, c, rate)
+	if tick < 0 && frame >= 0 {return}
 	length := rate / 50
 	if beat <= 0 || bar <= 0 {return}
-	for at := tick - tick % beat; at <= model.MAX_TICK; at += beat {
-		start := model.frame(at, tempo, rate) - frame
+	for at := tick - tick %% beat; at <= model.MAX_TICK; at += beat {
+		start := click_frame(at, c, rate) - frame
 		if start >= len(out) {break}
 		lo, hi := max(start, 0), min(start + length, len(out))
 		if hi <= lo {continue}
@@ -152,7 +185,13 @@ mix_click :: proc "contextless" (
 	gain := transmute(f32)u32(sync.atomic_load(&c.settings))
 	if gain == 0 && !recording {return false}
 
+	timeline: model.Clock
+	if plan == nil {
+		if !click_acquire(c, anchor) {return false}
+	}
+	defer if plan == nil {sync.atomic_store(&c.reading, false)}
 	if plan != nil {
+		timeline = audio.clock(plan)
 		c.frame, c.tempo, c.rate = start, plan.tempo_milli, plan.rate
 		c.beat_ticks, c.bar_ticks = plan.beat_ticks, plan.bar_ticks
 		if c.beat_ticks == 0 && c.bar_ticks == 0 {c.beat_ticks, c.bar_ticks = model.PPQ, model.BAR}
@@ -164,12 +203,21 @@ mix_click :: proc "contextless" (
 		c.tempo, c.rate = tempo, RATE
 		c.beat_ticks, c.bar_ticks = click_anchor_grid(anchor)
 	}
+	if plan == nil {timeline = {c.tempo, c.points}}
 	c.seen = anchor
 	if window.end > window.start {
 		if c.frame < window.start || c.frame >= window.end {c.frame = window.start}
 		for pos := 0; pos < len(out); {
 			n := min(window.end - c.frame, len(out) - pos)
-			click_span(out[pos:pos + n], c.frame, c.tempo, c.rate, gain, c.beat_ticks, c.bar_ticks)
+			click_span(
+				out[pos:pos + n],
+				c.frame,
+				timeline,
+				c.rate,
+				gain,
+				c.beat_ticks,
+				c.bar_ticks,
+			)
 			c.frame += n
 			if c.frame == window.end {c.frame = window.start}
 			pos += n
@@ -177,7 +225,7 @@ mix_click :: proc "contextless" (
 	} else {
 		n := len(out)
 		if plan != nil && !recording {n = min(n, max(0, plan.frames - start))}
-		click_span(out[:n], c.frame, c.tempo, c.rate, gain, c.beat_ticks, c.bar_ticks)
+		click_span(out[:n], c.frame, timeline, c.rate, gain, c.beat_ticks, c.bar_ticks)
 		c.frame += n
 	}
 	return gain > 0

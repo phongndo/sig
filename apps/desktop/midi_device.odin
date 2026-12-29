@@ -14,6 +14,7 @@ import s "vendor:sdl3"
 Midi_Device :: struct {
 	input:                   midiin.Input,
 	wheel:                   ^Take_Wheel,
+	take_points:             []model.Tempo_Point,
 	devices:                 []midiin.Device,
 	menu:                    bool,
 	selected, cursor, first: int,
@@ -76,6 +77,8 @@ midi_close :: proc(e: ^Editor) {
 	if d.input.active {midiin.close(&d.input)}
 	free_midi_devices(d)
 	if d.wheel != nil {e.take.wheel = nil; free(d.wheel)}
+	delete(d.take_points)
+	e.take.points = nil
 	d^ = {}
 	if e.rt.controller != nil {
 		audio.destroy_controller(e.rt.controller)
@@ -109,19 +112,39 @@ midi_capture :: proc(e: ^Editor, ev: ^audio.Performance) {
 		d.anchor_frame, d.anchor_ns, d.anchored = ev.clock, now - min(now, lag_ns), true
 	}
 	ns := d.anchor_ns + u64(i128(max(0, ev.clock - d.anchor_frame)) * 1_000_000_000 / RATE)
-	tick := frame_to_tick(ev.frame, tempo)
+	// Timestamped events carry only values. The audible plan may already
+	// have retired before this UI drain. Never reinterpret an old attack
+	// through its replacement, but always deliver releases and panic.
+	tempo_id := ev.tempo_id
+	tick := ev.tick
+	if !ev.mapped {
+		if ev.tempo_milli > 0 {tick = model.tick_at_frame(ev.frame, tempo, RATE)} else {
+			tick = model.tick_at_frame(ev.frame, model.clock(p), RATE)
+			tempo_id = take_tempo_id(e)
+		}
+	}
+	release_tick := tick if tempo_id == e.take.tempo_id else -1
 	if ev.key < 0 {
-		midi_finish_notes(e, tick, tempo, ev.playing, ns)
+		midi_finish_notes(e, release_tick, tempo, ev.playing, ns)
 		if ev.dropped {notice(e, "MIDI queue full · take may be incomplete", true)}
 		return
 	}
 	if ev.channel < 0 || ev.channel >= 16 {return}
 	if ev.moved {
+		if tempo_id != e.take.tempo_id {return}
 		if ev.dropped {
 			take_wheel_gap(&e.take)
 			notice(e, "MIDI queue full · wheel capture incomplete", true)
 		} else {
-			remember_wheel(&e.take, u8(ev.channel + 1), ev.wheel, tick, tempo, ev.playing, ns)
+			remember_wheel(
+				&e.take,
+				u8(ev.channel + 1),
+				ev.wheel,
+				release_tick,
+				tempo,
+				ev.playing,
+				ns,
+			)
 		}
 		return
 	}
@@ -129,12 +152,17 @@ midi_capture :: proc(e: ^Editor, ev: ^audio.Performance) {
 	// SDL leaves unused to keep their bindings distinct from laptop keys.
 	code := MIDI_MASK | s.Keycode(ev.channel * 128 + ev.key)
 	if ev.velocity == 0 {
-		release_held_hit(&e.take, code, tick, tempo, ev.playing, ns)
+		release_held_hit(&e.take, code, release_tick, tempo, ev.playing, ns)
 	} else if ev.size >= 0 && ev.size <= len(ev.sample) {
 		id := string(ev.sample[:ev.size])
 		// An unbound controller never emits attacks. A zero-length ID
 		// identifies the temporary Keys bank until the user keeps a take.
 		if id == "" && ev.source == .Keys || id != "" && model.index(p.samples, id) >= 0 {
+			if tempo_id != take_tempo_id(e) {
+				notice(e, "Tempo changed before MIDI capture · play the take again", true)
+				return
+			}
+			take_start_clock(e, tempo_id)
 			if ev.source == .Keys && d.wheel == nil {d.wheel = new(Take_Wheel)}
 			remember_held(
 				&e.take,
@@ -180,7 +208,7 @@ midi_disconnect :: proc(e: ^Editor) {
 	d.bound, d.anchored = false, false
 	if e.current != nil {
 		tempo := e.current.project.tempo_milli
-		tick := frame_to_tick(sync.atomic_load(&e.rt.frame), tempo)
+		tick := take_release_tick(e)
 		midi_finish_notes(e, tick, tempo, transport_running(&e.rt), s.GetTicksNS())
 	}
 }

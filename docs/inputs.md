@@ -22,7 +22,8 @@ buffer size without changing it.
 
 For immediate recording, the first input block reads the output playhead in 48 kHz frames. Sig
 keeps that position even between musical ticks. The take stays linear if
-the backing loops.
+the backing loops. A [tempo change](tempo.md) shifts where musical ticks
+fall within a take. The audio keeps its recorded speed and duration.
 
 | Mode | Sound saved in the WAV |
 | --- | --- |
@@ -44,17 +45,37 @@ outside it. The footer shows the current bar and beat. **Stop** or a second
 press of **Record** during the count cancels without adding a file or edit.
 Recording while already playing always starts immediately.
 
+The count follows the tempo map for the one or two bars immediately
+before the start. If that extends before tick zero, Sig uses the starting
+tempo for the extra time. For a pickup between beats, the lead starts at
+the same position in the earlier bar. The lead runs straight through,
+even when the take starts at a loop boundary.
+
 The first input packet starts the countdown. Sig counts frames on both
 48 kHz streams, using the project's tempo and time signature. The driver
 can deliver the downbeat in the middle of a packet. Sig splits that packet,
 drops the lead from the saved WAV and starts any backing at the parked
 position. An empty arrangement still gets the count. The count requires
 a connected audio output. Changing the transport during the count can
-cancel the start. A late backing graph also cancels the start.
+cancel the start. Sig cancels if the backing is late or its tempo map no
+longer matches the count.
 
 Separate device clocks, driver buffers and acoustics can shift the
 recorded performance. Check a loopback take before relying on placement
 and set the recording offset if needed.
+
+## Keeping a keyboard performance
+
+During playback, **Keep take** uses the song ticks where keys were played
+and released. A held note can span a tempo change. With playback stopped,
+the first note starts at tick zero and elapsed time follows the project's
+tempo map from there. Save the take before editing the map. If the map
+changed, restore it before keeping the take or play a new one.
+
+A [recorded plug-in instrument](plugins.md#record-an-instrument) also saves
+a separate MIDI performance when note data is available. That file uses
+the project's base tempo throughout to keep event times aligned with the WAV
+in seconds, including when the backing loops.
 
 ## Correcting recording latency
 

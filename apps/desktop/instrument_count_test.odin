@@ -14,7 +14,8 @@ import "core:testing"
 // The split is inside both the worker block and the device packet.
 @(test)
 instrument_count_split :: proc(t: ^testing.T) {
-	for backing in ([2]bool{false, true}) {
+	for mode in 0 ..< 3 {
+		backing := mode != 0
 		arena: vm.Arena
 		defer vm.arena_destroy(&arena)
 		context.allocator = vm.arena_allocator(&arena)
@@ -27,6 +28,11 @@ instrument_count_split :: proc(t: ^testing.T) {
 			tempo_milli = 137231,
 			meter       = {7, 8},
 			tracks      = []model.Track{{id = "live", name = "Live"}},
+		}
+		if mode == 2 {
+			p.tempo_milli = 120000
+			p.tempo_points = []model.Tempo_Point{{480, 60000, 0}}
+			if !testing.expect(t, model.index_tempos(model.clock(&p))) {return}
 		}
 		if backing {
 			p.patterns = []model.Pattern {
@@ -47,7 +53,18 @@ instrument_count_split :: proc(t: ^testing.T) {
 		page := new(bridge.Page)
 		bridge.connect(&rt.monitor, page)
 		bridge.connect(&slot.input, page)
+		c: Capture
+		defer capture_close(&c)
 		start := 417 if backing else 0
+		if mode == 2 {
+			// A stale clock may not arm an instrument even when the base
+			// tempo matches. Prepare the map before trying again.
+			if !testing.expect(
+				t,
+				instrument_capture_begin(&c, root, rt, slot) != "" && c.job == nil,
+			) {return}
+			start = 60000 // Tick 1440, 1.25 seconds into this 7/8 pickup.
+		}
 		transport_seek(rt, start)
 		clock, issue := record_prepare(e)
 		if !testing.expect(
@@ -55,8 +72,10 @@ instrument_count_split :: proc(t: ^testing.T) {
 			issue == "" && clock.lead.count != nil && clock.lead.waiting.backing == backing,
 			issue,
 		) {return}
-		c: Capture
-		defer capture_close(&c)
+		if mode == 2 {
+			// 5280 ticks before zero + 480 at 120 BPM + 960 at 60 BPM.
+			testing.expect_value(t, clock.lead.waiting.left, u64(192000))
+		}
 		if !testing.expect_value(
 			   t,
 			   instrument_capture_begin(&c, root, rt, slot, clock.lead),

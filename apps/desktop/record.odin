@@ -8,6 +8,7 @@ import "core:encoding/json"
 import "core:fmt"
 import vm "core:mem/virtual"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:thread"
@@ -87,9 +88,29 @@ record_clock :: proc(e: ^Editor) -> Capture_Clock {
 	}
 }
 
+// Sole writer, after joining the previous input producer and disarming its
+// anchor. The callback rechecks the anchor after announcing a read. Keep
+// this copy available even for a take parked without a playable plan.
+@(private)
+record_timeline :: proc(c: ^Click, timeline: model.Clock) -> bool {
+	if len(c.points) == 0 && len(timeline.points) == 0 {return true}
+	if sync.atomic_load(&c.anchor.word) & 0x7ffff != 0 ||
+	   sync.atomic_load(&c.reading) {return false}
+	if len(c.points) != len(timeline.points) {
+		delete(c.points)
+		c.points = slice.clone(timeline.points)
+	} else {copy(c.points, timeline.points)}
+	c.map_id = audio.tempo_id(timeline)
+	return true
+}
+
 @(private)
 record_prepare :: proc(e: ^Editor) -> (clock: Capture_Clock, why: string) {
 	clock = record_clock(e)
+	if !record_timeline(
+		&e.rt.click,
+		model.clock(e.current.project),
+	) {return {}, "Wait for the previous take to finish"}
 	bars := e.settings.current.recording_count_in_bars
 	if bars == 0 || transport_running(&e.rt) {return}
 	if !e.device {return {}, "Connect an output or turn off count-in in Recording"}
@@ -182,7 +203,7 @@ placement_start :: proc(
 	j.track, j.stamp = r.track, stamp
 	if from_device {
 		j.start_frame = start_frame
-		j.tick = model.tick_at_frame(max(0, start_frame), r.base.project.tempo_milli, RATE)
+		j.tick = model.tick_at_frame(max(0, start_frame), model.clock(r.base.project), RATE)
 	}
 	j.result = snapshot_slot(e)
 	sync.atomic_add(&j.result.borrows, 1)
@@ -319,7 +340,7 @@ record_poll :: proc(e: ^Editor, now: u64, closing := false) -> bool {
 	if v.done {
 		click_record_stop(&e.rt)
 		r.score = r.input.job.score
-		tempo := r.base.project.tempo_milli
+		tempo := model.clock(r.base.project)
 		start := r.input.job.start_frame + r.offset
 		problem := v.problem
 		if problem == "" && v.path != "" {
@@ -369,6 +390,10 @@ record_close :: proc(e: ^Editor) {
 		r.input.worker = nil
 	}
 	if record_busy(e) {record_poll(e, 0, true)}
+	// The output device has joined before close_editor.
+	delete(e.rt.click.points)
+	e.rt.click.points = nil
+	e.rt.click.map_id = 0
 }
 
 // Reserve fixed positions so transients never shift the readout.
@@ -390,21 +415,19 @@ record_footer :: proc(c: ^Canvas, e: ^Editor) {
 		clock := r.input.job.clock
 		pulses := clock.meter.numerator
 		ticks := model.bar_ticks(clock.meter)
-		total := model.frame(int(s.bars) * ticks, clock.tempo, RATE)
-		since := total - int(s.left)
-		pos := model.tick_at_frame(since, clock.tempo, RATE)
 		phase := sync.atomic_load(&e.rt.click.count.pickup)
-		beat :=
-			model.tick_at_frame(since + phase, clock.tempo, RATE) %
-			ticks /
-			model.beat_ticks(clock.meter)
+		since := int(clock.lead.waiting.left) - int(s.left)
+		timeline := model.Clock{clock.tempo, e.rt.click.points}
+		tick := click_tick(since + phase, timeline, RATE)
+		pos := tick - click_tick(phase, timeline, RATE)
+		beat := tick %% ticks / model.beat_ticks(clock.meter)
 		ink := c.theme.accent
 		icon(c, {6, y, 24, FOOT}, .Clock, ink)
 		label(c, {33, y, 98, FOOT}, "Count-in", ink, .Bold)
 		figures(
 			c,
 			{132, y, 38, FOOT},
-			fmt.tprintf("%d/%d", pos / ticks + 1, int(s.bars)),
+			fmt.tprintf("%d/%d", clamp(pos / ticks + 1, 1, int(s.bars)), int(s.bars)),
 			c.theme.dim,
 			.Body,
 		)

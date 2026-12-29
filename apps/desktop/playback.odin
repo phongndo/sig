@@ -385,7 +385,7 @@ playback_window :: proc "contextless" (
 	return {}
 }
 
-// Preserve musical position across constant-tempo edits.
+// Preserve musical position within the current tick across plan changes.
 @(private)
 transfer_frame :: proc "contextless" (
 	old: ^Snapshot,
@@ -396,10 +396,7 @@ transfer_frame :: proc "contextless" (
 	limit := plan.length if loop else plan.frames
 	if limit <= 0 {return 0}
 	target := frame
-	if old != nil && old.plan != nil && old.plan.tempo_milli > 0 && plan.tempo_milli > 0 {
-		tempo := plan.tempo_milli
-		target = int((i128(frame) * i128(old.plan.tempo_milli) + i128(tempo) / 2) / i128(tempo))
-	}
+	if old != nil {target = audio.retime_frame(old.plan, plan, frame)}
 	return target % limit if loop else clamp(target, 0, limit)
 }
 
@@ -699,6 +696,7 @@ play_block :: proc "contextless" (rt: ^Playback, out: [][2]f32, change: Transpor
 		active.plan.tempo_milli if has_plan else 0,
 		click_window,
 		limit,
+		active.plan if has_plan else nil,
 	)
 	monitor_audio := armed || was_armed
 	peak: [2]f32

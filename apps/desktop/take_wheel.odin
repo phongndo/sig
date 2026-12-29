@@ -128,7 +128,7 @@ take_wheels :: proc(
 			b := &w.events[j % len(w.events)]
 			if b.channel != bend.channel {continue}
 			at := int(b.tick)
-			if !t.running {at = elapsed_ticks(t.started, b.ns, t.tempo)} else if at < h.tick {at = h.tick + elapsed_ticks(h.started_ns, b.ns, t.tempo)}
+			if !t.running {at = take_elapsed(t, t.started, b.ns)} else if at < h.tick {at = h.tick + take_elapsed(t, h.started_ns, b.ns, h.tick)}
 			if at < h.tick + h.duration && at < start + length {
 				append(
 					&points,

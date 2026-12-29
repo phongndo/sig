@@ -196,7 +196,7 @@ midi_timed_keep :: proc(t: ^testing.T, driver: ^midiin.Driver) {
 		}
 		return copy(buf, events[:])
 	}
-	for mode in 0 ..< 2 {
+	for mode in 0 ..< 3 {
 		dir, err := os.mkdir_temp("", "sig-midi-take-*", context.allocator)
 		if !testing.expect(t, err == nil) {return}
 		defer delete(dir)
@@ -212,7 +212,11 @@ midi_timed_keep :: proc(t: ^testing.T, driver: ^midiin.Driver) {
 		midi_select(e, 0)
 		if !testing.expect(t, e.midi.input.active) {return}
 		out: [128][2]f32
-		if mode == 1 {transport_play(&e.rt)}
+		if mode == 2 {
+			edit(e, `{"op":"tempo.set","tick":100,"tempo_milli":60000}`)
+			if !testing.expect(t, !e.error && len(e.current.project.tempo_points) == 1) {return}
+		}
+		if mode != 0 {transport_play(&e.rt)}
 		for _ in 0 ..< 18 {process(&e.rt, out[:])}
 		process(&e.rt, out[:96]) // 2,400 frames, 96 ticks when playing.
 		port := (^Test_Midi_Stream)(e.midi.input.stream)
@@ -234,6 +238,13 @@ midi_timed_keep :: proc(t: ^testing.T, driver: ^midiin.Driver) {
 			!e.error && e.grid.pattern != nil && len(e.grid.pattern.notes) == 2,
 		) {return}
 		a, b := e.grid.pattern.notes[0], e.grid.pattern.notes[1]
+		// A slowdown at tick 100 occurs 100 frames after the first
+		// attack. By the pedal reset 380 more samples have elapsed.
+		if mode == 2 {
+			testing.expect(t, a.key == 60 && a.tick == 96 && a.duration == 11 && a.velocity == 80)
+			testing.expect(t, b.key == 65 && b.tick == 100 && b.duration == 7 && b.velocity == 96)
+			continue
+		}
 		testing.expect(t, a.key == 60 && a.tick == 96 * mode && a.velocity == 80)
 		testing.expect(t, b.key == 65 && b.tick == 96 * mode + 5 && b.velocity == 96)
 		testing.expect_value(t, a.duration, 19)

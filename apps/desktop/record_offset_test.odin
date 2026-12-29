@@ -10,7 +10,12 @@ import "core:testing"
 import s "vendor:sdl3"
 
 @(private)
-check_record_offset :: proc(t: ^testing.T, tick, extra, offset: int, count_in := 0) {
+check_record_offset :: proc(
+	t: ^testing.T,
+	tick, extra, offset: int,
+	count_in := 0,
+	mapped := false,
+) {
 	dir, err := os.mkdir_temp("", "sig-record-offset-*", context.allocator)
 	if !testing.expect(t, err == nil) {return}
 	defer delete(dir)
@@ -25,7 +30,11 @@ check_record_offset :: proc(t: ^testing.T, tick, extra, offset: int, count_in :=
 	if !testing.expect(t, request(&e, "new", `{"name":"Session"}`) && refresh(&e, true)) {return}
 	edit(&e, `{"op":"project.tempo","tempo_milli":137123}`)
 	if !testing.expect(t, !e.error, string(e.hint[:e.hint_size])) {return}
-	tempo := e.current.project.tempo_milli
+	if mapped {
+		edit(&e, `{"op":"tempo.set","tick":480,"tempo_milli":62500}`)
+		if !testing.expect(t, !e.error && len(e.current.project.tempo_points) == 1) {return}
+	}
+	tempo := model.clock(e.current.project)
 	start := model.frame(tick, tempo, RATE) + extra + offset
 	constant_frames :: 8101
 	end := start + constant_frames
@@ -45,6 +54,7 @@ check_record_offset :: proc(t: ^testing.T, tick, extra, offset: int, count_in :=
 	if !testing.expect(t, why == nil && len(wav) == 44 + constant_frames * 4) {return}
 	testing.expect(t, wav[45] == 64 && wav[47] == 224 && wav[len(wav) - 1] == 8)
 	p := e.current.project
+	tempo = model.clock(p)
 	hint := string(e.hint[:e.hint_size])
 	if end <= 0 || end > model.frame(model.MAX_TICK, tempo, RATE) {
 		testing.expect(t, e.error && strings.contains(hint, "recordings/Take-"), hint)
@@ -81,6 +91,9 @@ check_record_offset :: proc(t: ^testing.T, tick, extra, offset: int, count_in :=
 
 @(test)
 record_device_offset :: proc(t: ^testing.T) {
+	// Count across zero and a tempo change, then apply hardware offset
+	// within the slower segment. Verify source samples at both endpoints.
+	check_record_offset(t, 810, 17, -240, 1, true)
 	// Uneven tick boundaries and an input packet that begins between ticks.
 	for offset in ([5]int{0, 1, -1, -240, 48000}) {check_record_offset(t, 97, 17, offset)}
 	// Two bars of input discarded, a non-tick placement, and hardware offset together.

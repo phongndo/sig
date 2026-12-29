@@ -42,7 +42,7 @@ record_feed :: proc(j: ^Capture_Job, w: ^files.Writer) -> string {
 
 @(private)
 record_synthetic :: proc(e: ^Editor, tick: int, extra := 0) -> bool {
-	transport_seek(&e.rt, model.frame(tick, e.current.project.tempo_milli, RATE) + extra)
+	transport_seek(&e.rt, model.frame(tick, model.clock(e.current.project), RATE) + extra)
 	clock, problem := record_prepare(e)
 	if problem != "" {return false}
 	why := capture_launch(&e.recorder.input, e.root, proc(j: ^Capture_Job) {

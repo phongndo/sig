@@ -11,7 +11,8 @@ TYPING_VELOCITY :: 100
 // Only notes actually sent to the instrument enter this in-memory buffer.
 // A key pressed in the name editor, or outside Keys mode, is never recorded.
 Take :: struct {
-	notes:                    [256]Hit,
+	notes:                    [TAKE_HITS]Hit,
+	wheel:                    ^Take_Wheel, // borrowed from MIDI device on the UI thread
 	count, head, last, tempo: int,
 	started:                  u64,
 	running:                  bool,
@@ -32,7 +33,7 @@ Held_Hit :: struct {
 	seq:    u64,
 }
 
-@(private = "file")
+@(private)
 elapsed_ticks :: proc(started, now: u64, tempo: int) -> int {
 	if now <= started || tempo <= 0 {return 0}
 	ticks := i128(now - started) * i128(tempo) * model.PPQ / 60_000_000_000_000
@@ -82,6 +83,7 @@ remember_hit :: proc(
 	seq = t.next_seq
 	h := &t.notes[index]
 	h^ = {}
+	if t.wheel != nil {t.wheel.hits[index] = {}}
 	h.source = source
 	h.size = copy(h.sample[:], sample)
 	h.key, h.tick = key, at
@@ -119,6 +121,10 @@ finalize_held_hit :: proc(
 	if t.count == 0 || entry.index < 0 || entry.index >= len(t.notes) {return false}
 	h := &t.notes[entry.index]
 	if h.seq != entry.seq || !h.gated {return false}
+	if w := t.wheel; w != nil {
+		b := &w.hits[entry.index]
+		if b.channel != 0 && w.latest[b.channel - 1] > b.first {b.last = w.next}
+	}
 	dur := 0
 	if !t.running {
 		end_tick := elapsed_ticks(t.started, now, t.tempo)
@@ -152,9 +158,23 @@ remember_held :: proc(
 	now: u64,
 	velocity := TYPING_VELOCITY,
 	source: model.Sound_Class = .Wave,
+	wheel_log: ^Take_Wheel = nil,
+	channel: u8 = 0,
+	wheel: i16 = 0,
 ) {
 	release_held_hit(t, code, tick, tempo, playing, now)
 	index, seq := remember_hit(t, sample, key, tick, tempo, playing, now, true, velocity, source)
+	if channel != 0 && wheel_log != nil {
+		if t.wheel == nil {
+			wheel_log^ = {}
+			t.wheel = wheel_log
+		}
+		t.wheel.hits[index] = {
+			channel = channel,
+			initial = wheel,
+			first   = t.wheel.next,
+		}
+	}
 	free_idx := -1
 	oldest_idx := 0
 	for &entry, i in t.held {
@@ -315,7 +335,16 @@ end_typing :: proc(e: ^Editor) {
 	}
 }
 
-take_batch :: proc(t: ^Take, p: ^model.Project, revision, bars: int) -> (string, int, string) {
+take_batch :: proc(
+	t: ^Take,
+	p: ^model.Project,
+	revision, bars: int,
+	notes_only := false,
+) -> (
+	string,
+	int,
+	string,
+) {
 	if t.count == 0 {return "", 0, "Play notes with Keys or a MIDI controller first"}
 	if t.tempo != p.tempo_milli {return "", 0, "Tempo changed since this take"}
 	bar := model.bar_ticks(p.meter)
@@ -330,19 +359,30 @@ take_batch :: proc(t: ^Take, p: ^model.Project, revision, bars: int) -> (string,
 		extent = min(max_extent, max(extent, needed))
 	}
 	pattern_length := extent * bar
-	// Keys and WAVs have different live trims. Split only a mixed take
-	// into two aligned clips so velocity and playback level both survive.
-	patterns: [2]string
+	// Keys and WAVs need different trims. Give each moving pitch wheel
+	// its own aligned Keys lane so it cannot retune any other part.
+	plan, why := take_wheels(t, p, start, pattern_length, notes_only)
+	if why != "" {return "", 0, why}
+	patterns: [18]string
 	b := strings.builder_make(context.temp_allocator)
-	kept := 0
+	kept, setup := 0, 0
 	keys := ""
 	for i in 0 ..< t.count {
 		h := &t.notes[(t.head - t.count + len(t.notes) + i) % len(t.notes)]
 		if h.tick < start {continue}
-		group := int(h.source != .Wave)
+		group := max(int(h.source != .Wave), plan.groups[i])
 		if patterns[group] == "" {
 			if kept > 0 {strings.write_byte(&b, ',')}
-			patterns[group] = take_lane(&b, p, revision, start, extent, group == 1)
+			setup += 4 + int(plan.channels[group] != 0)
+			patterns[group] = take_lane(
+				&b,
+				p,
+				revision,
+				start,
+				extent,
+				group,
+				plan.channels[group],
+			)
 		}
 		pat := patterns[group]
 		id := string(h.sample[:h.size])
@@ -352,6 +392,7 @@ take_batch :: proc(t: ^Take, p: ^model.Project, revision, bars: int) -> (string,
 					if sample.kind == model.SOUND_KEYS {keys = sample.id; break}
 				}
 				if keys == "" {
+					setup += 1
 					keys = fresh_id(p.samples, "keys", revision)
 					strings.write_byte(&b, ',')
 					strings.write_string(
@@ -395,6 +436,24 @@ take_batch :: proc(t: ^Take, p: ^model.Project, revision, bars: int) -> (string,
 		}
 		kept += 1
 	}
+	// The shared apply limit (session.MAX_COMMANDS) includes setup and notes.
+	if setup + kept + len(plan.points) >
+	   4096 {return "", 0, "Too many wheel movements for one edit · Keep fewer bars"}
+	for point, i in plan.points {
+		strings.write_byte(&b, ',')
+		strings.write_string(&b, encode(struct {
+				op, pattern, id, kind, phase: string,
+				tick, value:                  int,
+			} {
+				"expression.insert",
+				patterns[point.group],
+				fmt.tprintf("b%d", i),
+				"bend",
+				"before",
+				point.tick,
+				8192 + int(point.value),
+			}))
+	}
 	return strings.to_string(b), kept, ""
 }
 
@@ -403,13 +462,16 @@ take_lane :: proc(
 	b: ^strings.Builder,
 	p: ^model.Project,
 	revision, start, bars: int,
-	instrument: bool,
+	group, channel: int,
 ) -> string {
+	instrument := group != 0
 	prefix := "keys-take" if instrument else "take"
+	if group >= 2 {prefix = fmt.tprintf("keys-bend-%d", group)}
 	lane := fresh_id(p.tracks, prefix, revision)
 	pat := fresh_id(p.patterns, prefix, revision)
 	clip := fresh_id(p.clips, prefix, revision)
 	title := fmt.tprintf("Keys %d" if instrument else "Take %d", revision + 1)
+	if group >= 2 {title = fmt.tprintf("Keys %d · Ch %d", revision + 1, channel)}
 	strings.write_string(b, fmt.tprint(encode(struct {
 				op, id, name: string,
 			}{"track.create", lane, title}), encode(struct {
@@ -422,6 +484,13 @@ take_lane :: proc(
 				op, id, pattern, track: string,
 				tick:                   int,
 			}{"clip.insert", clip, pat, lane, start}), sep = ","))
+	if channel != 0 {
+		strings.write_byte(b, ',')
+		strings.write_string(b, encode(struct {
+				op, id:  string,
+				channel: int,
+			}{"track.midi_channel", lane, channel}))
+	}
 	return pat
 }
 
@@ -431,6 +500,10 @@ keep_take :: proc(e: ^Editor) {
 	// live notes paired with their releases, including the sustain pedal.
 	draft := new(Take, context.temp_allocator)
 	draft^ = e.take
+	if e.take.wheel != nil {
+		draft.wheel = new(Take_Wheel, context.temp_allocator)
+		draft.wheel^ = e.take.wheel^
+	}
 	p := e.current.project
 	now := s.GetTicksNS()
 	frame := sync.atomic_load(&e.rt.frame)
@@ -438,8 +511,25 @@ keep_take :: proc(e: ^Editor) {
 	playing := transport_running(&e.rt)
 	release_all_held_hits(draft, tick, p.tempo_milli, playing, now)
 	rev := e.current.revision
-	commands, count, err := take_batch(draft, e.current.project, rev, 1 << uint(e.take_size))
-	if err != "" {notice(e, err, true); return}
+	bars := 1 << uint(e.take_size)
+	w := draft.wheel
+	notes_only :=
+		w != nil &&
+		w.warned != 0 &&
+		w.warned == draft.next_seq &&
+		w.warned_bars == bars &&
+		now - w.warned_at <= 5_000_000_000
+	if notes_only {e.take.wheel.warned = 0}
+	commands, count, err := take_batch(draft, e.current.project, rev, bars, notes_only)
+	if err != "" {
+		if err == TAKE_WHEEL_GAP {
+			e.take.wheel.warned = draft.next_seq
+			e.take.wheel.warned_bars = bars
+			e.take.wheel.warned_at = now
+		}
+		notice(e, err, true)
+		return
+	}
 	through := draft.next_seq
 	if !edit(e, commands) {return}
 	if edit_busy(e) {
@@ -447,7 +537,14 @@ keep_take :: proc(e: ^Editor) {
 	} else {
 		take_saved(&e.take, through)
 	}
-	on_edited(e, count, take_done)
+	if notes_only {
+		on_edited(e, count, proc(e: ^Editor, count: int) {
+			take_done(e, count)
+			notice(e, fmt.tprintf("Kept %d notes without wheel · Undo to remove", count))
+		})
+	} else {
+		on_edited(e, count, take_done)
+	}
 }
 
 // Discard only the saved prefix. Keep the ring indices of any newer

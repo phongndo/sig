@@ -139,6 +139,10 @@ controller_gain_arbitrary_blocks_and_capture :: proc(t: ^testing.T) {
 		audio.controller_push(&c_chunk, midi_note_on(0, note[0], note[1]))
 	}
 
+	// Sampler banks never reserve queue space for the native pitch wheel.
+	before_wheel := c_mono.event_write
+	for _ in 0 ..< audio.CONTROLLER_EVENT_CAP {audio.controller_push(&c_mono, 0x7f7fe0)}
+	testing.expect(t, c_mono.event_write == before_wheel)
 	TOTAL :: 600
 	mono_out, chunk_out, ref_out: [TOTAL][2]f32
 	testing.expect(t, audio.controller_mix(&c_mono, mono_out[:], 1000, true))

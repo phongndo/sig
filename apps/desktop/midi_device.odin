@@ -13,6 +13,7 @@ import s "vendor:sdl3"
 // stable Input and controller pointers live until their owners have joined.
 Midi_Device :: struct {
 	input:                   midiin.Input,
+	wheel:                   ^Take_Wheel,
 	devices:                 []midiin.Device,
 	menu:                    bool,
 	selected, cursor, first: int,
@@ -55,7 +56,8 @@ midi_sink :: proc "contextless" (data: rawptr, msg: u32, stamp_ms := u32(0)) {
 	rt := (^Playback)(data)
 	// Capture the route before deciding whether this belongs to the sampler.
 	epoch := audio.controller_route(rt.controller)
-	if !bridge.midi(&rt.monitor, msg, stamp_ms) && !midiin.expression(msg) {
+	if !bridge.midi(&rt.monitor, msg, stamp_ms) &&
+	   (msg & 0xf0 == 0xe0 || !midiin.expression(msg)) {
 		audio.controller_push_at(rt.controller, msg, epoch, stamp_ms)
 	}
 }
@@ -73,6 +75,7 @@ midi_close :: proc(e: ^Editor) {
 	d := &e.midi
 	if d.input.active {midiin.close(&d.input)}
 	free_midi_devices(d)
+	if d.wheel != nil {e.take.wheel = nil; free(d.wheel)}
 	d^ = {}
 	if e.rt.controller != nil {
 		audio.destroy_controller(e.rt.controller)
@@ -112,6 +115,16 @@ midi_capture :: proc(e: ^Editor, ev: ^audio.Performance) {
 		if ev.dropped {notice(e, "MIDI queue full · take may be incomplete", true)}
 		return
 	}
+	if ev.channel < 0 || ev.channel >= 16 {return}
+	if ev.moved {
+		if ev.dropped {
+			take_wheel_gap(&e.take)
+			notice(e, "MIDI queue full · wheel capture incomplete", true)
+		} else {
+			remember_wheel(&e.take, u8(ev.channel + 1), ev.wheel, tick, tempo, ev.playing, ns)
+		}
+		return
+	}
 	// Channels may simultaneously hold the same key. Use the high bit that
 	// SDL leaves unused to keep their bindings distinct from laptop keys.
 	code := MIDI_MASK | s.Keycode(ev.channel * 128 + ev.key)
@@ -122,6 +135,7 @@ midi_capture :: proc(e: ^Editor, ev: ^audio.Performance) {
 		// An unbound controller never emits attacks. A zero-length ID
 		// identifies the temporary Keys bank until the user keeps a take.
 		if id == "" && ev.source == .Keys || id != "" && model.index(p.samples, id) >= 0 {
+			if ev.source == .Keys && d.wheel == nil {d.wheel = new(Take_Wheel)}
 			remember_held(
 				&e.take,
 				code,
@@ -133,6 +147,9 @@ midi_capture :: proc(e: ^Editor, ev: ^audio.Performance) {
 				ns,
 				ev.velocity,
 				ev.source,
+				d.wheel,
+				u8(ev.channel + 1) if ev.source == .Keys else 0,
+				ev.wheel,
 			)
 		}
 	}

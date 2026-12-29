@@ -35,6 +35,14 @@ Keys_Voice :: struct {
 	zero:  u64,
 }
 
+// Shared by arranged bends and the live controller's immutable speed table.
+@(private)
+bend_speed :: proc(value: int) -> u64 {
+	v := value - 8192
+	semitones := 2 * f64(v) / (8192.0 if v < 0 else 8191.0)
+	return u64(math.pow(2, semitones / 12) * f64(KEYS_CENTER) + 0.5)
+}
+
 // Same tick, same outgoing speed. The last controller in phase and
 // insertion order wins. Ignoring the endpoint resets the next placement.
 @(private)
@@ -65,9 +73,7 @@ compile_bends :: proc(pat: ^model.Pattern, tempo, rate: int, temp: mem.Allocator
 	if sorted[0].tick > 0 {append(&points, Bend_Point{0, denom, KEYS_CENTER})}
 	for e, i in sorted {
 		if i + 1 < count && sorted[i + 1].tick == e.tick {continue}
-		v := e.value - 8192
-		semitones := 2 * f64(v) / (8192.0 if v < 0 else 8191.0)
-		speed := u64(math.pow(2, semitones / 12) * f64(KEYS_CENTER) + 0.5)
+		speed := bend_speed(e.value)
 		if len(points) > 0 && points[len(points) - 1].speed == speed {continue}
 		n := u64(e.tick) * 60000 * u64(rate)
 		append(&points, Bend_Point{int(n / u64(denom)), denom - int(n % u64(denom)), speed})

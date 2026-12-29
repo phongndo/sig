@@ -205,8 +205,8 @@ set_test_driver :: proc(drv: ^Driver) -> bool {
 	return true
 }
 
-// Only the live instrument accepts these filtered messages. Keep them
-// out of the sampler's note queue even when the instrument is disarmed.
+// Plug-in instruments accept all of these messages. Native Keys accepts
+// only pitch wheel. Keep the sampler's note queue clear of expression.
 expression :: proc "contextless" (msg: u32) -> bool {
 	status := msg & 0xf0
 	return status == 0xd0 || status == 0xe0 || (status == 0xb0 && (msg >> 8) & 255 == 1)

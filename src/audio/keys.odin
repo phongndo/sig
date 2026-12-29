@@ -119,15 +119,7 @@ mix_keys :: proc "contextless" (
 		stop := len(output)
 		if i + 1 < len(b.points) {stop = min(stop, bend_frame(b, i + 1) - start)}
 		speed := b.points[i].speed
-		p := v.pitch^
-		if speed != KEYS_CENTER {
-			// Re-evaluate the same Nyquist taper for the outgoing pitch.
-			ratio := f64(speed) / (f64(KEYS_CENTER) * f64(KEYS_CENTER))
-			for step, j in p.step {
-				f := f64(step) * ratio
-				p.level[j] = 0 if step == 0 else partial_level(f)
-			}
-		}
+		p := bent_pitch(v.pitch, speed)
 		mix_keys_span(
 			event,
 			&p,
@@ -145,6 +137,60 @@ mix_keys :: proc "contextless" (
 		clock += u64(stop - at) * speed
 		at, i = stop, i + 1
 	}
+}
+
+// Re-evaluate the same Nyquist taper for the outgoing pitch.
+@(private = "file")
+bent_pitch :: #force_inline proc "contextless" (pitch: ^Keys_Pitch, speed: u64) -> Keys_Pitch {
+	p := pitch^
+	if speed != KEYS_CENTER {
+		ratio := f64(speed) / (f64(KEYS_CENTER) * f64(KEYS_CENTER))
+		for step, j in p.step {
+			f := f64(step) * ratio
+			p.level[j] = 0 if step == 0 else partial_level(f)
+		}
+	}
+	return p
+}
+
+// Live wheel changes enter only at controller span boundaries. Keep phase
+// advancing independently of the gate timer, including on the release tail.
+@(private)
+play_bent_key :: proc "contextless" (
+	v: ^Live_Voice,
+	out: [][2]f32,
+	speed: u64,
+	phase: ^u64,
+) -> bool {
+	start := v.offset
+	if speed == KEYS_CENTER && phase^ == u64(start) << 32 {
+		alive := play_voice(v, out)
+		phase^ = u64(v.offset) << 32
+		return alive
+	}
+	n := len(out)
+	if !v.infinite {
+		if start >= v.event.end {return false}
+		n = min(n, v.event.end - start)
+	}
+	p := bent_pitch(v.event.keys.pitch, speed)
+	mix_keys_span(
+		&v.event,
+		&p,
+		start,
+		out[:n],
+		v.event.gain,
+		false,
+		false,
+		nil,
+		true,
+		0,
+		phase^,
+		speed,
+	)
+	phase^ += u64(n) * speed
+	v.offset += n
+	return v.infinite || v.offset < v.event.end
 }
 
 @(private = "file")

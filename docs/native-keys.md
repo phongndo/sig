@@ -44,6 +44,34 @@ independently. Changing octave leaves already held pitches alone.
   zero arrangement voices. The compiler skips these notes once per pattern
   even when thousands of clips reuse it.
 
+## Live pitch wheel
+
+Select **Electric keys** and play a MIDI controller. The 14-bit pitch
+wheel bends held and sustained notes on that channel by up to
+**±2 semitones**. A new strike starts at the current bend. Releasing a note
+freezes its pitch through the short fade. Reset All Controllers (CC121)
+centers the channel. Panic centers all channels. Typing, pointer notes,
+WAVs and MIDI-only rows ignore the wheel. A live plug-in receives the
+controller instead while it owns MIDI input.
+
+**Keep take** saves audible wheel changes as editable pitch bends.
+Sustain still extends note durations. Chords share one curve. Each bent
+sound and input channel gets a separate pattern, isolated from unbent
+notes. Sig keeps the input channel when free or uses a free alternative
+shown in the track name. Even muted parts reserve their channels for
+MIDI export. If none is free, change channel assignments and retry.
+
+Live changes use the same audio-frame offsets as controller notes.
+A kept clip uses project ticks. The last value on each tick wins, and
+the first retained strike includes any earlier bend still in effect.
+The take keeps up to 256 notes and 4,096 wheel changes across channels.
+When wheel traffic crowds the input queue, Sig drops pending wheel
+changes and centers pitch to protect note releases. If sounded changes are missing from the take,
+Sig warns before saving. Press **Keep take** again within five seconds
+to keep only notes, or select fewer bars. The project limit of 4,096
+expression events and the edit limit of 4,096 commands including track
+setup and notes also apply. A failed edit leaves the take available.
+
 ## Sustain in a pattern
 
 By default, MIDI import lengthens notes held by the pedal. Import with
@@ -140,3 +168,14 @@ where one tick spans 1.25 frames, bends every tick took 42.5 µs
 (p95 of 45.8 µs). Compiling one held key with 4,096 bends across 2,048
 linked placements at 44.1 kHz took 6.2 ms in one run. Its checkpoints
 used just over 8 MiB.
+
+For live input, the first Keys binding prepares one 128 KiB speed table
+shared by all voices. On the first hardware Keys attack the editor
+allocates a 71,968-byte wheel log on this machine. Keeping a take copies
+the log temporarily. The audio callback uses neither copy.
+
+In the same benchmark, 32 live Keys voices at 48 kHz took 12.7 µs
+median per 64-frame block (p95 of 15.4 µs) without wheel input and
+12.6 µs (p95 of 15.9 µs) with one change per channel on all 16 channels
+in every block. The test times the controller mix with queued messages
+and capture enabled. It excludes hardware and editor work.

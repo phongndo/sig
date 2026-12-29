@@ -13,9 +13,13 @@ CONTROLLER_BANK_BUSY :: "all controller sample banks are still sounding"
 CONTROLLER_GAIN :: f32(0.3162)
 
 // Audio-to-UI capture record for sounded live MIDI controller events.
-// velocity == 0 indicates release; key == -1 indicates global panic.
+// Wheel records have moved set. Keys attacks include their initial
+// wheel offset (-8192..8191). Otherwise velocity 0 releases a key and
+// key -1 indicates global panic.
 Performance :: struct {
 	source:                                     model.Sound_Class,
+	wheel:                                      i16,
+	moved:                                      bool,
 	sample:                                     [64]byte,
 	size, key, channel, velocity, frame, clock: int,
 	playing, dropped:                           bool,
@@ -43,6 +47,8 @@ Controller_Voice :: struct {
 	capture_released: bool,
 	channel:          int,
 	key:              int,
+	wheel:            i16,
+	phase:            u64,
 	order:            u64,
 	bank:             ^Controller_Bank,
 	voice:            Live_Voice,
@@ -59,37 +65,44 @@ empty_controller_bank: Controller_Bank
 //   - Audio thread (single consumer/mixer): controller_mix
 Controller :: struct {
 	// Control-thread-owned sample banks (reused only when borrows == 0).
-	banks:         [CONTROLLER_BANKS]Controller_Bank,
-	bound_bank:    ^Controller_Bank,
+	banks:          [CONTROLLER_BANKS]Controller_Bank,
+	bound_bank:     ^Controller_Bank,
+	wheel_arena:    vm.Arena,
+	speeds:         ^[16384]u64,
 
 	// Control -> Audio atomic handoff.
-	pending:       ^Controller_Bank,
-	panic_flag:    bool,
-	route_epoch:   u32,
+	pending:        ^Controller_Bank,
+	panic_flag:     bool,
+	route_epoch:    u32,
+	accept_wheel:   bool,
 
 	// MIDI hardware thread -> Audio SPSC event ring (power-of-two capacity).
-	events:        [CONTROLLER_EVENT_CAP]struct {
+	events:         [CONTROLLER_EVENT_CAP]struct {
 		msg, epoch, stamp_ms: u32,
 	},
-	event_write:   u32,
-	event_read:    u32,
-	overflow:      u64, // epoch + 1, zero when clear
+	event_write:    u32,
+	event_read:     u32,
+	overflow:       u64, // epoch + 1, zero when clear
+	wheel_overflow: u64,
 
 	// Audio -> UI SPSC capture ring (power-of-two capacity).
-	perf:          [CONTROLLER_CAPTURE_CAP]Performance,
-	perf_write:    u32,
-	perf_read:     u32,
+	perf:           [CONTROLLER_CAPTURE_CAP]Performance,
+	perf_write:     u32,
+	perf_read:      u32,
 
 	// Audio-thread-only playback state.
-	active:        ^Controller_Bank,
-	active_epoch:  u32,
-	burst:         Controller_Burst,
-	voices:        [CONTROLLER_VOICES]Controller_Voice,
-	active_voices: int,
-	sustain:       [16]bool,
-	next_order:    u64,
-	tempo_milli:   int,
-	clock:         int, // audio frame counter, published to UI at each block end
+	active:         ^Controller_Bank,
+	active_epoch:   u32,
+	burst:          Controller_Burst,
+	voices:         [CONTROLLER_VOICES]Controller_Voice,
+	active_voices:  int,
+	sustain:        [16]bool,
+	wheel:          [16]i16,
+	skip_wheels:    u32,
+	capture_gap:    bool,
+	next_order:     u64,
+	tempo_milli:    int,
+	clock:          int, // audio frame counter, published to UI at each block end
 }
 
 // Load and publish a prepared Keyboard on the control thread, or clear the
@@ -161,6 +174,12 @@ bind_controller :: proc(
 	slot.loop_start = loop_start
 	slot.loop_end = loop_end
 	slot.sample_len = copy(slot.sample[:], id)
+	// Initialize once on the control thread. The first Keys bank's
+	// publication makes the table visible to the audio consumer.
+	if source == .Keys && p.speeds == nil {
+		p.speeds = new([16384]u64, vm.arena_allocator(&p.wheel_arena))
+		for &speed, value in p.speeds {speed = bend_speed(value)}
+	}
 
 	publish_controller_bank(p, slot)
 	p.bound_bank = slot
@@ -176,6 +195,7 @@ publish_controller_bank :: proc(p: ^Controller, bank: ^Controller_Bank) {
 	   stale != nil && stale != &empty_controller_bank {
 		sync.atomic_sub(&stale.borrows, 1)
 	}
+	sync.atomic_store(&p.accept_wheel, bank != nil && bank.source == .Keys)
 }
 
 // Single-writer MIDI hardware thread entry point. PortMidi short message layout:
@@ -201,6 +221,14 @@ controller_push_at :: proc "contextless" (p: ^Controller, msg, epoch: u32, stamp
 	if p == nil {return}
 	w := sync.atomic_load(&p.event_write)
 	r := sync.atomic_load(&p.event_read)
+	if msg & 0xf0 == 0xe0 {
+		if !sync.atomic_load(&p.accept_wheel) || msg & 0x808000 != 0 {return}
+		// Keep room for a full release and attack set plus pedal messages.
+		if w - r >= CONTROLLER_EVENT_CAP - 2 * CONTROLLER_VOICES - 2 {
+			sync.atomic_store(&p.wheel_overflow, u64(epoch) + 1)
+			return
+		}
+	}
 	if w - r >= CONTROLLER_EVENT_CAP {
 		sync.atomic_store(&p.overflow, u64(epoch) + 1)
 		return
@@ -221,6 +249,7 @@ destroy_controller :: proc(p: ^Controller) {
 	for &b in p.banks {
 		vm.arena_destroy(&b.arena)
 	}
+	vm.arena_destroy(&p.wheel_arena)
 	p^ = {}
 }
 
@@ -278,6 +307,8 @@ controller_mix :: proc "contextless" (
 				sync.atomic_store(&p.event_read, p.burst.end)
 				p.burst = {}
 				p.sustain = {}
+				p.wheel = {}
+				p.skip_wheels = 0
 			}
 			controller_release_all_voices(p, start, clock, running, true)
 			if p.active != nil {
@@ -287,10 +318,13 @@ controller_mix :: proc "contextless" (
 			if next != &empty_controller_bank {
 				p.active = next
 			}
+			if p.active == nil || p.active.source != .Keys {p.wheel = {}}
 		}
 	}
 
 	// 2. Check overflow or control-thread panic before draining stale bursts.
+	wheel_gap := sync.atomic_load(&p.wheel_overflow)
+	if wheel_gap != 0 {wheel_gap = sync.atomic_exchange(&p.wheel_overflow, 0)}
 	overflow := sync.atomic_load(&p.overflow)
 	if overflow != 0 {overflow = sync.atomic_exchange(&p.overflow, 0)}
 	panicked := sync.atomic_load(&p.panic_flag) && sync.atomic_exchange(&p.panic_flag, false)
@@ -312,8 +346,14 @@ controller_mix :: proc "contextless" (
 		if avail > CONTROLLER_EVENT_CAP {
 			sync.atomic_store(&p.event_read, w)
 			controller_panic_all(p, start, clock, running, true)
-		} else if avail > 0 {
-			at, heard = controller_events(p, out, pos, clock, r, w, epoch)
+		} else {
+			// Like the monitor, discard the overloaded wheel batch and
+			// center pitch. Keep notes and pedals in their original order.
+			if wheel_gap == u64(epoch) + 1 {
+				p.skip_wheels = avail
+				p.wheel = {}
+			}
+			if avail > 0 {at, heard = controller_events(p, out, pos, clock, r, w, epoch)}
 		}
 	}
 
@@ -349,7 +389,7 @@ controller_events :: proc "contextless" (
 	}
 	for r != write {
 		ev := p.events[r & (CONTROLLER_EVENT_CAP - 1)]
-		if ev.epoch == epoch {
+		if ev.epoch == epoch && !(p.skip_wheels > 0 && ev.msg & 0xf0 == 0xe0) {
 			if !p.burst.active {p.burst = {true, write, ev.stamp_ms, clock}}
 			// Unsigned subtraction preserves normal timestamp wrap.
 			// Backwards or implausible stamps run at the last offset.
@@ -368,6 +408,7 @@ controller_events :: proc "contextless" (
 			frame, playing := controller_position(pos, at)
 			controller_handle_msg(p, ev.msg, frame, clock + at, playing)
 		}
+		if p.skip_wheels > 0 {p.skip_wheels -= 1}
 		r += 1
 	}
 	if r == write {p.burst = {}}
@@ -401,10 +442,39 @@ controller_span :: proc "contextless" (
 	clock, at: int,
 ) -> bool {
 	if len(out) == 0 || p.active_voices == 0 {return false}
+	sent: [16]bool
 	for &v in p.voices {
 		if !v.active {continue}
 		start := v.voice.offset
-		if !play_voice(&v.voice, out) {
+		alive: bool
+		if v.voice.event.keys != nil {
+			// Emit at most one sounded value per channel and sample.
+			// Releasing voices finish at their last pitch.
+			ch := v.channel
+			if !v.capture_released && v.wheel != p.wheel[ch] {
+				v.wheel = p.wheel[ch]
+				if !sent[ch] {
+					sent[ch] = true
+					frame, playing := controller_position(pos, at)
+					controller_push_perf(
+						p,
+						Performance {
+							moved = true,
+							wheel = v.wheel,
+							channel = ch,
+							frame = frame,
+							clock = clock + at,
+							playing = playing,
+							source = .Keys,
+						},
+					)
+				}
+			}
+			alive = play_bent_key(&v.voice, out, p.speeds[int(v.wheel) + 8192], &v.phase)
+		} else {
+			alive = play_voice(&v.voice, out)
+		}
+		if !alive {
 			if !v.capture_released {
 				end := at + max(0, v.voice.offset - start)
 				frame, playing := controller_position(pos, end)
@@ -421,13 +491,21 @@ controller_push_perf :: proc "contextless" (p: ^Controller, ev: Performance) {
 	w := sync.atomic_load(&p.perf_write)
 	r := sync.atomic_load(&p.perf_read)
 	if w - r >= CONTROLLER_CAPTURE_CAP {return}
+	gap := ev.moved && w - r >= CONTROLLER_CAPTURE_CAP - 3 * CONTROLLER_VOICES - 2
+	if gap {
+		if p.capture_gap {return}
+		p.capture_gap = true
+	} else if ev.moved || ev.velocity > 0 {
+		p.capture_gap = false
+	}
 	// Reserve the last slot for a capture reset. If the UI stalls, no
 	// unpaired note-on can survive a dropped release. Audio keeps playing.
 	slot := &p.perf[w & (CONTROLLER_CAPTURE_CAP - 1)]
 	slot^ = ev
+	if gap {slot.dropped = true}
 	slot.tempo_milli = p.tempo_milli
 	if w - r == CONTROLLER_CAPTURE_CAP - 1 {
-		slot.key, slot.channel, slot.velocity, slot.dropped = -1, -1, 0, true
+		slot.key, slot.channel, slot.velocity, slot.dropped, slot.moved = -1, -1, 0, true, false
 	}
 	sync.atomic_store(&p.perf_write, w + 1)
 }
@@ -496,6 +574,8 @@ controller_panic_all :: proc "contextless" (
 	dropped := false,
 ) {
 	p.sustain = {}
+	p.wheel = {}
+	p.skip_wheels = 0
 	p.burst = {}
 	controller_release_all_voices(p, frame, clock, playing, false)
 	ev := Performance {
@@ -542,6 +622,10 @@ controller_handle_msg :: proc "contextless" (
 	case 0x80:
 		if data1 > 127 {return}
 		controller_note_off(p, ch, data1, frame, clock, playing)
+	case 0xE0:
+		if data1 <= 127 && data2 <= 127 && p.active != nil && p.active.source == .Keys {
+			p.wheel[ch] = i16((data1 | data2 << 7) - 8192)
+		}
 	case 0xB0:
 		if data1 > 127 || data2 > 127 {return}
 		switch data1 {
@@ -556,6 +640,7 @@ controller_handle_msg :: proc "contextless" (
 			p.sustain[ch] = false
 			controller_release_channel(p, ch, frame, clock, playing)
 		case 121:
+			p.wheel[ch] = 0
 			p.sustain[ch] = false
 			controller_release_sustained(p, ch, frame, clock, playing)
 		}
@@ -601,6 +686,7 @@ controller_note_on :: proc "contextless" (
 		order   = p.next_order,
 		bank    = bank,
 		voice   = trigger(bank.keys, key, gain, true, strength),
+		wheel   = p.wheel[ch],
 	}
 	p.active_voices += 1
 
@@ -609,6 +695,7 @@ controller_note_on :: proc "contextless" (
 		Performance {
 			sample = bank.sample,
 			source = bank.source,
+			wheel = slot.wheel,
 			size = bank.sample_len,
 			key = key,
 			channel = ch,

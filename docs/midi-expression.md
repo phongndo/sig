@@ -36,7 +36,8 @@ contains notes and the file fits the project limits.
 In the arrangement, [native Keys](native-keys.md) play the pedal and
 pitch wheel (±2 semitones). Gated loop samples follow the pedal. Neither
 plays CC1 or channel pressure. This applies to events in a pattern.
-Live controller response depends on the instrument you play.
+Play [Electric keys with a controller](native-keys.md#live-pitch-wheel)
+to bend held notes per channel and keep the gestures in a take.
 
 ## Rehearse recorded expression
 

@@ -161,7 +161,12 @@ hot += live_mixer[live_mixer.index("process_live :: proc") :]
 rack = Path("src/audio/rack.odin").read_text()
 hot += rack[rack.index("rack_reset :: proc") :]
 controller = Path("src/audio/controller.odin").read_text()
-hot += controller[controller.index("controller_mix :: proc") :]
+hot += controller[
+    controller.index("controller_push :: proc") : controller.index("destroy_controller :: proc")
+]
+hot += controller[controller.index("next_performance :: proc") :]
+device = Path("apps/desktop/midi_device.odin").read_text()
+hot += device[device.index("midi_sink :: proc") : device.index("free_midi_devices :: proc")]
 keys = Path("src/audio/keys.odin").read_text()
 hot += keys[keys.index("partial ::") :]
 bend = Path("src/audio/keys_bend.odin").read_text()

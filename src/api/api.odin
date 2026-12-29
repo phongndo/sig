@@ -102,7 +102,13 @@ arguments :: proc(obj: json.Object, allowed: ..string) -> string {
 			_, valid = v.(json.Array)
 		case "edits", "listen":
 			_, valid = v.(json.Object)
-		case "dry_run", "muted", "adopt_tempo", "adopt_meter", "whole_pattern", "replace":
+		case "dry_run",
+		     "notes_only",
+		     "muted",
+		     "adopt_tempo",
+		     "adopt_meter",
+		     "whole_pattern",
+		     "replace":
 			_, valid = v.(bool)
 		case:
 			s, ok := v.(string)
@@ -284,7 +290,7 @@ call_object :: proc(
 			"request_id",
 		)
 	case "midi_export":
-		why = arguments(obj, "output", "one_shot_ticks", "expected_revision")
+		why = arguments(obj, "output", "one_shot_ticks", "notes_only", "expected_revision")
 	case "stems":
 		why = arguments(
 			obj,

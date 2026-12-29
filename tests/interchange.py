@@ -29,6 +29,12 @@ def melody(prefix=b""):
     return format_zero(prefix + events)
 
 
+def parts(raw):
+    # Compare the music independently of the conductor's tempo and meter.
+    assert struct.unpack_from(">H", raw, 10)[0] == 2
+    return raw[22 + struct.unpack_from(">I", raw, 18)[0] :]
+
+
 def full_take():
     # Ten minutes at 120 BPM, 480 PPQ. Every delta fits in one byte.
     events = bytearray(bytes.fromhex("00 ff 58 04 07 03 18 08"))
@@ -141,6 +147,9 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     )
     tools = {tool["name"]: tool for tool in replies[0]["result"]["tools"]}
     options = tools["sig_midi_import"]["inputSchema"]["properties"]
+    export_options = tools["sig_midi_export"]["inputSchema"]["properties"]
+    assert export_options["notes_only"]["type"] == "boolean"
+    assert export_options["notes_only"]["default"] is False
     assert options["adopt_meter"]["type"] == "boolean"
     assert options["muted"]["type"] == "boolean" and options["muted"]["default"] is False
     for reply in replies[1:5]:
@@ -152,6 +161,7 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     assert mcp_content(replies[8], ok=False)["error"]["code"] == "denied"
     assert not (server / "escape.mid").exists()
     assert mcp_content(replies[9])["overlaps"] == 0
+    assert "skipped_audio_clips" not in mcp_content(replies[9])
     assert mcp_content(replies[10], ok=False)["error"]["code"] == "io"
 
     for project in projects:
@@ -179,6 +189,10 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     played = cli(*target, "inspect", "--pattern", original_clip["pattern"])["notes"]
     rev = cli(*target, "undo")["revision"]
     imported = cli(*target, "audio", "import", take, "--expected-revision", rev)
+    midi_out = root / "notes.mid"
+    export = (*target, "midi", "export", "--output", midi_out)
+    assert "no MIDI notes" in cli(*export, "--notes-only", exit_code=2)["error"]["message"]
+    assert not midi_out.exists()
     assert cli(*target, "render", "--output", baseline)["rms"] > 0
     opts = dict(path=score.name, sample="tone", tick=960, expected_revision=imported["revision"])
     before = (server / "project.json").read_bytes()
@@ -200,6 +214,31 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     assert not draft["tracks"][-1]["muted"]
     clip = draft["clips"][-1]
     assert cli(*target, "inspect", "--pattern", clip["pattern"])["notes"] == played
+
+    # A WAV and its muted score coexist. Only explicit notes-only export
+    # should succeed, writing the original note track without a backing C4.
+    mixed = (server / "project.json").read_bytes()
+    assert "audio clips" in cli(*export, exit_code=2)["error"]["message"]
+    cli(*export, "--notes-only", "--expected-revision", imported["revision"], exit_code=3)
+    assert not midi_out.exists()
+    written = cli(*export, "--notes-only")
+    assert written["skipped_audio_clips"] == 1 and written["overlaps"] == 0
+    *failures, success = mcp_exchange(
+        server,
+        *(
+            mcp_tool(i, "midi_export", notes_only=v, output="notes.mid")
+            for i, v in enumerate((False, 1, None, "true"))
+        ),
+        mcp_tool(4, "midi_export", notes_only=True, output="notes.mid"),
+    )
+    assert "audio clips" in mcp_content(failures[0], ok=False)["error"]["message"]
+    for reply in failures[1:]:
+        assert mcp_content(reply, ok=False)["error"]["message"] == "invalid notes_only"
+    assert mcp_content(success)["skipped_audio_clips"] == 1
+    assert midi_out.read_bytes() == (server / "renders" / "notes.mid").read_bytes()
+    # Undo restored the default tempo and meter. Only the conductor differs.
+    assert parts(midi_out.read_bytes()) == parts((server / "renders" / "take.mid").read_bytes())
+    assert (server / "project.json").read_bytes() == mixed
     cli(*target, "render", "--output", quiet)
     assert quiet.read_bytes() == baseline.read_bytes()
     cli(*target, "clip", "mute", clip["id"], "off")
@@ -209,6 +248,12 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     out = root / "saved.mid"
     cli(*source, "midi", "export", "--output", out, "--one-shot-ticks", 480)
     exported = out.read_bytes()
+    normal = root / "plain.mid"
+    report = cli(
+        *source, "midi", "export", "--output", normal, "--notes-only", "--one-shot-ticks", 480
+    )
+    assert report["skipped_audio_clips"] == 0
+    assert normal.read_bytes() == exported
     assert exported == (server / "renders" / "take.mid").read_bytes()
     assert struct.unpack(">4sIHHH", exported[:14]) == (b"MThd", 6, 1, 2, 960)
     # Check the actual conductor bytes without using Sig's reader. A click

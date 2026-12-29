@@ -57,9 +57,12 @@ sig mcp --project New.sigproj --allow-new --import-dir ./incoming
 The flags are host arguments. An agent cannot enable them through the wire.
 Without an import or library grant, add sounds with the CLI or desktop.
 
-The default `sig_midi_export` tool accepts `output` such as `take.mid`,
-optional `one_shot_ticks` and `expected_revision`. The output is always
-a fresh file in the project’s renders folder. See [MIDI limits](commands.md#standard-midi-files).
+The default `sig_midi_export` tool accepts `output` such as `take.mid`
+and optional `one_shot_ticks`, `expected_revision` and `notes_only`.
+Projects with recording clips require `"notes_only": true`. This mode
+skips recording clips, includes muted notes and reports `skipped_audio_clips`.
+It requires at least one placed note. The output is always a fresh file
+in the project’s renders folder. See [MIDI limits](commands.md#standard-midi-files).
 
 ## Wire protocol
 

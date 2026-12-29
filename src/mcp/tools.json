@@ -376,11 +376,16 @@
   },
   {
     "name": "sig_midi_export",
-    "description": "Write the full arrangement with all tracks, including muted parts, as a new Standard MIDI file in renders. One-shot length defaults to a sixteenth. Reports resolved overlaps.",
+    "description": "Write all arranged notes, including muted parts, as a new Standard MIDI file in renders. Projects with recording clips require notes_only. One-shot length defaults to a sixteenth. Reports resolved overlaps.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "output": {"type": "string", "pattern": "^[a-z0-9_-]{1,64}[.]mid$"},
+        "notes_only": {
+          "type": "boolean",
+          "default": false,
+          "description": "Skip recording clips, report skipped_audio_clips and require at least one placed note."
+        },
         "one_shot_ticks": {"type": "integer", "minimum": 1, "maximum": 3840},
         "expected_revision": {"type": "integer", "minimum": 0}
       },

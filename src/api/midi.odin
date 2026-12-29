@@ -122,20 +122,25 @@ write_midi :: proc(
 			return failure("denied", "expected a file ID plus .mid inside renders", revision)
 		}
 	}
-	if len(p.audio_clips) > 0 {
-		return failure("invalid", "MIDI cannot represent edited audio clips", revision)
-	}
-	bytes, overlaps, err := midi.encode(p, number(options, "one_shot_ticks", model.PPQ / 4))
+	notes_only, _ := options["notes_only"].(bool)
+	bytes, overlaps, err := midi.encode(
+		p,
+		number(options, "one_shot_ticks", model.PPQ / 4),
+		notes_only,
+	)
 	if err != "" {return failure("invalid", err, revision)}
 	if dir >= 0 {
 		if why := files.publish_leaf(dir, output, bytes);
 		   why != "" {return failure("io", why, revision)}
 		output = fmt.aprintf("renders/%s", output)
 	} else if why := files.publish(output, bytes); why != "" {return failure("io", why, revision)}
+	skipped: Maybe(int)
+	if notes_only {skipped = len(p.audio_clips)}
 	return reply(struct {
 		ok:                   bool,
 		revision:             int,
 		output:               string,
 		bytes, overlaps, ppq: int,
-	}{true, revision, output, len(bytes), overlaps, midi.PPQ})
+		skipped_audio_clips:  Maybe(int) `json:",omitempty"`,
+	}{true, revision, output, len(bytes), overlaps, midi.PPQ, skipped})
 }

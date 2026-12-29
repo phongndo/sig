@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import struct
 import subprocess
 import sys
 import tempfile
@@ -163,6 +164,31 @@ async def exercise(root):
         assert added.structured_content["revision"] == 4
         result = await client.call_tool("sig_query", dict(kind="clips", fields="tick,muted"))
         assert dict(tick=73, muted=True) in result.structured_content["items"]
+
+        # A mixed project requires an explicit opt-in to skip the recording.
+        before = manifest.read_bytes()
+        output = project / "renders" / "score.mid"
+        args = dict(output=output.name, expected_revision=4)
+        blocked = await client.call_tool("sig_midi_export", args)
+        assert blocked.is_error and blocked.structured_content["error"]["code"] == "invalid"
+        assert not output.exists()
+        args["notes_only"] = True
+        Draft202012Validator(midi["sig_midi_export"].input_schema).validate(args)
+        saved = await client.call_tool("sig_midi_export", args)
+        assert not saved.is_error and saved.structured_content["skipped_audio_clips"] == 1
+        assert manifest.read_bytes() == before
+
+        # Read the SMF directly. Skip the conductor and both short names.
+        # The muted part starts at 73 and lasts 960 ticks (VLQ 87 40).
+        raw = output.read_bytes()
+        assert struct.unpack_from(">4sIHHH", raw) == (b"MThd", 6, 1, 2, 960)
+        pos = 22 + struct.unpack_from(">I", raw, 18)[0]
+        assert struct.unpack_from(">4sI", raw, pos) == (b"MTrk", len(raw) - pos - 8)
+        pos += 8
+        for tag in (3, 4):
+            assert raw[pos : pos + 3] == bytes([0, 255, tag]) and raw[pos + 3] < 128
+            pos += 4 + raw[pos + 3]
+        assert raw[pos:] == bytes.fromhex("49 903c5a 8740 803c00 00ff2f00")
 
 
 if __name__ == "__main__":

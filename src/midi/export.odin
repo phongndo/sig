@@ -49,8 +49,8 @@ Lane_Span :: struct {
 //   from context.allocator (and nothing on error).
 // - Validates the project with model.validate and requires one_shot_ticks in
 //   1..3840.
-// - Includes all clips regardless of track mute or solo state (project
-//   interchange).
+// - Includes muted parts regardless of solo state. Recording clips require
+//   notes_only, which excludes them and requires at least one placed note.
 // - Note duration: explicit note.duration (> 0) when set, otherwise
 //   min(one_shot_ticks, pattern.length - note.tick).
 // - Track 0 is the conductor track: UTF-8 sequence name (project name), Set
@@ -72,9 +72,20 @@ Lane_Span :: struct {
 // - At equal ticks, all Note Offs precede all Note Ons, then ascending key.
 // - Bounds: at most MAX_EVENTS (262144) expanded MIDI note events (131072
 //   scheduled notes) and SMF 28-bit delta times (<= 268435455 ticks).
-encode :: proc(p: ^model.Project, one_shot_ticks: int) -> ([]byte, int, string) {
+encode :: proc(
+	p: ^model.Project,
+	one_shot_ticks: int,
+	notes_only := false,
+) -> (
+	[]byte,
+	int,
+	string,
+) {
 	if p == nil {
 		return nil, 0, "project is nil"
+	}
+	if !notes_only && len(p.audio_clips) > 0 {
+		return nil, 0, "MIDI cannot represent edited audio clips"
 	}
 	if one_shot_ticks < MIN_ONE_SHOT_TICKS || one_shot_ticks > MAX_ONE_SHOT_TICKS {
 		return nil, 0, "one_shot_ticks must be 1..3840"
@@ -107,9 +118,20 @@ encode :: proc(p: ^model.Project, one_shot_ticks: int) -> ([]byte, int, string) 
 		sample_index[sample.id] = i
 	}
 
+	// A recording has a backing note. The same pattern can also be used
+	// as an ordinary sampler part, so filter by occurrence before budgeting.
+	clips := p.clips
+	if len(p.audio_clips) > 0 {
+		parts := make([dynamic]model.Clip, 0, len(clips) - len(p.audio_clips), temp)
+		for clip in clips {
+			if _, audio := model.audio_clip(p, clip.id); !audio {append(&parts, clip)}
+		}
+		clips = parts[:]
+	}
+
 	// Bound expanded events before allocating note buffers.
 	raw_notes := 0
-	for clip in p.clips {
+	for clip in clips {
 		pi := pattern_index[clip.pattern]
 		n := len(p.patterns[pi].notes)
 		if n > MAX_EXPANDED_NOTES - raw_notes {
@@ -118,11 +140,13 @@ encode :: proc(p: ^model.Project, one_shot_ticks: int) -> ([]byte, int, string) 
 		raw_notes += n
 	}
 
-	// Expand all clips and notes (including muted and non-solo tracks).
+	if notes_only && raw_notes == 0 {return nil, 0, "no MIDI notes to export"}
+
+	// Expand all parts (including muted and non-solo tracks).
 	notes := make([]Expanded_Note, raw_notes, temp)
 	num_samples := len(p.samples)
 	write_idx := 0
-	for clip in p.clips {
+	for clip in clips {
 		ti := track_index[clip.track]
 		pattern := &p.patterns[pattern_index[clip.pattern]]
 		for note in pattern.notes {

@@ -299,6 +299,38 @@ base_project :: proc(allocator := context.allocator) -> model.Project {
 }
 
 @(test)
+notes_only_filters_occurrences :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+
+	// An ordinary C4 one-shot must survive even when the same pattern
+	// also backs a recording. Muting either part has no effect on export.
+	p := base_project()
+	p.clips[0].muted = true
+	expected, _, why := midi.encode(&p, 100)
+	if !testing.expect_value(t, why, "") {return}
+	recording := p.clips[0]
+	recording.id = "rec"
+	recording.tick = model.BAR
+	audio, ok := model.initial_audio_clip(recording, p.patterns[0], p.tempo_milli, 48000, 96000)
+	if !testing.expect(t, ok) {return}
+	p.audio_clips = []model.Audio_Clip{audio}
+	p.clips = []model.Clip{recording, p.clips[0]}
+	for muted in ([2]bool{true, false}) {
+		p.clips[0].muted = muted
+		raw, overlaps, err := midi.encode(&p, 100, true)
+		testing.expect_value(t, err, "")
+		testing.expect_value(t, overlaps, 0)
+		testing.expect(t, slice.equal(raw, expected))
+	}
+	// Skipping is never permission to bypass validation.
+	p.audio_clips[0].start_frame = -1
+	bad, _, issue := midi.encode(&p, 100, true)
+	testing.expect(t, bad == nil && issue != "")
+}
+
+@(test)
 project_meter_conductor :: proc(t: ^testing.T) {
 	a: vm.Arena
 	defer vm.arena_destroy(&a)
@@ -1027,6 +1059,22 @@ long_scores_vlq_and_bounds :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(err_over, "262144"))
 	testing.expect(t, raw_over == nil)
 	testing.expect_value(t, ov_over, 0)
+
+	// A recording at the expansion limit adds no MIDI events.
+	p_big.patterns[1].notes[0].duration = 0
+	a_clip, ok := model.initial_audio_clip(
+		clips_over[clip_count],
+		p_big.patterns[1],
+		p_big.tempo_milli,
+		48000,
+		96000,
+	)
+	if !testing.expect(t, ok) {return}
+	p_big.audio_clips = []model.Audio_Clip{a_clip}
+	filtered, ov, why := midi.encode(&p_big, 240, true)
+	testing.expect_value(t, why, "")
+	testing.expect_value(t, ov, 0)
+	testing.expect(t, slice.equal(raw_big, filtered))
 }
 
 @(test)

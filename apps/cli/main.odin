@@ -75,7 +75,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   sample freeze CLIP FILE.wav (--sample ID | --whole-pattern) --id ID --expected-revision N
   sample loop ID START END       Sustain between WAV frames, 0 0 disables
   midi import FILE.mid --sample ID [--tick N] [--muted] [--adopt-tempo] [--adopt-meter] [--dry-run]
-  midi export --output FILE.mid [--one-shot-ticks N]
+  midi export --output FILE.mid [--notes-only] [--one-shot-ticks N]
   note insert PATTERN ID --sample ID --tick N [--key 60] [--velocity 127] [--duration TICKS]
   note update PATTERN ID --sample ID --tick N [--key 60] [--velocity 127] [--duration TICKS]
   note duration PATTERN ID --duration TICKS  Zero restores one-shot playback
@@ -183,6 +183,7 @@ run :: proc(args: []string) -> int {
 		     "dry-run",
 		     "allow-new",
 		     "muted",
+		     "notes-only",
 		     "adopt-tempo",
 		     "adopt-meter",
 		     "transport",
@@ -578,13 +579,17 @@ run :: proc(args: []string) -> int {
 			}
 		} else if sub == "export" && n == 2 {
 			method = "midi_export"
+			if "notes-only" in options {
+				options["notes_only"] = true
+				delete_key(&options, "notes-only")
+			}
 			if duration, ok := options["one-shot-ticks"]; ok {
 				options["one_shot_ticks"] = duration
 				delete_key(&options, "one-shot-ticks")
 			}
 		} else {return usage(
 				machine,
-				"use sig midi import FILE --sample ID [--muted] or sig midi export --output FILE",
+				"use sig midi import FILE --sample ID [--muted] or sig midi export --output FILE [--notes-only]",
 			)}
 	case "sample":
 		if sub == "score" || sub == "freeze" {
@@ -844,6 +849,9 @@ execute :: proc(root, method: string, args: []byte, machine: bool) -> int {
 			obj["bytes"].(i64),
 			obj["overlaps"].(i64),
 		)
+		if n, present := obj["skipped_audio_clips"].(i64); present {
+			fmt.printf("Skipped audio clips · %d\n", n)
+		}
 	case "stems":
 		fmt.printf(
 			"Wrote %s · %d tracks · %d frames · %d Hz\n",

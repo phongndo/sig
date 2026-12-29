@@ -544,6 +544,7 @@ sig midi import idea.mid --sample keys --tick 3840 --dry-run
 sig midi import idea.mid --sample keys --tick 3840
 sig midi import take.mid --sample keys --muted
 sig midi export --output score.mid --one-shot-ticks 240
+sig midi export --notes-only --output performance.mid
 ```
 
 Import creates one track, pattern and clip per populated file track and
@@ -566,6 +567,12 @@ source tracks, 128 populated parts and 32,768 notes. Project limits
 still apply, including 32,768 notes across all patterns. The receipt's
 `commands` count includes one insert per note and can exceed 4,096 for
 this single undoable import. The `apply` limit stays at 4,096 commands.
+
+MIDI export normally rejects projects with recording clips. Use
+`--notes-only` to skip those clips and export the placed notes, including
+muted parts. A sampler note still exports even if it uses the same sound
+as a recording. This mode reports `skipped_audio_clips` in JSON and writes
+no file if there are no placed notes.
 
 Export writes format 1 at 960 PPQ with tempo and meter on the conductor
 track. Trailing empty bars after the final note can be lost on reimport.

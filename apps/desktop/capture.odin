@@ -30,7 +30,7 @@ CAPTURE_LIMIT :: RATE * 600
 // Only borrow atomic storage in Playback. It outlives capture_close.
 Capture_Clock :: struct {
 	frame:  ^int,
-	anchor: ^u64,
+	anchor: ^Click_Anchor,
 	before: u64,
 	tempo:  int,
 	meter:  model.Meter,
@@ -145,8 +145,7 @@ capture_data :: proc "c" (d: ^ma.device, output, input: rawptr, frames: u32) {
 		// Latch the parked cursor for a count-in, or the live cursor on
 		// the first input packet when punching into playback.
 		j.start_frame = lead.frame if lead.count != nil else sync.atomic_load(clock.frame)
-		tick := model.tick_at_frame(j.start_frame, clock.tempo, RATE)
-		click_arm(clock.anchor, clock.before, tick, clock.tempo, clock.meter)
+		click_arm(clock.anchor, clock.before, j.start_frame, clock.tempo, clock.meter)
 		if lead.count != nil && !count_activate(lead) {
 			sync.atomic_store(&j.stop, true)
 			return

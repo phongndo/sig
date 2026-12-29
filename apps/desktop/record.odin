@@ -74,7 +74,7 @@ record_clock :: proc(e: ^Editor) -> Capture_Clock {
 	return {
 		frame = &e.rt.frame,
 		anchor = &e.rt.click.anchor,
-		before = sync.atomic_load(&e.rt.click.anchor),
+		before = sync.atomic_load(&e.rt.click.anchor.word),
 		tempo = e.current.project.tempo_milli,
 		meter = model.resolved_meter(e.current.project.meter),
 	}

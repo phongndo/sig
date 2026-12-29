@@ -108,7 +108,7 @@ signature_click :: proc(t: ^testing.T) {
 		click_span(first[:], 0, tempo, RATE, 1)
 		start := model.frame(bar - 1, tempo, RATE)
 		on := model.frame(bar, tempo, RATE) - start
-		click_arm(&rt.click.anchor, sync.atomic_load(&rt.click.anchor), bar - 1, tempo, m)
+		click_arm(&rt.click.anchor, sync.atomic_load(&rt.click.anchor.word), start, tempo, m)
 		process(rt, capture[:])
 		testing.expect(t, rt.click.beat_ticks == beat && rt.click.bar_ticks == bar)
 		testing.expect(t, silent_click_buffer(capture[:on]) && capture[on] == first[0])

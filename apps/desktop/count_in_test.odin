@@ -173,6 +173,7 @@ count_in_placement :: proc(t: ^testing.T) {
 	// Empty project, microphone-only take at the parked frame.
 	e.current.plan = nil
 	rt.loop_ticks = 0
+	click_set(rt, true, 0)
 	transport_seek(rt, 24017)
 	free_take, empty_error := record_prepare(e)
 	testing.expect(
@@ -196,6 +197,9 @@ count_in_placement :: proc(t: ^testing.T) {
 	testing.expect(t, out == want)
 	for _ in 1 ..< 192 {device_output(rt, out[:])}
 	testing.expect(t, rt.click.count.state.phase == .Started && !transport_running(rt))
+	// No backing plan can supply the post-count click position here.
+	device_output(rt, out[:])
+	testing.expect(t, out == want && out[0].x != 0)
 	for _ in 1 ..< 3000 {capture_data(&d, nil, &input, 32)}
 	capture_data(&d, nil, &input[32], 1)
 	testing.expect(t, j.produced == 1 && j.pcm[0] == 171 && j.start_frame == 24017)

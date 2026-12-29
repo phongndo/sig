@@ -117,7 +117,8 @@ click_transport :: proc(t: ^testing.T) {
 
 @(private)
 click_record :: proc(rt: ^Playback, tick, tempo: int) {
-	click_arm(&rt.click.anchor, sync.atomic_load(&rt.click.anchor), tick, tempo)
+	frame := model.frame(tick, tempo, RATE)
+	click_arm(&rt.click.anchor, sync.atomic_load(&rt.click.anchor.word), frame, tempo)
 }
 
 @(test)

@@ -107,9 +107,9 @@ device_output :: proc "contextless" (rt: ^Playback, out: [][2]f32) {
 
 	n := min(len(out), int(s.left))
 	process(rt, out[:n])
-	anchor := sync.atomic_load(&rt.click.anchor)
+	anchor := sync.atomic_load(&rt.click.anchor.word)
 	word := sync.atomic_load(&rt.control)
-	tempo := int((anchor >> 30) & 0x7ffff)
+	tempo := int(anchor & 0x7ffff)
 	next := s
 	if tempo == 0 ||
 	   word & CTRL_PLAY != 0 ||

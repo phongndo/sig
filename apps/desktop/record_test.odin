@@ -85,10 +85,11 @@ record_latch_and_meter :: proc(t: ^testing.T) {
 	constant := model.BAR - 2
 	original := model.frame(constant, 120_000, RATE) + 17
 	frame := original
-	anchor: u64
+	rt := new(Playback)
+	defer free(rt)
 	j := new(Capture_Job)
 	defer free(j)
-	j.clock = {&frame, &anchor, 0, 120_000, {4, 4}, {}}
+	j.clock = {&frame, &rt.click.anchor, 0, 120_000, {4, 4}, {}}
 	d := ma.device {
 		pUserData = j,
 	}
@@ -97,7 +98,13 @@ record_latch_and_meter :: proc(t: ^testing.T) {
 	pcm[0].x = -32768
 	capture_data(&d, nil, &pcm[0], 128)
 	frame = 0
-	testing.expect(t, j.start_frame == original && int(anchor & 0x3fffffff) == constant)
+	testing.expect(t, j.start_frame == original)
+	// The first downbeat is 33 frames away, including the sub-tick offset.
+	click_set(rt, true, 0)
+	out, want: [256][2]f32
+	process(rt, out[:])
+	click_span(want[:], original, 120_000, RATE, 1)
+	testing.expect(t, out == want && out[33].x > 0)
 	testing.expect_value(t, j.peak, 32768)
 	for at := 128; at < len(pcm); at += 221 {
 		capture_data(&d, nil, &pcm[at], u32(min(221, len(pcm) - at)))
@@ -109,14 +116,13 @@ record_latch_and_meter :: proc(t: ^testing.T) {
 	capture_data(&d, nil, &pcm[0], len(pcm))
 	testing.expect_value(t, j.peak, previous)
 	// The user can stop while the driver is still delivering a first packet.
-	rt := new(Playback)
-	defer free(rt)
+	before := rt.click.anchor.word
 	j^ = {
-		clock = {&frame, &rt.click.anchor, 0, 120_000, {4, 4}, {}},
+		clock = {&frame, &rt.click.anchor, before, 120_000, {4, 4}, {}},
 	}
 	click_record_stop(rt)
 	capture_data(&d, nil, &pcm[0], 128)
-	testing.expect(t, rt.click.anchor == 1 << CLICK_EPOCH_SHIFT)
+	testing.expect(t, rt.click.anchor.word == 2 << CLICK_EPOCH_SHIFT)
 }
 
 @(test)

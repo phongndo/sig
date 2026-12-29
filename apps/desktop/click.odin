@@ -13,11 +13,17 @@ Click_View :: struct {
 	db:      int,
 }
 
+Click_Anchor :: struct {
+	word:  u64,
+	frame: int,
+}
+
 Click :: struct {
 	count:                 Count_In,
 	// UI publishes one gain + level word and one take anchor. Zeroed
 	// playback starts silent. No table or plan is shared across threads.
-	settings, anchor:      u64,
+	settings:              u64,
+	anchor:                Click_Anchor,
 	// Callback-owned continuation when a take outlasts the arrangement.
 	seen:                  u64,
 	frame, tempo, rate:    int,
@@ -41,25 +47,21 @@ click_toggle :: proc(rt: ^Playback) {
 	click_set(rt, !v.enabled, v.db)
 }
 
-CLICK_EPOCH_SHIFT :: 55
-#assert(model.MAX_TICK < 1 << 30)
+CLICK_EPOCH_SHIFT :: 25
 
-// Without backing clips, follow the tick containing the uncorrected input
-// start. New takes at the same tick need a fresh epoch.
-// One coherent word holds tick [0,30), milli-BPM [30,49), numerator - 1
-// [49,53), denominator index [53,55) and generation [55,64).
-// Capture joins the previous device before another arm, so no late writer
-// can survive a complete wrap of the nine-bit generation.
-// The capture callback may write once, on its first input frame. Stop advances
-// the epoch even before an input has opened. A late packet cannot re-arm it.
+// The first input packet publishes the exact uncorrected frame before its
+// timing word. Capture joins the previous device before another arm. Stop
+// advances the epoch so even a late first packet cannot re-arm the click.
+// The word holds milli-BPM [0,19), numerator - 1 [19,23), denominator
+// index [23,25) and generation [25,64).
 click_arm :: proc "contextless" (
-	anchor: ^u64,
+	anchor: ^Click_Anchor,
 	before: u64,
-	start_tick, tempo_milli: int,
+	start_frame, tempo_milli: int,
 	signature := model.Meter{},
 ) {
-	if start_tick < 0 ||
-	   start_tick > model.MAX_TICK ||
+	if start_frame < 0 ||
+	   start_frame > CTRL_MAX_FRAME ||
 	   tempo_milli < 20_000 ||
 	   tempo_milli > 400_000 {return}
 	meter := model.resolved_meter(signature)
@@ -76,16 +78,16 @@ click_arm :: proc "contextless" (
 	next := (before >> CLICK_EPOCH_SHIFT) + 1
 	value :=
 		next << CLICK_EPOCH_SHIFT |
-		unit << 53 |
-		u64(meter.numerator - 1) << 49 |
-		u64(tempo_milli) << 30 |
-		u64(start_tick)
-	sync.atomic_compare_exchange_strong(anchor, before, value)
+		unit << 23 |
+		u64(meter.numerator - 1) << 19 |
+		u64(tempo_milli)
+	sync.atomic_store(&anchor.frame, start_frame)
+	sync.atomic_compare_exchange_strong(&anchor.word, before, value)
 }
 
 click_record_stop :: proc(rt: ^Playback) {
-	epoch := (sync.atomic_load(&rt.click.anchor) >> CLICK_EPOCH_SHIFT) + 1
-	sync.atomic_store(&rt.click.anchor, epoch << CLICK_EPOCH_SHIFT)
+	epoch := (sync.atomic_load(&rt.click.anchor.word) >> CLICK_EPOCH_SHIFT) + 1
+	sync.atomic_store(&rt.click.anchor.word, epoch << CLICK_EPOCH_SHIFT)
 }
 
 // Damped, rounded pulse. Phase and envelope both use the sample index
@@ -128,7 +130,7 @@ click_span :: proc "contextless" (
 
 @(private)
 click_anchor_grid :: proc "contextless" (anchor: u64) -> (beat, bar: int) {
-	meter := model.Meter{int((anchor >> 49) & 15) + 1, 2 << ((anchor >> 53) & 3)}
+	meter := model.Meter{int((anchor >> 19) & 15) + 1, 2 << ((anchor >> 23) & 3)}
 	return model.beat_ticks(meter), model.bar_ticks(meter)
 }
 
@@ -142,8 +144,8 @@ mix_click :: proc "contextless" (
 	start: int,
 	window: audio.Region,
 ) -> bool {
-	anchor := sync.atomic_load(&c.anchor)
-	tempo := int((anchor >> 30) & 0x7ffff)
+	anchor := sync.atomic_load(&c.anchor.word)
+	tempo := int(anchor & 0x7ffff)
 	recording := tempo != 0
 	if recording {
 		phase := sync.atomic_load(&c.count.state).phase
@@ -158,7 +160,10 @@ mix_click :: proc "contextless" (
 		c.beat_ticks, c.bar_ticks = plan.beat_ticks, plan.bar_ticks
 		if c.beat_ticks == 0 && c.bar_ticks == 0 {c.beat_ticks, c.bar_ticks = model.PPQ, model.BAR}
 	} else if anchor != c.seen {
-		c.frame = model.frame(int(anchor & 0x3fffffff), tempo, RATE)
+		// If a stop or new arm raced this read, defer to the next block.
+		frame := sync.atomic_load(&c.anchor.frame)
+		if sync.atomic_load(&c.anchor.word) != anchor {return false}
+		c.frame = frame
 		c.tempo, c.rate = tempo, RATE
 		c.beat_ticks, c.bar_ticks = click_anchor_grid(anchor)
 	}

@@ -193,43 +193,9 @@ encode :: proc(p: ^model.Project, one_shot_ticks: int) -> ([]byte, int, string) 
 	est_bytes := 64 + len(p.name) + len(spans) * 64 + len(resolved) * 14
 	buf := make([dynamic]byte, 0, est_bytes, temp)
 
-	// Header chunk (MThd): length 6, format 1, ntrks, 960 PPQ.
-	header: [14]byte
-	copy(header[0:4], "MThd")
-	be.unchecked_put_u32be(header[4:8], 6)
-	be.unchecked_put_u16be(header[8:10], 1)
-	be.unchecked_put_u16be(header[10:12], u16(ntrks))
-	be.unchecked_put_u16be(header[12:14], u16(PPQ))
-	append(&buf, ..header[:])
-
-	// Track 0: conductor track (sequence name, tempo, time signature, EOT).
-	{
-		body_start := begin_track(&buf)
-		if !append_meta(&buf, 0, 0x03, transmute([]byte)p.name) {
-			return nil, 0, "failed to encode project name"
-		}
-		// Microseconds per quarter note: 60_000_000_000 / tempo_milli, rounded half-up.
-		us_per_quarter := (i64(60_000_000_000) + i64(p.tempo_milli) / 2) / i64(p.tempo_milli)
-		tempo_payload := [3]byte {
-			byte((us_per_quarter >> 16) & 0xFF),
-			byte((us_per_quarter >> 8) & 0xFF),
-			byte(us_per_quarter & 0xFF),
-		}
-		if !append_meta(&buf, 0, 0x51, tempo_payload[:]) {
-			return nil, 0, "failed to encode tempo"
-		}
-		// FF 58 uses a base-two exponent for the denominator. One click
-		// per notated beat, 24 clocks and eight 32nd notes per quarter.
-		m := model.resolved_meter(p.meter)
-		power: byte
-		for d := m.denominator; d > 1; d >>= 1 {power += 1}
-		time_sig := [4]byte{byte(m.numerator), power, byte(96 / m.denominator), 8}
-		if !append_meta(&buf, 0, 0x58, time_sig[:]) {
-			return nil, 0, "failed to encode time signature"
-		}
-		if !end_track(&buf, body_start) {
-			return nil, 0, "conductor track exceeds SMF chunk size limit"
-		}
+	if why := append_conductor(&buf, ntrks, PPQ, p.name, tempo_us(p.tempo_milli), p.meter);
+	   why != "" {
+		return nil, 0, why
 	}
 
 	// Musical tracks: one per active (track, sample) combination.
@@ -341,14 +307,65 @@ build_track_names :: proc(
 }
 
 @(private)
+tempo_us :: proc(tempo_milli: int) -> i64 {
+	return (i64(60_000_000_000) + i64(tempo_milli) / 2) / i64(tempo_milli)
+}
+
+// Format 1 header and conductor for both projects and recorded performances.
+@(private)
+append_conductor :: proc(
+	buf: ^[dynamic]byte,
+	ntrks, division: int,
+	name: string,
+	us_per_quarter: i64,
+	meter: model.Meter,
+	end_tick := 0,
+) -> string {
+	header: [14]byte
+	copy(header[0:4], "MThd")
+	be.unchecked_put_u32be(header[4:8], 6)
+	be.unchecked_put_u16be(header[8:10], 1)
+	be.unchecked_put_u16be(header[10:12], u16(ntrks))
+	be.unchecked_put_u16be(header[12:14], u16(division))
+	append(buf, ..header[:])
+
+	body_start := begin_track(buf)
+	if !append_meta(buf, 0, 0x03, transmute([]byte)name) {
+		return "failed to encode project name"
+	}
+	tempo_payload := [3]byte {
+		byte((us_per_quarter >> 16) & 0xFF),
+		byte((us_per_quarter >> 8) & 0xFF),
+		byte(us_per_quarter & 0xFF),
+	}
+	if !append_meta(buf, 0, 0x51, tempo_payload[:]) {
+		return "failed to encode tempo"
+	}
+	// FF 58 uses a base-two exponent for the denominator. One click
+	// per notated beat, 24 clocks and eight 32nd notes per quarter.
+	m := model.resolved_meter(meter)
+	power: byte
+	for d := m.denominator; d > 1; d >>= 1 {power += 1}
+	time_sig := [4]byte{byte(m.numerator), power, byte(96 / m.denominator), 8}
+	if !append_meta(buf, 0, 0x58, time_sig[:]) {
+		return "failed to encode time signature"
+	}
+	if !end_track(buf, body_start, end_tick) {
+		return "conductor track exceeds SMF chunk size limit"
+	}
+	return ""
+}
+
+@(private)
 begin_track :: proc(buf: ^[dynamic]byte) -> int {
 	append(buf, 'M', 'T', 'r', 'k', 0, 0, 0, 0)
 	return len(buf)
 }
 
 @(private)
-end_track :: proc(buf: ^[dynamic]byte, body_start: int) -> bool {
-	append(buf, 0x00, 0xFF, 0x2F, 0x00)
+end_track :: proc(buf: ^[dynamic]byte, body_start: int, delta := 0) -> bool {
+	if !append_vlq(buf, delta) {return false}
+	append(buf, 0xFF, 0x2F, 0x00)
 	body_len := len(buf) - body_start
 	if body_len < 0 || body_len > int(max(u32)) {return false}
 	be.unchecked_put_u32be(buf[body_start - 4:], u32(body_len))

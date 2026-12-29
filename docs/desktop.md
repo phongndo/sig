@@ -88,6 +88,7 @@ missing or invalid WAV blocks creation. See the [design evidence](decisions/002-
 | Drag BPM vertically or wheel | Change tempo in 1 BPM increments |
 | 1, 2, 3 | Sequencer, Piano roll, Mixer |
 | Double-click an empty track lane | Create an empty one-bar clip in the bar you clicked |
+| Shift-click a recording header | Add or remove a [take](#comp-recorded-takes). Click a member to choose it, then press Enter to use it in the range |
 | Shift-drag empty space in a track | Draw a new independent clip in either direction |
 | Click or drag a clip | Select the clip or move it in time and across tracks. Double-click to open Piano roll |
 | Alt/Option-drag a clip | Copy it independently. Add Shift to link the copy to the same pattern |
@@ -214,6 +215,30 @@ at its original pitch (MIDI 60) and the loaded sample lasts at least one
 second. Other patterns keep their note previews. A source muted before
 loading can show a note until you first unmute it. Use R after replacing
 media on disk to rebuild the cached peaks.
+
+### Comp recorded takes
+
+1. Put recordings on separate tracks. Click the first recording, then
+   Shift-click the clip headers of the other takes. This groups up to
+   32 recordings without changing playback. Shift-click again to remove
+   a take. Dragging still moves the clip.
+2. Drag the ruler with Cmd/Ctrl for bars or Shift for beats. Every grouped
+   take must cover the whole range. The highlighted passage shows where
+   the edit will land.
+3. Click the take to keep. The check shows your choice, and an × still
+   shows a currently muted clip. Click **Use take** or press Enter with
+   Arrangement focused. Sig unmutes that passage and mutes it in the other
+   grouped clips. The surrounding audio and mixer stay as they were.
+
+To compare again, click another middle piece and press Enter. Sig reuses
+the same cuts. Each choice is one undo step. Esc clears the group and keeps
+the range. Selecting a clip outside the group or reloading the project
+also clears it.
+
+[Comping](commands.md#comp-recorded-takes) works on linear recordings,
+including dropped audio and microphone takes. It cuts at source frames
+without adding a crossfade. Listen across both edges, especially when
+combining different sample rates.
 
 ### Compare sounds in context
 

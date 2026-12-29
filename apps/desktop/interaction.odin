@@ -64,6 +64,7 @@ help :: proc(a: Action) -> string {
 	case .SplitAudio:
 		return "Split the selected recording at the playhead   ·   Cmd / Ctrl Shift X"
 	case .Move:
+		if a.take_header {return "Shift-click to group takes   ·   Drag to move   ·   Alt drag to copy   ·   Right click to mute"}
 		if a.audio_edge != .None {return audio_edge_help(a.audio_edge)}
 		if a.grip {return "Resize this clip   ·   Shared patterns detach   ·   Cmd / Ctrl for fine timing"}
 		if a.seek == .Line {return "Drag the playhead   ·   Double click for piano roll"}

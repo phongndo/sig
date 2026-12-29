@@ -52,6 +52,10 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		nav := c.w - 230
 		room := nav - x
 		if room >= 30 {fill(c, {x - 6, HEADER + 9, 1, 14}, c.theme.rule)}
+		if used := take_button(c, e, x, room, a); used > 0 {
+			x += used
+			room -= used
+		}
 		if cut.last > cut.first {
 			range_toolbar(c, e, x, room, a)
 		} else if g.clip != nil {
@@ -268,16 +272,22 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 				delta      = clip.tick,
 				grip       = grip,
 			}}
+		if hot && c.my < y + 20 && source.rate > 0 {
+			_, a.take_header = model.audio_clip(p, clip.id)
+		}
 		if selected {fill(c, b, c.theme.fg)}
 		r := inset(b, 1) if selected && w > 3 else b
 		fill(c, r, tint(c.theme.panel, col, 17 if selected || hot else 9))
 		fill(c, {r.x, r.y, r.w, 18}, tint(c.theme.strip, col, 34 if selected || hot else 21))
 		fill(c, {r.x, r.y, 2, 18}, col)
+		margin := 8
+		if take := take_member(e, i); take >= 0 {
+			margin = take_mark(c, e, b, source, take, first, last, selected)
+		}
 		if w > 42 {
-			margin := 8
-			if clip.muted {
-				icon(c, {bx + 2, y + 1, 20, 20}, .Close, c.theme.dim)
-				margin = 23
+			if clip.muted && w > margin + 22 {
+				icon(c, {bx + margin - 6, y + 1, 20, 20}, .Close, c.theme.dim)
+				margin += 15
 			}
 			clip_wave_caption(
 				c,

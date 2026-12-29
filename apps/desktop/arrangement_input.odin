@@ -19,6 +19,7 @@ Clip_Mode :: enum {
 }
 Clip_Drag :: struct {
 	mode:                            Clip_Mode,
+	toggle_take:                     bool,
 	revision, step, length, minimum: int,
 	audio:                           Audio_Drag,
 }
@@ -85,10 +86,11 @@ begin_clip :: proc(c: ^Canvas, e: ^Editor, d: ^Drag, right: bool, mod: s.Keymod,
 	d.action.delta = src.tick
 	d.row, d.value = d.action.row, src.tick
 	d.clip = {
-		mode     = .Move,
-		revision = e.current.revision,
-		step     = clip_step(e, mod),
-		length   = model.clip_length(p, src, pat.length),
+		mode        = .Move,
+		toggle_take = d.action.take_header && mod & s.KMOD_SHIFT != {} && mod & (s.KMOD_ALT | s.KMOD_CTRL | s.KMOD_GUI) == {},
+		revision    = e.current.revision,
+		step        = clip_step(e, mod),
+		length      = model.clip_length(p, src, pat.length),
 	}
 	if d.action.audio_edge != .None {
 		a := clip_audio(e, src, pi)
@@ -98,7 +100,7 @@ begin_clip :: proc(c: ^Canvas, e: ^Editor, d: ^Drag, right: bool, mod: s.Keymod,
 		d.clip.audio = audio_drag(c, e, a, d.action.audio_edge, fine)
 	} else if mod & s.KMOD_ALT != {} {
 		d.clip.mode = .Link if mod & s.KMOD_SHIFT != {} else .Copy
-	} else if double {
+	} else if double && !d.clip.toggle_take {
 		d.clip.mode = .Open
 	} else if d.action.grip {
 		d.clip.mode = .Resize
@@ -154,7 +156,14 @@ finish_clip :: proc(e: ^Editor, d: Drag) {
 	still := d.value == d.action.delta && d.row == d.action.row
 	if g.mode == .Resize {still = g.length == d.initial}
 	if i >= 0 && (!d.moved || still && g.mode != .Open) {
-		if e.grid.clip_index != i {select_clip(e, i)} else {reset_selection(e)}
+		if !d.moved && g.toggle_take {
+			toggle_take(e, i)
+		} else if e.grid.clip_index != i {
+			if e.takes.count > 0 {notice(e, "")}
+			select_clip(e, i)
+		} else {
+			reset_selection(e)
+		}
 		if e.space.geometry.visible[.Arrangement] {choose_view(e, .Arrangement)}
 		if g.mode == .Open {dispatch(e, {op = .View, delta = int(View.Roll)})}
 		return

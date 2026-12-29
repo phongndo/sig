@@ -119,6 +119,7 @@ present :: proc(e: ^Editor, slot: ^Snapshot, force: bool, armed: ^Snapshot = nil
 		len(slot.project.audio_clips) > 0
 	reset_selection(e)
 	meter_changed := model.resolved_meter(e.grid.meter) != model.resolved_meter(slot.project.meter)
+	e.takes.count = 0
 	e.current = slot
 	e.freezes = {}
 	if slot.freezes != nil {e.freezes = slot.freezes^}
@@ -488,6 +489,8 @@ dispatch :: proc(e: ^Editor, a: Action) {
 	case .Automation:
 		automation_dispatch(e, a)
 	case .Ruler:
+	case .UseTake:
+		use_take(e)
 	case .SplitAudio:
 		split_audio(e)
 	case .ClipMute:
@@ -871,6 +874,7 @@ keyboard :: proc(g: ^Grid, event: s.KeyboardEvent) -> Action {
 	return {}
 }
 select_clip :: proc(e: ^Editor, index: int) {
+	if e.takes.count > 0 && take_member(e, index) < 0 {clear_takes(e)}
 	p := e.current.project
 	g := &e.grid
 	reset_selection(e)
@@ -1011,6 +1015,7 @@ key_event :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	if event.key == s.K_ESCAPE {
 		if e.drag.action.op == .None && !e.menu && automation_key(e, event) {return}
 		if e.drag.action.op == .None && !e.menu && e.roll.menu == .Closed {
+			if take_focus(e) {clear_takes(e); notice(e, ""); return}
 			if e.roll.selection.count >
 			   0 {e.roll.selection = {}} else if e.roll.focused {e.roll.focused = false} else if e.roll.expanded {e.roll.expanded = false; focus_pitch(e)}
 		}
@@ -1027,6 +1032,15 @@ key_event :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	if e.drag.action.op == .Key {return}
 	if automation_key(e, event) {return}
 	if shortcut_key(e, event) {return}
+	if (event.key == s.K_RETURN || event.key == s.K_KP_ENTER) && take_focus(e) {
+		if !event.repeat &&
+		   !e.typing &&
+		   !e.menu &&
+		   event.mod & (s.KMOD_CTRL | s.KMOD_GUI | s.KMOD_ALT | s.KMOD_SHIFT) == {} {
+			dispatch(e, {op = .UseTake})
+		}
+		return
+	}
 	if event.mod & (s.KMOD_CTRL | s.KMOD_GUI | s.KMOD_ALT) == {} && !event.repeat {
 		switch event.key {
 		case s.K_TAB:

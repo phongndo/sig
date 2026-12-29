@@ -10,6 +10,7 @@ import "core:time"
 import s "vendor:sdl3"
 
 Editor :: struct {
+	takes:                                       Take_Group,
 	writes:                                      Editor_Writes,
 	file_target:                                 File_Target,
 	automation:                                  Automation,
@@ -159,6 +160,7 @@ Operation :: enum {
 	RepeatArea,
 	ClipMute,
 	SplitAudio,
+	UseTake,
 	View,
 	Preview,
 	Key,
@@ -205,6 +207,7 @@ Action :: struct {
 	seek:            Seek_Source,
 	audio_edge:      Audio_Edge,
 	grip:            bool,
+	take_header:     bool,
 }
 Drag :: struct {
 	control:                        Controller_Drag,
@@ -487,6 +490,9 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	fill(c, {0, c.h - FOOT, c.w, FOOT}, c.theme.bg)
 	fill(c, {0, c.h - FOOT, c.w, 1}, c.theme.rule)
 	hint := help(a)
+	if a.op == .UseTake || take_focus(e) && (a.op == .None || a.op == .Ruler || a.take_header) {
+		hint = take_hint(e)
+	}
 	if (a.op == .Pan || a.op == .Fader) &&
 	   automation_touch(e, a) {hint = automation_touch_hint(e, a)}
 	if a.op == .Toggle || a.op == .Velocity {hint = step_hint(e, a)}
@@ -496,7 +502,9 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 		   .None {hint = "Z  S  X  D  C  V  G  B • play     Q • next octave     K • exit Keys     Keep take • add a track"}
 	if e.hint_size > 0 &&
 	   (e.error ||
-			   a.op != .MidiChannel &&
+			   a.op != .UseTake &&
+				   !a.take_header &&
+				   a.op != .MidiChannel &&
 				   a.op != .ShowFreeze &&
 				   a.op != .FreezeBypass &&
 				   a.op != .Thaw &&

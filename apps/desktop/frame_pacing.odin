@@ -8,6 +8,7 @@ import s "vendor:sdl3"
 Frame_Pace :: struct {
 	period, shift, deadline: i64,
 	packets:                 [4]u64,
+	precise, gather:         bool,
 }
 
 pace_wait :: proc(p: Frame_Pace, now: i64) -> i32 {
@@ -18,7 +19,7 @@ pace_wait :: proc(p: Frame_Pace, now: i64) -> i32 {
 // takes precedence. A fresh key, button or window event always wakes SDL.
 pace_poll :: proc(event: ^s.Event, pace: Frame_Pace, wait: i32) -> bool {
 	if s.PollEvent(event) {return true}
-	if pace.shift <= 0 || wait <= 1 {return false}
+	if !pace.gather || pace.shift <= 0 || wait <= 1 {return false}
 	left := pace_wait(pace, i64(s.GetTicksNS()))
 	return left > 0 && s.WaitEventTimeout(event, left)
 }
@@ -30,31 +31,43 @@ pace_display :: proc(p: ^Frame_Pace, window: ^s.Window) {
 	if mode != nil && mode.refresh_rate >= 1 {p.period = i64(1e9 / f64(mode.refresh_rate))}
 }
 
-// A single detent, equal-rate trackpad, and a stream slower than the
-// screen need no gathering time. Use a short rolling window so a single
-// burst from the event pump doesn't delay the next input after a pause.
-pace_packet :: proc(p: ^Frame_Pace, timestamp: u64) {
-	// SDL and private AppKit events may have different time origins.
-	if timestamp < p.packets[3] {p.packets = {}}
+// SDL and private AppKit events can have different time origins.
+// Compare gaps only within one stream. Deadlines use SDL's clock.
+pace_packet :: proc(p: ^Frame_Pace, timestamp: u64, precise := false) {
+	if p.precise != precise || timestamp < p.packets[3] {
+		p^ = {
+			period  = p.period,
+			precise = precise,
+		}
+	}
 	p.packets = {p.packets[1], p.packets[2], p.packets[3], timestamp}
 }
 
-pace_dense :: proc(p: Frame_Pace) -> bool {
+// Three intervals below 80% of a period on average indicate that
+// multiple packets may arrive in one frame.
+pace_dense :: proc(p: Frame_Pace) -> bool {return pace_within(p, 12)}
+
+@(private)
+pace_within :: proc(p: Frame_Pace, fifths: i64) -> bool {
 	if p.packets[0] == 0 || p.packets[3] <= p.packets[0] || p.period <= 0 {return false}
-	// Multiply the bounded refresh period instead of a potentially huge gap.
-	return p.packets[3] - p.packets[0] < u64(p.period * 12 + 4) / 5
+	return p.packets[3] - p.packets[0] < u64(p.period * fifths + 4) / 5
 }
 
 pace_present :: proc(p: ^Frame_Pace, start, submit, end: i64) {
 	period := p.period
-	if period <= 0 || end - start > 2 * period || !pace_dense(p^) {
+	p.gather = pace_dense(p^)
+	// When input and display nearly match, the next sample can land
+	// just after the event pump. Trade measured drawable stall for a
+	// short wait for that first sample. Draw as soon as anything arrives.
+	matched := p.precise && pace_within(p^, 18)
+	if period <= 0 || end - start > 2 * period || !p.gather && !matched {
 		p.shift, p.deadline = 0, 0
 		return
 	}
-	// Leave time to render and back off on a late frame. Limit the shift
-	// to a third of a refresh, even when the display slows or sleeps.
+	// Leave time to render and back off on a late frame.
 	stall := end - submit
 	reserve := min(2_000_000, period / 4)
-	p.shift = clamp(p.shift + stall - reserve - max(0, end - start - period), 0, period / 3)
+	limit := period / 3 if p.gather else min(period / 2, 4_500_000)
+	p.shift = clamp(p.shift + stall - reserve - max(0, end - start - period), 0, limit)
 	p.deadline = end + p.shift
 }

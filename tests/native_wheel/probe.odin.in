@@ -58,11 +58,13 @@ native_wheel :: proc(t: ^testing.T) {
 				Wheel_Phase.Contact if u32(ev.type) == c.chrome.precise else Wheel_Phase.Momentum
 			navigation_wheel(c, e, ev.wheel, {}, phase)
 			if n == 0 {testing.expect(t, v.offset == 0 && v.goal == 0)}
-			pace_packet(&p, ev.wheel.timestamp)
+			pace_packet(&p, ev.wheel.timestamp, true)
 			n += 1
 		}
 		testing.expect(t, n == 5 && abs(v.offset - 11.75) < 1e-6 && v.offset == v.goal)
-		testing.expect_value(t, pace_dense(p), hz > 120)
+		pace_present(&p, 0, 500_000, p.period)
+		testing.expect_value(t, p.shift > 0, hz >= 120)
+		testing.expect_value(t, p.gather, hz > 120)
 		span := p.packets[3] - p.packets[0]
 		testing.expect(t, abs(f64(span) - 3e9 / f64(hz)) < 2)
 		fmt.printfln(

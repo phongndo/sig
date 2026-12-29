@@ -77,7 +77,10 @@ measure_metal :: proc(t: ^testing.T) {
 	event := s.RegisterEvents(1)
 	if !testing.expect(t, event != 0) {return}
 	for continuous in ([2]bool{false, true}) {
-		for rate in ([3]int{60, 120, 240}) {
+		// Sweep through every phase of a display cycle in one second.
+		refresh := int(mode.refresh_rate + 0.5)
+		for rate, i in ([5]int{60, 120, 240, refresh - 1, refresh + 1}) {
+			if i >= 3 && (!continuous || rate <= 5 || rate > 480) {continue}
 			for paced in ([2]bool{false, true}) {
 				benchmark_scroll_stream(
 					t,
@@ -91,6 +94,18 @@ measure_metal :: proc(t: ^testing.T) {
 				)
 			}
 		}
+	}
+}
+
+// Keep the playhead, meters and DSP running without opening a device.
+@(private = "file")
+scroll_playback :: proc(rt: ^Playback) {
+	out: [128][2]f32
+	start := i64(s.GetTicksNS())
+	for i := 1; transport_running(rt); i += 1 {
+		process(rt, out[:])
+		due := start + i64(i * len(out)) * 1_000_000_000 / RATE
+		if wait := due - i64(s.GetTicksNS()); wait > 0 {s.DelayNS(u64(wait))}
 	}
 }
 
@@ -133,6 +148,19 @@ benchmark_scroll_stream :: proc(
 	c.wheel = {}
 	palette_open(&e.palette)
 	list := palette_layout(c, len(command_items(e))).list
+	player: ^thread.Thread
+	if continuous {
+		transport_play(&e.rt)
+		player = thread.create_and_start_with_poly_data(&e.rt, scroll_playback)
+	}
+	defer {
+		if player != nil {
+			testing.expect(t, transport_position(&e.rt) > 0)
+			transport_stop(&e.rt)
+			thread.join(player)
+			thread.destroy(player)
+		}
+	}
 	for _ in 0 ..< 12 {draw(c, e); s.RenderPresent(c.renderer)}
 	source := Scroll_Source{event, rate, list.x + 20, list.y + 12}
 	worker := thread.create_and_start_with_poly_data(&source, scroll_source)
@@ -142,22 +170,26 @@ benchmark_scroll_stream :: proc(
 	pace: Frame_Pace
 	first := i64(s.GetTicksNS())
 	last, recent := first, first
-	frames, packets, repeats, paced_frames := 0, 0, 0, 0
+	frames, packets, repeats, budgeted := 0, 0, 0, 0
+	updates, bundled := 0, 0
 	warm :: 10
 	for frames < len(age) && packets < rate * 2 && i64(s.GetTicksNS()) - first < 5_000_000_000 {
 		free_all(context.temp_allocator)
 		start := i64(s.GetTicksNS())
 		ev: s.Event
-		wait := pace_wait(pace, start) if continuous else i32(16)
+		budget := pace_wait(pace, start)
+		if budget > 0 && (continuous || pace.gather) {budgeted += 1}
+		wait := budget if continuous else i32(16)
 		ok := s.WaitEventTimeout(&ev, wait)
 		if !ok && !continuous {pace = {}; continue}
 		scrolling := false
+		before := packets
 		for count := 0; ok; count += 1 {
 			scrolling = u32(ev.type) == event
 			if scrolling {
 				packets += 1
 				recent = i64(ev.wheel.timestamp)
-				if paced {pace_packet(&pace, ev.wheel.timestamp)}
+				if paced {pace_packet(&pace, ev.wheel.timestamp, true)}
 				navigation_wheel(c, e, ev.wheel, {}, .Contact)
 			} else {pace = {}}
 			if count == 127 {break}
@@ -171,9 +203,16 @@ benchmark_scroll_stream :: proc(
 		end := i64(s.GetTicksNS())
 		if paced &&
 		   scrolling {pace.period = period; pace_present(&pace, start, ready, end)} else {pace = {}}
-		if pace.shift > 0 {paced_frames += 1}
-		if frames >= warm && !scrolling {repeats += 1}
-		age[frames], interval[frames], submit[frames] = end - recent, end - last, end - begin
+		if frames >= warm {
+			if packets == before {
+				repeats += 1
+			} else {
+				bundled += packets - before - 1
+				age[updates] = end - recent
+				updates += 1
+			}
+		}
+		interval[frames], submit[frames] = end - last, end - begin
 		last = end
 		frames += 1
 	}
@@ -182,16 +221,17 @@ benchmark_scroll_stream :: proc(
 		frames > warm && packets == rate * 2 && abs(e.palette.viewport.offset - 100) < 0.01,
 	) {return}
 	fmt.printfln(
-		"continuous=%v paced=%v %dHz %d packets %d repeats %d shifted %.2f fps",
+		"continuous=%v paced=%v %dHz %d packets %d repeats %d bundled %d budgeted %.2f fps",
 		continuous,
 		paced,
 		rate,
 		packets,
 		repeats,
-		paced_frames,
+		bundled,
+		budgeted,
 		f64(frames) * 1e9 / f64(last - first),
 	)
 	percentiles("frame", interval[warm:frames])
 	percentiles("draw+submit", submit[warm:frames])
-	percentiles("latest packet to submit", age[warm:frames])
+	percentiles("latest fresh packet to submit", age[:updates])
 }

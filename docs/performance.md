@@ -451,17 +451,40 @@ On macOS with an attached display, run `just bench-metal`. It creates a
 hidden 1440 × 900 Metal editor at 2×, enables synchronization on that
 window's layer, opens the command palette and posts two seconds of
 timestamped private SDL events per trial. Each trial checks packet count
-and final offset after a reversal. We measure from the most recent packet
-to return from presentation on the CPU, excluding ten warm-up frames.
-This does not measure the digitizer, AppKit delivery or screen scanout.
+and final offset after a reversal. Continuous trials run playback into a
+local 128-frame buffer and include rates one packet/s above and below the
+reported refresh rate to vary the phase between input and redraw.
+
+After ten warm-up frames, measure the newest fresh packet to return from
+presentation on the CPU. Count frames without new input separately as
+repeats and extra packets in a frame as bundled. At 60 packets/s and 120
+fps, roughly half the frames should repeat. At equal rates, repeated
+frames followed by bundled updates indicate uneven motion. The benchmark
+excludes the digitizer, AppKit delivery and screen scanout.
 
 During fast input the editor can spend part of the previous drawable
 stall gathering events before drawing. It requires four packets spanning
 less than 2.4 refresh periods and caps the shift at one third of a period.
-A key, click, resize, pending write or gap interrupts the wait.
-At 60 and 120 packets/s on this Mac's 120 Hz display, neither trial
-shifted a frame. At 240 packets/s the two paired runs gave the following
-results with and without continuous redraw. Units are milliseconds.
+A key, click, resize, pending write or gap interrupts or shortens the wait.
+With precise input near the display rate (four packets spanning 2.4 to
+under 3.6 refresh periods), continuous redraw can instead wait for the
+first event, up to half a period or 4.5 ms, whichever is shorter. There
+is no further wait once an event arrives. Idle windows retain their
+event-driven behavior. The benchmark counts frames with a usable wait
+budget, even if an event is already queued.
+
+Three playback trials at 120 packets/s on this Mac's 120 Hz display showed
+fewer repeated frames. Read each pair as baseline / paced.
+
+| Trial | Repeats | Extra packets | Fresh packet p95 (ms) | fps |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 34 / 0 | 34 / 1 | 17.05 / 15.79 | 120.04 / 119.97 |
+| 2 | 24 / 0 | 25 / 0 | 16.96 / 15.59 | 119.91 / 120.03 |
+| 3 | 31 / 0 | 32 / 1 | 16.90 / 15.93 | 119.94 / 119.96 |
+
+The original 240 packets/s trials on this Mac's 120 Hz display measured
+fast input before adding playback and separate repeat counts. Units are
+milliseconds.
 
 | Redraw | Run | Baseline median / p95 | Paced median / p95 | Baseline / paced fps |
 | --- | ---: | ---: | ---: | ---: |

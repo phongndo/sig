@@ -227,7 +227,9 @@ run :: proc(
 				}
 			}
 			// A click, key, resize or display change ends any scroll wait.
-			if !scrolling {pace = {}} else if metal {pace_packet(&pace, event.wheel.timestamp)}
+			if !scrolling {pace = {}} else if metal {
+				pace_packet(&pace, event.wheel.timestamp, event.type != .MOUSE_WHEEL)
+			}
 			#partial switch event.type {
 			case .QUIT, .WINDOW_CLOSE_REQUESTED:
 				return 0

@@ -33,28 +33,26 @@ jobs:
     if: inputs.asset_id != '' && github.ref == 'refs/heads/main'
     permissions:
       contents: write
-    runs-on: ubuntu-24.04
+    runs-on: windows-2025
     timeout-minutes: 5
     steps:
       - name: Fetch candidate from this repository
-        shell: bash
+        shell: pwsh
         env:
           ASSET_ID: ${{ inputs.asset_id }}
           FILES_ID: ${{ inputs.files_asset_id }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          mkdir candidate
-          fetch_asset() {
-            [[ "$1" =~ ^[1-9][0-9]{0,18}$ ]] || exit 1
-            curl --fail --silent --show-error --location --proto '=https' \
-              --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/octet-stream' \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/assets/$1" --output "$2"
+          $ErrorActionPreference = 'Stop'
+          New-Item candidate -ItemType Directory | Out-Null
+          function Get-Asset([string]$AssetId, [string]$OutFile) {
+            if ($AssetId -cnotmatch '\A[1-9][0-9]{0,18}\z') { throw 'Invalid asset ID' }
+            $url = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/assets/$AssetId"
+            $headers = @{Authorization="Bearer $env:GH_TOKEN"; Accept='application/octet-stream'}
+            Invoke-WebRequest -Uri $url -Headers $headers -OutFile $OutFile -TimeoutSec 40 -MaximumRetryCount 2
           }
-          fetch_asset "$ASSET_ID" candidate/archive.zip
-          if [[ -n "$FILES_ID" ]]; then
-            fetch_asset "$FILES_ID" candidate/files.exe
-          fi
+          Get-Asset $env:ASSET_ID candidate/archive.zip
+          if ($env:FILES_ID) { Get-Asset $env:FILES_ID candidate/files.exe }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-candidate

@@ -12,7 +12,9 @@ a device. Protect the real-time path and measure release builds.
   [project format](project-format.md) has finite resource limits.
 - [Desktop](desktop.md) resumes a recent song or opens a blank Sketchpad.
   Play electric keys on a typing keyboard or MIDI controller, draw the
-  first note, or import one MIDI part into its own track. Scroll the
+  first note, or import one MIDI part into its own track. Edit the pedal,
+  pitch wheel, modulation and channel pressure [in the piano roll](desktop.md#velocity-and-midi-controllers).
+  Arranged Keys plays sustain and pitch bend. Scroll the
   arrangement, piano roll, mixer strips and sends with a trackpad.
   A step sequencer, sample library and configurable shortcuts share
   the same workspace.
@@ -29,7 +31,9 @@ a device. Protect the real-time path and measure release builds.
   can render in separate processes. One CLAP or VST3 instrument can play
   through a mixer track, respond to [wheel and pressure changes](midi-expression.md),
   [record audio and MIDI](plugins.md#record-an-instrument),
-  save a project preset and freeze a clip into the project.
+  save a project preset and freeze a clip into the project. [Song mode](plugins.md#listen-to-a-midi-lane-in-the-song)
+  rehearses one MIDI sound on a track against its backing. Print the
+  instrument stem, place it on the timeline or render a full mix.
   [Listen through a CLAP or VST3 effect](track-print.md), adjust it
   during a pass, compare with aligned bypass and print a channel or mix.
   Open supported native editors in separate processes. Project presets

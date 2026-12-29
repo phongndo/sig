@@ -10,8 +10,12 @@ a device. Protect the real-time path and measure release builds.
   checks, preview renders, [loudness](loudness.md), paged history,
   musical diffs and undo. The CLI can [watch saved revisions](commands.md). The portable
   [project format](project-format.md) has finite resource limits.
-- [Desktop](desktop.md) has arrangement clips, steps, a piano roll, MIDI
-  input, capture, library, keyboard shortcuts and configurable workspaces.
+- [Desktop](desktop.md) resumes a recent song or opens a blank Sketchpad.
+  Play electric keys on a typing keyboard or MIDI controller, draw the
+  first note, or import one MIDI part into its own track. Scroll the
+  arrangement, piano roll, mixer strips and sends with a trackpad.
+  A step sequencer, sample library and configurable shortcuts share
+  the same workspace.
   [Lua](configuration.md) composes native panels. Live transport uses local
   IPC. Headless writers commit to disk under a project lock.
 - [Record](inputs.md) mono or stereo to disk, import [audio tracks](linear.md),

@@ -2,7 +2,7 @@
 
 ## Use the portable release
 
-Download `Sig-0.7.0-windows-x64.zip` for Windows 10 or 11 x64. Choose
+Download `Sig-0.8.0-windows-x64.zip` for Windows 10 or 11 x64. Choose
 **Extract All** in File Explorer, open the extracted folder and double-click
 **sig-editor.exe**. Keep the entire folder together. The editor starts
 without a console. Windows may warn about an unsigned publisher. Verify
@@ -23,7 +23,7 @@ editor to render the app icons. Then use the Windows shell for the release.
 ```sh
 just editor
 nix develop .#windows -c python3 tools/release_windows.py
-nix develop .#windows -c python3 tests/windows_release.py build/windows-release/Sig-0.7.0-windows-x64.zip
+nix develop .#windows -c python3 tests/windows_release.py build/windows-release/Sig-0.8.0-windows-x64.zip
 ```
 
 The release script reads the API version and writes a ZIP and SHA-256 file
@@ -37,8 +37,8 @@ third-party notices, font license and runtime credits.
 To test the actual ZIP on Windows with Python 3.10 or newer, run
 
 ```bat
-py -3 tools\release_windows.py --verify build\windows-release\Sig-0.7.0-windows-x64.zip
-py -3 tests\windows_desktop.py build\windows-release\Sig-0.7.0-windows-x64.zip
+py -3 tools\release_windows.py --verify build\windows-release\Sig-0.8.0-windows-x64.zip
+py -3 tests\windows_desktop.py build\windows-release\Sig-0.8.0-windows-x64.zip
 ```
 
 The first test extracts to a Unicode temporary path, confirms the version and
@@ -51,14 +51,15 @@ below. The download for musicians leaves these test binaries out.
 The second test starts the visible editor with no arguments, a temporary
 profile and audio output set to `@offline`. The native pass opens a blank
 Sketchpad, creates electric keys from the menu and checks Open recent.
-It then launches the demo. The remaining checks cover the named pipe, project writer lock, CLI edits, MCP history, native Undo and
+It then launches the demo. The remaining checks cover the named pipe,
+project writer lock, CLI edits, MCP history, native Undo and
 Redo, palette scrolling, keyboard navigation, a fader automation edit and
 recall from a separately saved template. The Wine version runs with
 `xvfb-run -a python3 tests/windows_desktop.py ZIP --wine wine` and skips the
 native Python checks for the directory lock, window and menus.
 
 The manual **Windows release smoke test** workflow downloads this repository's
-public asset for the specified release or prerelease tag (such as `v0.7.0`).
+public asset for the specified release or prerelease tag (such as `v0.8.0`).
 For an unpublished candidate provide the ZIP's asset ID as well. Provide
 the expected SHA-256 separately in either case. The workflow verifies the
 digest before extraction. Only the separate staging job has the access

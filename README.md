@@ -116,12 +116,11 @@ that rebuilds on source changes.
 
 ## Scope
 
-The development build supports [gain and pan automation](docs/commands.md#automate-a-fader)
-and one
-[time signature](docs/desktop.md#time-signature) per project and writes
-[format 11](docs/project-format.md). Keep a copy for the 0.4 preview,
-which reads up to format 10. Audio
-takes have a [ten-minute limit and memory budget](docs/recording-capacity.md).
+The 0.5 preview supports [gain and pan automation](docs/automation-editor.md)
+and one [time signature](docs/desktop.md#time-signature) per project.
+Saving writes [format 12](docs/project-format.md). Keep an original copy
+if you need to return to 0.4, which reads through format 10. Audio takes
+have a [ten-minute limit and memory budget](docs/recording-capacity.md).
 Input timing still depends on device latency. Live third-party effects and
 automatic plug-in recall remain open work. See the [verification matrix](docs/development.md#verification-matrix)
 for what has run on each platform.

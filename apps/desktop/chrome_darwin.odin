@@ -114,11 +114,13 @@ title_pointer :: proc "c" (event: ^Pointer_Event, c: ^Canvas) -> ^Pointer_Event 
 			NS_PHASE_MAY_BEGIN :: 1 << 5
 			phase := intrinsics.objc_send(uint, event, "phase")
 			switch phase {
-			case NS_PHASE_BEGAN:
+			case NS_PHASE_MAY_BEGIN, NS_PHASE_BEGAN:
+				// Resting fingers can stop a glide without ever scrolling.
+				// An actual begin will anchor again at its own position.
 				ev.wheel.integer_y = SCROLL_BEGAN
 			case NS_PHASE_CANCELLED:
 				ev.wheel.integer_y = SCROLL_CANCELLED
-			case 0, NS_PHASE_MAY_BEGIN:
+			case 0:
 			case:
 				ev.wheel.integer_y = SCROLL_CHANGED
 			}

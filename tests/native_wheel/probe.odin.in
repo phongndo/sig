@@ -75,4 +75,35 @@ native_wheel :: proc(t: ^testing.T) {
 			v.offset,
 		)
 	}
+
+	// Resting fingers during a glide can lead to cancellation without
+	// any wheel movement. No pending momentum should reach the list.
+	v := &e.palette.viewport
+	items: [64]Palette_Item
+	for &item in items {item = {title = "Select", enabled = true}}
+	palette_draw(c, &e.palette, items[:], nil)
+	for id, i in ([7]u32{0, 1, 2, 3, 5, 6, 4}) {
+		dy := -3.0 if 1 <= id && id <= 4 else 0.0
+		if !testing.expect(
+			t,
+			sig_wheel_packet(c.chrome.native, 10001 + f64(i) / 120, dy, id),
+		) {return}
+		for s.PollEvent(&ev) {
+			if u32(ev.type) == c.chrome.precise {
+				navigation_wheel(c, e, ev.wheel, {}, .Contact)
+			} else if u32(ev.type) == c.chrome.precise + 1 {
+				navigation_wheel(c, e, ev.wheel, {}, .Momentum)
+			}
+		}
+		if i == 2 {
+			palette_draw(c, &e.palette, items[:], nil)
+			e.palette.selected = 2
+		}
+		if i == 3 {testing.expect(t, v.offset > v.painted)}
+		if i >= 4 {
+			testing.expect_value(t, v.offset, v.painted)
+			palette_draw(c, &e.palette, items[:], nil)
+			testing.expect_value(t, e.palette.selected, 2)
+		}
+	}
 }

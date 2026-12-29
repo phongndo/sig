@@ -32,7 +32,11 @@ bool sig_wheel_packet(NSWindow *window, double stamp, double dy, unsigned int in
         event->contact = index == 0 ? NSEventPhaseBegan : NSEventPhaseChanged;
         if (index == 2) event->contact = NSEventPhaseEnded;
         event->momentum = NSEventPhaseNone;
-        if (index >= 3) {
+        if (index == 5) {
+            event->contact = NSEventPhaseMayBegin;
+        } else if (index == 6) {
+            event->contact = NSEventPhaseCancelled;
+        } else if (index >= 3) {
             event->contact = NSEventPhaseNone;
             event->momentum = index == 3 ? NSEventPhaseBegan : NSEventPhaseEnded;
         }

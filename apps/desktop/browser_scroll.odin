@@ -50,6 +50,8 @@ rows_reveal :: proc(r: List_Rows, target: int) {
 	top := target * r.step
 	y := clamp(r.v.painted, f64(top + r.step - max(r.step, r.view.h)), f64(top))
 	scroll_direct(r.v, y, rows_limit(r))
+	// A held thumb no longer owns the list after keyboard navigation.
+	r.v.dragging = false
 	r.v.painted, r.v.precise_until = r.v.offset, 0
 	r.first^ = rows_first(r)
 }

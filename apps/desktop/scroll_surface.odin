@@ -21,6 +21,14 @@ Wheel_Gesture :: struct {
 	last:     u64, // time of last unphased sample, zero for phased contact
 }
 
+// Input is batched. A pointer sample preceding a key in this batch is
+// already stale when we paint the keyboard selection. New movement after
+// the key must still hover normally, even in the same frame.
+wheel_keyboard :: proc(c: ^Canvas, p: ^Palette) {
+	c.wheel = {}
+	if p.active {p.last_mx, p.last_my = c.mx, c.my}
+}
+
 wheel_begin :: proc(
 	c: ^Canvas,
 	ev: s.MouseWheelEvent,

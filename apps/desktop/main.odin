@@ -270,9 +270,10 @@ run :: proc(
 				_ = monitor_key(&e, event.key.key, 0, false)
 				end_typing_note(&e, event.key.key)
 			case .KEY_DOWN:
-				c.wheel = {}
+				wheel_keyboard(&c, &e.palette)
 				key_event(&e, event.key)
 			case .TEXT_INPUT:
+				wheel_keyboard(&c, &e.palette)
 				if e.starter.active {starter_text(&e.starter, string(event.text.text))} else if e.settings.active {settings_text(&e, string(event.text.text))} else if e.plugin.active {plugin_text(&e, string(event.text.text))} else if e.space.colors.active {color_text(&e.space.colors, string(event.text.text))} else if e.space.naming {workspace_name(&e.space, string(event.text.text))} else if e.browser.searching {browser_text(&e, string(event.text.text))} else if e.palette.active {if !e.palette.binding {palette_input(&e.palette, string(event.text.text))}} else if e.rename.active {rename_input(&e.rename, string(event.text.text))}
 			case .DROP_BEGIN, .DROP_COMPLETE, .WINDOW_MOUSE_LEAVE:
 				e.file_target = {}

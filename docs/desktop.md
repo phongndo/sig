@@ -113,9 +113,11 @@ The command palette follows precise trackpad motion. On macOS, Sig enables
 [native momentum](https://wiki.libsdl.org/SDL3/SDL_HINT_MAC_SCROLL_MOMENTUM)
 before video startup. Your gesture and its momentum stay in the original
 panel. A fresh contact holds a moving list at its last displayed
-position. Any movement on that first touch counts immediately, even
-when old momentum was queued for the same frame. A key, click or pinch cancels the
-glide. A click on a moving command uses its last displayed position.
+position, even if you rest two fingers and lift them without swiping.
+Any movement on that first touch counts immediately. A key, click or
+pinch cancels the glide. A click on a moving command uses its last
+displayed position. If you switch to the keyboard, an earlier pointer
+event cannot override an arrow key or a new search in the same frame.
 Precise scrolling over BPM leaves the
 tempo alone. Drag the BPM number to change it. In a list, each mouse wheel
 detent moves one row and carries forward the velocity from the previous

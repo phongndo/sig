@@ -23,6 +23,8 @@ Plugin_Cmd :: enum {
 	Number,
 	Default,
 	Input,
+	Track,
+	Print,
 	Key,
 	Duration,
 	Live,
@@ -167,7 +169,7 @@ plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	}
 	list := &b.params if b.controls else &b.files
 	switch event.key {
-	case s.K_1, s.K_2, s.K_3, s.K_4:
+	case s.K_1, s.K_2, s.K_3, s.K_4, s.K_5:
 		if mod && !event.repeat {plugin_input(b, Plugin_Input(int(event.key) - int(s.K_1)))}
 	case s.K_TAB:
 		plugin_move(e, !b.controls, 0)
@@ -185,6 +187,10 @@ plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	case s.K_LEFT, s.K_RIGHT:
 		dir := -1 if event.key == s.K_LEFT else 1
 		if !plugin_ready(b) {return}
+		if b.input == .Track && !mod && event.mod & s.KMOD_ALT != {} {
+			plugin_cycle_track(e, dir)
+			return
+		}
 		if mod {
 			if !event.repeat {plugin_class(e, dir)}
 			return
@@ -198,7 +204,7 @@ plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	case s.K_RETURN, s.K_KP_ENTER:
 		if event.repeat {return}
 		if mod && plugin_ready(b) {
-			plugin_render(e, .Add)
+			plugin_render(e, .Print if fine && b.input == .Track else .Add)
 		} else if b.controls {
 			plugin_select(b, true, list.row)
 			plugin_number(e)
@@ -343,6 +349,10 @@ plugin_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool) {
 		plugin_choose_state(e, .PluginSave if cmd == .SaveState else .PluginLoad)
 	case .Input:
 		plugin_input(b, Plugin_Input(a.delta))
+	case .Track:
+		plugin_cycle_track(e, a.delta)
+	case .Print:
+		plugin_render(e, .Print)
 	case .Key:
 		b.key = clamp(b.key + a.delta, 0, 127)
 	case .Duration:

@@ -32,6 +32,7 @@ Plugin_Input :: enum {
 	Note,
 	Lane,
 	Pattern,
+	Track,
 }
 
 Plugin_Browser :: struct {
@@ -52,6 +53,8 @@ Plugin_Browser :: struct {
 	source_len:                 int,
 	clip:                       [64]byte,
 	clip_len, revision:         int,
+	track:                      Mixer_Id,
+	track_count:                int,
 	inode:                      u128,
 	modified:                   time.Time,
 	input:                      Plugin_Input,
@@ -122,6 +125,11 @@ plugin_launch :: proc(e: ^Editor, job: ^Plugin_Job) {
 	// instance borrow it across a job, including a change of class or state.
 	monitor_stop(e)
 	b := &e.plugin
+	if job.track != "" {
+		// Pin the document bytes until the worker checks both ends of the render.
+		job.base = e.current
+		sync.atomic_add(&job.base.borrows, 1)
+	}
 	b.status = {}
 	b.dragging = false
 	b.worker = thread.create_and_start_with_poly_data(job, plugin_worker)
@@ -156,6 +164,9 @@ plugin_open :: proc(e: ^Editor) {
 	}
 	if e.current != nil {
 		b.revision, b.inode, b.modified = e.current.revision, e.inode, e.modified
+		b.track_count = len(e.current.project.tracks)
+		b.track = mix_id(mix_channel(e).id)
+		if e.space.focus == .Mixer && b.track_count > 0 {b.input = .Track}
 		if e.grid.clip != nil {b.clip_len = copy(b.clip[:], e.grid.clip.id)}
 	}
 	if e.current != nil && e.grid.row >= 0 && e.grid.row < len(e.current.project.samples) {
@@ -233,6 +244,8 @@ plugin_input_available :: proc(b: ^Plugin_Browser, input: Plugin_Input) -> bool 
 		return r.has_note_input && b.clip_len > 0 && b.source_len > 0
 	case .Pattern:
 		return r.has_note_input && b.clip_len > 0
+	case .Track:
+		return r.has_audio_input && b.track_count > 0
 	}
 	return false
 }
@@ -358,6 +371,10 @@ plugin_render :: proc(e: ^Editor, task: Plugin_Task) {
 		notice(&b.status, "Project changed. Reopen Plug-ins to use the new revision.", true)
 		return
 	}
+	if task == .Print && b.input != .Track {return}
+	if b.input == .Track {
+		if why := plugin_track_problem(e, task); why != "" {notice(&b.status, why, true); return}
+	}
 	if !plugin_input_available(b, b.input) ||
 	   ((b.input == .Sample || b.input == .Lane) && source < 0) {
 		notice(&b.status, "Select a project sound before opening this effect", true)
@@ -370,6 +387,11 @@ plugin_render :: proc(e: ^Editor, task: Plugin_Task) {
 		job.root = strings.clone(e.root)
 		job.revision = e.current.revision
 		switch b.input {
+		case .Track:
+			job.track = strings.clone(listen_id(&b.track))
+			job.inode, job.modified = b.inode, b.modified
+			track := e.current.project.tracks[model.index(e.current.project.tracks, job.track)]
+			job.filename = plugin_filename(track.name, r.name)
 		case .Lane, .Pattern:
 			job.clip = strings.clone(string(b.clip[:b.clip_len]))
 			if b.input == .Lane {job.lane = strings.clone(e.current.project.samples[source].id)}
@@ -398,13 +420,22 @@ plugin_render :: proc(e: ^Editor, task: Plugin_Task) {
 	// Reuse the exact auditioned take, including any randomized synthesis.
 	if prior := b.staged;
 	   prior != nil &&
-	   task == .Add &&
+	   (task == .Add || task == .Print) &&
 	   prior.root == job.root &&
 	   prior.revision == job.revision &&
+	   prior.track == job.track &&
 	   prior.path == job.path &&
 	   prior.id == job.id &&
 	   prior.settings == job.settings &&
 	   string(prior.score) == string(job.score) {
+		if task == .Print {
+			// The preview owns this private directory. It outlives the worker
+			// even when the user closes the browser while printing.
+			job.output = prior.output
+			job.reply = prior.reply
+			plugin_launch(e, job)
+			return
+		}
 		plugin_release(job)
 		monitor_stop(e)
 		if plugin_commit(e, prior) {plugin_close(e)}
@@ -460,6 +491,9 @@ plugin_poll :: proc(e: ^Editor) -> bool {
 	b := &e.plugin
 	if b.worker == nil {return false}
 	if !thread.is_done(b.worker) {
+		if b.job.track != "" && (!plugin_current(e) || e.root != b.job.root) {
+			sync.atomic_store(&b.job.cancel, true)
+		}
 		if b.job.task == .Window {
 			next := sync.atomic_load(&b.job.window_status)
 			if next != b.window_status {b.window_status = next; return true}
@@ -470,7 +504,13 @@ plugin_poll :: proc(e: ^Editor) -> bool {
 	thread.destroy(b.worker)
 	job := b.job
 	b.job, b.worker = nil, nil
-	if job.err != "" || (sync.atomic_load(&job.cancel) && job.task != .Save) {
+	plugin_drop_base(job)
+	if job.track != "" && job.saved == "" && (!plugin_current(e) || e.root != job.root) {
+		notice(&b.status, "Project changed during rendering. Reopen Plug-ins.", true)
+		plugin_release(job)
+		return true
+	}
+	if job.err != "" || (sync.atomic_load(&job.cancel) && job.task != .Save && job.saved == "") {
 		if !sync.atomic_load(
 			&job.cancel,
 		) {notice(&b.status, job.err, true)} else if job.task == .Window {
@@ -511,9 +551,14 @@ plugin_poll :: proc(e: ^Editor) -> bool {
 		plugin_unstage(b)
 		plugin_release(b.page)
 		b.page = job
-		if len(job.state) == 0 || !plugin_input_available(b, b.input) {
-			b.input =
-				.Sample if job.reply.has_audio_input && b.source_len > 0 || !job.reply.has_note_input else .Note
+		if (len(job.state) == 0 && b.input != .Track) || !plugin_input_available(b, b.input) {
+			b.input = .Sample
+			if !plugin_input_available(b, .Sample) {
+				if plugin_input_available(
+					b,
+					.Note,
+				) {b.input = .Note} else if plugin_input_available(b, .Track) {b.input = .Track}
+			}
 		}
 		alloc := vm.arena_allocator(&job.arena)
 		n := len(job.reply.parameters)
@@ -536,6 +581,13 @@ plugin_poll :: proc(e: ^Editor) -> bool {
 			"Saved plug-in state" if job.reply.state_kind == "native" else "Saved writable parameters only",
 		)
 		plugin_release(job)
+	case .Print:
+		if n := job.reply.clipped_frames; n > 0 {
+			notice(&b.status, fmt.tprintf("%d clipped  ·  %s", n, job.saved), true)
+		} else {
+			notice(&b.status, fmt.tprintf("Printed %s", job.saved))
+		}
+		plugin_release(job)
 	case .Preview, .Add:
 		defer if b.staged != job {plugin_release(job)}
 		if !plugin_current(e) || job.revision != e.current.revision || e.root != job.root {
@@ -551,7 +603,7 @@ plugin_poll :: proc(e: ^Editor) -> bool {
 			slot.plan, slot.arena = job.preview.plan, job.preview.arena
 			job.preview = {}
 			publish_preview(&e.rt, slot)
-			if job.clip != "" {b.staged = job}
+			if job.clip != "" || job.track != "" {b.staged = job}
 			if job.reply.clipped_frames > 0 {
 				notice(
 					&b.status,

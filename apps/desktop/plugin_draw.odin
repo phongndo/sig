@@ -48,7 +48,7 @@ plugin_list_draw :: proc(c: ^Canvas, b: ^Plugin_Browser, a: ^Action, panel: Box)
 		if hot || selected {fill(c, box, c.theme.focus if selected else c.theme.hover)}
 		if selected {fill(c, {box.x, box.y, 2, box.h}, c.theme.accent)}
 		if hot {a^ = plugin_action(.Select, index)}
-		label(
+		fitted_label(
 			c,
 			{x + 16, box.y, 193, box.h},
 			item.name,
@@ -137,13 +137,13 @@ plugin_param_draw :: proc(c: ^Canvas, b: ^Plugin_Browser, a: ^Action, panel: Box
 	x, y := panel.x + PLUGIN_SPLIT, panel.y
 	r := &b.page.reply
 	list := &b.params
-	label(c, {x + 17, y + 48, 338, 24}, r.name, c.theme.fg, .Title)
+	fitted_label(c, {x + 17, y + 48, 330, 24}, r.name, c.theme.fg, .Title)
 	if len(b.page.state) > 0 {
 		path := b.page.state_path
 		name := path[strings.last_index_any(path, "/\\") + 1:]
 		if b.page.preset.id != "" {name = b.page.preset.name}
 		kind := "State" if r.state_kind == "native" else "Parameters"
-		label(
+		fitted_label(
 			c,
 			{x + 17, y + 69, 330, 18},
 			fmt.tprintf("%s  ·  %s", kind, name),
@@ -213,7 +213,13 @@ plugin_param_draw :: proc(c: ^Canvas, b: ^Plugin_Browser, a: ^Action, panel: Box
 		changed := b.values[i] != p.value
 		col := c.theme.accent if changed else c.theme.dim
 		if !p.writable {col = c.theme.soft}
-		label(c, {x + 17, box.y, 196, box.h}, p.name, c.theme.fg if selected else col)
+		fitted_label(
+			c,
+			{x + 17, box.y, 196, box.h},
+			p.name,
+			c.theme.fg if selected else col,
+			.Body,
+		)
 		f := 0.0
 		if p.max > p.min {f = clamp((b.values[i] - p.min) / (p.max - p.min), 0, 1)}
 		w := int(math.round(f * f64(track.w - 1)))
@@ -248,6 +254,8 @@ plugin_param_draw :: proc(c: ^Canvas, b: ^Plugin_Browser, a: ^Action, panel: Box
 			c.theme.warn if b.status.error else c.theme.dim,
 			.Caption,
 		)
+	} else if b.input == .Track && b.staged != nil {
+		plugin_track_stats(c, x, y, &b.staged.reply)
 	} else if i := plugin_index(list); i >= 0 {
 		p := &r.parameters[i]
 		info := fmt.tprintf(
@@ -278,6 +286,9 @@ plugin_output_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box) {
 			"Project changed. Reopen Plug-ins to use the new revision.",
 			c.theme.warn,
 		)
+	} else if b.input == .Track {
+		plugin_track_draw(c, e, a, panel)
+		return
 	} else if freeze && usable {
 		icon(c, {x + 13, y + 445, 26, 28}, .Piano, c.theme.accent)
 		clip := string(b.clip[:b.clip_len])
@@ -418,15 +429,14 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 	if opened {
 		draw_presets(c, e, a, panel)
 	} else {
-		if ready && b.page.reply.has_note_input {
+		if ready && (b.page.reply.has_note_input || b.page.reply.has_audio_input) {
 			xx := x + PLUGIN_SPLIT + 16
-			label(c, {xx, y, 64, 42}, "Render", c.theme.soft, .Caption)
-			xx += 64
-			for name, i in ([4]string{"Sample", "Note", "Lane", "Pattern"}) {
+			label(c, {xx, y, 58, 42}, "Render", c.theme.soft, .Caption)
+			xx += 58
+			for name, i in ([5]string{"Sample", "Note", "Lane", "Pattern", "Track"}) {
 				mode := Plugin_Input(i)
-				if mode == .Sample && !b.page.reply.has_audio_input {continue}
-				rect := Box{xx, y + 7, 79, 28}
-				allowed := plugin_input_available(b, mode)
+				rect := Box{xx, y + 7, 65, 28}
+				allowed := plugin_input_available(b, mode) && plugin_current(e)
 				hot := allowed && over(c, rect)
 				selected := mode == b.input
 				if hot || selected {fill(c, rect, c.theme.focus if selected else c.theme.hover)}
@@ -482,6 +492,7 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		if b.job.task == .Scan {msg = "Finding plug-ins…"}
 		if b.job.task == .Inspect {msg = "Opening plug-in…"}
 		if b.job.task == .Save {msg = "Saving state…"}
+		if b.job.task == .Print {msg = "Printing post-fader WAV…"}
 		cancel := "Cancel"
 		if b.job.task == .Window {
 			fill(c, {x + 1, y + 483, 858, 62}, c.theme.strip)
@@ -512,7 +523,7 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 	} else if ready && b.page.reply.has_note_input {
 		plugin_live_draw(c, e, a, panel, live)
 	} else if b.status.hint_size > 0 {
-		label(
+		fitted_label(
 			c,
 			{x + 16, y + 492, 558, 43},
 			string(b.status.hint[:b.status.hint_size]),
@@ -522,6 +533,27 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 	} else {
 		hint := "↑ ↓   Select     ·     Enter   Open     ·     Esc   Close"
 		if ready {hint = "Tab   Focus     ·     ← →   Adjust     ·     Enter   Value     ·     Right-click   Reset"}
+		if ready && plugin_input_available(b, .Track) && plugin_current(e) {
+			hint =
+				"Tab   Focus    ·    ← →   Adjust    ·    Enter   Value    ·    " +
+				PRIMARY +
+				"5   Track"
+			if b.input == .Track {
+				hint = "Alt ← →   Track"
+				if plugin_track_problem(e, .Print) == "" {
+					hint = "Alt ← →   Track     ·     " + PRIMARY + "Shift Enter   Print WAV"
+				}
+				if e.device &&
+				   b.controls &&
+				   b.params.query.buf_len == 0 &&
+				   plugin_track_problem(e, .Preview) == "" {
+					hint =
+						"Alt ← →   Track     ·     Space   Preview     ·     " +
+						PRIMARY +
+						"Shift Enter   Print WAV"
+				}
+			}
+		}
 		label(c, {x + 16, y + 492, 558, 43}, hint, c.theme.dim, .Caption)
 	}
 	if tool(c, {x + 821, y + 7, 29, 28}, .Close) {a^ = plugin_action(.Close)}

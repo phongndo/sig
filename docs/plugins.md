@@ -26,9 +26,12 @@ crash if a plug-in misbehaves. These commands are unavailable through MCP.
    number, type a value and press Enter. Right-click a parameter to restore
    its default. For an instrument, choose **Note** to set a pitch and duration.
 4. Choose **Preview** to hear a temporary render without editing the project.
-   Preview requires an output device. **Add sample** renders again and
-   imports the result as a separate, selected sound. Undo removes it from
-   the project. The original media, patterns and clips stay unchanged.
+   Preview requires an output device. In Sample or Note mode, **Add sample**
+   renders again and imports a separate, selected sound. Undo removes it.
+5. Choose [Track](track-print.md) to process a mixer strip or return bus.
+   **Print WAV** exports the full result to the project's renders folder.
+   In Track mode, Print WAV and Add sample reuse an unchanged preview,
+   including sounds with random variation. The dry mix stays intact.
 
 ### Use the plug-in’s own window
 

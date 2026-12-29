@@ -30,6 +30,7 @@ Plugin_Task :: enum {
 	Save,
 	Preview,
 	Add,
+	Print,
 }
 
 Plugin_Parameter :: struct {
@@ -53,6 +54,10 @@ Plugin_Reply :: struct {
 	state_kind:                      string,
 	output, clip, sample:            string,
 	revision:                        int,
+	track, tap:                      string,
+	sample_rate, input_frames:       int,
+	latency_frames, tail_frames:     int,
+	tail_capped:                     bool,
 	whole_pattern:                   bool,
 	rendered_frames:                 int,
 	clipped_frames:                  int,
@@ -72,6 +77,10 @@ Plugin_Job :: struct {
 	cancel:                               bool,
 	cli, dir, path, format, id, settings: string,
 	root, source_id, filename, output:    string,
+	track, saved:                         string,
+	base:                                 ^Snapshot,
+	inode:                                u128,
+	modified:                             time.Time,
 	clip, lane:                           string,
 	score:                                []byte,
 	state_path:                           string,
@@ -90,8 +99,16 @@ Saved_Control :: struct {
 }
 
 @(private)
+plugin_drop_base :: proc(job: ^Plugin_Job) {
+	if job.base == nil {return}
+	sync.atomic_sub(&job.base.borrows, 1)
+	job.base = nil
+}
+
+@(private)
 plugin_release :: proc(job: ^Plugin_Job) {
 	if job == nil {return}
+	plugin_drop_base(job)
 	if job.dir != "" {_ = os.remove_all(job.dir)}
 	free_capture(job.capture)
 	vm.arena_destroy(&job.preview.arena)
@@ -165,6 +182,24 @@ plugin_validate :: proc(job: ^Plugin_Job) -> string {
 	}
 	if job.task != .Inspect && job.task != .Window {
 		if r.output != job.output || r.rendered_frames < 1 {return "Invalid bounce result"}
+		if job.track != "" &&
+		   (r.track != job.track ||
+				   r.revision != job.revision ||
+				   r.tap != "post-fader" ||
+				   r.sample_rate != RATE ||
+				   r.input_frames <= 0 ||
+				   r.input_frames > audio.MAX_STEM_SECONDS * RATE ||
+				   r.latency_frames < 0 ||
+				   r.latency_frames > 10 * RATE ||
+				   r.tail_frames < 0 ||
+				   r.tail_frames > 10 * RATE ||
+				   r.tail_capped && r.tail_frames != 10 * RATE ||
+				   r.rendered_frames != r.input_frames + r.tail_frames ||
+				   r.rendered_frames > audio.MAX_STEM_SECONDS * RATE ||
+				   r.clipped_frames < 0 ||
+				   r.clipped_frames > r.rendered_frames) {
+			return "Unexpected post-fader track render"
+		}
 		if job.clip != "" &&
 		   (r.clip != job.clip ||
 				   r.revision != job.revision ||
@@ -199,6 +234,29 @@ plugin_validate :: proc(job: ^Plugin_Job) -> string {
 }
 
 @(private)
+plugin_same_project :: proc(job: ^Plugin_Job) -> bool {
+	if job.base == nil {return false}
+	scratch: vm.Arena
+	defer vm.arena_destroy(&scratch)
+	context.allocator = vm.arena_allocator(&scratch)
+	info, err := os.lstat(fmt.aprintf("%s/project.json", job.root), context.allocator)
+	if err != nil ||
+	   job.inode != info.inode ||
+	   job.modified != info.modification_time {return false}
+	expected := job.base.validated.manifest
+	raw, why := files.read_child(job.root, "project.json", len(expected))
+	return why == "" && len(expected) > 0 && string(raw) == string(expected)
+}
+
+@(private)
+plugin_print :: proc(job: ^Plugin_Job) -> string {
+	if sync.atomic_load(&job.cancel) {return "Cancelled"}
+	why: string
+	job.saved, why = publish_track_print(job)
+	return why
+}
+
+@(private)
 plugin_execute :: proc(job: ^Plugin_Job) -> string {
 	if job.task == .Scan {
 		roots, why := plugins.user_roots()
@@ -208,6 +266,13 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 	}
 	if !os.is_absolute_path(job.path) || (job.format != "clap" && job.format != "vst3") {
 		return "Choose a local CLAP or VST3 plug-in"
+	}
+	if job.track != "" {
+		if !plugin_same_project(job) {return "Project changed. Reopen Plug-ins."}
+		if job.task == .Print && job.output != "" {
+			if problem := plugin_validate(job); problem != "" {return problem}
+			return plugin_print(job)
+		}
 	}
 	if job.cli == "" {job.cli = plugin_cli()}
 	if !os.is_absolute_path(job.cli) || !os.is_file(job.cli) {
@@ -252,7 +317,20 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 		job.output = fmt.aprintf("%s/output.sigstate", dir)
 	} else if !inspect {
 		timeout = 120 * time.Second
-		if len(job.score) > 0 {
+		if job.track != "" {
+			timeout = 600 * time.Second
+			append(
+				&args,
+				"--project",
+				job.root,
+				"--track",
+				job.track,
+				"--expected-revision",
+				fmt.aprintf("%d", job.revision),
+				"--rate",
+				fmt.aprintf("%d", RATE),
+			)
+		} else if len(job.score) > 0 {
 			path := fmt.aprintf("%s/score.json", dir)
 			if why := files.publish(path, job.score); why != "" {return why}
 			append(&args, "--score", path, "--rate", fmt.aprintf("%d", RATE))
@@ -289,6 +367,10 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 	os.close(stdout)
 	if sync.atomic_load(&job.cancel) {return "Cancelled"}
 	raw, why := files.read(response, PLUGIN_JSON_LIMIT)
+	if job.track != "" {
+		// Both timing values are required even when the processor reports zero.
+		job.reply.revision, job.reply.latency_frames, job.reply.tail_frames = -1, -1, -1
+	}
 	if why != "" || json.unmarshal(raw, &job.reply, .JSON) != nil {
 		if status != "" {return status}
 		return "Invalid response from plug-in process"
@@ -307,8 +389,18 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 		job.dir = ""
 		return ""
 	}
+	if job.track != "" {
+		if !plugin_same_project(job) {return "Project changed during rendering. Reopen Plug-ins."}
+		if job.task == .Print {return plugin_print(job)}
+		if job.reply.rendered_frames > PLUGIN_SAMPLE_FRAMES {return PLUGIN_SAMPLE_LIMIT}
+	}
 	wav, read_err := files.read(job.output, audio.MAX_FILE_BYTES)
 	if read_err != "" {return "Expected a rendered WAV up to 16 MiB"}
+	if job.track != "" {
+		header := audio.header(RATE, 2, job.reply.rendered_frames)
+		if len(wav) != len(header) + 4 * job.reply.rendered_frames ||
+		   string(wav[:len(header)]) != string(header[:]) {return "Invalid track WAV format"}
+	}
 	if frames, msg := audio.source_frames(wav); msg != "" || frames != job.reply.rendered_frames {
 		return "Invalid plug-in output WAV"
 	}

@@ -201,6 +201,7 @@ plugin_desktop :: proc(t: ^testing.T) {
 		plugin_close(&e)
 		testing.expect(t, !b.active && b.worker == nil && b.job == nil)
 	}
+	if !plugin_test_tracks(t, &e, &c) {return}
 	for format, i in ([3]string{"clap", "vst3", "clap"}) {
 		clip := "call-5" if i == 1 else "main-0"
 		select_clip(&e, model.index(e.current.project.clips, clip))

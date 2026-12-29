@@ -1,9 +1,11 @@
 package main
 
 import "../../src/api"
+import "../../src/audio"
 import "../../src/model"
 import bridge "../../src/monitor"
 import "../../src/plugins"
+import "core:os"
 import "core:testing"
 import s "vendor:sdl3"
 import ttf "vendor:sdl3/ttf"
@@ -139,6 +141,45 @@ modal_plugin_rows :: proc(t: ^testing.T, c: ^Canvas) {
 	offset := r.v.offset
 	plugin_scroll(c, &e, 1, 0.5)
 	testing.expect(t, r.v.offset == offset && b.number.active && !page.stop)
+
+	// The ninth visible parameter, long labels and maximum timing readouts
+	// must leave fixed hit targets for an effect on a mixer channel.
+	e.monitor = {}
+	e.device = true
+	e.current.project.tracks = []model.Track {
+		{id = "bus", name = "Parallel drum return with an unusually long name and cymbals"},
+	}
+	e.current.plan = &audio.Plan{length = RATE}
+	e.current.plan.source_audible[0] = true
+	b.number = {}
+	b.track, b.track_count = mix_id("bus"), 1
+	inspected.reply.has_audio_input, inspected.reply.has_note_input = true, false
+	inspected.reply.name = "Stereo dynamics"
+	plugin_key(&e, {key = s.K_5, mod = s.KMOD_CTRL})
+	testing.expect(t, b.input == .Track)
+	b.staged = &Plugin_Job {
+		reply = {
+			rendered_frames = PLUGIN_SAMPLE_FRAMES,
+			latency_frames = RATE * 10,
+			tail_frames = RATE * 10,
+			tail_capped = true,
+		},
+	}
+	notice(
+		&b.status,
+		"4194293 clipped  ·  renders/parallel-drum-return-r2147483647-1893274589193876543.wav",
+		true,
+	)
+	for expect, i in ([3]Plugin_Cmd{.Print, .Preview, .Add}) {
+		c.mx = panel.x + (650 if i == 1 else 740)
+		c.my = panel.y + (457 if i == 0 else 513)
+		plugin_draw(c, &e, &a)
+		testing.expect(t, a == plugin_action(expect) && b.params.first == 21)
+	}
+	if path := os.get_env("SIG_PLUGIN_TRACK_DENSE_SNAPSHOT", context.temp_allocator);
+	   path != "" && c.scale == 1 {
+		testing.expect(t, screenshot(c, path))
+	}
 }
 
 @(private)

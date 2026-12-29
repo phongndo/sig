@@ -1,4 +1,4 @@
-// One private, ephemeral, pointer-free mapping per explicitly armed instrument.
+// One private, ephemeral, pointer-free mapping per explicit audition or armed instrument.
 // A dedicated window worker reuses the private transport while inactive.
 // Native modules only load in child processes.
 package monitor
@@ -16,7 +16,7 @@ EVENTS :: 128
 
 // Version + layout size reject a stale CLI from another build.
 @(private)
-SIGNATURE :: u64(0x5349474d_00000003)
+SIGNATURE :: u64(0x5349474d_00000004)
 @(private)
 PREFIX :: "sig-p-"
 
@@ -56,6 +56,11 @@ Page :: struct {
 	initial_count:               int,
 	initial:                     [MAX_PARAMS]Control,
 
+	// A finite post-master audition has no note input or capture slot.
+	// The worker sets total once before Playing. UI owns wet (0..1000).
+	audition:                    bool,
+	total, wet:                  u32,
+
 	// The editor publishes this one-shot request with the stop flag. The
 	// instrument reads it only after leaving the block loop. No user paths.
 	capture:                     bool,
@@ -90,7 +95,14 @@ Mapping :: struct {
 
 name :: proc(m: ^Mapping) -> string {return string(m.name[:len(PREFIX) + 24])}
 
-create :: proc(frames, tempo: int, initial: []Control) -> (m: Mapping, ok: bool) {
+create :: proc(
+	frames, tempo: int,
+	initial: []Control,
+	audition := false,
+) -> (
+	m: Mapping,
+	ok: bool,
+) {
 	if len(initial) > MAX_PARAMS || tempo < 20_000 || tempo > 400_000 {return}
 	raw: [12]byte
 	crypto.rand_bytes(raw[:])
@@ -107,6 +119,8 @@ create :: proc(frames, tempo: int, initial: []Control) -> (m: Mapping, ok: bool)
 	p^ = {}
 	p.size = size_of(Page)
 	p.tempo_milli = tempo
+	p.audition = audition
+	p.wet = 1000
 	p.lead = clamp(frames, BLOCK, CAPACITY / 2) + BLOCK
 	p.initial_count = copy(p.initial[:], initial)
 	sync.atomic_store(&p.signature, SIGNATURE)
@@ -114,7 +128,7 @@ create :: proc(frames, tempo: int, initial: []Control) -> (m: Mapping, ok: bool)
 	return
 }
 
-attach :: proc(token: string) -> (m: Mapping, ok: bool) {
+attach :: proc(token: string, audition := false) -> (m: Mapping, ok: bool) {
 	if len(token) != len(PREFIX) + 24 || token[:len(PREFIX)] != PREFIX {return}
 	for c in transmute([]byte)token[len(PREFIX):] {
 		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {return}
@@ -125,6 +139,7 @@ attach :: proc(token: string) -> (m: Mapping, ok: bool) {
 	m.page = p
 	if sync.atomic_load(&p.signature) != SIGNATURE ||
 	   p.size != size_of(Page) ||
+	   p.audition != audition ||
 	   p.initial_count < 0 ||
 	   p.initial_count > MAX_PARAMS ||
 	   p.lead < BLOCK ||

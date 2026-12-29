@@ -76,7 +76,11 @@ mix :: proc "contextless" (port: ^Port, out: [][2]f32, gain: f32) -> bool {
 			dst += port.last * (f32(port.warm) / RAMP)
 		}
 		if n > 0 {sync.atomic_store(&p.read, r + u32(n))}
-		if n < len(out) {sync.atomic_add(&p.underruns, 1)}
+		// A partial final callback is normal on a finite audition. The
+		// last sample still decays through fade, including after detach.
+		if n < len(out) && (!p.audition || r + u32(n) < sync.atomic_load(&p.total)) {
+			sync.atomic_add(&p.underruns, 1)
+		}
 	}
 	sync.atomic_store(&port.reading, false)
 	fade(port, out[n:])

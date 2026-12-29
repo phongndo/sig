@@ -118,3 +118,43 @@ bounded_messages :: proc(t: ^testing.T) {
 	m.notes(&keys, &p, &events)
 	testing.expect(t, p.held == 0)
 }
+
+@(test)
+finite_stream :: proc(t: ^testing.T) {
+	parent, ok := m.create(128, 120000, {}, audition = true)
+	if !testing.expect(t, ok) {return}
+	defer m.close(&parent)
+	wrong, mixed := m.attach(m.name(&parent))
+	if mixed {m.close(&wrong)}
+	testing.expect(t, !mixed)
+	child, attached := m.attach(m.name(&parent), audition = true)
+	if !testing.expect(t, attached) {return}
+	defer m.close(&child)
+	m.unlink(&parent)
+	p := child.page
+	testing.expect(t, p.wet == 1000 && p.total == 0)
+	p.total = 157
+	for &v in p.samples[:p.total] {v = {0.25, -0.5}}
+	p.write = 62
+	port: m.Port
+	m.connect(&port, parent.page)
+	block: [128][2]f32
+	// A real underrun before the end and an ordinary partial callback
+	// must not be counted alike. Exercise both during the same audition.
+	m.mix(&port, block[:], 1)
+	testing.expect(t, p.underruns == 1 && p.read == 62)
+	p.write = p.total
+	block = {}
+	{
+		context.allocator, context.temp_allocator = mem.panic_allocator(), mem.panic_allocator()
+		m.mix(&port, block[:], 0.5)
+	}
+	testing.expect(t, p.underruns == 1 && p.read == 157)
+	testing.expect(t, block[94] == [2]f32{0.125, -0.25})
+	testing.expect(t, block[95].x < block[94].x && block[95].x > 0 && block[126] == {})
+	block = {}
+	m.mix(&port, block[:], 1)
+	testing.expect(t, p.underruns == 1 && block == {})
+	m.connect(&port, nil)
+	testing.expect(t, m.quiescent(&port))
+}

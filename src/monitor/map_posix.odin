@@ -4,6 +4,10 @@ package monitor
 
 import "core:sys/posix"
 
+// shm_open creates a name that persists until shm_unlink.
+@(private)
+Name_Lease :: struct {}
+
 @(private)
 object_name :: proc(m: ^Mapping) -> [32]byte {
 	buf: [32]byte

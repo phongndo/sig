@@ -92,6 +92,7 @@ Mapping :: struct {
 	name:  [32]byte,
 	page:  ^Page,
 	owner: bool,
+	lease: Name_Lease, // Local to the creating process, never in the shared page.
 }
 
 name :: proc(m: ^Mapping) -> string {return string(m.name[:len(PREFIX) + 24])}

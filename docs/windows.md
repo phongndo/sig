@@ -73,6 +73,9 @@ For native plug-in validation, run
 `build/windows-x64/fixtures.zip` with its own asset ID and SHA-256. The
 runner loads both modules in Sig's workers, saves and recalls instrument
 state and checks every sample through a 512-frame latency change at startup.
+The editor keeps an open [file mapping handle](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-openfilemappingw)
+until the worker signals its first progress. The [object name](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/life-cycle-of-an-object)
+can disappear when the last handle closes, even with live memory views.
 The fixture ZIP also contains a hidden desktop test built from the same
 revision. It uses the release's `sig-worker.exe`, Inter font and DLLs to
 exercise Track → In mix → Listen, Bypass and Stop at 1× and 2×. It drives

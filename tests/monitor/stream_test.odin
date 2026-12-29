@@ -153,6 +153,10 @@ finite_stream :: proc(t: ^testing.T) {
 	if !testing.expect(t, attached) {return}
 	defer m.close(&child)
 	m.unlink(&parent)
+	m.unlink(&parent)
+	late, reopened := m.attach(m.name(&parent), audition = true)
+	if reopened {m.close(&late)}
+	testing.expect(t, !reopened)
 	p := child.page
 	testing.expect(t, p.wet == 1000 && p.total == 0)
 	p.total = 157

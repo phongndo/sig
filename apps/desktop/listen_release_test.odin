@@ -15,6 +15,23 @@ import "vendor:sdl3/ttf"
 @(test)
 listen_release :: proc(t: ^testing.T) {
 	when !#config(SIG_LISTEN_SMOKE, false) {return}
+	// Check the mapping lifetime separately from plug-in discovery. The
+	// worker must be able to attach between publication and unlink.
+	{
+		parent, ok := bridge.create(128, 120_000, nil, true)
+		if !testing.expect(t, ok) {return}
+		defer bridge.close(&parent)
+		key := bridge.name(&parent)
+		client, opened := bridge.attach(key, true)
+		if !testing.expect(t, opened, "Cannot open the published audio mapping") {return}
+		defer bridge.close(&client)
+		bridge.unlink(&parent)
+		late, reopened := bridge.attach(key, true)
+		if reopened {bridge.close(&late)}
+		if !testing.expect(t, !reopened, "Mapping still open by name after unlink") {return}
+		sync.atomic_store(&client.page.wet, u32(731))
+		if !testing.expect_value(t, sync.atomic_load(&parent.page.wet), 731) {return}
+	}
 	dir := os.get_env("SIG_PLUGIN_DIR", context.temp_allocator)
 	if !testing.expect(t, os.is_absolute_path(dir)) {return}
 	s.SetHintWithPriority(s.HINT_VIDEO_DRIVER, "dummy", .OVERRIDE)

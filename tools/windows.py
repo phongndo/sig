@@ -469,10 +469,7 @@ def stage_listen(root, release, fixtures):
     return stage
 
 
-def smoke_listen(root, launcher, cli, env, fixtures, invoke):
-    """Test the matching desktop code with the release's worker, font and DLLs."""
-    check_pe(fixtures / LISTEN_TEST, CONSOLE)
-    stage = stage_listen(root, cli.parent, fixtures)
+def listen_project(stage, cli, invoke):
     with wave.open(str(stage / "input.wav"), "wb") as source:
         source.setparams((2, 2, 48000, 48000, "NONE", ""))
         source.writeframes(struct.pack("<hh", 8192, -4096) * 48000)
@@ -491,19 +488,79 @@ def smoke_listen(root, launcher, cli, env, fixtures, invoke):
         "0",
         "--json",
     )
-    manifest = root / project / "project.json"
+    return stage / "Listen.sigproj" / "project.json"
+
+
+def check_song(stage, kind):
+    """Inspect all three WAVs made by the hidden editor, including Add audio."""
+    files = list((stage / f"Song-{kind}.sigproj" / "renders").glob("*.wav"))
+    if len(files) != 3:
+        raise SystemExit(f"Expected stem, mix and placement renders for {kind}")
+
+    # First four eighth notes have no backing. The track gain halves
+    # the stem in the mix. Each fixture halves key 116 on channel 16.
+    def prefix(divisor):
+        runs = [
+            (120, 4096),
+            (240, 16384),
+            (120, 0),
+            (240, 8192),
+            (240, 0),
+            (27840, 16384),
+            (28800, 0),
+        ]
+        return b"".join(struct.pack("<hh", x // divisor, -x // (2 * divisor)) * n for n, x in runs)
+
+    dry, mix = prefix(1), prefix(2)
+    stems = 0
+    for path in files:
+        with wave.open(str(path), "rb") as wav:
+            if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != (48000, 2, 2):
+                raise SystemExit(f"Invalid lane print format in {path}")
+            head = wav.readframes(57600)
+            if wav.getnframes() != 72003:
+                raise SystemExit(f"Incorrect print duration in {path}")
+            if head == dry:
+                tail = bytes(14400 * 4) + struct.pack("<hh", 2048, -1024) * 3
+                if wav.readframes(14403) != tail:
+                    raise SystemExit(f"Invalid stem timing or tail in {path}")
+                stems += 1
+            elif head != mix or not any(wav.readframes(14400)):
+                raise SystemExit(f"Missing expression or Keys backing in {path}")
+            elif wav.readframes(3) != struct.pack("<hh", 1024, -512) * 3:
+                raise SystemExit(f"Missing mix tail in {path}")
+    if stems != 2:
+        raise SystemExit(f"Expected two identical dry renders and one full mix for {kind}")
+
+
+def check_listen(stage, song):
+    # Require both images so a filtered-out Odin test cannot look successful.
+    check_snapshot(stage / "clap-listen.png", 1060, 680)
+    check_snapshot(stage / "vst3-listen.png", 2120, 1360)
+    if song:
+        for kind in MODULES:
+            check_song(stage, kind)
+        print(
+            "Hidden channel 16 CLAP/VST3 rehearsal, expression, stem, mix, placement and undo passed"
+        )
+
+
+def smoke_listen(root, launcher, cli, env, fixtures, invoke, version):
+    """Test the matching desktop code with the release's worker, font and DLLs."""
+    check_pe(fixtures / LISTEN_TEST, CONSOLE)
+    stage = stage_listen(root, cli.parent, fixtures)
+    song = tuple(map(int, version.split("."))) >= (0, 9, 0)
+    manifest = listen_project(stage, cli, invoke)
     before = manifest.read_bytes()
     plugins = "Z:" + str(stage).replace("/", "\\") if launcher else str(stage)
     subprocess.run(
         [*launcher, stage / LISTEN_TEST],
         cwd=stage,
-        env=dict(env, SIG_PLUGIN_DIR=plugins),
+        env=dict(env, SIG_PLUGIN_DIR=plugins, SIG_TEST_SONG="1" if song else "0"),
         timeout=120,
         check=True,
     )
-    # Require both images so a filtered-out Odin test cannot look successful.
-    check_snapshot(stage / "clap-listen.png", 1060, 680)
-    check_snapshot(stage / "vst3-listen.png", 2120, 1360)
+    check_listen(stage, song)
     if manifest.read_bytes() != before:
         raise SystemExit("Listen changed the project")
     print("Hidden desktop CLAP/VST3 Track, In mix, Listen, Bypass and Stop passed")
@@ -662,7 +719,7 @@ def smoke_in(root, launcher, cli, editor, env, fixtures=None, version=None):
                         raise SystemExit(f"Incorrect {kind} timing or samples in {path}")
             print(f"{kind} native state, instrument, effect and latency compensation passed")
         if version:
-            smoke_listen(root, launcher, cli, env, fixtures, invoke)
+            smoke_listen(root, launcher, cli, env, fixtures, invoke, version)
 
 
 def smoke(folder, wine=None, font=None, fixtures=None, version=None):

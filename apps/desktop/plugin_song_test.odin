@@ -29,13 +29,22 @@ plugin_test_song :: proc(t: ^testing.T, c: ^Canvas, dir, format: string) -> bool
 		edit(
 			e,
 			`{"op":"project.meter","numerator":5,"denominator":8},
+{"op":"project.tempo","tempo_milli":100000},
 {"op":"track.create","id":"lead","name":"Lead"},
+{"op":"track.midi_channel","id":"lead","channel":16},
+{"op":"mixer.set","track":"lead","gain_db":-6.020599913279624,"pan":0},
 {"op":"track.create","id":"keys","name":"Backing"},
 {"op":"sound.create","id":"part","name":"Score","kind":"midi"},
 {"op":"sound.create","id":"piano","name":"Electric","kind":"keys-v1"},
 {"op":"pattern.create","id":"a","name":"Head","bars":1},
 {"op":"pattern.create","id":"b","name":"Answer","bars":1},
-{"op":"note.insert","id":"n","sample":"part","pattern":"a","tick":0,"duration":960,"key":60,"velocity":100},
+{"op":"note.insert","id":"n","sample":"part","pattern":"a","tick":0,"duration":8,"key":116,"velocity":127},
+{"op":"expression.insert","pattern":"a","id":"wheel","tick":4,"kind":"mod","value":127,"phase":"before"},
+{"op":"expression.insert","pattern":"a","id":"pedal","tick":8,"kind":"sustain","value":127,"phase":"before"},
+{"op":"expression.insert","pattern":"a","id":"touch","tick":12,"kind":"pressure","value":0,"phase":"before"},
+{"op":"expression.insert","pattern":"a","id":"bend","tick":16,"kind":"bend","value":8192,"phase":"before"},
+{"op":"expression.insert","pattern":"a","id":"up","tick":24,"kind":"sustain","value":0,"phase":"before"},
+{"op":"note.insert","id":"hold","sample":"part","pattern":"a","tick":32,"duration":928,"key":60,"velocity":127},
 {"op":"note.insert","id":"m","sample":"piano","pattern":"b","tick":1920,"duration":480,"key":67,"velocity":90},
 {"op":"clip.insert","id":"first","pattern":"a","track":"lead","tick":0},
 {"op":"clip.insert","id":"second","pattern":"b","track":"keys","tick":0}`,
@@ -57,6 +66,7 @@ plugin_test_song :: proc(t: ^testing.T, c: ^Canvas, dir, format: string) -> bool
 			   t,
 			   b.input == .Song && b.in_mix && plugin_can_listen(b) && e.monitor.job == nil,
 		   ) {return false}
+	plugin_set(b, 0, 0.25)
 	plugin_key(e, {key = s.K_3, mod = TEST_PRIMARY})
 	if !testing.expect(t, b.input == .Lane && !b.in_mix) {return false}
 	plugin_key(e, {key = s.K_7, mod = TEST_PRIMARY})
@@ -83,6 +93,7 @@ plugin_test_song :: proc(t: ^testing.T, c: ^Canvas, dir, format: string) -> bool
 		if !v.active {break}
 		if !v.ready || read == v.frames {time.sleep(time.Millisecond); continue}
 		p := e.monitor.job.region.page
+		if read == 0 && !testing.expect_value(t, v.latency, 301) {return false}
 		total = v.frames
 		count := min(len(block), total - read)
 		if int(sync.atomic_load(&p.write)) - read <
@@ -103,9 +114,32 @@ plugin_test_song :: proc(t: ^testing.T, c: ^Canvas, dir, format: string) -> bool
 		}
 		process(&e.rt, block[:count])
 		for frame, i in block[:count] {
+			// 30 frames/tick. Channel 16 halves key 116. Check the
+			// first block boundaries after the bridge's startup ramp.
+			at := read + i
+			if at >= 32 && at < 1024 {
+				level: f32
+				switch at {
+				case 32 ..< 120:
+					level = 0.0625
+				case 120 ..< 360, 960 ..< 1024:
+					level = 0.25
+				case 480 ..< 720:
+					level = 0.125
+				}
+				if !testing.expectf(
+					t,
+					frame == [2]f32{level, -level / 2},
+					"%s Song frame %d got %v expected left %g",
+					format,
+					at,
+					frame,
+					level,
+				) {return false}
+			}
 			if abs(frame.x) > 0.001 {
 				if read + i < 1024 {lead = true}
-				if read + i >= RATE {keys = true}
+				if read + i >= 1920 * 30 {keys = true}
 			}
 		}
 		read += count

@@ -10,7 +10,7 @@ import "core:time"
 import s "vendor:sdl3"
 import "vendor:sdl3/ttf"
 
-// Only tools/windows.py builds this test runner. The CLI imports a constant
+// The release harness runs this test offline. The CLI imports a constant
 // stereo signal and the packaged worker loads the two trusted fixtures.
 @(test)
 listen_release :: proc(t: ^testing.T) {
@@ -128,6 +128,8 @@ listen_release :: proc(t: ^testing.T) {
 		process(&e.rt, quiet[:])
 		testing.expect(t, quiet[63] == {} && e.monitor.job == nil && e.rt.audition.current == nil)
 		plugin_close(&e)
+		if os.get_env("SIG_TEST_SONG", context.temp_allocator) == "1" &&
+		   !plugin_test_song(t, &c, dir, format) {return}
 		if !plugin_test_take(t, &c, dir, format) {return}
 	}
 }

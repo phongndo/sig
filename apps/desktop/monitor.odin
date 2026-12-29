@@ -86,6 +86,22 @@ audition_bypass :: proc(e: ^Editor) {
 }
 
 @(private)
+monitor_burst :: proc(d: ^Audio_Devices) -> int {
+	return bridge.output_burst(d.frames, d.actual_frames, d.actual_rate)
+}
+
+// A system reroute can outgrow the worker's immutable lookahead. Stop
+// once and keep the loaded controls available for an explicit restart.
+monitor_rerouted :: proc(e: ^Editor) {
+	m := &e.monitor
+	if m.job == nil || m.stopping {return}
+	if monitor_burst(&e.outputs) + bridge.BLOCK > m.job.region.page.lead {
+		monitor_stop(e)
+		notice(&e.plugin.status, "Output buffer increased · restart plug-in playback", true)
+	}
+}
+
+@(private)
 monitor_start_or_stop :: proc(e: ^Editor, audition: bool) {
 	b, m := &e.plugin, &e.monitor
 	if m.stopping {monitor_reap(e, false)}
@@ -130,7 +146,15 @@ monitor_start_or_stop :: proc(e: ^Editor, audition: bool) {
 		initial[count] = {param.id, b.values[i]}
 		count += 1
 	}
-	size := max(e.outputs.frames, e.outputs.actual_frames)
+	size := monitor_burst(&e.outputs)
+	if size > bridge.MAX_BURST {
+		notice(
+			&b.status,
+			"Output period too long for live playback · choose another output or use Preview",
+			true,
+		)
+		return
+	}
 	region, ok := bridge.create(size, e.current.project.tempo_milli, initial[:count], audition)
 	if !ok {
 		notice(&b.status, "Cannot prepare plug-in audio", true)

@@ -79,7 +79,11 @@ offline job disarms the current instance.
 A separate process runs one instrument at 48 kHz in blocks of 128 frames.
 The desktop sends up to 128 queued events per input and 512 queued
 parameter changes. Overflow releases the held notes. The bounded stereo
-ring holds 8,192 frames, with a shorter target based on the device period.
+ring holds 8,192 frames. The worker converts one device period to whole
+48 kHz engine blocks. It queues at least 128 frames and keeps another
+128-frame block in reserve. A 512-frame device running at 44.1 kHz can
+request two 512-frame engine blocks at once. Live playback supports bursts up to 4,096 engine frames. If a device
+switch outgrows this queue target, start plug-in playback again.
 Hardware MIDI and typing share 64 voices. MIDI 1.0 has no per-note ID for
 overlapping notes on the same channel and pitch. Changes are block-timed.
 The displayed plug-in delay excludes device and queue latency. An underrun

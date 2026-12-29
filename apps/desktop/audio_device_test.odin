@@ -1,5 +1,6 @@
 package main
 
+import bridge "../../src/monitor"
 import "core:os"
 import "core:sync"
 import "core:testing"
@@ -178,4 +179,78 @@ output_test_delay :: proc(e: ^Editor, index, frames: int) -> ma.result {
 		time.sleep(time.Millisecond)
 	}
 	return .NO_DEVICE
+}
+
+@(test)
+monitor_output_periods :: proc(t: ^testing.T) {
+	for p in ([][4]int{{64, 512, 48000, 512}, {256, 128, 48000, 256}, {256, 480, 48000, 512}, {512, 512, 44100, 1024}, {128, 441, 44100, 512}, {128, 512, 96000, 256}, {64, 1024, 8000, 6144}, {0, 2048, 0, 2048}}) {
+		d := Audio_Devices {
+			frames        = p[0],
+			actual_frames = p[1],
+			actual_rate   = p[2],
+		}
+		testing.expect_value(t, monitor_burst(&d), p[3])
+	}
+	// Exercise every intermediate position in a fixed callback. After
+	// draining this device request, one full worker block is still ready.
+	for block in AUDIO_PERIODS {
+		for hz in ([]int{22050, 32000, 44100, 48000, 88200, 96000, 192000}) {
+			for period in ([]int{32, 127, 128, 240, 255, 441, 480, 511, 512, 1024}) {
+				d := Audio_Devices {
+					frames        = block,
+					actual_frames = period,
+					actual_rate   = hz,
+				}
+				burst := monitor_burst(&d)
+				need := (period * bridge.RATE + hz - 1) / hz
+				for available in 0 ..< block {
+					draw := 0
+					for available + draw < need {draw += block}
+					if draw > burst {
+						testing.expectf(
+							t,
+							false,
+							"%d engine / %d device at %d Hz",
+							block,
+							period,
+							hz,
+						)
+						return
+					}
+				}
+				testing.expect(t, burst < need + block && burst % block == 0)
+			}
+		}
+	}
+}
+
+@(test)
+monitor_output_handoff :: proc(t: ^testing.T) {
+	e := new(Editor)
+	defer free(e)
+	job := new(Monitor_Job)
+	defer free(job)
+	p := new(bridge.Page)
+	defer free(p)
+	job.audition = true
+	job.region.page = p
+	p.lead = 512 + bridge.BLOCK
+	e.monitor = {
+		job   = job,
+		ready = true,
+	}
+	e.outputs = {
+		frames        = 512,
+		actual_frames = 512,
+		actual_rate   = 48000,
+	}
+	bridge.connect(&e.rt.audition, p)
+	monitor_rerouted(e)
+	testing.expect(t, e.monitor.ready && e.rt.audition.current == p && !p.stop)
+	e.outputs.actual_rate = 44100
+	monitor_rerouted(e)
+	testing.expect(t, e.monitor.stopping && e.rt.audition.current == nil && p.stop)
+	e.rt.audition.warm, e.rt.audition.last = bridge.RAMP, {0.75, 0.5}
+	output_quiet(e, false)
+	testing.expect(t, e.rt.audition.warm == 0 && e.rt.audition.last == {})
 }

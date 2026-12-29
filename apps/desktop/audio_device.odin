@@ -320,6 +320,7 @@ audio_poll :: proc(e: ^Editor) -> bool {
 		d.channels = int(sync.atomic_load(&d.stream.channels))
 		d.actual_frames = int(sync.atomic_load(&d.stream.frames))
 		d.periods = int(sync.atomic_load(&d.stream.periods))
+		monitor_rerouted(e)
 		if audio_scan(e) && d.stream != nil {
 			if d.explicit {d.current = d.list[d.selected - 1]} else {
 				d.current = {}
@@ -343,6 +344,10 @@ output_lost :: proc(e: ^Editor) {
 output_quiet :: proc(e: ^Editor, disconnect_midi: bool) {
 	// Called only after the device consumer has been joined. A previous
 	// audition or unconsumed transport fade must never reach a new endpoint.
+	monitor_stop(e)
+	// The previous consumer has joined. Do not fade the final sample
+	// from its output into the first callback on a different device.
+	e.rt.audition = {}
 	e.browser.generation += 1
 	e.browser.audition = false
 	release_audition(&e.rt)

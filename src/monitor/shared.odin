@@ -9,6 +9,7 @@ import "core:sync"
 RATE :: 48000
 BLOCK :: 128
 CAPACITY :: 8192
+MAX_BURST :: CAPACITY / 2
 MAX_PARAMS :: 512
 MAX_CHANGES :: 64
 MAX_VOICES :: 64
@@ -95,6 +96,17 @@ Mapping :: struct {
 
 name :: proc(m: ^Mapping) -> string {return string(m.name[:len(PREFIX) + 24])}
 
+// One device period may need several complete 48 kHz engine blocks.
+// All three inputs come from u32 device fields, with at most a 1,024
+// frame application block. Return the full demand even when it exceeds
+// the live capacity so callers can reject it before loading a plug-in.
+output_burst :: proc(block, period, rate: int) -> int {
+	if block <= 0 || period <= 0 || rate <= 0 {return max(block, period)}
+	duration := i64(period) * RATE
+	unit := i64(rate) * i64(block)
+	return int((duration + unit - 1) / unit) * block
+}
+
 create :: proc(
 	frames, tempo: int,
 	initial: []Control,
@@ -121,7 +133,7 @@ create :: proc(
 	p.tempo_milli = tempo
 	p.audition = audition
 	p.wet = 1000
-	p.lead = clamp(frames, BLOCK, CAPACITY / 2) + BLOCK
+	p.lead = clamp(frames, BLOCK, MAX_BURST) + BLOCK
 	p.initial_count = copy(p.initial[:], initial)
 	sync.atomic_store(&p.signature, SIGNATURE)
 	ok = true

@@ -86,7 +86,7 @@ begin_swap :: proc(e: ^Editor) {
 	first, last := g.clip.tick, g.clip.tick + model.clip_length(p, g.clip^, g.pattern.length)
 	sync.atomic_store(&e.rt.loop_ticks, u64(first) << 32 | u64(last))
 	sync.atomic_store(&e.rt.once, false)
-	if !e.swap.was_playing {transport_seek(&e.rt, model.frame(first, p.tempo_milli, RATE))}
+	if !e.swap.was_playing {transport_seek(&e.rt, model.frame(first, model.clock(p), RATE))}
 	transport_play(&e.rt)
 	notice(e, "")
 }

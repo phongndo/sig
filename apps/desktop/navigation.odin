@@ -433,9 +433,63 @@ navigation_pinch :: proc(c: ^Canvas, e: ^Editor, event: s.PinchFingerEvent) {
 }
 
 
-// Project the frame directly, including sub-tick offsets. Keep the original
-// integer path for exact bar windows and sample-boundary rounding.
-window_head :: proc(view: Time_Window, frame, tempo, width: int) -> int {
+// These two projections are for geometry. Keep all fractional pixels
+// until the final draw or seek. Scheduling always uses integer model.frame.
+@(private)
+tempo_origin :: proc(point: model.Tempo_Point) -> f64 {
+	return f64(point.elapsed) * (f64(RATE) / f64(1 << 64))
+}
+
+time_frame :: proc(tempo: model.Clock, tick: f64) -> f64 {
+	i := model.tempo_index(tempo, int(tick))
+	if i < 0 {return tick * (RATE * 60000) / f64(tempo.base_milli * model.PPQ)}
+	point := tempo.points[i]
+	return(
+		tempo_origin(point) +
+		(tick - f64(point.tick)) * (RATE * 60000) / f64(point.tempo_milli * model.PPQ) \
+	)
+}
+
+frame_time :: proc(tempo: model.Clock, frame: f64) -> f64 {
+	// A cursor may be on either side of the boundary within a single
+	// sample. Search the continuous prefixes here, before rounding.
+	lo, hi := 0, len(tempo.points)
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if tempo_origin(tempo.points[mid]) <= frame {lo = mid + 1} else {hi = mid}
+	}
+	if lo == 0 {return frame * f64(tempo.base_milli * model.PPQ) / (RATE * 60000)}
+	point := tempo.points[lo - 1]
+	return(
+		f64(point.tick) +
+		(frame - tempo_origin(point)) * f64(point.tempo_milli * model.PPQ) / (RATE * 60000) \
+	)
+}
+
+@(private)
+sample_at_tick :: proc(tempo: model.Clock, tick: f64) -> int {
+	if tick <= 0 {return 0}
+	if tick >= model.MAX_TICK {return model.frame(model.MAX_TICK, tempo, RATE)}
+	if tick == f64(int(tick)) {return model.frame(int(tick), tempo, RATE)}
+	return int(math.round(time_frame(tempo, tick)))
+}
+
+window_head :: proc(view: Time_Window, frame: int, tempo: $T, width: int) -> int {
+	when T == model.Clock {
+		if len(tempo.points) == 0 {return constant_head(view, frame, tempo.base_milli, width)}
+		if width <= 0 || view.span <= 0 || frame < sample_at_tick(tempo, view.first) {return -1}
+		if frame >= sample_at_tick(tempo, view.first + view.span) {return width}
+		x := (frame_time(tempo, f64(frame)) - view.first) * f64(width) / view.span
+		return clamp(int(math.round(x)), 0, width - 1)
+	} else {
+		return constant_head(view, frame, tempo, width)
+	}
+}
+
+// Keep the original integer path for exact bar windows and
+// sample-boundary rounding in projects with one tempo.
+@(private)
+constant_head :: proc(view: Time_Window, frame, tempo, width: int) -> int {
 	if width <= 0 {return -1}
 	if view.first == f64(int(view.first)) && view.span == f64(int(view.span)) {
 		return playhead_x(frame, tempo, int(view.first), int(view.span), width)

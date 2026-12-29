@@ -425,7 +425,12 @@ draw_file_guide :: proc(c: ^Canvas, e: ^Editor, l: Layout, rows: Row_Window) {
 timeline_head :: proc(c: ^Canvas, e: ^Editor) -> int {
 	return(
 		LEFT +
-		window_head(timeline_window(e), e.frame, e.current.project.tempo_milli, c.w - LEFT - PAD) \
+		window_head(
+			timeline_window(e),
+			e.frame,
+			model.clock(e.current.project),
+			c.w - LEFT - PAD,
+		) \
 	)
 }
 

@@ -18,7 +18,7 @@ Scrub :: struct {
 	loop:                    u64,
 }
 
-frame_to_tick :: proc(frame, tempo: int) -> int {
+frame_to_tick :: proc(frame: int, tempo: $T) -> int {
 	return max(0, model.tick_at_frame(frame, tempo, RATE))
 }
 
@@ -45,7 +45,7 @@ last_seek_frame :: proc(e: ^Editor) -> int {
 	s := e.current
 	if s.plan == nil {return -1}
 	if len(s.project.clips) == 0 {
-		return model.frame(int(timeline_limit(e)), s.project.tempo_milli, RATE)
+		return model.frame(int(timeline_limit(e)), model.clock(s.project), RATE)
 	}
 	return s.plan.length - 1
 }
@@ -67,7 +67,8 @@ begin_scrub :: proc(c: ^Canvas, e: ^Editor, a: Action) {
 scrub_to :: proc(c: ^Canvas, e: ^Editor) {
 	d := &e.drag
 	if d.action.seek == .Waveform {wave_seek(c, e); return}
-	tempo := e.current.project.tempo_milli
+	clock := model.clock(e.current.project)
+	tempo := clock.base_milli
 	if d.action.seek == .Loudness {
 		j := e.measurement
 		if j == nil || j.worker != nil || j.status.error || j.stats.frames <= 0 {return}
@@ -92,7 +93,9 @@ scrub_to :: proc(c: ^Canvas, e: ^Editor) {
 	}
 	// Convert directly to frames, retaining the sub-tick gesture position.
 	target: int
-	if view.first == f64(int(view.first)) && view.span == f64(int(view.span)) {
+	if len(clock.points) != 0 {
+		target = sample_at_tick(clock, time_at(view, local, width))
+	} else if view.first == f64(int(view.first)) && view.span == f64(int(view.span)) {
 		denom := i128(width) * i128(tempo) * model.PPQ
 		n := i128(int(view.first)) * i128(width) + i128(int(view.span)) * i128(local)
 		target = int((n * 60000 * RATE + denom / 2) / denom)
@@ -111,7 +114,7 @@ scrub_frame :: proc(e: ^Editor, target_frame: int) {
 	target := clamp(target_frame, 0, last_seek_frame(e))
 	if d.scrub.frame == target {return}
 	d.scrub.frame = target
-	d.value = frame_to_tick(target, e.current.project.tempo_milli)
+	d.value = frame_to_tick(target, model.clock(e.current.project))
 	set_scrub_loop(e, d.scrub.loop, target)
 	transport_seek(&e.rt, target)
 }
@@ -119,7 +122,7 @@ scrub_frame :: proc(e: ^Editor, target_frame: int) {
 set_scrub_loop :: proc(e: ^Editor, original: u64, frame: int) {
 	loop := original
 	if loop != 0 {
-		tempo := e.current.project.tempo_milli
+		tempo := model.clock(e.current.project)
 		if frame < model.frame(int(loop >> 32), tempo, RATE) ||
 		   frame >= model.frame(int(loop & 0xffff_ffff), tempo, RATE) {loop = 0}
 	}

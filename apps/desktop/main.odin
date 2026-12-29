@@ -109,7 +109,7 @@ run :: proc(
 		if tick >= 0 {
 			// Prime the exact callback path over the preceding 100 ms so the
 			// snapshot can show playback position and measured channel peaks.
-			frame := model.frame(tick, e.current.project.tempo_milli, RATE)
+			frame := model.frame(tick, model.clock(e.current.project), RATE)
 			if e.current.plan == nil || frame <= 0 || frame >= e.current.plan.length {
 				fmt.eprintln("Choose a tick inside the playable arrangement")
 				return 2
@@ -348,7 +348,7 @@ run :: proc(
 						import_audio(
 							&e,
 							path,
-							frame_to_tick(display_frame(&e), e.current.project.tempo_milli),
+							frame_to_tick(display_frame(&e), model.clock(e.current.project)),
 						)
 					case .Sample:
 						drop(&e, path)

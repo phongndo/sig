@@ -120,7 +120,7 @@ measurement_start :: proc(e: ^Editor, cut: Section) {
 	j := new(Measurement)
 	j.base, j.root, j.cut = e.current, strings.clone(e.root), cut
 	j.revision = e.current.revision
-	j.start = model.frame(cut.first, j.base.project.tempo_milli, RATE)
+	j.start = model.frame(cut.first, model.clock(j.base.project), RATE)
 	sync.atomic_add(&j.base.borrows, 1)
 	j.worker = thread.create_and_start_with_poly_data(j, measurement_worker)
 	if j.worker == nil {
@@ -172,7 +172,7 @@ measurement_action :: proc(e: ^Editor, action: Measure_Action) {
 }
 
 reveal_measure_position :: proc(e: ^Editor, at: int) {
-	tick := frame_to_tick(at, e.current.project.tempo_milli)
+	tick := frame_to_tick(at, model.clock(e.current.project))
 	if w := timeline_window(e); f64(tick) < w.first || f64(tick) >= w.first + w.span {
 		timeline_to(e, max(0, tick - int(w.span / 6)))
 	}

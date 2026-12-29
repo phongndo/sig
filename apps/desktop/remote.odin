@@ -142,7 +142,7 @@ transport_request :: proc(e: ^Editor, req: ipc.Transport_Request) -> ipc.Transpo
 		   (len(p.clips) == 0 && req.tick > int(timeline_limit(e))) {
 			return remote_error(e, req.request_id, "seek tick outside arrangement")
 		}
-		target := model.frame(req.tick, p.tempo_milli, RATE)
+		target := model.frame(req.tick, model.clock(p), RATE)
 		if target < 0 {return remote_error(e, req.request_id, "invalid seek tick")}
 		target = clamp(target, 0, limit)
 		sec := selection(&e.rt)
@@ -169,7 +169,7 @@ transport_request :: proc(e: ^Editor, req: ipc.Transport_Request) -> ipc.Transpo
 		if !select_section(e, req.start_tick, req.end_tick) {
 			return remote_error(e, req.request_id, "loop range outside arrangement")
 		}
-		target := clamp(model.frame(req.start_tick, p.tempo_milli, RATE), 0, s.plan.length - 1)
+		target := clamp(model.frame(req.start_tick, model.clock(p), RATE), 0, s.plan.length - 1)
 		st := remote_snapshot(e)
 		st.frame = target
 		st.tick = req.start_tick
@@ -211,7 +211,7 @@ remote_snapshot :: proc(e: ^Editor) -> ipc.Transport_State {
 	}
 	return ipc.Transport_State {
 		grid = grid,
-		tick = frame_to_tick(frame, p.tempo_milli),
+		tick = frame_to_tick(frame, model.clock(p)),
 		frame = frame,
 		playing = transport_running(&e.rt),
 		range = rng,

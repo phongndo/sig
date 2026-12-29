@@ -131,7 +131,7 @@ present :: proc(e: ^Editor, slot: ^Snapshot, force: bool, armed: ^Snapshot = nil
 	// The plan length excludes effect tails. Fall back to the document if
 	// the device-independent plan could not be built (e.g. missing media).
 	if plan := slot.plan; plan != nil {
-		e.arranged_ticks = model.tick_at_frame(plan.length, slot.project.tempo_milli, plan.rate)
+		e.arranged_ticks = model.tick_at_frame(plan.length, model.clock(slot.project), plan.rate)
 	} else {
 		e.arranged_ticks = song_end(slot.project)
 	}
@@ -366,6 +366,7 @@ import_score :: proc(e: ^Editor, path: string, tick := 0, muted := false, expres
 		len(p.patterns) == 0 &&
 		len(p.samples) == 0 &&
 		p.tempo_milli == 120000 &&
+		len(p.tempo_points) == 0 &&
 		model.resolved_meter(p.meter) == (model.Meter{4, 4})
 	args := encode(struct {
 		path:                                        string,
@@ -557,7 +558,7 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		transport_stop(&e.rt)
 	case .Back:
 		start := selection(&e.rt).first if !sync.atomic_load(&e.rt.once) else 0
-		transport_seek(&e.rt, model.frame(start, p.tempo_milli, RATE))
+		transport_seek(&e.rt, model.frame(start, model.clock(p), RATE))
 	case .Loop:
 		sync.atomic_store(&e.rt.once, !sync.atomic_load(&e.rt.once))
 	case .Seek:
@@ -565,7 +566,7 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		if section.last > 0 &&
 		   (a.delta < section.first || a.delta >= section.last) {clear_section(&e.rt)}
 		if end := last_seek_frame(e); end >= 0 {
-			transport_seek(&e.rt, clamp(model.frame(a.delta, p.tempo_milli, RATE), 0, end))
+			transport_seek(&e.rt, clamp(model.frame(a.delta, model.clock(p), RATE), 0, end))
 		}
 	case .Mute, .Solo:
 		t := p.tracks[a.row]

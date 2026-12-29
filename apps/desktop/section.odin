@@ -36,7 +36,7 @@ select_section :: proc(e: ^Editor, first, last: int) -> bool {
 	}
 	sync.atomic_store(&e.rt.loop_ticks, u64(first) << 32 | u64(last))
 	sync.atomic_store(&e.rt.once, false)
-	transport_seek(&e.rt, model.frame(first, e.current.project.tempo_milli, RATE))
+	transport_seek(&e.rt, model.frame(first, model.clock(e.current.project), RATE))
 	notice(e, "")
 	return true
 }

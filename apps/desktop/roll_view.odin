@@ -1,5 +1,7 @@
 package main
 
+import "../../src/model"
+
 import "core:fmt"
 import s "vendor:sdl3"
 
@@ -369,7 +371,7 @@ roll_grid :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		if b.w > 0 {outline(c, b, c.theme.accent)}
 	}
 	view.first += f64(g.clip.tick)
-	head := window_head(view, e.frame, e.current.project.tempo_milli, area.w)
+	head := window_head(view, e.frame, model.clock(e.current.project), area.w)
 	if head >= 0 && head < area.w {
 		fill(
 			c,

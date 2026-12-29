@@ -468,7 +468,7 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	if e.settings.active {c.theme = e.settings.theme; c.mx, c.my = -10000, -10000}
 	p := e.current.project
 	e.frame = display_frame(e)
-	e.tick = frame_to_tick(e.frame, p.tempo_milli)
+	e.tick = frame_to_tick(e.frame, model.clock(p))
 	// Hit-test the press before playhead follow can page the display.
 	// Once captured, the drag itself suppresses follow as usual.
 	if c.pressed && e.drag.action.op == .None {

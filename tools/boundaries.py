@@ -41,6 +41,7 @@ allowed = {
     "src/midiin": set(),
     "src/api": {
         "src/analysis",
+        "src/pluginstate",
         "src/files",
         "src/recording",
         "src/midi",

@@ -235,6 +235,36 @@ cannot preserve unpublished settings. A failed native save is an error.
 See Steinberg's [persistence sequence](https://steinbergmedia.github.io/vst3_dev_portal/pages/FAQ/Persistence.html)
 and [IBStream interface](https://steinbergmedia.github.io/vst3_doc/base/classSteinberg_1_1IBStream.html).
 
+## Project presets
+
+Keep several sounds from one plug-in with a song. In a project directory
+with a track named by the ID `piano`, start with an existing `.sigstate`
+from the editor or `save-state`.
+
+```sh
+sig preset import ../Keys.sigstate --id warm --name "Warm piano" --track piano
+sig preset list --track piano
+sig preset rename warm "Late piano"
+sig preset detach warm
+sig preset assign warm piano
+sig preset export warm --output ../Late.sigstate
+sig template save "Late session" --setup-only
+```
+
+An import copies the checked state into the bundle. To update the sound,
+use `sig preset import ../Take2.sigstate --id warm --replace --expected-revision N`
+with the current revision. Omitted track and name keep their current
+values. Use `sig preset remove warm` to drop the reference. Undo can
+restore the previous state. Export always creates a new file.
+
+Importing and managing these references never runs a module. A track
+association is a recall hint. Playback still uses samples and native
+processing until you explicitly open a plug-in. [Templates](templates.md)
+carry the sounds, including their track associations, independently of the
+source project. Install the corresponding trusted plug-in and any external
+libraries separately. State can contain private settings and paths. Only
+load state from a source you trust.
+
 ### Freeze from the CLI
 
 This example starts with an unedited `sig studio Song` project. Substitute

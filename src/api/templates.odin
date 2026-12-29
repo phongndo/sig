@@ -159,7 +159,9 @@ template_copy :: proc(
 	state.project.name = title
 	if err := session.validate(&state); err != "" {return err}
 	assets := files.directory_child(src, "assets")
-	if assets == files.INVALID && len(p.samples) > 0 {return "missing or symlinked source assets"}
+	if assets == files.INVALID &&
+	   (len(p.samples) > 0 ||
+			   len(p.plugin_presets) > 0) {return "missing or symlinked source assets"}
 	defer files.close(assets)
 	if err := files.create_child(parent, leaf); err != "" {return err}
 	complete := false
@@ -193,6 +195,16 @@ template_copy :: proc(
 			}
 		}
 		remaining -= audio.wave_charge(&r, pcm)
+	}
+	presets := make(map[string]bool, len(p.plugin_presets))
+	defer if !complete {
+		for filename in presets {files.remove_leaf(output, filename)}
+	}
+	for preset in p.plugin_presets {
+		filename := preset_leaf(preset)
+		if filename in presets {continue}
+		if why := copy_preset(assets, output, preset); why != "" {return why}
+		presets[filename] = true
 	}
 	if err := store.save("", &state, true, dst); err != "" {return err}
 	complete = true
@@ -258,6 +270,7 @@ template_source :: proc(config, name: string) -> (files.Directory, string) {
 Template_Info :: struct {
 	name, path, error:                                                     string,
 	tempo_milli, tracks, patterns, clips, notes, samples, routes, effects: int,
+	plugin_presets:                                                        int,
 	meter:                                                                 model.Meter,
 }
 
@@ -281,6 +294,7 @@ template_info :: proc(config, name: string) -> (info: Template_Info) {
 	info.meter = model.resolved_meter(p.meter)
 	info.tracks, info.patterns, info.clips = len(p.tracks), len(p.patterns), len(p.clips)
 	info.samples, info.routes, info.effects = len(p.samples), len(p.routes), len(p.effects)
+	info.plugin_presets = len(p.plugin_presets)
 	for pattern in p.patterns {info.notes += len(pattern.notes)}
 	return
 }

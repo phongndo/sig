@@ -1,11 +1,14 @@
 [
   {
     "name": "sig_query",
-    "description": "Filter and page entities. Discover columns via sig_schema. Use clips for the arrangement and notes for a pattern. Clip ranges test overlap in arrangement ticks. Note ranges test onset in pattern ticks. Automation ranges test individual points in arrangement ticks. The end is exclusive.",
+    "description": "Filter and page entities. Discover columns via sig_schema. Use clips for the arrangement and notes for a pattern. Clip ranges test overlap in arrangement ticks. Note ranges test onset in pattern ticks. Automation ranges test individual points in arrangement ticks. Presets contain metadata only, with no paths or state blobs. The end is exclusive.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "kind": {"type": "string", "enum": ["tracks", "patterns", "clips", "notes", "samples", "routes", "effects", "automation"]},
+        "kind": {
+          "type": "string",
+          "enum": ["tracks", "patterns", "clips", "notes", "samples", "routes", "effects", "automation", "presets"]
+        },
         "fields": {
           "type": "string",
           "minLength": 1,
@@ -14,7 +17,7 @@
         "pattern": {"type": "string", "description": "Filter clips or notes by pattern ID."},
         "track": {
           "type": "string",
-          "description": "Filter clips, routes, effects or automation by track ID. For master effects use @master."
+          "description": "Filter clips, routes, effects, presets or automation by track ID. For master effects use @master."
         },
         "parameter": {"type": "string", "enum": ["gain_db", "pan"], "description": "Filter automation by parameter."},
         "sample": {"type": "string", "description": "Filter notes by sample ID."},
@@ -44,7 +47,10 @@
         "has_more": {"type": "boolean"},
         "total": {"type": "integer", "minimum": 0},
         "error": {"type": "object"},
-        "kind": {"type": "string", "enum": ["tracks", "patterns", "clips", "notes", "samples", "routes", "effects", "automation"]},
+        "kind": {
+          "type": "string",
+          "enum": ["tracks", "patterns", "clips", "notes", "samples", "routes", "effects", "automation", "presets"]
+        },
         "fields": {"type": "array", "items": {"type": "string"}},
         "items": {"type": "array", "items": {"type": "object"}}
       },
@@ -113,6 +119,8 @@
             "required": ["track", "parameter", "bypassed", "points", "first_tick", "last_tick"]
           }
         },
+        "plugin_presets": {"type": "array", "items": {"type": "object"}},
+        "missing_presets": {"type": "array", "items": {"type": "string"}},
         "missing": {"type": "array", "items": {"type": "string"}},
         "clip_count": {"type": "integer", "minimum": 0},
         "pattern": {"type": "string"},
@@ -248,6 +256,7 @@
                   "effect",
                   "automation",
                   "automation_point",
+                  "plugin_preset",
                   "pattern",
                   "clip",
                   "audio_clip",

@@ -102,7 +102,7 @@ arguments :: proc(obj: json.Object, allowed: ..string) -> string {
 			_, valid = v.(json.Array)
 		case "edits", "listen":
 			_, valid = v.(json.Object)
-		case "dry_run", "adopt_tempo", "adopt_meter", "whole_pattern":
+		case "dry_run", "adopt_tempo", "adopt_meter", "whole_pattern", "replace":
 			_, valid = v.(bool)
 		case:
 			s, ok := v.(string)
@@ -204,7 +204,9 @@ call_object :: proc(
 					"expected a .mid basename in the authorized MIDI directory",
 				)
 			}
-		case "fixture",
+		case "preset_import",
+		     "preset_export",
+		     "fixture",
 		     "studio",
 		     "sketch",
 		     "stems",
@@ -326,6 +328,18 @@ call_object :: proc(
 		   obj {return failure("invalid", "expected_revision is required to import a recording")}
 	case "import":
 		why = arguments(obj, "path", "id", "expected_revision")
+	case "preset_import":
+		why = arguments(obj, "id", "path", "name", "track", "replace", "expected_revision")
+		if "id" not_in obj ||
+		   "path" not_in obj {return failure("invalid", "preset import requires an id and path")}
+		if replace, _ := obj["replace"].(bool); replace && "expected_revision" not_in obj {
+			return failure("invalid", "replacing a preset requires expected_revision")
+		}
+	case "preset_export":
+		why = arguments(obj, "id", "output", "expected_revision")
+		if "id" not_in obj ||
+		   "output" not_in
+			   obj {return failure("invalid", "preset export requires an id and output")}
 	case "sketch":
 		why = arguments(obj, "name", "destination", "expected_revision")
 	case "new":
@@ -394,7 +408,8 @@ call_object :: proc(
 		if origin != "mcp" || grants.transport {append(&methods, "transport")}
 		if origin != "mcp" ||
 		   grants.library_dir != "" {append(&methods, "library_list", "library_use")}
-		if origin != "mcp" {append(&methods, "library_add", "library_save")}
+		if origin !=
+		   "mcp" {append(&methods, "library_add", "library_save", "preset_import", "preset_export")}
 		return reply(struct {
 			ok:                  bool,
 			version:             string,
@@ -445,7 +460,15 @@ call_object :: proc(
 		}{true, display_path, rev})
 	case "history_list", "diff":
 		return read_history(root, method, origin, obj)
-	case "inspect", "query", "render", "analyze", "loudness", "midi_export", "stems", "clip_score":
+	case "inspect",
+	     "query",
+	     "render",
+	     "analyze",
+	     "loudness",
+	     "midi_export",
+	     "stems",
+	     "clip_score",
+	     "preset_export":
 		p, r, err := snapshot(root)
 		if err != "" {return failure("project", err)}
 		if number(obj, "expected_revision", r) != r {
@@ -453,6 +476,7 @@ call_object :: proc(
 		}
 		if method == "inspect" {return inspect(p, r, obj, root)}
 		if method == "query" {return query(p, r, obj)}
+		if method == "preset_export" {return preset_export(root, p, r, obj)}
 		if method == "clip_score" {return write_score(p, r, obj)}
 		if method == "midi_export" {return write_midi(p, r, root, obj, origin)}
 		if method == "stems" {return write_stems(p, r, root, obj, origin)}
@@ -526,6 +550,15 @@ mutate :: proc(
 	data: []byte
 	take: Audio_Import
 	switch method {
+	case "preset_import":
+		assets = files.directory_child(fd, "assets")
+		if assets ==
+		   files.INVALID {return failure("io", "missing or symlinked assets directory", r)}
+		asset, err = preset_import(s, b, obj, assets)
+		if err == "" && !files.matches(assets, fmt.aprintf("%s/assets", root)) {
+			if asset != "" {files.remove_leaf(assets, asset)}
+			return failure("conflict", "project assets changed before preset import", r)
+		}
 	case "audio_import":
 		assets = files.directory_child(fd, "assets")
 		if assets ==
@@ -693,6 +726,8 @@ Overview :: struct {
 	bar_ticks, beat_ticks:   int,
 	tracks:                  []model.Track,
 	automation:              []Lane_Info,
+	plugin_presets:          []model.Plugin_Preset,
+	missing_presets:         []string,
 	patterns:                []Pattern_Info,
 	samples:                 []model.Sample,
 	clips:                   []model.Clip,
@@ -725,22 +760,24 @@ inspect :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([
 	}
 	n := len(p.clips)
 	out := Overview {
-		ok          = true,
-		revision    = r,
-		name        = p.name,
-		tempo_milli = p.tempo_milli,
-		ppq         = model.PPQ,
-		meter       = model.resolved_meter(p.meter),
-		bar_ticks   = model.bar_ticks(p.meter),
-		beat_ticks  = model.beat_ticks(p.meter),
-		tracks      = p.tracks,
-		automation  = lane_info(p),
-		samples     = p.samples,
-		patterns    = make([]Pattern_Info, len(p.patterns)),
-		clips       = p.clips[min(offset, n):min(offset + limit, n)],
-		clip_count  = n,
-		offset      = offset,
-		limit       = limit,
+		ok              = true,
+		revision        = r,
+		name            = p.name,
+		tempo_milli     = p.tempo_milli,
+		ppq             = model.PPQ,
+		meter           = model.resolved_meter(p.meter),
+		bar_ticks       = model.bar_ticks(p.meter),
+		beat_ticks      = model.beat_ticks(p.meter),
+		tracks          = p.tracks,
+		automation      = lane_info(p),
+		plugin_presets  = p.plugin_presets,
+		missing_presets = preset_unavailable(root, p.plugin_presets),
+		samples         = p.samples,
+		patterns        = make([]Pattern_Info, len(p.patterns)),
+		clips           = p.clips[min(offset, n):min(offset + limit, n)],
+		clip_count      = n,
+		offset          = offset,
+		limit           = limit,
 	}
 	out.returned = len(out.clips)
 	out.has_more = offset + out.returned < n

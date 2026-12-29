@@ -36,6 +36,7 @@ Diff_Point :: struct {
 
 @(private)
 Diff_Value :: union {
+	model.Plugin_Preset,
 	Diff_Lane,
 	Diff_Point,
 	Diff_Project,
@@ -235,6 +236,7 @@ project_diff :: proc(p, q: ^model.Project, offset, limit: int) -> Diff {
 	}
 	diff_rows(&d, "track", p.tracks, q.tracks)
 	diff_rows(&d, "sample", p.samples, q.samples)
+	diff_rows(&d, "plugin_preset", p.plugin_presets, q.plugin_presets)
 	diff_rows(&d, "route", p.routes, q.routes)
 	diff_rows(&d, "effect", p.effects, q.effects)
 	diff_rows(&d, "automation", p.automation, q.automation)

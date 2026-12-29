@@ -33,6 +33,24 @@ Snapshot :: struct {
 	controls: []Setting,
 }
 
+// Read a saved sound without searching for or loading any native module.
+// The class ID and native blobs borrow raw, so retain it for the request.
+inspect :: proc(raw: []byte) -> (format: string, state: Snapshot, why: string) {
+	if len(raw) < STATE_HEADER + 4 || len(raw) > MAX_STATE_BYTES {
+		return "", {}, "invalid plug-in state size"
+	}
+	switch raw[8] {
+	case 1:
+		format = "clap"
+	case 2:
+		format = "vst3"
+	case:
+		return "", {}, "unsupported plug-in state format"
+	}
+	state, why = decode(format, "", raw)
+	return
+}
+
 // Fixed little-endian fields and exact lengths are checked before any
 // native code runs. CRC32 catches damaged files, never establishes trust.
 decode :: proc(format, id: string, raw: []byte) -> (Snapshot, string) {

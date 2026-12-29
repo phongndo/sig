@@ -18,6 +18,7 @@ Query_Kind :: enum {
 	Samples,
 	Routes,
 	Effects,
+	Presets,
 	Automation,
 }
 
@@ -57,6 +58,10 @@ Query_Field :: enum {
 	Track_Name,
 	Pattern_Name,
 	Audio,
+	Format,
+	Class_ID,
+	SHA256,
+	Bytes,
 }
 
 @(private = "file")
@@ -105,7 +110,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 	if !kind_ok {
 		return failure(
 			"invalid",
-			"expected kind: tracks, patterns, clips, notes, samples, routes, effects or automation",
+			"expected kind: tracks, patterns, clips, notes, samples, routes, effects, presets or automation",
 			r,
 		)
 	}
@@ -129,10 +134,15 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 	if has_pattern && kind != .Clips && kind != .Notes {
 		return failure("invalid", "pattern filter is only supported for clips and notes", r)
 	}
-	if has_track && kind != .Clips && kind != .Routes && kind != .Effects && kind != .Automation {
+	if has_track &&
+	   kind != .Clips &&
+	   kind != .Routes &&
+	   kind != .Effects &&
+	   kind != .Presets &&
+	   kind != .Automation {
 		return failure(
 			"invalid",
-			"track filter is only supported for clips, routes, effects and automation",
+			"track filter is only supported for clips, routes, effects, presets and automation",
 			r,
 		)
 	}
@@ -429,6 +439,39 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 			total += 1
 		}
 
+	case .Presets:
+		for preset in p.plugin_presets {
+			if has_track && preset.track != track_id {continue}
+			if has_search &&
+			   !query_contains_fold(preset.name, search) &&
+			   !query_contains_fold(preset.id, search) &&
+			   !query_contains_fold(preset.class_id, search) &&
+			   !query_contains_fold(preset.format, search) {continue}
+			if total >= offset && len(items) < limit {
+				row := make(json.Object, len(field_ids))
+				for field, i in field_ids {
+					key := field_names[i]
+					#partial switch field {
+					case .Id:
+						row[key] = preset.id
+					case .Name:
+						row[key] = preset.name
+					case .Format:
+						row[key] = preset.format
+					case .Class_ID:
+						row[key] = preset.class_id
+					case .Track:
+						row[key] = preset.track
+					case .SHA256:
+						row[key] = preset.sha256
+					case .Bytes:
+						row[key] = i64(preset.bytes)
+					}
+				}
+				append(&items, row)
+			}
+			total += 1
+		}
 	case .Automation:
 		for lane in p.automation {
 			if has_track && lane.track != track_id {continue}
@@ -525,6 +568,7 @@ QUERY_NAMES := [Query_Kind]string {
 	.Routes     = "routes",
 	.Effects    = "effects",
 	.Automation = "automation",
+	.Presets    = "presets",
 }
 
 @(private = "file")
@@ -627,6 +671,15 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		{"asset", .Asset},
 		{"parameters", .Parameters},
 	}
+	@(static) preset_specs := [?]Query_Field_Spec {
+		{"id", .Id},
+		{"name", .Name},
+		{"track", .Track},
+		{"format", .Format},
+		{"class_id", .Class_ID},
+		{"sha256", .SHA256},
+		{"bytes", .Bytes},
+	}
 	@(static) automation_specs := [?]Query_Field_Spec {
 		{"track", .Track},
 		{"parameter", .Parameter},
@@ -656,6 +709,8 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		return note_specs[:], 7
 	case .Effects:
 		return effect_specs[:], len(effect_specs)
+	case .Presets:
+		return preset_specs[:], 5
 	case .Automation:
 		return automation_specs[:], 6
 	case .Routes:

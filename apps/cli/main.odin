@@ -20,7 +20,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   studio NAME|PATH [--style S]   Create a playable session (afterglow or hyperhouse)
   inspect [--pattern ID]         Show tracks, samples, clips or a page of notes
           [--offset N] [--limit N]                     (default 64, max 512)
-  query tracks|patterns|clips|notes|samples|routes|effects|automation
+  query tracks|patterns|clips|notes|samples|routes|effects|automation|presets
         [--fields LIST] [--search TEXT] [--parameter gain_db|pan]
         [--pattern ID] [--track ID] [--sample ID] [--start-tick N] [--end-tick N]
         [--offset N] [--limit N]
@@ -43,6 +43,8 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
         output TRACK DEST|@master | send TRACK DEST [--gain DB] | remove-send TRACK DEST
         bus TRACK --id ID [--name NAME]
         outputs TRACK DEST[:DB],...   Replace main + parallel outputs with individual levels
+  preset import FILE.sigstate --id ID [--name NAME] [--track ID] [--replace --expected-revision N]
+         list | export ID --output FILE.sigstate | rename ID NAME | assign ID TRACK | detach ID | remove ID
   automation set TRACK gain_db|pan TICK:VALUE[:linear|step] ...
              splice TRACK PARAMETER --start-tick N --end-tick N [POINT ...]
              bypass TRACK PARAMETER on|off | remove TRACK PARAMETER
@@ -167,6 +169,7 @@ run :: proc(args: []string) -> int {
 			append(&pos, key)
 		case "stdin",
 		     "setup-only",
+		     "replace",
 		     "dry-run",
 		     "allow-new",
 		     "adopt-tempo",
@@ -436,6 +439,8 @@ run :: proc(args: []string) -> int {
 		return workspace_command(pos[1:], machine)
 	case "library":
 		return library_command(pos[1:], options, root, machine)
+	case "preset":
+		return preset_command(pos[1:], options, root, machine)
 	case "automation":
 		return automation_command(pos[1:], options, root, machine)
 	case "effect":
@@ -788,9 +793,16 @@ execute :: proc(root, method: string, args: []byte, machine: bool) -> int {
 		show_library(obj)
 	case "library_save", "library_add":
 		fmt.printf("Saved %q to the library · %v bytes\n", obj["path"].(string), obj["bytes"])
-	case "clip_score":
+	case "clip_score", "preset_export":
 		fmt.printf("Wrote %s · revision %d\n", obj["output"].(string), obj["revision"].(i64))
-	case "undo", "redo", "apply", "import", "validate", "library_use", "clip_freeze":
+	case "undo",
+	     "redo",
+	     "apply",
+	     "import",
+	     "validate",
+	     "library_use",
+	     "clip_freeze",
+	     "preset_import":
 		dry, _ := obj["dry_run"].(bool)
 		fmt.printf(
 			"%s · %d command(s) · revision %d\n",
@@ -979,6 +991,11 @@ show_project :: proc(obj: json.Object, data: []byte) {
 			"  (muted)" if clip.muted else "",
 		)
 	}
+	for p in overview.plugin_presets {
+		on := p.track if p.track != "" else "unassigned"
+		fmt.printf("  preset   %-18s %-5s %-18s %s\n", p.id, p.format, on, p.name)
+	}
+	for id in overview.missing_presets {fmt.printf("  missing  preset %s\n", id)}
 	for id in overview.missing {fmt.printf("  missing  assets/%s.wav\n", id)}
 }
 

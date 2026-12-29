@@ -135,6 +135,13 @@ clip. With a `pattern` argument it returns a note page and `total`.
 Use `sig_schema` to discover `queries.clips.fields` and `defaults`, then
 pass selected columns to `sig_query` as a comma-separated string.
 
+Use `sig_query` with `{"kind":"presets","track":"piano","fields":"id,name,format"}`
+to find saved sounds. Metadata actions `preset.rename`, `preset.assign` and
+`preset.remove` use `sig_apply`. Missing assets appear in
+`sig_inspect.missing_presets`. The [local preset commands](plugins.md#project-presets)
+are the only file import and export path for saved plug-in state. No MCP
+grant can open a native module or retrieve the contents of a state file.
+
 For [fader automation](commands.md#automate-a-fader), read the `automation`
 summary in `sig_inspect` and the parameter ranges and point fields in
 `sig_schema.automation`. Request `kind: "automation"`, a track and

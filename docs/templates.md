@@ -3,7 +3,7 @@
 Save a project once and start as many independent sessions from it as you
 like. The default template includes the full arrangement, linked patterns,
 notes, tempo, samples and loop points, mixer levels, mute and solo settings,
-bus routing, sends and native effects. Every copy starts at revision 0
+bus routing, sends, native effects and saved plug-in presets. Every copy starts at revision 0
 with fresh undo and redo history.
 
 Choose **File > Save template…** (Cmd/Ctrl+Shift+S), give the template a
@@ -69,7 +69,11 @@ Use a name of up to 128 UTF-8 bytes. Spaces inside names are fine. Avoid
 leading or trailing spaces or dots and filename punctuation such as
 slashes. Listing scans up to 1,024 directory entries.
 
-Sig copies only the current project and its referenced sample assets.
+Sig copies the current project, referenced samples and [saved plug-in
+sounds](plugins.md#project-presets). Both template modes preserve their
+track associations. Sig checks each state file and copies identical
+content once. Opaque state may include personal data. Review it before
+sharing. Starting from the template never arms a live instrument.
 Renders, orphan files, external plug-ins, scripts and personal preferences
 stay outside the copy. A template never loads executable plug-ins. The
 project audio budget is 768 MiB in total, with 256 MiB per asset.

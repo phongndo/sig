@@ -78,6 +78,9 @@ See [the document contract](project-format.md) for ranges and units.
 | effect.bypass | id, value (boolean) |
 | effect.remove | id |
 | parameter.set | effect, name, value (number) |
+| preset.assign | id, track (empty string to unassign) |
+| preset.rename | id, name |
+| preset.remove | id |
 | automation.set | track, parameter, points, optional bypassed (boolean) |
 | automation.splice | track, parameter, start_tick, end_tick, points |
 | automation.bypass | track, parameter, value (boolean) |
@@ -136,6 +139,16 @@ These [read-only comparisons](history.md) show exact musical changes,
 including note edits, clip moves, recording fades and mix settings.
 Use `--expected-revision N` to pin a read. For a diff, use `--offset N`
 and `--limit N` to page through changes. The default is 32, up to 128.
+
+## Work with saved plug-in sounds
+
+[Import and export preset files](plugins.md#project-presets) locally.
+Use `sig preset list` or `sig query presets` for metadata. Default fields
+are `id,name,track,format,class_id`. Request `sha256,bytes` for content
+identity. Filter by track ID or search by name, ID, class or format.
+The three metadata edits above accept dry runs, revision checks and
+undo as part of a batch. Assignment helps a musician find a sound for
+a track. It has no effect on a render and never loads plug-in code.
 
 ## Automate a fader
 

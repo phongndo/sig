@@ -88,6 +88,15 @@ studio_from_template :: proc(t: ^testing.T) {
 		t,
 		drop_recording("take.FLAC") && drop_recording("stem.mp3") && !drop_recording("notes.mid"),
 	)
+	starter_open(&e, .Recording, fmt.tprintf("%s/tone.wav", root))
+	st.choosing = true
+	starter_destination(&e, fmt.tprintf("%s/Listen", root))
+	if !testing.expect(t, starter_poll(&e, true) && !st.active && !e.error) {return}
+	testing.expect(
+		t,
+		e.current.project.name == "Listen" && len(e.current.project.audio_clips) == 1,
+	)
+	testing.expect(t, !command_item(&e, .FileExportMidi).enabled)
 }
 
 verify_starter :: proc(t: ^testing.T, c: ^Canvas, e: ^Editor) {

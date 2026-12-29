@@ -85,7 +85,13 @@ run_starter :: proc(job: ^Starter_Job) {
 	case .Create:
 		job.error = api.template_new(job.home, job.name, job.destination)
 	case .Import:
-		job.error = api.reference(job.source, job.destination, 120_000, origin = "desktop")
+		job.error = api.reference(
+			job.source,
+			job.destination,
+			120_000,
+			origin = "desktop",
+			linear = true,
+		)
 	}
 }
 

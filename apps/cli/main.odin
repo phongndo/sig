@@ -28,7 +28,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
         [--pattern ID] [--track ID] [--sample ID] [--start-tick N] [--end-tick N]
         [--offset N] [--limit N]
   plugin list [DIRECTORY]        List AU, VST3 and CLAP plugin descriptors
-  reference SOURCE DEST [--bpm BPM]              Start with WAV, MP3 or FLAC
+  reference SOURCE DEST [--bpm BPM] [--linear]   Start with WAV, MP3 or FLAC
   template list | save NAME [--setup-only] | new NAME DEST
   config path | example | schema | show | check [FILE|-] | install FILE|- | export
   keys list [SEARCH] | set ID CHORD | clear ID | reset [ID]
@@ -184,6 +184,7 @@ run :: proc(args: []string) -> int {
 		     "allow-new",
 		     "muted",
 		     "notes-only",
+		     "linear",
 		     "adopt-tempo",
 		     "adopt-meter",
 		     "transport",
@@ -314,6 +315,7 @@ run :: proc(args: []string) -> int {
 		return reference_command(pos[1:], options, machine)
 	}
 	if "bpm" in options {return usage(machine, "--bpm requires reference")}
+	if "linear" in options {return usage(machine, "--linear requires reference")}
 	if cmd == "new" || cmd == "fixture" || cmd == "studio" {
 		if root != "" ||
 		   n != 2 ||

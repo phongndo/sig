@@ -28,10 +28,11 @@ parse_tempo_milli :: proc(s: string) -> int {
 }
 
 reference_command :: proc(args: []string, options: json.Object, machine: bool) -> int {
-	syntax :: "use sig reference SOURCE DEST [--bpm BPM] with a local WAV, MP3 or FLAC file"
+	syntax :: "use sig reference SOURCE DEST [--bpm BPM] [--linear] with a local WAV, MP3 or FLAC file"
 	if len(args) != 2 || args[0] == "" || args[1] == "" {return usage(machine, syntax)}
 	tempo := 120_000
 	for key, value in options {
+		if key == "linear" {continue}
 		if key != "bpm" {return usage(machine, syntax)}
 		tempo = parse_tempo_milli(value.(string) or_else "")
 		if tempo < 20_000 ||
@@ -41,7 +42,7 @@ reference_command :: proc(args: []string, options: json.Object, machine: bool) -
 	path := args[1]
 	if !strings.has_suffix(path, ".sigproj") {path = fmt.aprintf("%s.sigproj", path)}
 	info: api.Reference_Info
-	if err := api.reference(args[0], path, tempo, &info); err != "" {
+	if err := api.reference(args[0], path, tempo, &info, linear = "linear" in options); err != "" {
 		if machine {
 			data, _ := api.failure("project", err)
 			fmt.println(string(data))

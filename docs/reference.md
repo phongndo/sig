@@ -7,7 +7,7 @@ an existing folder. Sig adds the `.sigproj` extension if you omit it.
 
 Choose **File > New from recording…** or press **Cmd/Ctrl+Shift+O**. Select
 the recording, then choose **Create project…** or press Enter to pick a
-destination. Sig opens the new project with a 120 BPM grid.
+destination. Sig opens a [linear audio clip](linear.md) on a 120 BPM grid.
 
 On the Arrangement timeline, dropping a WAV, FLAC or MP3 adds an
 [audio track](linear.md) to the current project at that position. Drop
@@ -20,7 +20,7 @@ start a new project with one of those sounds.
 Replace `My recording.wav` with your local file.
 
 ```sh
-sig reference "My recording.wav" Listening --bpm 127.125 --json
+sig reference "My recording.wav" Listening --bpm 127.125 --linear --json
 sig --project Listening.sigproj inspect
 sig --project Listening.sigproj analyze peaks --rate 44100
 sig --project Listening.sigproj render --rate 44100 --output check.wav
@@ -51,6 +51,13 @@ the project and can be undone.
 
 ## What Sig creates
 
+**New from recording** and `sig reference --linear` start with an audio
+clip. Its source range is known from the first revision. MIDI export skips
+the recording, even before you trim it. Omit `--linear` to start with a
+sampler trigger instead. This keeps existing scripts and older projects
+editable as notes. A first audio trim or split gives those clips a source
+range too.
+
 The project contains `assets/reference.wav` at the source sample rate.
 The original file can then move or go offline. The project has one track at
 unity, centered pan, a single clip starting at zero and no effects or sends.
@@ -62,7 +69,7 @@ The optional tempo sets the editing grid. It defaults to 120 BPM and accepts
 20 through 400 with up to three decimal places. There is no tempo detection,
 time stretching, silence removal or normalization. The clip ends on the last
 tick whose rounded frame falls at or before the source end. A full render
-includes the one-shot tail, which can extend a fraction of a tick past that
+includes the source tail, which can extend a fraction of a tick past that
 grid boundary. An explicit tick range stops at the requested end.
 
 When you launch the desktop editor with this project and the clip spans at

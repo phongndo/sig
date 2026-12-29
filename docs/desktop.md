@@ -151,7 +151,7 @@ alone. A drag owns the view until release or Escape.
 
 ### Following a recording
 
-A project created with `sig reference` opens as an ordinary clip. In
+**New from recording** and `sig reference --linear` open an audio clip. In
 Arrangement, the upper waveform is the left channel and the lower one is
 the right. When you open a single-track recording of eight bars or more,
 the editor expands the lane. Drag through either channel to seek, or use

@@ -38,6 +38,27 @@ def write_wave(path, frames, rate=48_000, *, channels=2, width=2, before=b"", af
         f.write(after)
 
 
+def linear_reference(tmp):
+    source = tmp / "Reference with tail.wav"
+    project = tmp / "Linear.sigproj"
+    rate, frames = 44_100, 44_119
+    write_wave(source, frames, rate, taps=[(0, -512, 1), (frames - 1, -3, 512)])
+    cli("reference", source, project, "--linear", "--bpm", "137.231")
+    p = ("--project", project)
+    result = cli(*p, "inspect")
+    assert len(result["audio_clips"]) == 1 and result["revision"] == 1
+    region = result["audio_clips"][0]
+    assert (region["start_frame"], region["end_frame"], region["rate"]) == (0, frames, rate)
+    out = tmp / "Linear.wav"
+    assert cli(*p, "render", "--rate", rate, "--output", out)["frames"] == frames
+    assert filecmp.cmp(source, out, shallow=False)
+    midi = tmp / "No score.mid"
+    failed = cli(*p, "midi", "export", "--output", midi, "--notes-only", exit_code=2)
+    assert failed["error"]["message"] == "no MIDI notes to export"
+    assert not midi.exists()
+    cli(*p, "inspect", "--linear", exit_code=2)
+
+
 def long_reference(tmp):
     source, project = tmp / "Two channels.wav", tmp / "Listening.sigproj"
     rate, frames = 44_100, 300 * 44_100 + 13
@@ -551,6 +572,7 @@ if __name__ == "__main__":
         recording_alignment(root)
         recording_layer(root)
         compressed(root)
+        linear_reference(root)
         long_reference(root)
         aggregate_limit(root)
         full_capture(root)

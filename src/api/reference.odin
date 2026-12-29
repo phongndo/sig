@@ -1,5 +1,4 @@
-// Explicit local creation only. A reference is an ordinary one-shot clip in a
-// portable project. The source path is never an external playback dependency.
+// Explicit local creation only. The original path is never a playback dependency.
 package api
 
 import "../audio"
@@ -25,6 +24,7 @@ reference :: proc(
 	tempo_milli: int,
 	info: ^Reference_Info = nil,
 	origin := "cli",
+	linear := false,
 ) -> string {
 	if origin != "cli" && origin != "desktop" {return "local operation only"}
 	parent, leaf, valid := audio.split_stem_dir(destination)
@@ -48,7 +48,7 @@ reference :: proc(
 	if !model.valid_name(label) {label = name}
 	ID :: "reference"
 	ASSET :: "reference.wav"
-	edits := []session.Command {
+	ops := [?]session.Command {
 		session.Tempo{tempo_milli},
 		session.Import{ID, label},
 		session.Track_Create{ID, name},
@@ -56,9 +56,19 @@ reference :: proc(
 		session.Pattern_Resize{ID, ticks},
 		session.Note_Insert{pattern = ID, id = ID, sample = ID, key = 60, velocity = 127},
 		session.Clip_Insert{ID, ID, ID, 0, nil},
+		session.Clip_Trim{ID, 0, pcm.frames},
+	}
+	// Explicitly identify a whole recording, including before its first
+	// trim. Older sampler references remain ordinary one-shot notes.
+	edits := ops[:len(ops) - 1]
+	cache: Recording_Cache
+	if linear {
+		cache.sources[ID] = pcm
+		edits = ops[:]
 	}
 	s := session.create(name)
-	if why := session.apply(&s, {commands = edits, origin = origin}); why != "" {return why}
+	if why := session.apply(&s, {commands = edits, origin = origin}, {recording_info, &cache});
+	   why != "" {return why}
 	s.undo, s.redo = nil, nil
 	dir, why := files.open_dir(parent)
 	if why != "" {return why}

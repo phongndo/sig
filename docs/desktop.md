@@ -38,6 +38,7 @@ missing or invalid WAV blocks creation. See the [design evidence](decisions/002-
 | Shift Cmd/Ctrl I, E | Import MIDI using the selected sound, export the full MIDI score |
 | Drop .mid or .midi | Place new tracks at the drop time in Arrangement, or at the song start elsewhere. Keep project tempo and meter. |
 | Drop a WAV, MP3 or FLAC on the timeline | Add an [audio track](linear.md) at the drop position |
+| Option (Mac) or Alt (Windows/Linux) while dropping audio | Layer a new clip on the highlighted track, keeping its fader, sends and effects. Hold Shift as well to snap. |
 | Hold Shift when dropping audio or MIDI | Snap to the nearest visible Clip snap division from Settings → Editing. The ruler shows bar, beat and tick. |
 | Drop audio outside the timeline | Add a sampler sound for PCM WAV up to 16 MiB. Otherwise open New from recording |
 | Drop a .sigproj | Open that project |

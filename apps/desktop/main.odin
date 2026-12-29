@@ -276,22 +276,18 @@ run :: proc(
 				wheel_keyboard(&c, &e.palette)
 				if e.starter.active {starter_text(&e.starter, string(event.text.text))} else if e.settings.active {settings_text(&e, string(event.text.text))} else if e.plugin.active {plugin_text(&e, string(event.text.text))} else if e.space.colors.active {color_text(&e.space.colors, string(event.text.text))} else if e.space.naming {workspace_name(&e.space, string(event.text.text))} else if e.browser.searching {browser_text(&e, string(event.text.text))} else if e.palette.active {if !e.palette.binding {palette_input(&e.palette, string(event.text.text))}} else if e.rename.active {rename_input(&e.rename, string(event.text.text))}
 			case .DROP_BEGIN, .DROP_COMPLETE, .WINDOW_MOUSE_LEAVE:
+				if event.type == .DROP_BEGIN {c.wheel = {}}
 				e.file_target = {}
 			case .DROP_POSITION, .DROP_FILE:
-				e.file_target = {}
 				if e.starter.active ||
 				   e.settings.active ||
 				   e.space.colors.active ||
 				   e.signature.open ||
-				   e.midi.menu {break}
-				when ODIN_OS == .Darwin {
-					snap := drop_shift_held()
-				} else {
-					snap := s.GetModState() & s.KMOD_SHIFT != {}
-				}
+				   e.midi.menu {e.file_target = {}; break}
+				snap, layer := drop_keys()
 				x, y := int(event.drop.x), int(event.drop.y)
 				if event.type == .DROP_POSITION {
-					if !record_busy(&e) {e.file_target = file_target(&e, x, y, snap)}
+					if !record_busy(&e) {e.file_target = file_target(&e, x, y, snap, layer)}
 					break
 				}
 				plugin_close(&e)
@@ -304,11 +300,12 @@ run :: proc(
 				if strings.has_suffix(
 					strings.trim_suffix(path, "/"),
 					".sigproj",
-				) {switch_project(&e, path, false)} else if !drop_on_timeline(&e, path, x, y, snap) {
+				) {switch_project(&e, path, false)} else if !drop_on_timeline(&e, path, x, y, snap, layer) {
 					if drop_recording(
 						path,
 					) {starter_open(&e, .Recording, path)} else {drop(&e, path)}
 				}
+				e.file_target = {}
 
 			}
 			if button != 0 || count == 127 {break}
@@ -367,6 +364,10 @@ run :: proc(
 		redraw = monitor_update(&e) || redraw
 		redraw = starter_poll(&e) || redraw
 		redraw = remote_poll(&remote, &e) || redraw
+		if e.file_target.valid {
+			snap, layer := drop_keys()
+			redraw = update_file_guide(&e, snap, layer) || redraw
+		}
 		if !redraw &&
 		   !(exporting && e.job.worker == nil) &&
 		   sync.atomic_load(&e.rt.peak[0]) == 0 &&
@@ -421,6 +422,17 @@ run :: proc(
 			if pace.shift > 0 {wait = pace_wait(pace, i64(s.GetTicksNS()))}
 		}
 		if button != 0 {wait = 0}
+	}
+}
+
+drop_keys :: proc() -> (snap, layer: bool) {
+	when ODIN_OS == .Darwin {
+		return appkit_drop_keys()
+	} else when ODIN_OS == .Windows {
+		return windows_drop_keys()
+	} else {
+		mod := s.GetModState()
+		return mod & s.KMOD_SHIFT != {}, mod & s.KMOD_ALT != {}
 	}
 }
 

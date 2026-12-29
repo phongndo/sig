@@ -180,19 +180,21 @@ Deferred_File :: struct {
 	kind:   Dialog_Kind,
 	tick:   int,
 	sample: Mixer_Id,
+	track:  Mixer_Id,
 }
 
 @(private)
-defer_file :: proc(e: ^Editor, path: string, kind: Dialog_Kind, tick := 0) {
+defer_file :: proc(e: ^Editor, path: string, kind: Dialog_Kind, tick := 0, track := Mixer_Id{}) {
 	w := &e.writes
 	if w.import_file.path != "" {
 		edit_refuse(e, "Only one file can wait for a save   ·   Drop again after import")
 		return
 	}
 	w.import_file = {
-		path = strings.clone(path),
-		kind = kind,
-		tick = tick,
+		path  = strings.clone(path),
+		kind  = kind,
+		tick  = tick,
+		track = track,
 	}
 	if kind == .Midi {w.import_file.sample = mix_id(e.current.project.samples[e.grid.row].id)}
 	notice(e, "Finishing edits before import…")
@@ -210,7 +212,7 @@ finish_file :: proc(e: ^Editor, ok: bool) {
 	}
 	#partial switch pending.kind {
 	case .AudioTrack:
-		import_audio(e, pending.path, pending.tick)
+		import_audio(e, pending.path, pending.tick, pending.track)
 	case .Midi:
 		if len(e.grid.rows) == 0 ||
 		   e.current.project.samples[e.grid.row].id != listen_id(&pending.sample) {

@@ -5,7 +5,6 @@ import "../../src/audio"
 import "../../src/model"
 import "core:encoding/json"
 import "core:fmt"
-import "core:math"
 import vm "core:mem/virtual"
 import "core:os"
 import "core:strings"
@@ -20,6 +19,7 @@ Recorder :: struct {
 	view:       Capture_View,
 	base:       ^Snapshot,
 	offset:     int,
+	track:      Mixer_Id, // Empty creates a new strip.
 	next_meter: u64,
 	job:        ^Placement,
 }
@@ -31,6 +31,7 @@ Placement :: struct {
 	listen:            Listen_State,
 	tick, start_frame: int,
 	from_device:       bool,
+	track:             Mixer_Id,
 	receipt:           api.Commit,
 	status:            Report,
 }
@@ -126,6 +127,7 @@ placement_worker :: proc(j: ^Placement) {
 	args := make(json.Object)
 	args["path"] = j.path
 	args["expected_revision"] = i64(j.base.revision)
+	if j.track.n > 0 {args["track"] = listen_id(&j.track)}
 	if j.from_device {
 		args["name"] = fmt.aprintf("Take %d", j.base.revision + 1)
 		args["start_frame"] = i64(j.start_frame)
@@ -165,6 +167,7 @@ placement_start :: proc(
 	j := new(Placement)
 	j.root, j.path = e.root, strings.clone(path)
 	j.base, j.tick, j.from_device = r.base, tick, from_device
+	j.track = r.track
 	if from_device {
 		j.start_frame = start_frame
 		j.tick = model.tick_at_frame(max(0, start_frame), r.base.project.tempo_milli, RATE)
@@ -226,9 +229,10 @@ placement_finish :: proc(e: ^Editor, closing: bool) -> bool {
 	published = true
 	p := j.result.project
 	select_clip(e, len(p.clips) - 1)
-	e.first_track = max(0, len(p.tracks) - 1)
+	destination := model.index(p.tracks, p.clips[len(p.clips) - 1].track)
 	e.first_sound = e.grid.row
 	reveal_panel(e, .Arrangement)
+	reveal_track(e, destination)
 	if v := timeline_window(e); f64(j.tick) < v.first || f64(j.tick) >= v.first + v.span {
 		timeline_to(e, max(0, j.tick - int(v.span / 8)))
 	}
@@ -238,7 +242,7 @@ placement_finish :: proc(e: ^Editor, closing: bool) -> bool {
 			e,
 			fmt.tprintf(
 				"Added %s   ·   Skipped %d frame%s before zero. Full WAV kept.",
-				p.tracks[len(p.tracks) - 1].name,
+				p.tracks[destination].name,
 				-j.start_frame,
 				"" if j.start_frame == -1 else "s",
 			),
@@ -248,66 +252,24 @@ placement_finish :: proc(e: ^Editor, closing: bool) -> bool {
 	notice(
 		e,
 		fmt.tprintf(
-			"Added %s   ·   Undo removes the track and keeps the source",
-			p.tracks[len(p.tracks) - 1].name,
+			"Added to %s   ·   Undo removes the clip and keeps the source" if j.track.n > 0 else "Added %s   ·   Undo removes the track and keeps the source",
+			p.tracks[destination].name,
 		),
 	)
 	return true
 }
 
-import_audio :: proc(e: ^Editor, path: string, tick: int) {
-	if edit_busy(e) {defer_file(e, path, .AudioTrack, tick); return}
+import_audio :: proc(e: ^Editor, path: string, tick: int, track := Mixer_Id{}) {
+	if edit_busy(e) {defer_file(e, path, .AudioTrack, tick, track); return}
+	dest := track
+	if dest.n > 0 && model.index(e.current.project.tracks, listen_id(&dest)) < 0 {
+		notice(e, "Destination track missing   ·   Drop the file again", true)
+		return
+	}
 	if record_busy(e) {notice(e, "Finish the current take or audio import first", true); return}
 	record_retain(e)
+	e.recorder.track = track
 	placement_start(e, path, tick = tick)
-}
-
-File_Target :: struct {
-	valid, snapped: bool,
-	tick:           int,
-}
-
-// Both the insertion guide and the final edit resolve the coordinates
-// from SDL's DropEvent, independent of the last internal mouse motion.
-file_target :: proc(e: ^Editor, x, y: int, snap: bool) -> File_Target {
-	g := &e.space.geometry
-	if !g.visible[.Arrangement] {return {}}
-	b := g.panel_rects[.Arrangement]
-	width := b.w - GUTTER - PAD
-	if width <= 0 ||
-	   x < b.x + GUTTER ||
-	   x >= b.x + b.w - PAD ||
-	   y < b.y + TABS ||
-	   y >= b.y + b.h {return {}}
-	view := timeline_window(e)
-	raw := time_at(view, x - b.x - GUTTER, width)
-	if step := clip_grid(e); snap && step > 1 {
-		// Do not cue an off-screen beat at a window edge. A boundary
-		// exactly on the right edge is the next visible bar's downbeat.
-		first := int(math.ceil(view.first / f64(step)))
-		last := min(int(view.first + view.span), model.MAX_TICK) / step
-		if first <= last {
-			line := clamp(int(raw / f64(step) + 0.5), first, last)
-			return {true, true, line * step}
-		}
-	}
-	return {true, false, clamp(int(raw + 0.5), 0, model.MAX_TICK)}
-}
-
-// A file over the time axis creates its own lane. Elsewhere keep the
-// existing instrument drop and New from recording workflows.
-drop_on_timeline :: proc(e: ^Editor, path: string, x, y: int, snap := false) -> bool {
-	target := file_target(e, x, y, snap)
-	if !target.valid {return false}
-	lower := strings.to_lower(path, context.temp_allocator)
-	is_score := midi_path(lower)
-	if !is_score &&
-	   !strings.has_suffix(lower, ".wav") &&
-	   !strings.has_suffix(lower, ".mp3") &&
-	   !strings.has_suffix(lower, ".flac") {return false}
-	tick := target.tick
-	if is_score {import_score(e, path, tick)} else {import_audio(e, path, tick)}
-	return true
 }
 
 record_poll :: proc(e: ^Editor, now: u64, closing := false) -> bool {

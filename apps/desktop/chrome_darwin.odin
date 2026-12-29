@@ -64,9 +64,11 @@ Pointer_Event :: struct {
 
 // During an external drag AppKit can handle modifier keys without
 // delivering the matching keyboard events to our SDL window.
-drop_shift_held :: proc() -> bool {
+appkit_drop_keys :: proc() -> (snap, layer: bool) {
 	SHIFT :: 1 << 17
-	return intrinsics.objc_send(uint, Pointer_Event, "modifierFlags") & SHIFT != 0
+	OPTION :: 1 << 19
+	flags := intrinsics.objc_send(uint, Pointer_Event, "modifierFlags")
+	return flags & SHIFT != 0, flags & OPTION != 0
 }
 
 @(private = "file")

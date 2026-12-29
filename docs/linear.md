@@ -15,6 +15,14 @@ file at that tick, or hold **Shift** before releasing to align to the
 nearest visible grid line. Choose Bar, Beat, Step or Off in **Settings →
 Editing → Clip snap**. MIDI drops use the same guide and keep leading rests.
 
+Hold **Option** on Mac or **Alt** on Windows and Linux to drop audio onto
+the highlighted track. The footer names the destination. Layering adds
+another clip and keeps any existing audio. Combine the modifier with
+**Shift** to snap. A drop over the ruler, automation area or blank space
+with the layer modifier held cannot silently create a new track. If an
+edit moves your destination, point at its row again. MIDI keeps its own
+tracks.
+
 To record a new performance directly into the arrangement, use
 [Record](inputs.md).
 

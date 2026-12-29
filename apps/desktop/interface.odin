@@ -491,13 +491,8 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 		   .WaveLoop {hint = fmt.tprintf("Loop    %d – %d frames    ·    Release to save    ·    Esc to cancel", min(e.drag.initial, e.drag.value), max(e.drag.initial, e.drag.value))}
 	}
 	if e.file_target.valid {
-		DROP_HINT :: "Drop audio or MIDI here to add tracks"
-		hint, col = DROP_HINT, c.theme.fg
-		if e.file_target.snapped {
-			hint = DROP_HINT + "    ·    Release Shift for free placement"
-		} else if clip_grid(e) > 1 {
-			hint = DROP_HINT + "    ·    Hold Shift to snap to the clip grid"
-		}
+		hint, col = drop_hint(e), c.theme.fg
+		if e.file_target.layer && e.file_target.track.n == 0 {col = c.theme.warn}
 	}
 	if record_busy(e) {record_footer(c, e)} else {
 		label(c, {12, c.h - FOOT, c.w - 428, FOOT}, hint, col, .Caption)

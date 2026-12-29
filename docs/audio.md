@@ -81,6 +81,16 @@ Its plan removes the selected row’s notes, incoming routes, automation and
 inserts. The wet signal takes their place before the original outputs
 and sends. Other destinations of the incoming routes stay connected.
 
+Once the full song is validated and timed, a reverse walk of its routing
+order picks the sources for each cursor. The first keeps every path to the
+chosen fader. The second keeps every path to Master that avoids that fader
+plus the wet return. A source with a parallel send may belong to both.
+Filtering preserves row indices, summation order, compensation, tail
+reservations and voice order. The worker never drops a processor based on
+input level. The walk assumes native processors depend on their own strip.
+Add any future sidechain dependencies to the walk before enabling this
+optimization on those projects.
+
 The external processor's latency is trimmed before the return. The row still
 waits for its original native delay so parallel paths meet at the same
 sample. The second cursor runs the downstream effects and Master. The worker

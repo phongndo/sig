@@ -9,6 +9,7 @@ import "core:slice"
 @(private)
 Track_Return :: struct {
 	master: ^Rack,
+	plan:   ^Plan,
 }
 
 Track_Mix :: struct {
@@ -17,28 +18,14 @@ Track_Mix :: struct {
 	cursor:                Cursor,
 }
 
-// Keep the source plan untouched. No local note or incoming send should
-// reach this fader a second time. Preserve the original summation order
-// everywhere else, including other sends from those same upstream rows.
-@(private = "file")
+// Separate the return routing and timings before filtering either path.
+// The external signal already contains this row's inserts and fader.
+@(private)
 return_plan :: proc(s: ^Track_Stream) -> ^Plan {
 	row := s.row
 	p := new(Plan)
 	p^ = s.plan^
 	p.balances[row] = {1, 1}
-	for &lane in p.lanes[:p.voices] {
-		n := 0
-		for &event in lane {if event.track != row {n += 1}}
-		if n == len(lane) {continue}
-		kept := make([]Event, n)
-		write := 0
-		for &event in lane {
-			if event.track == row {continue}
-			kept[write] = event
-			write += 1
-		}
-		lane = kept
-	}
 	rt := new(Routing)
 	rt^ = s.plan.routing^
 	p.routing = rt
@@ -47,16 +34,6 @@ return_plan :: proc(s: ^Track_Stream) -> ^Plan {
 		rt.automation[row] = {}
 	}
 	rt.links = slice.clone(rt.links)
-	for u in rt.order[:rt.track_count] {
-		base := rt.edge_start[u]
-		n := 0
-		for edge in rt.links[base:base + rt.edge_len[u]] {
-			if edge.destination == row {continue}
-			rt.links[base + n] = edge
-			n += 1
-		}
-		rt.edge_len[u] = n
-	}
 
 	fx := new(Inserts)
 	fx^ = s.plan.inserts^
@@ -104,6 +81,7 @@ return_tail :: proc(p: ^Plan, row: int) -> int {
 open_track_mix :: proc(s: ^Track_Stream, tail_frames: int) -> (^Track_Mix, string) {
 	if s == nil ||
 	   s.return_path == nil ||
+	   s.return_path.plan == nil ||
 	   s.plan == nil ||
 	   s.plan.routing == nil ||
 	   s.plan.inserts == nil ||
@@ -112,7 +90,8 @@ open_track_mix :: proc(s: ^Track_Stream, tail_frames: int) -> (^Track_Mix, strin
 		return nil, "track was not prepared for a return"
 	}
 	if tail_frames < 0 || tail_frames > 10 * s.plan.rate {return nil, "invalid processor tail"}
-	p := return_plan(s)
+	p := new(Plan)
+	p^ = s.return_path.plan^
 	if p.latency > MAX_COMPENSATION_FRAMES {return nil, "mixer lookahead exceeds the delay limit"}
 	tail := return_tail(p, s.row)
 	frames := s.frames + tail_frames + tail

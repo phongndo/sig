@@ -3,7 +3,7 @@ package audio
 import "../model"
 import "core:math"
 
-// One offline cursor over the full saved mix. The caller's request arena
+// One offline cursor over a saved post-fader path. The caller's request arena
 // owns both the plan and this stream. Never share with the playback cursor.
 Track_Stream :: struct {
 	frames:      int,
@@ -45,10 +45,12 @@ open_track_stream :: proc(
 	if !active {return nil, "track is excluded by solo or has no active path to master"}
 	if plan.frames <= 0 {return nil, "empty arrangement"}
 	if plan.frames > rate * MAX_STEM_SECONDS {return nil, "track render exceeds 10 minutes"}
+	s.plan, s.row, s.frames = plan, row, plan.frames
+	split_track_paths(s)
 	cursor, issue := prepare_cursor(plan, context.allocator)
 	if issue != "" {return nil, issue}
 	seek(plan, &cursor, 0)
-	s.plan, s.cursor, s.row, s.frames = plan, cursor, row, plan.frames
+	s.cursor = cursor
 	return s, ""
 }
 

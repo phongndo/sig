@@ -583,6 +583,45 @@ reported latency of 512 frames exceeds the signal length. The long stall
 is wall time. This test cannot tell whether the worker was descheduled
 or whether buffered playback would have run dry.
 
+### Processing only connected tracks
+
+Reproduce the native part of the worker with the following test. Repeat
+with `SIG_TRACK_BLOCK=1024` for the offline block size.
+
+```sh
+mkdir -p build
+odin test tests/audio -o:speed -out:build/track-bench \
+  -define:ODIN_TEST_TRACK_MEMORY=false -define:ODIN_TEST_THREADS=1 \
+  -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_NAMES=audio_tests.track_path_benchmark \
+  -define:SIG_TRACK_BENCH=true -define:SIG_TRACK_BLOCK=128
+```
+
+On the same M4 Max, each case ran 8,192 warm-up frames followed by
+262,144 measured frames at 48 kHz stereo, on one thread. Seven paired
+runs alternated order. The reference uses `c31d1ade` with the same
+`tests/audio/track_bench.odin` file added. The new plan filters paths
+after graph compilation. Both use a unity return and a shared send in
+the two larger projects. Each cell gives the median of the run
+percentiles, in µs per block. Times include both mixer passes and exclude
+compilation, external effects, IPC and devices.
+
+| Voices / native effects | Tap | Frames | Reference p50 / p95 / p99 | Filtered p50 / p95 / p99 |
+| --- | --- | ---: | ---: | ---: |
+| 4 / 0 | Channel | 128 | 2.46 / 2.63 / 3.08 | 1.67 / 1.75 / 2.00 |
+| 8 / 4 | Channel | 128 | 37.58 / 132.42 / 140.42 | 19.96 / 106.21 / 109.33 |
+| 8 / 4 | Group | 128 | 35.71 / 130.46 / 136.46 | 20.00 / 106.50 / 108.46 |
+| 48 / 16 | Channel | 128 | 119.25 / 208.46 / 218.63 | 58.63 / 145.71 / 150.33 |
+| 48 / 16 | Group | 128 | 116.08 / 205.29 / 215.42 | 58.88 / 145.75 / 150.08 |
+| 48 / 16 | Channel | 1024 | 990.38 / 1203.63 / 1227.88 | 474.46 / 654.33 / 678.96 |
+| 48 / 16 | Group | 1024 | 972.50 / 1187.96 / 1247.67 | 469.83 / 646.58 / 677.17 |
+
+The checksums agreed on every pair. The separate
+`track_split_shared_sends` test checks stereo samples, including a shared
+source routed to several destinations. Repeating the Nebula hats pass
+with filtering gave 96.29 / 136.08 / 183.54 µs wet and
+96.29 / 135.08 / 182.92 µs dry. Neither run crossed 2.667 ms. Both still
+matched their offline references within half a PCM16 step.
+
 ### Isolated worker and output queue
 
 Build the optimized CLI with `just build`. Each line below launches an

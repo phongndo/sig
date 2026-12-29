@@ -274,11 +274,13 @@ drop_on_timeline :: proc(e: ^Editor, path: string, x, y: int) -> bool {
 	   y < b.y + TABS ||
 	   y >= b.y + b.h {return false}
 	lower := strings.to_lower(path, context.temp_allocator)
-	if !strings.has_suffix(lower, ".wav") &&
+	is_score := midi_path(lower)
+	if !is_score &&
+	   !strings.has_suffix(lower, ".wav") &&
 	   !strings.has_suffix(lower, ".mp3") &&
 	   !strings.has_suffix(lower, ".flac") {return false}
 	tick := int(time_at(timeline_window(e), x - b.x - GUTTER, width) + 0.5)
-	import_audio(e, path, tick)
+	if is_score {import_score(e, path, tick)} else {import_audio(e, path, tick)}
 	return true
 }
 

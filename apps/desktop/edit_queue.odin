@@ -217,7 +217,7 @@ finish_file :: proc(e: ^Editor, ok: bool) {
 			notice(e, "Sound changed   ·   MIDI file not imported", true)
 			return
 		}
-		import_score(e, pending.path)
+		import_score(e, pending.path, pending.tick)
 	case .Sample:
 		drop(e, pending.path)
 	}

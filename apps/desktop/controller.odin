@@ -255,9 +255,13 @@ finish_export :: proc(e: ^Editor, wait: bool) {
 	e.job = {}
 }
 
+@(private)
+midi_path :: proc(lower: string) -> bool {
+	return strings.has_suffix(lower, ".mid") || strings.has_suffix(lower, ".midi")
+}
+
 drop :: proc(e: ^Editor, path: string) {
-	lower := strings.to_lower(path, context.temp_allocator)
-	if strings.has_suffix(lower, ".mid") || strings.has_suffix(lower, ".midi") {
+	if midi_path(strings.to_lower(path, context.temp_allocator)) {
 		import_score(e, path)
 		return
 	}
@@ -279,16 +283,16 @@ sample_added :: proc(e: ^Editor, id: Mixer_Id) {
 	e.first_sound = e.grid.row
 }
 
-import_score :: proc(e: ^Editor, path: string) {
+import_score :: proc(e: ^Editor, path: string, tick := 0) {
 	if len(e.grid.rows) ==
 	   0 {notice(e, "Import a WAV first and select its sound for the MIDI notes", true); return}
 	p := e.current.project
-	if edit_busy(e) {defer_file(e, path, .Midi); return}
+	if edit_busy(e) {defer_file(e, path, .Midi, tick); return}
 	first, track := len(p.clips), len(p.tracks)
 	args := encode(struct {
-		path, sample:      string,
-		expected_revision: int,
-	}{path, p.samples[e.grid.row].id, e.current.revision})
+		path, sample:            string,
+		tick, expected_revision: int,
+	}{path, p.samples[e.grid.row].id, tick, e.current.revision})
 	if submit_edit(e, "midi_import", args) {
 		on_edited(e, [2]int{first, track}, score_added)
 	}
@@ -299,9 +303,7 @@ score_added :: proc(e: ^Editor, start: [2]int) {
 	first, track := start[0], start[1]
 	e.view = .Roll
 	e.roll.zoom = 2
-	e.first_track = max(0, track - 2)
-	timeline_to(e, 0)
-	select_clip(e, first)
+	select_and_reveal_clip(e, first)
 	notice(
 		e,
 		fmt.tprintf(
@@ -312,7 +314,7 @@ score_added :: proc(e: ^Editor, start: [2]int) {
 }
 
 @(private)
-variation_done :: proc(e: ^Editor, index: int) {
+select_and_reveal_clip :: proc(e: ^Editor, index: int) {
 	select_clip(e, index)
 	if g := &e.grid; g.clip != nil {
 		first, last := visible_ticks(timeline_window(e))
@@ -504,7 +506,7 @@ dispatch :: proc(e: ^Editor, a: Action) {
 	case .Variation:
 		commands, index, err := variation_commands(p, g.clip_index, s.revision, Variation(a.delta))
 		if err != "" {notice(e, err, true); return}
-		edit_after(e, commands, index, variation_done)
+		edit_after(e, commands, index, select_and_reveal_clip)
 	case .FitTime:
 		if fit_timeline(e, a.delta != 0) &&
 		   e.space.ready &&

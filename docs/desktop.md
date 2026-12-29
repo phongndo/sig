@@ -36,7 +36,7 @@ missing or invalid WAV blocks creation. See the [design evidence](decisions/002-
 | Shift Cmd/Ctrl N, S | [Start from a template or save one](templates.md) |
 | Shift Cmd/Ctrl O | [Create a project from a recording](reference.md) |
 | Shift Cmd/Ctrl I, E | Import MIDI using the selected sound, export the full MIDI score |
-| Drop .mid or .midi | Add a track per imported part, keeping project tempo and meter |
+| Drop .mid or .midi | Place new tracks at the drop time in Arrangement, or at the song start elsewhere. Keep project tempo and meter. |
 | Drop a WAV, MP3 or FLAC on the timeline | Add an [audio track](linear.md) at the drop position |
 | Drop audio outside the timeline | Add a sampler sound for PCM WAV up to 16 MiB. Otherwise open New from recording |
 | Drop a .sigproj | Open that project |

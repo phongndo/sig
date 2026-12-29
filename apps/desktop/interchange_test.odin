@@ -93,6 +93,49 @@ desktop_midi_interchange :: proc(t: ^testing.T) {
 	bad_ok := e.error && e.current.revision == rev + 2 && len(e.current.project.tracks) == tracks
 	testing.expect(t, bad_ok)
 
+	// A drop on a scrolled and zoomed timeline preserves the precise
+	// origin and the leading rest. Dropping outside still uses tick zero.
+	canvas := Canvas {
+		w = 1440,
+		h = 900,
+	}
+	arrange_panels(&canvas, &e)
+	panel := e.space.geometry.panel_rects[.Arrangement]
+	width := panel.w - GUTTER - PAD
+	x, y := panel.x + GUTTER + width / 3, panel.y + TABS + 20
+	set_timeline(&e, {11940.5, 8100.25})
+	view := timeline_window(&e)
+	at := int(time_at(view, width / 3, width) + 0.5)
+	before := e.current.revision
+	testing.expect(t, !drop_on_timeline(&e, upper_midi, panel.x, y))
+	testing.expect(t, !drop_on_timeline(&e, upper_midi, x, panel.y))
+	if !testing.expect(t, drop_on_timeline(&e, upper_midi, x, y) && !e.error) {return}
+	testing.expect_value(t, e.current.revision, before + 1)
+	testing.expect_value(t, e.grid.clip.tick, at)
+	testing.expect(t, timeline_window(&e) == view && e.view == .Roll)
+	testing.expect_value(t, e.grid.pattern.notes[0].tick, 240)
+	testing.expect_value(
+		t,
+		e.grid.pattern.notes[0].sample,
+		e.current.project.samples[e.grid.row].id,
+	)
+	dispatch(&e, {op = .Undo})
+	testing.expect(t, len(e.current.project.tracks) == tracks)
+
+	// Delay the import behind a write. Later panning must not move it.
+	e.writes.enabled = true
+	dispatch(&e, {op = .Tempo, delta = 4})
+	if !testing.expect(t, edit_busy(&e)) {return}
+	set_timeline(&e, view)
+	if !testing.expect(t, drop_on_timeline(&e, upper_midi, x, y)) {return}
+	testing.expect_value(t, e.writes.import_file.tick, at)
+	timeline_to(&e, 0)
+	finish_edits(&e)
+	if !testing.expect(t, !e.error && len(e.current.project.tracks) == tracks + 1) {return}
+	testing.expect_value(t, e.current.project.clips[len(e.current.project.clips) - 1].tick, at)
+	testing.expect_value(t, e.current.project.tempo_milli, 136_000)
+	e.writes.enabled = false
+
 	// Shortcuts and empty-sample dialog guard (without opening an OS panel).
 	mod_gui := s.KMOD_GUI | s.KMOD_SHIFT
 	mod_ctl := s.KMOD_CTRL | s.KMOD_SHIFT

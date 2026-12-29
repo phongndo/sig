@@ -65,6 +65,9 @@ prepare_listener :: proc(
 		rate, frames = s.source.plan.rate, s.source.frames
 	}
 	if why := prepare_live(inst, rate, block, initial); why != "" {return why}
+	if s.score != nil {
+		if why := check_expression(s.score, inst); why != "" {return why}
+	}
 	if inst.latency > 10 * rate {return "plug-in latency exceeds 10 seconds"}
 	s.inst = inst
 	s.timing = {
@@ -148,7 +151,11 @@ listen_native :: proc(s: ^Listener, limit: int, settings: []Setting) -> (int, st
 		if !vst.confirm_latency(p, latency, tail) {return 0, live_error_message(.VST3_Restart)}
 	}
 	if s.score != nil {
-		for e in packet {s.score.held[e.note_id] = e.velocity > 0}
+		for e in packet {
+			if e.midi != 0 {observe_controller(&s.score.resets, e.midi)} else {
+				s.score.held[e.note_id] = e.velocity > 0
+			}
+		}
 	}
 	return n, check_timing(inst, &s.timing, s.pos == 0)
 }

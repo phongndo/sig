@@ -382,7 +382,7 @@ process :: proc(
 			if !inst.live {return false}
 			if !inst.clap_instance.ports.supports_midi {continue}
 			notes[used] = clap.Midi_Event {
-				flags         = clap.EVENT_IS_LIVE,
+				flags         = 0 if pos.scheduled else clap.EVENT_IS_LIVE,
 				sample_offset = u32(e.offset),
 				data          = {u8(e.midi), u8(e.midi >> 8), u8(e.midi >> 16)},
 			}

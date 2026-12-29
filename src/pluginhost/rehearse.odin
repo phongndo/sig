@@ -13,6 +13,7 @@ Rehearsal :: struct {
 	next:    int,
 	held:    []bool,
 	overlap: bool,
+	resets:  [3]u32,
 }
 
 // Always leave room for the largest control packet. Never split simultaneous
@@ -46,11 +47,19 @@ lane_events :: proc(p: ^model.Project, track, source: string, rate: int) -> ([]E
 			if note.sample == source {lane[i][at] = note; at += 1}
 		}
 	}
-	total := 0
+	total, gestures := 0, 0
 	for clip in p.clips {
 		if clip.muted || clip.track != track {continue}
 		pi := model.index(p.patterns, clip.pattern)
 		if pi < 0 {return nil, "Unknown MIDI pattern"}
+		if len(lane[pi]) == 0 {continue}
+		pat := &p.patterns[pi]
+		if len(pat.expression) != 0 {
+			if len(lane[pi]) != len(pat.notes) {return nil, "Use one sound per expressive pattern"}
+			gestures += len(pat.expression)
+			if gestures >
+			   MAX_NOTES {return nil, "MIDI lane exceeds 32768 controller events including repeats"}
+		}
 		total += len(lane[pi])
 		if total > MAX_NOTES {return nil, "MIDI lane exceeds 32768 notes including repeats"}
 	}
@@ -89,6 +98,11 @@ lane_events :: proc(p: ^model.Project, track, source: string, rate: int) -> ([]E
 		}
 	}
 	if why := sort_events(events); why != "" {return nil, why}
+	if gestures != 0 {
+		points, why := controller_points(p, track, rate, lane[:], channel, gestures)
+		if why != "" {return nil, why}
+		events = expressive_score(events, points)
+	}
 	for i in SCORE_PACKET ..< len(events) {
 		if events[i].offset ==
 		   events[i - SCORE_PACKET].offset {return nil, "More than 448 MIDI events at one frame"}
@@ -121,6 +135,7 @@ plan_rehearsal :: proc(
 	q.held = make([]bool, len(events) / 2)
 	active: [128]int
 	for e in events {
+		if e.midi != 0 {continue}
 		if e.velocity > 0 {
 			if active[e.key] > 0 {q.overlap = true}
 			active[e.key] += 1
@@ -171,7 +186,7 @@ release_rehearsal :: proc(s: ^Listener) -> string {
 	q := s.score
 	offs: [MAX_BLOCK_EVENTS]Event
 	n := 0
-	for e in q.events {
+	for e in q.events[:q.next] {
 		if e.velocity == 0 || !q.held[e.note_id] {continue}
 		q.held[e.note_id] = false
 		offs[n] = {
@@ -185,6 +200,21 @@ release_rehearsal :: proc(s: ^Listener) -> string {
 			n = 0
 		}
 	}
+	// Restore only controls still active at the rendered cursor. Unplayed
+	// events (including a reset exactly at EOF) must not change this state.
+	for msg in q.resets {
+		if msg == 0 {continue}
+		offs[n] = {
+			midi    = msg,
+			channel = int(msg & 15),
+		}
+		n += 1
+		if n == len(offs) {
+			if why := send_releases(s, offs[:]); why != "" {return why}
+			n = 0
+		}
+	}
+	q.resets = {}
 	if n > 0 {return send_releases(s, offs[:n])}
 	return ""
 }

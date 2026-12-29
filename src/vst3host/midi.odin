@@ -60,6 +60,21 @@ prepare_midi :: proc(inst: ^Instance, max_frames: int) -> int {
 	return n
 }
 
+// Scheduled expression must have a writable binding before the first block.
+supports_midi :: proc(inst: ^Instance, msg: u32) -> bool {
+	if inst == nil {return false}
+	mapping := &inst.midi[msg & 15]
+	switch msg & 0xf0 {
+	case 0xb0:
+		return (msg >> 8) & 127 == 1 && mapping[0].points != nil
+	case 0xd0:
+		return mapping[1].points != nil
+	case 0xe0:
+		return mapping[2].points != nil
+	}
+	return false
+}
+
 @(private)
 queue_midi :: proc(inst: ^Instance, events: []Midi_Event, used: int) -> int {
 	n := used

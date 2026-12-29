@@ -432,6 +432,7 @@ apply_event :: proc "c" (
 	hdr: ^claphost.Event_Header,
 	out: ^claphost.Output_Events,
 	in_flush: bool,
+	scheduled := false,
 ) {
 	if hdr == nil || hdr.space_id != claphost.CORE_EVENT_SPACE_ID {return}
 	switch hdr.type {
@@ -466,7 +467,7 @@ apply_event :: proc "c" (
 		if ev.port_index != 0 || ev.data[1] > 127 || ev.data[2] > 127 {return}
 		// A tiny test synth routes all three controllers on channel 16
 		// to Level. Other channels deliberately ignore them.
-		if ev.data[0] & 15 == 15 && hdr.flags & claphost.EVENT_IS_LIVE != 0 {
+		if ev.data[0] & 15 == 15 && (scheduled || hdr.flags & claphost.EVENT_IS_LIVE != 0) {
 			switch ev.data[0] {
 			case 0xbf:
 				if ev.data[1] == 1 {s.param_value = f64(ev.data[2]) / 127}
@@ -676,7 +677,13 @@ plugin_process :: proc "c" (
 					   hdr.type == claphost.EVENT_NOTE_OFF ||
 					   hdr.type == claphost.EVENT_MIDI) &&
 			   hdr.flags & claphost.EVENT_IS_LIVE != 0 {return .Error}
-			apply_event(s, hdr, proc_data.out_events, false)
+			apply_event(
+				s,
+				hdr,
+				proc_data.out_events,
+				false,
+				proc_data.transport != nil && proc_data.transport.tsig_num == 5,
+			)
 			ev_idx += 1
 		}
 

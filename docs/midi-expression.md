@@ -30,9 +30,28 @@ and audio with a warning.
 
 Import the MIDI companion into Sig to edit the notes. Use
 [`--expression`](commands.md#edit-midi-expression) to edit wheel and
-pressure messages for export when each source channel with gestures also
+pressure messages for rehearsal and export when each source channel with gestures also
 contains notes and the file fits the project limits. Sig's sampler
 plays the note gates and skips the gestures.
+
+## Rehearse recorded expression
+
+Choose a MIDI-only sound and a clip, then open the trusted instrument and
+[listen in Song mode](plugins.md#listen-to-a-midi-lane-in-the-song).
+The pass follows the track's MIDI channel. The host uses CC64 to delay
+note releases. It also sends modulation, pitch bend and channel pressure
+at their scheduled times, resetting changed controls at the clip boundary.
+
+For those three messages the CLAP instrument must accept raw MIDI, or
+the VST3 instrument must publish a writable mapping on that channel.
+If the plug-in lacks a required mapping the pass stops with a diagnostic.
+When two VST3 messages address the same parameter at one sample offset,
+the last value wins. Set pitch bend range inside the instrument.
+
+Keep the expressive lane on its own track. Overlapping expressive
+placements and mixed sounds in the same expressive pattern are ambiguous.
+The pass supports 32,768 source controller events including repeats and
+448 events at one frame including generated releases and resets.
 
 ## Which instruments respond
 

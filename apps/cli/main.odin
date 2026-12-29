@@ -37,7 +37,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
             bounce PLUGIN [SOURCE.wav] --output OUT.wav [--set ID=VALUE,...]
                    [--notes KEY:VELOCITY:START_MS:DURATION_MS,... | --score FILE] [--rate HZ]
             bounce PLUGIN --project DIR.sigproj --track ID --expected-revision N
-                   --output OUT.wav [--rate HZ] [--set ID=VALUE,...]
+                   --output OUT.wav [--in-mix] [--rate HZ] [--set ID=VALUE,...]
             All three accept [--plugin-id ID] and one trusted state source
               --state FILE | --project DIR.sigproj --preset ID [--expected-revision N]
   au list | inspect MFR SUB | bounce MFR SUB SRC.wav --output DST.wav [--set K=V,...]
@@ -179,6 +179,7 @@ run :: proc(args: []string) -> int {
 		     "adopt-tempo",
 		     "adopt-meter",
 		     "transport",
+		     "in-mix",
 		     "whole-pattern",
 		     "linked":
 			options[key] = true
@@ -273,6 +274,9 @@ run :: proc(args: []string) -> int {
 	if len(pos) == 0 {append(&pos, "help")}
 	cmd := pos[0]
 	n := len(pos)
+	if "in-mix" in options && (cmd != "clap" && cmd != "vst3" || "track" not_in options) {
+		return usage(machine, "--in-mix requires a CLAP or VST3 bounce with --track")
+	}
 	if cmd == "help" || cmd == "version" || cmd == "-h" {
 		if n != 1 || len(options) != 0 {return usage(machine, "unexpected arguments")}
 		if machine {

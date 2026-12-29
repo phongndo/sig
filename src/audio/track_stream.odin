@@ -6,11 +6,12 @@ import "core:math"
 // One offline cursor over the full saved mix. The caller's request arena
 // owns both the plan and this stream. Never share with the playback cursor.
 Track_Stream :: struct {
-	frames: int,
-	row:    int,
-	plan:   ^Plan,
-	cursor: Cursor,
-	levels: Levels,
+	frames:      int,
+	row:         int,
+	plan:        ^Plan,
+	cursor:      Cursor,
+	levels:      Levels,
+	return_path: ^Track_Return,
 }
 
 // A bus can carry other tracks' sends without having any events itself.
@@ -19,6 +20,7 @@ open_track_stream :: proc(
 	p: ^model.Project,
 	root, track: string,
 	rate: int,
+	in_mix := false,
 ) -> (
 	^Track_Stream,
 	string,
@@ -27,9 +29,17 @@ open_track_stream :: proc(
 	row := model.index(p.tracks, track)
 	if row < 0 {return nil, "unknown track"}
 	if p.tracks[row].muted {return nil, "track is muted"}
-	view, why := pre_master_view(p)
-	if why != "" {return nil, why}
-	plan, err := compile(&view, root, rate)
+	s := new(Track_Stream)
+	plan: ^Plan
+	err: string
+	if in_mix {
+		s.return_path = new(Track_Return)
+		plan, err = compile_plan(p, root, rate, {}, row, nil, s.return_path)
+	} else {
+		view, why := pre_master_view(p)
+		if why != "" {return nil, why}
+		plan, err = compile(&view, root, rate)
+	}
 	if err != "" {return nil, err}
 	active := plan.routing.bus_active[row] if plan.routing != nil else plan.source_audible[row]
 	if !active {return nil, "track is excluded by solo or has no active path to master"}
@@ -38,7 +48,6 @@ open_track_stream :: proc(
 	cursor, issue := prepare_cursor(plan, context.allocator)
 	if issue != "" {return nil, issue}
 	seek(plan, &cursor, 0)
-	s := new(Track_Stream)
 	s.plan, s.cursor, s.row, s.frames = plan, cursor, row, plan.frames
 	return s, ""
 }

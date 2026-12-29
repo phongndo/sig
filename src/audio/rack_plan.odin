@@ -43,6 +43,7 @@ compile_inserts :: proc(
 	root: string,
 	events: []Event,
 	cache: ^Rack_Cache,
+	feed: ^Track_Return,
 ) -> string {
 	armed := live_track(plan) >= 0
 	if len(p.effects) == 0 && !armed {return ""}
@@ -95,6 +96,12 @@ compile_inserts :: proc(
 	}
 	master, err := compile_owner(p.effects, "", root, plan.rate, cache)
 	if err != "" {return err}
+	// The tap and return share one compilation, including impulse samples.
+	// Reserve Master for the return. The tap needs its own pre-master clock.
+	if feed != nil {
+		feed.master = master
+		master = nil
+	}
 	if master != nil {
 		fx.master = master
 		plan.latency += master.latency

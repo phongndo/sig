@@ -197,6 +197,10 @@ def track_print(root, kind, path, tone_id):
     dry = bounce("src", "half.wav", "--preset", "half")
     assert dry["input_frames"] == dry["rendered_frames"] == 96000 and dry["clipped_frames"] == 0
     assert read(folder / "half.wav", 48000, 96000) == [(24577, -15001)] * 24001 + [(0, 0)] * 71999
+    mixed = bounce("src", "mix.wav", "--in-mix", "--preset", "half")
+    assert mixed["in_mix"] is True and mixed["mix_latency_frames"] == mixed["mix_tail_frames"] == 0
+    assert not {"in_mix", "mix_latency_frames", "mix_tail_frames"}.intersection(dry)
+    assert (folder / "mix.wav").read_bytes() == (folder / "half.wav").read_bytes()
     bounce("src", "state.wav", "--state", state)
     assert (folder / "state.wav").read_bytes() == (folder / "half.wav").read_bytes()
     loud = bounce("src", "loud.wav", "--preset", "half", "--set", "1=1")
@@ -206,6 +210,14 @@ def track_print(root, kind, path, tone_id):
     pin = ["--expected-revision", str(rev)]
     run(*args, code=2)
     run(*args, *pin, code=1)
+    run(*args, *pin, "--in-mix", code=1)
+    run(*args, *pin, "--in-mix", "--in-mix", code=2)
+    run(kind, "bounce", path, source, "--in-mix", "--output", source, code=2)
+    run(kind, "bounce", path, "--notes", "60:127:0:1", "--in-mix", "--output", source, code=2)
+    run(kind, "inspect", path, "--in-mix", code=2)
+    run(*p, "render", "--track", "src", "--in-mix", "--output", source, code=2)
+    unstable = bounce("src", "unstable.wav", "--rate", "44003", "--in-mix", code=1)
+    assert unstable["error"]["message"] == "plug-in latency changed after the first block"
     run(*args, *pin, source, code=2)
     run(*args, *pin, "--notes", "60:127:0:100", code=2)
     run(*args, *pin, "--score", source, code=2)
@@ -289,6 +301,9 @@ def track_print(root, kind, path, tone_id):
         dict(op="effect.insert", track="space", id="room", kind="convolver", asset=":studio"),
         dict(op="parameter.set", effect="room", name="wet", value=1),
         dict(op="effect.insert", track="", id="master", kind="convolver", asset=":studio"),
+        dict(op="effect.insert", track="", id="guard", kind="limiter", asset=""),
+        dict(op="parameter.set", effect="guard", name="lookahead_ms", value=5),
+        dict(op="parameter.set", effect="guard", name="ceiling_db", value=-18),
     )
     # A routed track is available before its independent primary trim.
     source_report = bounce("src", "row.wav", "--set", "1=0.5")
@@ -320,11 +335,67 @@ def track_print(root, kind, path, tone_id):
         expected = read(stems / (row_id + ".wav"), 44008, n)
         assert out["peak"] > 0
         assert read(folder / (row_id + ".wav"), 44008, n + 3) == expected + [(0, 0)] * 3
+
+    # Unity through the effect should null against the ordinary render.
+    # Non-unity on the source is equivalent to a gain edit before both
+    # output trims. Zero on a bus should keep the other parallel path.
+    def compare_mix(row_id, label, controls, edit=None, *, tolerance=0):
+        reference = folder / f"{label}-ref.wav"
+        flags = []
+        if edit:
+            edits = folder / "compare.json"
+            edits.write_text(json.dumps(dict(version=1, commands=[edit])))
+            flags = ["--edits", edits]
+        native = run(*p, "render", "--rate", "44008", "--output", reference, *flags)
+        name = label + "-mix.wav"
+        out = bounce(row_id, name, "--rate", "44008", "--in-mix", *controls)
+        assert out["latency_frames"] == 512 and out["tail_frames"] == 3
+        assert out["input_frames"] == n and out["in_mix"] is True
+        assert out["mix_latency_frames"] == 88 + 220 and out["mix_tail_frames"] > 0
+        assert out["rendered_frames"] == n + 3 + out["mix_tail_frames"]
+        assert out["clipped_frames"] == 0 and 0 < out["peak"] <= 0.126
+        frames = native["frames"]
+        assert out["rendered_frames"] >= frames
+        samples = read(folder / name, 44008, out["rendered_frames"])
+        expected = read(reference, 44008, frames)
+        if tolerance:
+            for actual, wanted in zip(samples[:frames], expected, strict=True):
+                assert all(abs(x - y) <= tolerance for x, y in zip(actual, wanted, strict=True))
+        else:
+            assert samples[:frames] == expected, label
+        assert not any(x or y for x, y in samples[frames:])
+        return out
+
+    direct = compare_mix("src", "unity", ["--set", "1=1"])
+    compare_mix(
+        "src", "half", ["--preset", "half"], dict(op="mixer.set", track="src", gain_db=0, pan=0)
+    )
+    compare_mix("bus", "bus-unity", ["--set", "1=1"])
+    # Muting removes the lookahead branch from the reference graph, so
+    # float accumulation can differ by a PCM unit. Compare unity exactly.
+    compare_mix(
+        "bus",
+        "no-bus",
+        ["--set", "1=0"],
+        dict(op="mixer.mute", track="bus", value=True),
+        tolerance=1,
+    )
+    returned = compare_mix("space", "return", ["--set", "1=1"])
+    assert direct["mix_tail_frames"] == 2 * returned["mix_tail_frames"]
+    # Processing a connected silent row leaves other tracks audible.
+    compare_mix("empty", "unchanged", ["--set", "1=0"])
     rev = run(*p, "mixer", "solo", "space", "on")["revision"]
     bounce("bus", "upstream.wav", "--rate", "44008")
     assert "excluded" in bounce("empty", "excluded.wav", code=1, module=absent)["error"]["message"]
+    # This clip starts at 596s. The pre-master mix fits in ten minutes,
+    # but the extra downstream and Master tails would push it over.
+    rev = edit(dict(op="clip.insert", id="near", track="src", pattern="pat", tick=953600))
+    over = bounce("src", "over.wav", "--rate", "44008", "--in-mix", code=1)
+    assert over["error"]["message"] == "mix with tails exceeds 10 minutes"
     rev = run(*p, "mixer", "mute", "space", "on")["revision"]
     assert "muted" in bounce("space", "muted.wav", code=1, module=absent)["error"]["message"]
+    muted = bounce("space", "muted-mix.wav", "--in-mix", code=1, module=absent)
+    assert "muted" in muted["error"]["message"]
     assert "no active path" in bounce("src", "dead.wav", code=1, module=absent)["error"]["message"]
     rev = edit(
         dict(op="mixer.mute", track="space", value=False),
@@ -332,6 +403,43 @@ def track_print(root, kind, path, tone_id):
     )
     too_long = bounce("src", "long.wav", code=1, module=absent)
     assert too_long["error"]["message"] == "track render exceeds 10 minutes"
+
+
+def short_mix(root, kind, path):
+    # The entire song is shorter than either stage's lookahead. No valid
+    # output appears until the dry input and the effect have both drained.
+    project = root / f"{kind}-short.sigproj"
+    p = ["--project", project]
+    run("new", project)
+    short = root / f"{kind}-tiny.wav"
+    samples = [(i + 1, -10 * i) for i in range(92)]
+    with wave.open(str(short), "wb") as wav:
+        wav.setparams((2, 2, 44001, len(samples), "NONE", ""))
+        wav.writeframes(b"".join(struct.pack("<hh", *s) for s in samples))
+    run(*p, "audio", "import", short, "--id", "src", "--expected-revision", "0")
+    rev = run(*p, "effect", "insert", "@master", "limiter", "--id", "guard")["revision"]
+    target = root / f"{kind}-tiny-mix.wav"
+    out = run(
+        *p,
+        kind,
+        "bounce",
+        path,
+        "--track",
+        "src",
+        "--expected-revision",
+        str(rev),
+        "--rate",
+        "44001",
+        "--in-mix",
+        "--set",
+        "1=1",
+        "--output",
+        target,
+    )
+    assert out["input_frames"] == len(samples) and out["rendered_frames"] == len(samples) + 3
+    assert out["latency_frames"] == 512 and out["tail_frames"] == 3
+    assert out["mix_latency_frames"] == 176 and out["mix_tail_frames"] == 0
+    assert read(target, 44001, 95) == samples + [(0, 0)] * 3
 
 
 def exercise(root, kind, path):
@@ -423,6 +531,7 @@ def exercise(root, kind, path):
     assert not bad.exists() and not list(root.glob(".sig-render-*"))
     state_roundtrip(root, kind, path, info, source)
     track_print(root, kind, path, tone_id)
+    short_mix(root, kind, path)
     initial_timing(root, kind, path, tone_id)
     project_preset(root, kind, path, info)
     freeze(root, kind, path, tone_id)
@@ -587,6 +696,7 @@ def project_preset(root, kind, path, info):
     help_flags = run("help", kind)["flags"]
     assert any("--preset" in f for f in help_flags)
     assert any("--track" in f for f in help_flags)
+    assert any("--in-mix" in f for f in help_flags)
 
     bounce = root / f"Preset {kind}.wav"
     saved = root / f"Edited {kind}.sigstate"

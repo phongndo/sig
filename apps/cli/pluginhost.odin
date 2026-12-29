@@ -56,7 +56,8 @@ plugin_command :: proc(
 	if selected && "state" in options {return usage(machine, "choose either --preset or --state")}
 	for key in options {
 		if (selected || printing) && key == "expected-revision" {continue}
-		if selected && key == "preset" || printing && key == "track" {continue}
+		if selected && key == "preset" ||
+		   printing && (key == "track" || key == "in-mix") {continue}
 		if key == "plugin-id" || key == "state" {continue}
 		if !inspect && (key == "set" || key == "output") {continue}
 		if !inspect && !save && (key == "notes" || key == "score" || key == "rate") {continue}
@@ -66,6 +67,7 @@ plugin_command :: proc(
 		format = format,
 		path   = args[1],
 		track  = track,
+		in_mix = "in-mix" in options,
 	}
 	req.id, _ = options["plugin-id"].(string)
 	keep: api.Validated
@@ -193,6 +195,13 @@ plugin_command :: proc(
 	if code := publish_bounce(&writer, root, keep.manifest, machine); code != 0 {return code}
 	if machine {return plugin_json(rep)}
 	if printing {fmt.printf("Track %s · post-fader · revision %d\n", rep.track, rep.revision)}
+	if req.in_mix {
+		fmt.printf(
+			"Full mix · compensated %d frames · added tail %d frames\n",
+			rep.mix_latency_frames.(int),
+			rep.mix_tail_frames.(int),
+		)
+	}
 	fmt.printf(
 		"Bounced %s via %s · %d Hz · %d frames · latency %d · tail %d%s · peak %.4f · %d clipped\n",
 		rep.output,

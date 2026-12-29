@@ -18,6 +18,7 @@ Request :: struct {
 	score:            string,
 	project:          ^model.Project,
 	root, track:      string,
+	in_mix:           bool,
 	revision:         int,
 	rate:             int,
 	settings:         []Setting,
@@ -25,17 +26,21 @@ Request :: struct {
 }
 
 Report :: struct {
-	ok:                                                                      bool,
-	format, id, source, output:                                              string,
-	sample_rate, input_frames, latency_frames, tail_frames, rendered_frames: int,
-	tail_capped:                                                             bool,
-	track:                                                                   string `json:",omitempty"`,
-	tap:                                                                     string `json:",omitempty"`,
-	clip, sample:                                                            string,
-	revision:                                                                int,
-	whole_pattern:                                                           bool,
-	peak:                                                                    f64,
-	clipped_frames:                                                          int,
+	ok:                                         bool,
+	format, id, source, output:                 string,
+	sample_rate, input_frames, rendered_frames: int,
+	latency_frames, tail_frames:                int,
+	tail_capped:                                bool,
+	track:                                      string `json:",omitempty"`,
+	tap:                                        string `json:",omitempty"`,
+	in_mix:                                     Maybe(bool) `json:",omitempty"`,
+	mix_latency_frames:                         Maybe(int) `json:",omitempty"`,
+	mix_tail_frames:                            Maybe(int) `json:",omitempty"`,
+	clip, sample:                               string,
+	revision:                                   int,
+	whole_pattern:                              bool,
+	peak:                                       f64,
+	clipped_frames:                             int,
 }
 
 // Round each absolute boundary once. Release old notes before retriggering
@@ -79,6 +84,7 @@ sort_events :: proc(events: []Event) {
 // any project revision checks, outside the native module's lifetime.
 stage_bounce :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
 	if writer == nil || req.output == "" {return {}, "an output WAV path is required"}
+	if req.in_mix && req.track == "" {return {}, "--in-mix requires --track"}
 	src: audio.PCM
 	stream: ^audio.Track_Stream
 	if req.project != nil || req.track != "" {
@@ -89,7 +95,13 @@ stage_bounce :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
 		if src.rate < audio.MIN_RATE ||
 		   src.rate > audio.MAX_RATE {return {}, "invalid track sample rate"}
 		why: string
-		stream, why = audio.open_track_stream(req.project, req.root, req.track, src.rate)
+		stream, why = audio.open_track_stream(
+			req.project,
+			req.root,
+			req.track,
+			src.rate,
+			req.in_mix,
+		)
 		if why != "" {return {}, why}
 		src.frames = stream.frames
 	} else if req.source != "" {
@@ -147,7 +159,7 @@ stage_bounce :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
 	if begin_err != "" {return {}, begin_err}
 
 	in_buf, out_buf: [2][BLOCK_FRAMES]f32
-	pcm: [BLOCK_FRAMES * 4]byte
+	mix: ^audio.Track_Mix
 	stride := src.width * src.channels
 	origin := score_position(&score, src.rate)
 	if stream != nil {
@@ -210,7 +222,16 @@ stage_bounce :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
 			report.rendered_frames = frames + report.tail_frames
 			if report.rendered_frames >
 			   src.rate * 600 {return {}, "render with tail exceeds 10 minutes"}
+			// The native module gets only its own latency and tail. Any
+			// additional downstream drain stays in the mixer.
 			total = report.rendered_frames + latency
+			if req.in_mix {
+				mix, why = audio.open_track_mix(stream, report.tail_frames)
+				if why != "" {return {}, why}
+				report.in_mix = true
+				report.mix_latency_frames, report.mix_tail_frames = mix.latency, mix.tail
+				report.rendered_frames = mix.frames
+			}
 			header := audio.header(src.rate, 2, report.rendered_frames)
 			if !files.write(writer, header[:]) {return {}, "cannot write WAV header"}
 		} else if latency != inst.latency {
@@ -218,24 +239,67 @@ stage_bounce :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
 		} else if tail != inst.tail {
 			return {}, "plug-in tail changed after the first block"
 		}
-		skip := clamp(latency - pos, 0, n)
-		for i in 0 ..< n {
-			clipped := false
-			for ch in 0 ..< 2 {
-				x := f64(output[ch][i])
-				if math.is_nan(x) ||
-				   math.is_inf(x) {return {}, "plug-in produced non-finite samples"}
-				if i < skip {continue}
-				report.peak = max(report.peak, abs(x))
-				clipped = clipped || abs(x) > 1
-				q := i16(clamp(math.round(x * 32768), -32768.0, 32767.0))
-				le.unchecked_put_u16le(pcm[(i - skip) * 4 + ch * 2:], u16(q))
-			}
-			if clipped {report.clipped_frames += 1}
-		}
-		if n > skip &&
-		   !files.write(writer, pcm[:(n - skip) * 4]) {return {}, "cannot write WAV samples"}
+		if err := write_block(writer, &report, mix, output, pos - latency);
+		   err != "" {return {}, err}
 		pos += n
 	}
+	if mix != nil {
+		out_buf = {}
+		for frame := frames + report.tail_frames; frame < mix.frames + mix.latency; {
+			n := min(BLOCK_FRAMES, mix.frames + mix.latency - frame)
+			silence := [2][]f32{out_buf[0][:n], out_buf[1][:n]}
+			if err := write_block(writer, &report, mix, silence, frame); err != "" {return {}, err}
+			frame += n
+		}
+	}
 	return report, ""
+}
+
+// The first frame of the effect output has a negative position when the
+// effect needs lookahead. Only time-aligned wet frames enter the mixer.
+// Both compensation stages validate even the discarded leading samples.
+@(private)
+write_block :: proc(
+	writer: ^files.Writer,
+	report: ^Report,
+	mix: ^audio.Track_Mix,
+	wet: [2][]f32,
+	frame: int,
+) -> string {
+	n := len(wet[0])
+	skip := clamp(-frame, 0, n)
+	output := wet
+	master: [2][BLOCK_FRAMES]f32
+	if mix != nil {
+		for channel in wet {
+			for x in channel {
+				if math.is_nan(x) || math.is_inf(x) {return "plug-in produced non-finite samples"}
+			}
+		}
+		if skip == n {return ""}
+		n -= skip
+		input := [2][]f32{wet[0][skip:], wet[1][skip:]}
+		output = {master[0][:n], master[1][:n]}
+		if !audio.process_track_mix(mix, input, output) {return "track mix processing failed"}
+		skip = clamp(mix.latency - (frame + skip), 0, n)
+	}
+	pcm: [BLOCK_FRAMES * 4]byte
+	for i in 0 ..< n {
+		clipped := false
+		for ch in 0 ..< 2 {
+			x := f64(output[ch][i])
+			if math.is_nan(x) || math.is_inf(x) {
+				if mix != nil {return "track mix produced non-finite samples"}
+				return "plug-in produced non-finite samples"
+			}
+			if i < skip {continue}
+			report.peak = max(report.peak, abs(x))
+			clipped = clipped || abs(x) > 1
+			q := i16(clamp(math.round(x * 32768), -32768.0, 32767.0))
+			le.unchecked_put_u16le(pcm[(i - skip) * 4 + ch * 2:], u16(q))
+		}
+		if clipped {report.clipped_frames += 1}
+	}
+	if n > skip && !files.write(writer, pcm[:(n - skip) * 4]) {return "cannot write WAV samples"}
+	return ""
 }

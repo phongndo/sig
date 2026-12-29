@@ -72,6 +72,23 @@ share the sum and effects state at each bus.
 See [native inserts](audio-effects.md) for per-stream ownership,
 compensated limiter timing, convolver tails, stem isolation and benchmarks.
 
+### Listening to a track through an external effect
+
+The [track print](track-print.md) worker reads stereo floats after a
+channel’s native processing, pan and fader. Solo export ends at the effect.
+For a full mix, a second cursor shares the immutable sources and kernels.
+Its plan removes the selected row’s notes, incoming routes, automation and
+inserts. The wet signal takes their place before the original outputs
+and sends. Other destinations of the incoming routes stay connected.
+
+The external processor's latency is trimmed before the return. The row still
+waits for its original native delay so parallel paths meet at the same
+sample. The second cursor runs the downstream effects and Master. The worker
+discards that plan’s leading delay and reserves the longest downstream decay
+after the effect tail. This can leave silence at the end. The cost is two
+sets of mutable voices, delay buffers and filter histories in the worker.
+The mixer consumes bounded tiles. No sound file carries intermediate audio.
+
 ## Note lengths and sampler sustain
 
 A note with `duration=0` always uses the original one-shot path, even

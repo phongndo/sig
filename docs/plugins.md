@@ -244,6 +244,7 @@ editing, soloing or replacing any part of the project.
 sig --project Song.sigproj inspect --json
 sig clap bounce ./Effect.clap --project Song.sigproj --track drums --expected-revision 3 --output drums.wav
 sig vst3 bounce ./Effect.vst3 --project Song.sigproj --track room --expected-revision 3 --preset wide --output room.wav --json
+sig clap bounce ./Effect.clap --project Song.sigproj --track drums --expected-revision 3 --in-mix --output mix.wav --json
 ```
 
 The post-fader signal includes the row’s own clips, incoming buses and
@@ -253,6 +254,12 @@ levels, downstream processing and master effects. A return can carry audio
 even with no clips of its own. Saved mute and solo settings apply. A silent
 connected row is valid. A muted row or one without an active path to Master
 is rejected.
+
+By default you hear just the processed row. Add `--in-mix` to hear it in
+the full stereo mix. The processed signal replaces that row after its fader,
+feeding every original output and send at the saved levels. Downstream buses
+and Master process the result alongside the other tracks. The original row
+does not play a second time. This affects only the exported WAV.
 
 Sig streams stereo floats directly into the effect, preserving headroom
 until the final PCM16 conversion. Choose `--rate HZ` or use the 48 kHz
@@ -269,8 +276,16 @@ one of `--state` or `--preset`. Sig reads the preset and track from the
 same revision. It checks the manifest again before publishing. If the
 project changed, refresh the revision and review your selection before
 retrying. JSON adds `track`, `tap` (`post-fader`) and the source `revision`.
-`latency_frames` and `tail_frames` describe the external effect. This local
-command does not grant MCP clients permission to run plug-ins.
+`latency_frames` and `tail_frames` describe the external effect.
+
+For `--in-mix` the reply also includes `in_mix: true`, `mix_latency_frames`
+and `mix_tail_frames`. Sig trims the effect latency before returning audio
+to the mixer and trims the mix latency before writing audio. The WAV length
+in frames is `input_frames + tail_frames + mix_tail_frames`. The last term
+allows downstream effects to decay after the last possible wet sample. Even
+a unity effect can leave extra silence at the end. Peak and clipping refer
+to the completed mix. This local command does not grant MCP clients
+permission to run plug-ins.
 
 ### Save and restore an instance
 

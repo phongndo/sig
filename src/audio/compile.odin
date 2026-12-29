@@ -42,6 +42,7 @@ compile_plan :: proc(
 	listen: Listen,
 	input: int,
 	lease: ^Asset_Lease,
+	feed: ^Track_Return = nil,
 ) -> (
 	result: ^Plan,
 	issue: string,
@@ -49,6 +50,7 @@ compile_plan :: proc(
 	if lease != nil && lease.count != 0 {return nil, "asset lease still in use"}
 	defer if result == nil {release_assets(lease)}
 	if p == nil {return nil, "missing project"}
+	if feed != nil && (input < 0 || input >= len(p.tracks)) {return nil, "invalid return track"}
 	if !model.valid_meter(model.resolved_meter(p.meter)) {return nil, "invalid time signature"}
 	if len(p.samples) > model.MAX_ITEMS {return nil, "too many samples"}
 	if model.frame(0, p.tempo_milli, rate) < 0 {
@@ -290,7 +292,11 @@ compile_plan :: proc(
 		rt.live_row = input + 1
 		// Sample-specific mutes do not address the live input. An
 		// exclusive sample solo excludes it, even on the same track.
-		if input >= 0 && audible[input] && (mask == nil || !mask.any_solo) {
+		// A return replaces the row's post-fader output. The row can be
+		// audible through a soloed child while its own clips stay silent.
+		if feed != nil {
+			rt.live_enabled = topo.bus_active[input]
+		} else if input >= 0 && audible[input] && (mask == nil || !mask.any_solo) {
 			rt.live_enabled = true
 			plan.source_audible[input] = true
 		}
@@ -356,7 +362,7 @@ compile_plan :: proc(
 		budget  = budget,
 		temp    = temp,
 	}
-	if why := compile_inserts(plan, p, root, events, &cache); why != "" {return nil, why}
+	if why := compile_inserts(plan, p, root, events, &cache, feed); why != "" {return nil, why}
 	// The project and scratch lookup table expire on return. Retain just the
 	// loaded IDs and references to existing plan storage for editor waveforms.
 	plan.recording = recording

@@ -77,8 +77,10 @@ wheel_glide_ownership :: proc(t: ^testing.T) {
 	testing.expect(t, v.offset == 2 * PALETTE_ROW_H && v.duration == 0)
 	start := v.offset
 	ev.integer_y = SCROLL_BEGAN
+	ev.timestamp = 1 // Private AppKit stamps never contribute to wheel age.
 	navigation_wheel(&c, e, ev, {}, .Contact)
 	testing.expect(t, c.wheel.owner == uintptr(v) && v.offset == start + 10)
+	testing.expect(t, c.wheel.age_ms == 0)
 	v.painted, v.has_paint = v.offset, true
 	cfg.wheel_glide = .Normal
 	install_preferences(e, &cfg)
@@ -119,4 +121,89 @@ wheel_glide_editor_rows :: proc(t: ^testing.T) {
 	navigation_wheel(&c, e, ev, {})
 	testing.expect_value(t, r.v.offset, f64(r.step))
 	testing.expect(t, !lists_animating(e))
+}
+
+@(test)
+wheel_first_paint :: proc(t: ^testing.T) {
+	// A queued notch from rest has visible travel on the very first
+	// frame. All later positions remain within one pixel of the usual
+	// curve, including on a stale packet after a stalled event pump.
+	for scale in ([4]f32{1, 1.5, 2, 3}) {
+		for mode in ([2]pref.Wheel_Glide{.Normal, .Short}) {
+			for dir in ([2]f64{-1, 1}) {
+				v := List_Scroll {
+					has_paint   = true,
+					paint_scale = scale,
+					painted     = 80,
+				}
+				scroll_direct(&v, 80, 160)
+				base := v
+				scroll_wheel(&base, -dir, 28, 160, 200, glide = mode)
+				scroll_wheel(&v, -dir, 28, 160, 200, glide = mode, age_ms = 5000)
+				testing.expect(
+					t,
+					v.offset == 80 && v.goal == base.goal && v.duration == base.duration,
+				)
+				previous := v.offset
+				for ms in 0 ..= int(v.duration) {
+					scroll_advance(&base, 200 + u64(ms))
+					speed := scroll_advance(&v, 200 + u64(ms))
+					lead := (v.offset - base.offset) * dir * f64(scale)
+					testing.expect(t, lead >= -1e-8 && lead <= 1.0000001)
+					testing.expect(t, (v.offset - previous) * dir >= 0 && speed * dir >= 0)
+					if ms == 0 {testing.expect(t, lead > 0.99 && !v.unpainted_wheel)}
+					previous = v.offset
+				}
+				testing.expect(t, v.offset == v.goal && v.goal == 80 + dir * 28)
+			}
+		}
+	}
+}
+
+@(test)
+wheel_queued_takeover :: proc(t: ^testing.T) {
+	v := List_Scroll {
+		has_paint   = true,
+		paint_scale = 2,
+		painted     = 56,
+	}
+	scroll_direct(&v, 56, 112)
+	initial := v
+	// A nearly fresh event keeps its subpixel start. It does not get
+	// a whole pixel unless that much time passed in the queue.
+	scroll_wheel(&v, -1, 28, 112, 200, age_ms = 0.5)
+	scroll_advance(&v, 200)
+	testing.expect(t, v.offset > 56 && v.offset < 56.25 && v.unpainted_wheel)
+	v = initial
+	scroll_wheel(&v, -1, 28, 112, 200, age_ms = 4)
+	// Neither a fractional correction in the same batch nor a fresh
+	// explicit contact sees the unpainted lead as extra travel.
+	p := Palette {
+		active   = true,
+		browsing = true,
+		count    = 64,
+		visible  = 10,
+		viewport = v,
+	}
+	c: Canvas
+	wheel_keyboard(&c, &p)
+	testing.expect(t, p.viewport.offset == 56 && p.viewport.goal == 56)
+	fraction := v
+	scroll_wheel(&fraction, -0.25, 28, 112, 201, fractional_rows = true, age_ms = 4)
+	testing.expect(t, fraction.offset == 91 && fraction.goal == 91)
+	scroll_wheel(&v, 1, 28, 112, 201, precise = true, age_ms = 4)
+	testing.expect(t, v.offset == 46 && v.goal == 46)
+	v = initial
+	scroll_wheel(&v, -1, 28, 112, 200, age_ms = 4)
+	scroll_advance(&v, 218)
+	v.painted = v.offset
+	for dir in ([2]f64{-1, 1}) {
+		a, b := v, v
+		scroll_wheel(&a, dir, 28, 112, 219, age_ms = 8)
+		scroll_wheel(&b, dir, 28, 112, 219)
+		testing.expect_value(t, a, b)
+	}
+	v = initial
+	scroll_wheel(&v, -1, 28, 56, 200, age_ms = 8)
+	testing.expect_value(t, v, initial)
 }

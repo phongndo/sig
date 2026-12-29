@@ -646,6 +646,36 @@ waiting longer during writes reduced repeats in pending frames from
 16/568 to 10/605 but increased overall repeats from 16 to 26. Sig keeps
 the shorter wait. These counts depend on event phase and system load.
 
+### Time to first wheel movement
+
+A wheel notch can arrive while Metal is presenting the previous frame.
+Starting an animation at dequeue time can leave the first frame on the
+same pixel. From rest, Sig now credits up to 8 ms of SDL queue time at
+the initial glide speed, capped at one physical pixel. This keeps the
+same destination and landing time. Fine scrolling, native trackpad
+momentum and retargeting an active glide bypass this step.
+
+A paired run of the hidden Metal harness on the same M4 Max used 42
+isolated notches at 7 Hz with Normal glide and 120 Hz playback redraw.
+The project had 32 tracks, 8,192 Keys notes and 128 stereo clip placements.
+The mixed view showed alternating stereo and MIDI rows with 127 tempo
+changes. The other view showed MIDI rows first at constant tempo.
+Each pair below measures milliseconds from enqueue to presentation
+return for the first frame with a changed palette pixel.
+
+| View | Before median / p95 | After median / p95 |
+| --- | ---: | ---: |
+| Mixed 1× | 19.89 / 24.13 | 12.48 / 16.29 |
+| Mixed 2× | 11.74 / 17.03 | 12.72 / 16.12 |
+| MIDI 1× | 20.56 / 24.18 | 12.39 / 16.89 |
+| MIDI 2× | 19.55 / 24.65 | 12.59 / 16.43 |
+
+Longer builds can already advance the animation before drawing the
+palette. At 2× in the mixed view, only one of 41 post-warmup notches
+had a stationary first frame before the change. The MIDI view had
+31 such frames before and two after. These synthetic trials exclude
+AppKit, devices and scanout. Event phase and machine load affect timings.
+
 ### Preview input and output checks
 
 Use `just bench-recording` for the separate

@@ -56,6 +56,7 @@ sequencer_scroll :: proc(c: ^Canvas, e: ^Editor, dy: f64, now: u64) {
 		fractional_rows = true,
 		fine_burst = wheel_fine(&c.wheel, now),
 		glide = e.settings.current.wheel_glide,
+		age_ms = c.wheel.age_ms,
 	)
 	r.first^ = rows_first(r)
 }

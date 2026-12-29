@@ -326,6 +326,7 @@ list_wheel :: proc(c: ^Canvas, v: ^List_Scroll, dy: f64, step, limit: int, now: 
 		g.device,
 		fine_burst = wheel_fine(g, now),
 		glide = g.glide,
+		age_ms = g.age_ms,
 	)
 	return true
 }
@@ -347,13 +348,20 @@ navigation_wheel :: proc(
 	}
 	dx, dy := f64(event.x), f64(event.y)
 	if math.is_nan(dx) || math.is_nan(dy) || math.is_inf(dx) || math.is_inf(dy) {return}
-	now := s.GetTicks()
+	received := s.GetTicksNS()
+	now := received / 1_000_000
 	// Remember who owned the coast before the next touch clears its anchor.
 	interrupted := c.wheel.owner if c.wheel.phase == .Momentum else 0
 	if !wheel_begin(c, event, phase, flags, now) {return}
 	accepted = true
 	g := &c.wheel
 	g.glide = e.settings.current.wheel_glide
+	// SDL wheel timestamps use the same clock as GetTicksNS. Private
+	// AppKit timestamps are boot-relative and never compared with it.
+	g.age_ms = 0
+	if phase == .Wheel && event.timestamp > 0 && event.timestamp < received {
+		g.age_ms = f64(received - event.timestamp) / 1e6
+	}
 	mod := flags
 	mx, my := c.mx, c.my
 	defer {c.mx, c.my = mx, my}
@@ -411,7 +419,7 @@ navigation_wheel :: proc(
 		return
 	}
 	if dx != 0 {gesture_time(e, p, 0, 1, pan_step * dx / f64(w))}
-	wheel_rows(e, p, dy, now, phase != .Wheel, g.device, wheel_fine(g, now))
+	wheel_rows(e, p, dy, now, phase != .Wheel, g.device, wheel_fine(g, now), g.age_ms)
 	return
 }
 

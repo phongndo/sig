@@ -16,6 +16,7 @@ SCROLL_CANCELLED :: 3
 Wheel_Gesture :: struct {
 	phase:    Wheel_Phase,
 	glide:    pref.Wheel_Glide,
+	age_ms:   f64,
 	device:   u32,
 	owner:    uintptr, // identity only, never dereferenced across events
 	previous: uintptr, // last discrete surface in an unphased burst

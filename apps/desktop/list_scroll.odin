@@ -80,6 +80,7 @@ scroll_wheel :: proc(
 	fractional_rows := ODIN_OS != .Darwin,
 	fine_burst := false,
 	glide := pref.Wheel_Glide.Normal,
+	age_ms := 0.0,
 ) {
 	if dy == 0 || s.dragging || math.is_nan(dy) || math.is_inf(dy) {return}
 	// SDL exposes precise and detent events through the same field. Preserve
@@ -112,6 +113,7 @@ scroll_wheel :: proc(
 	s.precise_until = 0
 	// A detent moves one row. Reverse at the displayed position so the list
 	// never moves the wrong way while cancelling a previous wheel burst.
+	at_rest := s.has_paint && s.offset == s.painted && s.offset == s.goal
 	reverse := (s.goal - s.offset) * dy > 0
 	if reverse && s.has_paint {scroll_direct(s, s.painted, limit)}
 	speed := scroll_sample(s, now)
@@ -132,6 +134,16 @@ scroll_wheel :: proc(
 	span := s.goal - s.origin
 	s.duration = 106 + min(58.0, 16.0 * abs(span) / f64(max(1, row)))
 	if glide == .Short {s.duration *= 0.5}
+	// A first detent waiting behind presentation can otherwise spend
+	// another frame on the old pixel. Allow up to 8 ms of queue time at
+	// the initial speed, capped at one physical pixel. Leave offset
+	// alone here so a click or precise input can still take over.
+	if at_rest && age_ms > 0 {
+		pixel := 1 / max(1.0, f64(s.paint_scale))
+		lead := span * 1.9 * min(age_ms, 8.0) / s.duration
+		s.origin += clamp(lead, -pixel, pixel)
+		span = s.goal - s.origin
+	}
 	s.tangent = span * 1.9
 	if speed * span > 0 {
 		s.tangent = span * clamp(speed * s.duration / span, 0.0, 3.0)

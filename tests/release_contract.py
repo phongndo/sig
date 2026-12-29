@@ -1,4 +1,4 @@
-"""Exercise a packaged CLI and its MCP server with a generated stereo test signal."""
+"""Exercise the packaged CLI, MCP server and editor with a generated stereo signal."""
 
 import json
 import struct
@@ -57,6 +57,47 @@ def exchange(run, *calls):
         assert json.loads(result["content"][0]["text"]) == body, reply
         results.append(body)
     return results
+
+
+def check_readers(root, cli, run):
+    local = ("--project", PROJECT, "--expected-revision", "2")
+    guard = dict(expected_revision=2)
+    repeat = dict(op="arrangement.repeat", start_tick=0, end_tick=3360, copies=1)
+    proposal = dict(version=1, commands=[repeat], **guard)
+    (root / "repeat.json").write_text(json.dumps(proposal))
+    history, diff, levels, edge, draft = exchange(
+        run,
+        ("history_list", guard),
+        ("diff", dict(undo=1, limit=1, **guard)),
+        ("loudness", guard),
+        ("loudness", {"from": "1:7:479", "to": "2", **guard}),
+        ("loudness", dict(edits=proposal, **guard)),
+    )
+    assert history == cli(*local, "history") and not history["redo"]
+    assert [(s["steps"], s["tracks"]) for s in history["undo"]] == [(1, 1), (2, 0)]
+    assert diff == cli(*local, "diff", "undo", "--limit", "1")
+    assert diff["before"] == history["current"] and diff["after"] == history["undo"][0]
+    assert diff["total"] == 6 and diff["has_more"] and diff["summary"]["route"]["removed"] == 2
+    (change,) = diff["items"]
+    assert change["before"]["meter"] == SEVEN and change["after"]["meter"] == COMMON
+
+    measure = (*local, "analyze", "loudness")
+    assert levels == cli(*measure, "--from", "1", "--to", "2")
+    assert (levels["frames"], levels["blocks"], levels["gated_blocks"]) == (BAR, 14, 3)
+    assert abs(levels["integrated_lufs"] + 54.561) < 0.01
+    assert abs(levels["momentary_max_lufs"] + 52.008) < 0.01
+    assert levels["short_term_max_lufs"] is None and levels["true_peak"] == 0.125
+    assert edge == cli(*measure, "--start-tick", "3359", "--end-tick", "3360")
+    assert edge["frames"] == TICK and edge["integrated_lufs"] is None
+    assert abs(edge["true_peak_dbtp"] + 18.062) < 0.01
+    # Repeating the bar completes a 3 s window and places two pulses side by side.
+    assert draft == cli(*measure, "--edits", "repeat.json")
+    assert draft["audition"] and draft["frames"] == BAR * 2 and draft["true_peak"] > draft["peak"]
+    assert abs(draft["short_term_max_lufs"] + 57.141) < 0.01
+    run(PROJECT, "--snapshot", "levels.png", "loudness", editor=True)
+    image = (root / "levels.png").read_bytes()
+    assert image.startswith(b"\x89PNG\r\n\x1a\n") and image[-8:-4] == b"IEND"
+    assert struct.unpack_from(">II", image, 16) == (1440, 900)
 
 
 def exercise(root, cli, run):
@@ -141,6 +182,7 @@ def exercise(root, cli, run):
     assert stems["files"] == ["dry.wav", "wet.wav"] and stems["frames"] == BAR
     check_audio(root / "feeds/dry.wav", pulses(4096, 0))
     check_audio(root / "feeds/wet.wav", pulses(0, wet))
+    check_readers(root, cli, run)
     assert manifest.read_bytes() == saved
 
     undone, before = exchange(
@@ -152,7 +194,7 @@ def exercise(root, cli, run):
     assert cli(*local, "inspect") == dict(view, revision=4)
     assert cli(*local, "query", "routes") == dict(routes, revision=4)
     print(
-        "Release CLI/MCP, settings, schema 9 to 10, 7/8, compensated mix, stems and history passed"
+        "Release CLI/MCP, settings, migration, 7/8 mix, stems, history, diff and loudness snapshot passed"
     )
 
 
@@ -174,11 +216,13 @@ def verify_release(sig, parent, env, wine=None):
             SIG_SAMPLE_LIBRARY=str(config / "Samples"),
             SIG_PLUGIN_DIR=str(config / "Plugins"),
         )
-        command = [wine, sig] if wine else [sig]
+        launcher = [wine] if wine else []
+        sig = Path(sig)
+        desktop = sig.with_name("sig-editor" + sig.suffix)
 
-        def run(*args, data=b""):
+        def run(*args, data=b"", editor=False):
             result = subprocess.run(
-                [*command, *args],
+                [*launcher, desktop if editor else sig, *args],
                 cwd=root,
                 env=private,
                 timeout=45,

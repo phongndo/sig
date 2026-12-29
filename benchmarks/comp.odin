@@ -46,7 +46,7 @@ bench_takes :: proc(count, rows: int) {
 			return RATE, 2 * RATE, ""
 		},
 	}
-	change := session.Clip_Comp{ids[count - 1], ids, model.PPQ, 3 * model.PPQ}
+	change := session.Clip_Comp{ids[count - 1], ids, model.PPQ, 3 * model.PPQ, nil, nil}
 	first := session.Batch {
 		commands = []session.Command{change},
 		origin   = "bench",

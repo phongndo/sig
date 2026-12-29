@@ -19,6 +19,7 @@ show_snapshot :: proc(name: string, entry: json.Object) {
 		entry["notes"].(i64),
 	)
 	if lanes := entry["automation_lanes"].(i64); lanes != 0 {fmt.printf("   Curves %d", lanes)}
+	if blends := entry["blends"].(i64); blends != 0 {fmt.printf("   Blends %d", blends)}
 	for key in ([2]string{"origin", "request_id"}) {
 		if text := entry[key].(string); text != "" {fmt.printf("   %s", text)}
 	}

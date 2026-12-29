@@ -15,6 +15,7 @@ Query_Kind :: enum {
 	Tracks,
 	Patterns,
 	Clips,
+	Blends,
 	Notes,
 	Samples,
 	Routes,
@@ -43,7 +44,13 @@ Query_Field :: enum {
 	Sample,
 	Preset,
 	Tick,
+	Start_Tick,
 	End_Tick,
+	From,
+	To,
+	From_Track,
+	To_Track,
+	Milliseconds,
 	Key,
 	Velocity,
 	Duration,
@@ -131,7 +138,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 	if !kind_ok {
 		return failure(
 			"invalid",
-			"expected kind: tracks, patterns, clips, notes, expression, samples, routes, effects, presets, freezes or automation",
+			"expected kind: tracks, patterns, clips, blends, notes, expression, samples, routes, effects, presets, freezes or automation",
 			r,
 		)
 	}
@@ -182,6 +189,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 	}
 	if has_track &&
 	   kind != .Clips &&
+	   kind != .Blends &&
 	   kind != .Routes &&
 	   kind != .Effects &&
 	   kind != .Presets &&
@@ -189,7 +197,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 	   kind != .Automation {
 		return failure(
 			"invalid",
-			"track filter is only supported for clips, routes, effects, presets, freezes and automation",
+			"track filter is only supported for clips, blends, routes, effects, presets, freezes and automation",
 			r,
 		)
 	}
@@ -201,12 +209,13 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 	}
 	if (has_start || has_end) &&
 	   kind != .Clips &&
+	   kind != .Blends &&
 	   kind != .Notes &&
 	   kind != .Automation &&
 	   kind != .Expression {
 		return failure(
 			"invalid",
-			"tick range filters are only supported for clips, notes, expression and automation",
+			"tick range filters are only supported for clips, blends, notes, expression and automation",
 			r,
 		)
 	}
@@ -414,6 +423,48 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 						row[key] = i64(clip_end)
 					case .Muted:
 						row[key] = c.muted
+					}
+				}
+				append(&items, row)
+			}
+			total += 1
+		}
+
+	case .Blends:
+		if len(p.blends) == 0 {break}
+		clip_tracks: map[string]string
+		if has_track || .From_Track in selected || .To_Track in selected {
+			clip_tracks = make(map[string]string, len(p.clips))
+			for c in p.clips {clip_tracks[c.id] = c.track}
+		}
+		for b in p.blends {
+			if has_track &&
+			   clip_tracks[b.from] != track_id &&
+			   clip_tracks[b.to] != track_id {continue}
+			if has_start && b.end_tick <= start_tick ||
+			   has_end && b.start_tick >= end_tick {continue}
+			if has_search &&
+			   !query_contains_fold(b.from, search) &&
+			   !query_contains_fold(b.to, search) {continue}
+			if total >= offset && len(items) < limit {
+				row := make(json.Object, len(field_ids))
+				for f, i in field_ids {
+					key := field_names[i]
+					#partial switch f {
+					case .From:
+						row[key] = b.from
+					case .To:
+						row[key] = b.to
+					case .From_Track:
+						row[key] = clip_tracks[b.from]
+					case .To_Track:
+						row[key] = clip_tracks[b.to]
+					case .Start_Tick:
+						row[key] = i64(b.start_tick)
+					case .End_Tick:
+						row[key] = i64(b.end_tick)
+					case .Milliseconds:
+						row[key] = i64(b.milliseconds)
 					}
 				}
 				append(&items, row)
@@ -688,6 +739,7 @@ QUERY_NAMES := [Query_Kind]string {
 	.Tracks     = "tracks",
 	.Patterns   = "patterns",
 	.Clips      = "clips",
+	.Blends     = "blends",
 	.Notes      = "notes",
 	.Samples    = "samples",
 	.Routes     = "routes",
@@ -783,6 +835,15 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		{"pattern_name", .Pattern_Name},
 		{"audio", .Audio},
 	}
+	@(static) blend_specs := [?]Query_Field_Spec {
+		{"from", .From},
+		{"to", .To},
+		{"from_track", .From_Track},
+		{"to_track", .To_Track},
+		{"start_tick", .Start_Tick},
+		{"end_tick", .End_Tick},
+		{"milliseconds", .Milliseconds},
+	}
 	@(static) expression_specs := [?]Query_Field_Spec {
 		{"pattern", .Pattern},
 		{"id", .Id},
@@ -855,6 +916,8 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		return sample_specs[:], 5
 	case .Clips:
 		return clip_specs[:], 6
+	case .Blends:
+		return blend_specs[:], len(blend_specs)
 	case .Notes:
 		return note_specs[:], 7
 	case .Expression:

@@ -50,6 +50,7 @@ Diff_Value :: union {
 	model.Effect,
 	model.Clip,
 	model.Audio_Clip,
+	model.Blend,
 }
 
 @(private)
@@ -99,6 +100,8 @@ diff_key :: proc(row: $T) -> string {
 		return fmt.aprintf("%s/%s", row.track, row.parameter)
 	} else when T == model.Frozen_Lane {
 		return fmt.aprintf("%s/%s", row.track, row.sample)
+	} else when T == model.Blend {
+		return fmt.aprintf("%s>%s", row.from, row.to)
 	} else when T == model.Route {
 		// Endpoints uniquely identify a route. '>' is not legal in an ID.
 		return fmt.aprintf("%s>%s", row.source, row.destination)
@@ -257,6 +260,7 @@ project_diff :: proc(p, q: ^model.Project, offset, limit: int) -> Diff {
 	diff_rows(&d, "pattern", p.patterns, q.patterns)
 	diff_rows(&d, "clip", p.clips, q.clips)
 	diff_rows(&d, "audio_clip", p.audio_clips, q.audio_clips)
+	diff_rows(&d, "blend", p.blends, q.blends)
 	for pat in p.patterns {
 		if model.index(q.patterns, pat.id) < 0 {
 			diff_rows(&d, "note", pat.notes, nil, pat.id)

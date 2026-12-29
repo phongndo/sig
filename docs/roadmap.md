@@ -23,6 +23,8 @@ a device. Protect the real-time path and measure release builds.
 - [Record](inputs.md) mono or stereo to disk, import [audio tracks](linear.md),
   count in with the project meter, adjust placement by sample frames
   and split, trim or fade the edges without changing the WAV.
+  [Choose a take](commands.md#comp-recorded-takes) for a phrase or blend
+  two recordings on separate tracks.
   [Templates](templates.md) can capture a whole song or its starting setup.
   Mixing includes [buses and parallel levels](audio-effects.md), native
   compression, convolution, limiting and delay compensation on parallel

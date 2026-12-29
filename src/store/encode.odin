@@ -12,10 +12,11 @@ import "core:io"
 MAX_ENCODE_BYTES :: 16 << 20
 MAX_ENCODE_CONTAINERS :: 140_000
 
-#assert(session.SCHEMA == 15)
+#assert(session.SCHEMA == 16)
 #assert(intrinsics.type_struct_field_count(Disk_State) == 7)
 #assert(intrinsics.type_struct_field_count(Disk_Snapshot) == 4)
-#assert(intrinsics.type_struct_field_count(model.Project) == 13)
+#assert(intrinsics.type_struct_field_count(model.Project) == 14)
+#assert(intrinsics.type_struct_field_count(model.Blend) == 5)
 #assert(intrinsics.type_struct_field_count(model.Frozen_Lane) == 6)
 #assert(intrinsics.type_struct_field_count(model.Sample) == 6)
 #assert(intrinsics.type_struct_field_count(model.Plugin_Preset) == 7)
@@ -79,8 +80,15 @@ add_clamped :: proc(acc: ^int, delta: int) {
 
 @(private = "file")
 preflight_project :: proc(p: ^model.Project, containers, min_bytes, est: ^int) -> bool {
-	// Every head and snapshot has a project object, ten arrays and a meter object.
-	if !add_cap(containers, 12, MAX_ENCODE_CONTAINERS) {return false}
+	// Every head and snapshot has a project object, eleven arrays and a meter object.
+	if !add_cap(containers, 13, MAX_ENCODE_CONTAINERS) {return false}
+	if len(p.blends) > model.MAX_BLENDS ||
+	   !add_cap(containers, len(p.blends), MAX_ENCODE_CONTAINERS) {return false}
+	for &b in p.blends {
+		if !add_cap(min_bytes, len(b.from), MAX_ENCODE_BYTES) ||
+		   !add_cap(min_bytes, len(b.to), MAX_ENCODE_BYTES) {return false}
+		add_clamped(est, 100 + len(b.from) + len(b.to))
+	}
 	if len(p.freezes) > model.MAX_FREEZES {return false}
 	if !add_cap(containers, len(p.freezes), MAX_ENCODE_CONTAINERS) {return false}
 	for &f in p.freezes {
@@ -416,6 +424,8 @@ write_project :: proc(e: ^Encoder, p: ^model.Project) {
 	write_json(e, p.plugin_presets)
 	write_raw(e, `,"freezes":`)
 	write_json(e, p.freezes)
+	write_raw(e, `,"blends":`)
+	write_json(e, p.blends)
 	write_byte(e, '}')
 }
 

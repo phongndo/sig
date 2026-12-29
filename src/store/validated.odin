@@ -50,6 +50,7 @@ detach_project :: proc(p: ^model.Project) -> model.Project {
 		automation     = slice.clone(p.automation),
 		plugin_presets = slice.clone(p.plugin_presets),
 		freezes        = slice.clone(p.freezes),
+		blends         = slice.clone(p.blends),
 	}
 	for &t in result.tracks {t.id, t.name = strings.clone(t.id), strings.clone(t.name)}
 	for &s in result.samples {
@@ -65,6 +66,7 @@ detach_project :: proc(p: ^model.Project) -> model.Project {
 		fx.parameters = slice.clone(fx.parameters)
 		for &param in fx.parameters {param.name = strings.clone(param.name)}
 	}
+	for &b in result.blends {b.from, b.to = strings.clone(b.from), strings.clone(b.to)}
 	for &f in result.freezes {
 		f.track, f.sample = strings.clone(f.track), strings.clone(f.sample)
 		f.source_sha256, f.wav_sha256 = strings.clone(f.source_sha256), strings.clone(f.wav_sha256)

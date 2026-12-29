@@ -148,6 +148,7 @@ validate :: proc(p: ^Project) -> string {
 		   c.tick > MAX_TICK - p.patterns[i].length {return "clip outside timeline"}
 	}
 	if edits != len(p.audio_clips) {return "unknown audio clip"}
+	if err := validate_blends(p); err != "" {return err}
 	if len(p.routes) > 0 {
 		if _, err := compile_routing(p.tracks, p.routes, p.automation); err != "" {return err}
 	} else if len(p.automation) > 0 {

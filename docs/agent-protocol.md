@@ -308,6 +308,16 @@ later batch can switch the winner without splitting again. Query the
 clips after committing to find the new IDs outside the range. The
 source WAVs, existing fades and mixer settings stay intact.
 
+For two takes with A audible and B muted, add
+`"from_take":"take-a","crossfade_ms":5` to that command to audition
+a [crossfade at both ends](commands.md#crossfade-between-two-recordings).
+Both center clips then contribute to the passage. Query `kind: "blends"`
+by either track and a tick range to see which recording carries the middle
+(`to`) and which supplies the edges (`from`). The same pair appears on
+each inspect page that contains one of its clips. Deduplicate by
+`from` and `to` when joining pages. The corresponding history diff uses
+`kind: "blend"` and the directed ID `take-a>take-b`.
+
 Malformed requests and unknown tools produce JSON-RPC errors. Domain
 failures return `isError: true` with the API error. On conflict, inspect
 again and reconsider the edit. After a lost response, check the project

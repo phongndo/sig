@@ -14,6 +14,7 @@ Project :: struct {
 	automation:     []Automation_Lane,
 	plugin_presets: []Plugin_Preset,
 	freezes:        []Frozen_Lane,
+	blends:         []Blend,
 }
 
 Track :: struct {

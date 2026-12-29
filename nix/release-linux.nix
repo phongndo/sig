@@ -45,7 +45,7 @@ let
 in
 stdenv.mkDerivation (final: {
   pname = "sig-linux-release";
-  version = "0.10.0";
+  version = "0.11.0";
   src = ../.;
   nativeBuildInputs = [
     odin

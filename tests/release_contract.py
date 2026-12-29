@@ -168,10 +168,12 @@ def exercise(root, cli, run):
     blank = json.loads(manifest.read_bytes())
     caps = cli("capabilities")
     version = tuple(map(int, caps["version"].split(".")))
-    schema = 15 if version >= (0, 10, 0) else 14
+    schema = 16 if version >= (0, 11, 0) else 15 if version >= (0, 10, 0) else 14
     assert caps["schema"] == schema
-    if schema == 15:
+    if schema >= 15:
         assert blank["project"].pop("freezes") == []
+    if schema >= 16:
+        assert blank["project"].pop("blends") == []
     assert blank["schema"] == schema and blank["project"]["meter"] == COMMON
     # A pre-meter project gains defaults on read and upgrades only after a successful edit.
     blank["schema"] = 9
@@ -188,8 +190,10 @@ def exercise(root, cli, run):
     )
     assert imported["revision"] == 1 and imported["frames"] == BAR
     upgraded = json.loads(manifest.read_bytes())
-    if schema == 15:
+    if schema >= 15:
         assert all(not snap["project"]["freezes"] for snap in [upgraded, *upgraded["undo"]])
+    if schema >= 16:
+        assert all(not snap["project"]["blends"] for snap in [upgraded, *upgraded["undo"]])
     assert upgraded["schema"] == schema and upgraded["project"]["meter"] == COMMON
     assert upgraded["project"]["automation"] == upgraded["project"]["plugin_presets"] == []
     (root / "pulse.wav").unlink()

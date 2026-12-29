@@ -18,7 +18,7 @@ import "core:os"
 import "core:strings"
 import "core:time"
 
-VERSION :: "0.10.0"
+VERSION :: "0.11.0"
 
 Validated :: store.Validated
 
@@ -800,6 +800,7 @@ Overview :: struct {
 	offset, limit, returned: int,
 	has_more:                bool,
 	audio_clips:             []model.Audio_Clip,
+	blends:                  []model.Blend,
 	missing:                 []string,
 }
 
@@ -852,6 +853,13 @@ inspect :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([
 			if a, ok := model.audio_clip(p, c.id); ok {append(&edits, a)}
 		}
 		out.audio_clips = edits[:]
+		if len(p.blends) > 0 {
+			page := make(map[string]bool, len(out.clips))
+			for c in out.clips {page[c.id] = true}
+			blends: [dynamic]model.Blend
+			for b in p.blends {if page[b.from] || page[b.to] {append(&blends, b)}}
+			out.blends = blends[:]
+		}
 	}
 	lengths := make(map[string]int, len(p.patterns))
 	for pat, i in p.patterns {

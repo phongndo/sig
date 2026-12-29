@@ -508,7 +508,7 @@ linear_adjacent_duplicate :: proc(t: ^testing.T) {
 				)
 			}
 			if period == 1 {continue}
-			// A negative origin is legal only in schema 15, even when
+			// A negative origin is legal from schema 15, even when
 			// it occurs exclusively on the redo stack.
 			_, ok := api.call(root, "undo", transmute([]byte)string("{}"), "cli")
 			undone, _ := store.load(root)

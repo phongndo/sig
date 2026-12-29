@@ -73,7 +73,7 @@ DEFAULT_HOST_INFO :: Host_Info {
 	name    = "Sig",
 	vendor  = "Sig",
 	url     = "https://github.com/phongndo/sig",
-	version = "0.10.0",
+	version = "0.11.0",
 }
 
 Descriptor :: struct {

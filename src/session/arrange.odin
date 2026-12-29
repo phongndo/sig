@@ -79,6 +79,11 @@ repeat_section :: proc(d: ^Draft, op: Arrangement_Repeat) -> string {
 	   (model.MAX_CLIPS - len(d.clips)) / op.copies {return "arrangement exceeds 2048 clips"}
 	for busy, i in occupied {if busy && involved[i] {return "repeated section overlaps existing clip"}}
 
+	// Repeating a blended phrase must never turn it into two full-volume
+	// overlapping clips. Keep both source IDs together under the new pair.
+	original := len(d.blends)
+	remap: map[string]string
+	if original > 0 {remap = make(map[string]string, count)}
 	reserve(&d.clips, len(d.clips) + count * op.copies)
 	next_id := 1
 	for copy_num in 1 ..= op.copies {
@@ -96,7 +101,18 @@ repeat_section :: proc(d: ^Draft, op: Arrangement_Repeat) -> string {
 				dup.tick = model.tick_at_source(a, d.tempo, a.start_frame)
 				d.audio[a.id] = a
 			}
+			if original > 0 {remap[d.clips[index].id] = dup.id}
 			append(&d.clips, dup)
+		}
+		for i in 0 ..< original {
+			b := d.blends[i]
+			from, to := remap[b.from], remap[b.to]
+			if from == "" && to == "" {continue}
+			if from == "" || to == "" {return "section crosses a take blend"}
+			b.from, b.to = from, to
+			b.start_tick += copy_num * span
+			b.end_tick += copy_num * span
+			append(&d.blends, b)
 		}
 	}
 	return ""

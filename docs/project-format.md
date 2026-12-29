@@ -6,7 +6,7 @@ platform data. A blank bundle has this logical content.
 
 ```json
 {
-  "schema": 15,
+  "schema": 16,
   "revision": 0,
   "project": {
     "name": "Session",
@@ -21,7 +21,8 @@ platform data. A blank bundle has this logical content.
     "meter": {"numerator": 4, "denominator": 4},
     "automation": [],
     "plugin_presets": [],
-    "freezes": []
+    "freezes": [],
+    "blends": []
   },
   "undo": [],
   "redo": [],
@@ -37,7 +38,7 @@ Use literal ASCII keys. Unknown
 fields, nulls, quoted numeric values and unsupported schemas are rejected.
 The reader checks the manifest shape against the declared value types
 before decoding, then checks invariants on the current and historical
-documents. Schemas 1 through 14 remain readable. Every snapshot must use
+documents. Schemas 1 through 15 remain readable. Every snapshot must use
 the declared schema, including entries in undo and redo. Loading supplies
 these defaults for fields absent from older schemas.
 
@@ -57,8 +58,9 @@ these defaults for fields absent from older schemas.
 | 13 | Optional sample `kind` | Empty string, backed by WAV |
 | 14 | Optional track `midi_channel`, pattern `expression` and MIDI sound `preset` | Unassigned channel, no controller events or preset link |
 | 15 | Project `freezes` and [negative audio anchors](linear.md) for exact repeats | Empty array, anchors inside the recording |
+| 16 | Project `blends` for crossfades between two takes | Empty array |
 
-Only a successful write upgrades the manifest to schema 15. Keep a copy
+Only a successful write upgrades the manifest to schema 16. Keep a copy
 before editing if you need to reopen a project with an older binary.
 
 The writer emits an integer `midi_channel` on every track. Zero means
@@ -74,6 +76,26 @@ through pattern length, `kind`, integer `value` and `phase`. See the
 [MIDI expression table](commands.md#edit-midi-expression) for ranges and
 ordering. Preserve array order for simultaneous events with equal phase.
 History stores these rows directly, independently of note reuse.
+
+## Take crossfades
+
+A `blends` row holds two clip IDs (`from` and `to`), absolute
+`start_tick` and exclusive `end_tick`, and integer `milliseconds` per
+edge. Each member must be a distinct recording window on a different
+track. Both windows must match the exact source frames for those ticks.
+A clip can belong to just one pair. As many as 1,024 pairs fit in the
+2,048-clip arrangement. Full templates keep the pairs, setup templates
+leave them out.
+
+Playback uses the common interval of the requested timeline range and
+both resampled source windows. Let N be the fade duration in output frames
+rounded to nearest, half up. For the first N frames, `t = i / (N - 1)`.
+The incoming gain is `g = t² × (3 − 2t)` and the original gain is
+`1 − g`. The final N frames run in reverse. Only the original covers
+any extra frames beside the shared interval. These factors multiply existing
+source fades. The gains sum to one for identical inputs before individual
+track processing. Two unrelated signals can dip at the join. Audition the
+edges in context.
 
 ## Saved plug-in sounds
 

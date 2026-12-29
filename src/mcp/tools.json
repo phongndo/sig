@@ -1,13 +1,26 @@
 [
   {
     "name": "sig_query",
-    "description": "Filter and page entities. Discover columns via sig_schema. In tracks, midi_channel is 0 (unassigned) or 1–16. In samples, kind is keys-v1, midi or the empty string for a WAV. Request preset for the linked project preset ID or an empty string. Use clips for the arrangement and notes for a pattern. Clip ranges test overlap in arrangement ticks. Note and expression ranges use pattern ticks. Expression includes phase, value and insertion index. Inclusive key or velocity filters require notes and a pattern. Automation ranges test individual points in arrangement ticks. Frozen lanes report source freshness independently of bypass. Presets contain metadata only, with no paths or state blobs. The end is exclusive.",
+    "description": "Filter and page entities. Discover columns via sig_schema. In tracks, midi_channel is 0 (unassigned) or 1–16. In samples, kind is keys-v1, midi or the empty string for a WAV. Request preset for the linked project preset ID or an empty string. Use clips for the arrangement and notes for a pattern. Clip and blend ranges test overlap in arrangement ticks. Blends identify a pair of recording clips by from and to, with milliseconds per edge. Search either clip ID. Note and expression ranges use pattern ticks. Expression includes phase, value and insertion index. Inclusive key or velocity filters require notes and a pattern. Automation ranges test individual points in arrangement ticks. Frozen lanes report source freshness independently of bypass. Presets contain metadata only, with no paths or state blobs. The end is exclusive.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "kind": {
           "type": "string",
-          "enum": ["tracks", "patterns", "clips", "notes", "expression", "samples", "routes", "effects", "automation", "presets", "freezes"]
+          "enum": [
+            "tracks",
+            "patterns",
+            "clips",
+            "blends",
+            "notes",
+            "expression",
+            "samples",
+            "routes",
+            "effects",
+            "automation",
+            "presets",
+            "freezes"
+          ]
         },
         "fields": {
           "type": "string",
@@ -17,7 +30,7 @@
         "pattern": {"type": "string", "description": "Filter clips, notes or expression by pattern ID."},
         "track": {
           "type": "string",
-          "description": "Filter clips, routes, effects, presets, freezes or automation by track ID. For master effects use @master."
+          "description": "Filter clips, routes, effects, presets, freezes or automation by track ID. For blends either track matches. For master effects use @master."
         },
         "parameter": {"type": "string", "enum": ["gain_db", "pan"], "description": "Filter automation by parameter."},
         "sample": {"type": "string", "description": "Filter notes or frozen lanes by sample ID."},
@@ -57,7 +70,20 @@
         "error": {"type": "object"},
         "kind": {
           "type": "string",
-          "enum": ["tracks", "patterns", "clips", "notes", "expression", "samples", "routes", "effects", "automation", "presets", "freezes"]
+          "enum": [
+            "tracks",
+            "patterns",
+            "clips",
+            "blends",
+            "notes",
+            "expression",
+            "samples",
+            "routes",
+            "effects",
+            "automation",
+            "presets",
+            "freezes"
+          ]
         },
         "fields": {"type": "array", "items": {"type": "string"}},
         "items": {"type": "array", "items": {"type": "object"}}
@@ -71,7 +97,7 @@
   },
   {
     "name": "sig_inspect",
-    "description": "Read project revision, tempo_milli (BPM × 1000), ppq, meter, bar_ticks, beat_ticks, duration_ticks, tracks, patterns, samples, automation lane summaries and missing assets. Pages cover clips, or notes within a supplied pattern. Check has_more and guard against revision changes while paging.",
+    "description": "Read project revision, tempo_milli (BPM × 1000), ppq, meter, bar_ticks, beat_ticks, duration_ticks, tracks, patterns, samples, take blends, automation lane summaries and missing assets. Pages cover clips, or notes within a supplied pattern. Each clip page includes blends touching either clip in a pair. Check has_more and guard against revision changes while paging.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -112,6 +138,20 @@
         "samples": {"type": "array", "items": {"type": "object"}},
         "clips": {"type": "array", "items": {"type": "object"}},
         "audio_clips": {"type": "array", "items": {"type": "object"}},
+        "blends": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {"type": "string"},
+              "to": {"type": "string"},
+              "start_tick": {"type": "integer", "minimum": 0},
+              "end_tick": {"type": "integer", "minimum": 1},
+              "milliseconds": {"type": "integer", "minimum": 1, "maximum": 100}
+            },
+            "required": ["from", "to", "start_tick", "end_tick", "milliseconds"]
+          }
+        },
         "automation": {
           "type": "array",
           "items": {
@@ -159,7 +199,7 @@
   },
   {
     "name": "sig_apply",
-    "description": "Validate and commit one atomic edit batch. Use dry_run to preview and expected_revision to guard against concurrent edits. Discover command fields with sig_schema. clip.comp chooses a winning recording id from ids (2–32 clip IDs on distinct tracks) over [start_tick,end_tick). The middle pieces keep their IDs. clip.retrack takes id and track to change tracks without snapping audio to a tick. track.midi_channel takes id and channel (1–16 or 0 to clear). expression.insert and expression.update take pattern, id, tick, kind, value and phase. note.patch needs pattern and id plus at least one of sample, tick, key, velocity, duration. It preserves omitted fields. note.transform selects explicit IDs and note.phrase selects onsets by range in a pattern. sound.create uses id, name and kind (keys-v1 or midi). sound.preset links a MIDI sample ID to a project preset ID without loading code. Both sample and preset strings are required. An empty preset detaches. lane.bypass sets bypassed for a track and sample. lane.thaw removes their frozen print and preserves the score. Printing requires a local plug-in host. automation.set replaces a whole lane of absolute tick/value/shape points. automation.splice replaces only points in [start_tick,end_tick). Supply [] to erase points.",
+    "description": "Validate and commit one atomic edit batch. Use dry_run to preview and expected_revision to guard against concurrent edits. Discover command fields with sig_schema. clip.comp chooses a winning recording id from ids (2–32 clip IDs on distinct tracks) over [start_tick,end_tick). The middle pieces keep their IDs. For two takes, supply from_take (audible clip ID) and crossfade_ms (1–100) to fade into the muted winner and back. Allow twice the fade time plus 2 ms. Repeat that range to adjust, or omit both fields for a hard cut. clip.retrack takes id and track to change tracks without snapping audio to a tick. track.midi_channel takes id and channel (1–16 or 0 to clear). expression.insert and expression.update take pattern, id, tick, kind, value and phase. note.patch needs pattern and id plus at least one of sample, tick, key, velocity, duration. It preserves omitted fields. note.transform selects explicit IDs and note.phrase selects onsets by range in a pattern. sound.create uses id, name and kind (keys-v1 or midi). sound.preset links a MIDI sample ID to a project preset ID without loading code. Both sample and preset strings are required. An empty preset detaches. lane.bypass sets bypassed for a track and sample. lane.thaw removes their frozen print and preserves the score. Printing requires a local plug-in host. automation.set replaces a whole lane of absolute tick/value/shape points. automation.splice replaces only points in [start_tick,end_tick). Supply [] to erase points.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -209,7 +249,7 @@
   },
   {
     "name": "sig_diff",
-    "description": "Compare the current project to exactly one target without saving. Pass undo or redo steps from sig_history_list, or edits in sig_apply format. Summary counts cover all changes. Page through items with offset + returned and the same expected_revision. Notes use pattern-relative ticks. Automation points use arrangement ticks and track/parameter@tick keys.",
+    "description": "Compare the current project to exactly one target without saving. Pass undo or redo steps from sig_history_list, or edits in sig_apply format. Summary counts cover all changes. Page through items with offset + returned and the same expected_revision. Notes use pattern-relative ticks. Blends use from>to clip ID pairs. Automation points use arrangement ticks and track/parameter@tick keys.",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -244,6 +244,8 @@ compile_plan :: proc(
 	}
 
 	if edits != len(p.audio_clips) {return nil, "unknown audio clip"}
+	blends, blend_err := compile_blends(p, rate, temp)
+	if blend_err != "" {return nil, blend_err}
 	if why := model.validate_freezes(p); why != "" {return nil, why}
 	count += min(len(p.freezes), MAX_EVENTS - count)
 	events := make([]Event, count, temp)
@@ -331,6 +333,7 @@ compile_plan :: proc(
 					return nil, "recording rate or frame count changed"
 				}
 				clip_event(&ev, a, p.tempo_milli, rate)
+				if len(blends) > 0 {ev.window.blend = blends[clip.id]}
 				// A sub-frame interval can be empty when downsampling.
 				if ev.start == ev.end {continue}
 			} else if note.duration > 0 {

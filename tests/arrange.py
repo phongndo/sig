@@ -1,4 +1,4 @@
-"""CLI and MCP stdio equivalence tests for arrangement edits, schema 15,
+"""CLI and MCP stdio equivalence tests for arrangement edits, schema 16,
 clip mute/assign, pattern rename/resize, undo/redo, and ranged render/analyze."""
 
 import json
@@ -228,13 +228,14 @@ def audio_joins(root):
     old["schema"] = 14
     for snapshot in [old, *old["undo"], *old["redo"]]:
         assert snapshot["project"].pop("freezes") == []
+        assert snapshot["project"].pop("blends") == []
     manifest.write_text(json.dumps(old))
     before = manifest.read_bytes()
     op = ("clip", "duplicate", "a", "b", "--linked")
     assert cli(*local, *op, "--dry-run")["dry_run"]
     assert manifest.read_bytes() == before
     cli(*local, *op)
-    assert json.loads(manifest.read_bytes())["schema"] == 15
+    assert json.loads(manifest.read_bytes())["schema"] == 16
     apply_mcp(project, dict(op="clip.duplicate", source="b", id="c"))
     joined = root / "joined.wav"
     result = cli(*local, "render", "--output", joined)
@@ -255,15 +256,157 @@ def audio_joins(root):
     ]
 
 
+def blend_takes(root, source, dry, rev):
+    project = shutil.copytree(source, root / "Blend.sigproj")
+    peer = shutil.copytree(source, root / "Blend-agent.sigproj")
+    local = ("--project", project)
+    manifest = project / "project.json"
+    before = manifest.read_bytes()
+    op = dict(op="clip.comp", id="b", ids=["a", "b"], start_tick=1, end_tick=600)
+    blend = dict(**op, from_take="a", crossfade_ms=5)
+    batch = dict(version=1, expected_revision=rev, commands=[blend])
+    args = (*local, "clip", "comp", "b", "--ids", "a,b", "--start-tick", 1, "--end-tick", 600)
+    flags = ("--from-take", "a", "--crossfade-ms", 5)
+    for invalid in (flags[:2], flags[2:], (*flags[:3], "5.0"), (*flags, *flags)):
+        cli(*args, *invalid, exit_code=2)
+    cli(*local, "clip", "mute", "a", "on", *flags, exit_code=2)
+    cli(*args, *flags, "--expected-revision", rev - 1, exit_code=3)
+    assert cli(*args, *flags, "--dry-run", "--expected-revision", rev)["dry_run"]
+    for invalid in (
+        dict(**op, from_take="a"),
+        dict(**op, crossfade_ms=5),
+        dict(blend, from_take=""),
+        dict(blend, from_take="b"),
+        dict(blend, from_take=None),
+        dict(blend, crossfade_ms=0),
+        dict(blend, crossfade_ms=101),
+        dict(blend, crossfade_ms="5"),
+        dict(blend, ids=["a", "b", "take-1"]),
+        dict(blend, start_tick=216, crossfade_ms=100),  # 200 ms needs 202.
+    ):
+        apply_mcp(project, invalid, ok=False)
+    unmute = dict(op="clip.mute", id="b", value=False)
+    mcp(project, "apply", ok=False, version=1, commands=[unmute, blend])
+    mcp(
+        project,
+        "apply",
+        ok=False,
+        version=1,
+        commands=[blend, dict(op="clip.retrack", id="b", track="a")],
+    )
+    draft = mcp(project, "diff", edits=batch)
+    assert draft["summary"]["blend"]["added"] == 1
+    assert (draft["before"]["blends"], draft["after"]["blends"]) == (0, 1)
+    mcp(project, "render", output="blend.wav", edits=batch)
+    pcm = wav_pcm(project / "renders/blend.wav", RATE)
+    assert manifest.read_bytes() == before
+
+    # A starts on frame 25, B starts one output frame later. The common
+    # window has two 240-frame ramps. A's own fade and the backing stay.
+    first, end = 26, 15000
+    assert pcm[: first * 4] == dry[: first * 4] and pcm[end * 4 :] == dry[end * 4 :]
+    for i in range(first, end):
+        t = min(i - first, end - 1 - i, 239) / 239
+        gain = t * t * (3 - 2 * t)
+        a = min(1, (i + 17) / 10000)
+        want = 1024 + 4096 * a * a * (3 - 2 * a) * (1 - gain) - 8192 * gain
+        left, right = struct.unpack_from("<hh", pcm, 4 * i)
+        assert abs(left - want) <= 1 and left == -right, (i, left, right, want)
+
+    saved = cli(*args, *flags, "--expected-revision", rev)
+    assert mcp(peer, "apply", **batch) == {**saved, "origin": "mcp"}
+    view = cli(*local, "inspect")
+    assert view == mcp(peer, "inspect") and view["clip_count"] == 7
+    pair = {"from": "a", "to": "b", "start_tick": 1, "end_tick": 600, "milliseconds": 5}
+    assert view["blends"] == [pair] and not any(
+        c["muted"] for c in view["clips"] if c["id"] in ("a", "b")
+    )
+    for offset, clip in enumerate(view["clips"]):
+        expected = [pair] if clip["id"] in ("a", "b") else []
+        assert mcp(project, "inspect", limit=1, offset=offset)["blends"] == expected
+    out = root / "blend-committed.wav"
+    cli(*local, "render", "--output", out)
+    assert wav_pcm(out, RATE) == pcm
+    # The blend is independent of the mixer and clip mutes. Muting B
+    # leaves the existing fades and backing, without bringing A back.
+    muted = dict(version=1, commands=[dict(op="clip.mute", id="b", value=True)])
+    mcp(project, "render", output="muted.wav", edits=muted)
+    solo = wav_pcm(project / "renders/muted.wav", RATE)
+    assert solo[4000:8000] == struct.pack("<hh", 1024, -1024) * 1000
+    assert solo[4 * end :] == dry[4 * end :]
+    query = (*local, "query", "blends")
+    row = dict(pair, from_track="a", to_track="b")
+    assert cli(*query, "--track", "a", "--start-tick", 599)["items"] == [row]
+    assert mcp(project, "query", kind="blends", track="b", search="B")["items"] == [row]
+    for invalid in (("--track", "take-1"), ("--end-tick", 1), ("--start-tick", 600)):
+        assert cli(*query, *invalid)["items"] == []
+    cli(*query, "--expected-revision", rev, exit_code=3)
+    cli(*query, "--pattern", "a", exit_code=2)
+    cli(*query, "--fields", "from,from", exit_code=2)
+
+    # Removing a center dissolves the pair. The other clip keeps its
+    # explicit mute state. Undo recovers both clips and the blend.
+    apply_mcp(peer, dict(op="clip.remove", id="b"))
+    removed = mcp(peer, "inspect")
+    assert not removed["blends"]
+    assert not next(c for c in removed["clips"] if c["id"] == "a")["muted"]
+    mcp(peer, "history", action="undo")
+    assert mcp(peer, "inspect")["blends"] == [pair]
+
+    # Changing the ramp updates one pair without adding cuts. Removing it
+    # restores a hard choice, and both operations survive undo and redo.
+    apply_mcp(project, dict(blend, crossfade_ms=10))
+    diff = cli(*local, "diff", "undo")
+    assert diff == mcp(project, "diff", undo=1) and diff["total"] == 1
+    changed = diff["items"][0]
+    assert (changed["kind"], changed["id"], changed["change"]) == ("blend", "a>b", "updated")
+    assert changed["before"] == dict(pair, milliseconds=10) and changed["after"] == pair
+    cli(*args)
+    history = cli(*local, "history")
+    assert history == mcp(project, "history_list")
+    assert (history["current"]["blends"], history["undo"][0]["blends"]) == (0, 1)
+    assert cli(*query)["total"] == 0
+    assert {
+        c["id"]: c["muted"] for c in cli(*local, "inspect")["clips"] if c["id"] in ("a", "b")
+    } == {"a": True, "b": False}
+    mcp(project, "history", action="undo")
+    assert cli(*query)["items"] == [dict(row, milliseconds=10)]
+    cli(*local, "redo")
+    assert cli(*query)["total"] == 0
+    cli(*local, "undo")
+    cli(*local, "undo")
+    apply_mcp(project, blend)
+    assert cli(*local, "inspect")["clip_count"] == 7
+    other = dict(
+        blend,
+        ids=["take-5", "take-3"],
+        id="take-5",
+        from_take="take-3",
+        start_tick=700,
+        end_tick=940,
+    )
+    apply_mcp(project, other)
+    assert cli(*query, "--limit", 1)["has_more"]
+    page = cli(*query, "--fields", "from,to", "--track", "b", "--offset", 1, "--limit", 1)
+    assert page == mcp(
+        project, "query", kind="blends", fields="from,to", track="b", offset=1, limit=1
+    )
+    assert page["items"] == [{"from": "take-3", "to": "take-5"}] and not page["has_more"]
+
+
 def comp_takes(root):
     topic = cli("clip", "comp", "--help")
     assert cli("help", "clip.comp") == topic
+    assert cli("clip", "comp", "--from-take", "a", "--crossfade-ms", 5, "--help") == topic
+    assert any("--from-take " in s and "--crossfade-ms " in s for s in topic["examples"])
     assert any("clip comp " in s and "--ids " in s for s in topic["examples"])
     assert topic["operations"]["clip.comp"] == {
         "id": "string",
         "ids": "string[]",
         "start_tick": "integer",
         "end_tick": "integer",
+        "from_take": "string?",
+        "crossfade_ms": "integer?",
     }
     project, peer = root / "Comp.sigproj", root / "Peer.sigproj"
     local = ("--project", project)
@@ -308,6 +451,7 @@ def comp_takes(root):
     original = root / "dry.wav"
     cli(*local, "render", "--output", original)
     dry = wav_pcm(original, RATE)
+    blend_takes(root, project, dry, rev)
     op = dict(op="clip.comp", id="b", ids=["a", "b"], start_tick=216, end_tick=600)
     batch = dict(version=1, expected_revision=rev, commands=[op])
     flags = ("--ids", "a,b", "--start-tick", 216, "--end-tick", 600)
@@ -428,10 +572,10 @@ def main():
         cli("studio", p_cli)
         cli("studio", p_mcp)
 
-        # Schema 15 on disk, capabilities, and CLI/MCP schema parity.
+        # Schema 16 on disk, capabilities, and CLI/MCP schema parity.
         for proj in (p_cli, p_mcp):
-            assert json.loads((proj / "project.json").read_bytes())["schema"] == 15
-        assert cli("capabilities")["schema"] == mcp(p_mcp, "capabilities")["schema"] == 15
+            assert json.loads((proj / "project.json").read_bytes())["schema"] == 16
+        assert cli("capabilities")["schema"] == mcp(p_mcp, "capabilities")["schema"] == 16
         schema = cli("schema")["commands"]
         assert schema == mcp(p_mcp, "schema")["commands"]
         assert schema["clip.create"]["pattern"] == "string?"
@@ -540,7 +684,7 @@ def main():
         cli("--project", p_cli, "clip", "assign", "main-2", "--pattern", "fill")
         apply_mcp(p_mcp, {"op": "clip.assign", "id": "main-2", "pattern": "fill"})
 
-        # CLI/MCP equivalence + fresh-process reload + disk schema 15.
+        # CLI/MCP equivalence + fresh-process reload + disk schema 16.
         after = cli("--project", p_cli, "inspect")
         assert after == mcp(p_mcp, "inspect") and [c["id"] for c in after["clips"]] == before_ids
         c_map = {c["id"]: c for c in after["clips"]}
@@ -550,7 +694,7 @@ def main():
         assert p_map["call"]["name"] == "Lead Call" and p_map["call"]["length"] == 4800
         d_cli = json.loads((p_cli / "project.json").read_bytes())
         d_mcp = json.loads((p_mcp / "project.json").read_bytes())
-        assert d_cli["schema"] == d_mcp["schema"] == 15 and d_cli["project"] == d_mcp["project"]
+        assert d_cli["schema"] == d_mcp["schema"] == 16 and d_cli["project"] == d_mcp["project"]
 
         # Undo/redo across all 7 edit transactions on both CLI and MCP.
         for _ in range(7):

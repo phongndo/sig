@@ -6,7 +6,7 @@ import "../model"
 import "core:fmt"
 import "core:slice"
 
-SCHEMA :: 15
+SCHEMA :: 16
 MAX_HISTORY :: 16
 MAX_COMMANDS :: 4096
 MAX_NOTE_SCANS :: 8 * model.MAX_NOTES
@@ -316,6 +316,7 @@ Draft :: struct {
 	automation:           [dynamic]model.Automation_Lane,
 	plugin_presets:       [dynamic]model.Plugin_Preset,
 	freezes:              [dynamic]model.Frozen_Lane,
+	blends:               [dynamic]model.Blend,
 	submitted_points:     int,
 	curve_buffers:        map[Curve_Key][]model.Automation_Point,
 	lanes:                map[string]^Lane,
@@ -366,6 +367,7 @@ apply :: proc(
 		automation     = slice.clone_to_dynamic(p.automation),
 		plugin_presets = slice.clone_to_dynamic(p.plugin_presets),
 		freezes        = slice.clone_to_dynamic(p.freezes),
+		blends         = slice.clone_to_dynamic(p.blends),
 		lanes          = make(map[string]^Lane),
 		lookup         = lookup,
 		audio          = make(map[string]model.Audio_Clip, len(p.audio_clips)),
@@ -425,6 +427,7 @@ apply :: proc(
 		d.automation[:],
 		d.plugin_presets[:],
 		d.freezes[:],
+		d.blends[:],
 	}
 	// Dropping a lane's last placement cannot strand an unselectable
 	// print. Compact only the draft, once after all moves and inserts.
@@ -756,6 +759,10 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 	case Clip_Remove:
 		i := model.index(d.clips[:], c.id)
 		if i < 0 {return "unknown clip"}
+		// Removing either take leaves the other intact, including its
+		// explicit mute state. No source lookup is needed for deletion.
+		if j := model.blend_index(&model.Project{blends = d.blends[:]}, c.id);
+		   j >= 0 {ordered_remove(&d.blends, j)}
 		delete_key(&d.audio, c.id)
 		ordered_remove(&d.clips, i)
 	case Lane_Freeze:

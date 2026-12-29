@@ -82,6 +82,93 @@ release_gain :: proc "contextless" (rem, fade: int) -> f32 {
 	return t * t * (3 - 2 * t)
 }
 
+// Share the ordinary interpolator, envelope and live fader. A span keeps
+// its original indices into all three, even when seeking into the return.
+@(private)
+mix_linear :: proc "contextless" (
+	event: ^Event,
+	offset: int,
+	output: [][2]f32,
+	gain: $Gain,
+	$tap: bool,
+	$overwrite: bool,
+	bus: [][2]f32,
+	lo, hi: int,
+	$blended: bool,
+) {
+	ramping :: Gain == [][2]f32
+	event_len := event.end - event.start
+	fade_start := event_len - event.fade
+	phase := u64(offset + lo) * event.step
+	if event.window != nil {phase += event.window.phase}
+	for j in lo ..< hi {
+		i := int(phase >> 32)
+		f := f32(u32(phase)) / 4294967296
+		a, b := event.source[i], event.source[i + 1]
+		sample_val := a + (b - a) * f
+		when ramping {
+			value := sample_val * (gain[j] * event.velocity)
+		} else {
+			value := sample_val * gain
+		}
+		off := offset + j
+		if event.window != nil {
+			value *= clip_gain(event.window, off)
+		} else if off >= fade_start {
+			value *= release_gain(event_len - off, event.fade)
+		}
+		when blended {
+			span := event.window.blend
+			d := clamp(min(off - span.left, span.right - 1 - off), 0, span.ramp - 1)
+			t := f32(d) / f32(span.ramp - 1)
+			g := t * t * (3 - 2 * t)
+			value *= g if span.incoming else 1 - g
+		}
+		output[j] += value
+		when tap {
+			when overwrite {bus[j] = value} else {bus[j] += value}
+		}
+		phase += event.step
+	}
+}
+
+// The old take owns both rounding slivers outside [left,right). Skip
+// its replaced interior entirely. A first meter tap must still overwrite
+// the skipped samples because the tile may contain a previous block.
+@(private)
+mix_blend :: proc "contextless" (
+	event: ^Event,
+	offset: int,
+	output: [][2]f32,
+	gain: $Gain,
+	$tap: bool,
+	$overwrite: bool,
+	bus: [][2]f32,
+) {
+	b := event.window.blend
+	n := len(output)
+	if b.incoming {
+		lo, hi := clamp(b.left - offset, 0, n), clamp(b.right - offset, 0, n)
+		when tap && overwrite {
+			for &v in bus[:lo] {v = {}}
+			for &v in bus[hi:] {v = {}}
+		}
+		if offset >= b.left + b.ramp && offset + n <= b.right - b.ramp {
+			mix_linear(event, offset, output, gain, tap, overwrite, bus, 0, n, false)
+		} else {
+			mix_linear(event, offset, output, gain, tap, overwrite, bus, lo, hi, true)
+		}
+	} else {
+		lo := clamp(b.left + b.ramp - offset, 0, n)
+		hi := clamp(b.right - b.ramp - offset, 0, n)
+		when tap && overwrite {
+			for &v in bus[lo:hi] {v = {}}
+		}
+		if lo > 0 {mix_linear(event, offset, output, gain, tap, overwrite, bus, 0, lo, true)}
+		if hi < n {mix_linear(event, offset, output, gain, tap, overwrite, bus, hi, n, true)}
+	}
+}
+
 // Stateless phase at every offset makes both random access and block-size
 // independence exact. Sample bounds follow from compile's ceiling division
 // and validated loop intervals.
@@ -123,36 +210,17 @@ mix :: proc "contextless" (
 		return
 	}
 
-	event_len := event.end - event.start
-	fade_start := event_len - event.fade
 	if event.loop_xfade == 0 {
-		phase := u64(offset) * event.step
-		if event.window != nil {phase += event.window.phase}
-		for &dst, j in output {
-			i := int(phase >> 32)
-			f := f32(u32(phase)) / 4294967296
-			a, b := event.source[i], event.source[i + 1]
-			sample_val := a + (b - a) * f
-			when ramping {
-				value := sample_val * (gain[j] * event.velocity)
-			} else {
-				value := sample_val * gain
-			}
-			off := offset + j
-			if event.window != nil {
-				value *= clip_gain(event.window, off)
-			} else if off >= fade_start {
-				value *= release_gain(event_len - off, event.fade)
-			}
-			dst += value
-			when tap {
-				when overwrite {bus[j] = value} else {bus[j] += value}
-			}
-			phase += event.step
+		if event.window != nil && event.window.blend != nil {
+			mix_blend(event, offset, output, gain, tap, overwrite, bus)
+		} else {
+			mix_linear(event, offset, output, gain, tap, overwrite, bus, 0, len(output), false)
 		}
 		return
 	}
 
+	event_len := event.end - event.start
+	fade_start := event_len - event.fade
 	loop_start := event.loop_start
 	loop_end := event.loop_end
 	xfade := event.loop_xfade

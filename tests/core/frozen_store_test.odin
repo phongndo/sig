@@ -15,8 +15,8 @@ import "core:testing"
 
 // Schema 14 and earlier lack the required head and history field.
 pre_freeze_fixture :: proc(data: []byte) -> []byte {
-	text, _ := strings.replace_all(string(data), `,"freezes":[]`, "")
-	text, _ = strings.replace(text, `"schema":15`, `"schema":14`, 1)
+	text, _ := strings.replace_all(string(data), `,"freezes":[],"blends":[]`, "")
+	text, _ = strings.replace(text, `"schema":16`, `"schema":14`, 1)
 	return transmute([]byte)text
 }
 
@@ -64,7 +64,7 @@ frozen_manifest_history :: proc(t: ^testing.T) {
 	canonical, marshal_err := json.marshal(disk, {})
 	testing.expect(t, ok && marshal_err == nil && slice.equal(data, canonical))
 	invalid := [][2]string {
-		{`"schema":15`, `"schema":14`},
+		{`"schema":16`, `"schema":14`},
 		{`,"freezes":[]`, ``},
 		{`"freezes":[]`, `"freezes":[],"freezes":[]`},
 		{`"freezes":[]`, `"freezes":null`},

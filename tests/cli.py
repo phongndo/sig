@@ -123,7 +123,7 @@ print("CLI transactions, file safety and concurrent writers passed")
 
 
 def durations():
-    """Exercise schemas 1–11 in every history position, plus non-destructive gates."""
+    """Exercise schemas 1–15 in every history position, plus non-destructive gates."""
     with tempfile.TemporaryDirectory(prefix="sig durations ") as tmp:
         bundle = Path(tmp) / "Held.sigproj"
         run("new", bundle)
@@ -143,12 +143,14 @@ def durations():
             return run(*target, "inspect", "--pattern", "part")["notes"][0]
 
         now = path.read_bytes()
-        for legacy in range(1, 15):
+        for legacy in range(1, 16):
             disk = json.loads(now)
             disk.pop("schema")
             disk["schema"] = legacy  # header order must not influence shape checks
             for version in [disk, *disk["undo"], *disk["redo"]]:
-                del version["project"]["freezes"]
+                del version["project"]["blends"]
+                if legacy < 15:
+                    del version["project"]["freezes"]
                 if legacy < 14:
                     for tr in version["project"]["tracks"]:
                         del tr["midi_channel"]
@@ -189,7 +191,7 @@ def durations():
             run(*target, "redo")
             migrated = json.loads(path.read_bytes())
             assert (
-                migrated["schema"] == 15
+                migrated["schema"] == 16
                 and migrated["project"]["routes"] == []
                 and head()["duration"] == 0
             )
@@ -220,7 +222,10 @@ def durations():
                 assert snapshot["project"]["automation"] == []
                 assert snapshot["project"]["plugin_presets"] == []
                 assert snapshot["project"]["freezes"] == []
-            if legacy == 14:
+                assert snapshot["project"]["blends"] == []
+            if legacy == 15:
+                disk["redo"][0]["project"]["blends"] = []
+            elif legacy == 14:
                 disk["redo"][0]["project"]["freezes"] = []
             elif legacy == 13:
                 disk["redo"][0]["project"]["tracks"][0]["midi_channel"] = 0

@@ -23,7 +23,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
           [--offset N] [--limit N]                     (default 64, max 512)
   watch [--after N] [--after-id HEX] [--limit N] [--timeout-ms MS]
                                  Report the current or next committed revisions
-  query tracks|patterns|clips|notes|expression|samples|routes|effects|automation|presets|freezes
+  query tracks|patterns|clips|blends|notes|expression|samples|routes|effects|automation|presets|freezes
         [--fields LIST] [--search TEXT] [--parameter gain_db|pan]
         [--pattern ID] [--track ID] [--sample ID] [--start-tick N] [--end-tick N]
         [--min-key N] [--max-key N] [--min-velocity N] [--max-velocity N]
@@ -100,7 +100,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   clip resize ID --length N [--pattern ID]
   clip insert ID --track ID --pattern ID --tick N
   clip move ID --track ID --tick N
-  clip comp WINNER --ids ID,ID,... --start-tick N --end-tick N
+  clip comp WINNER --ids ID,ID,... --start-tick N --end-tick N [--from-take ID --crossfade-ms N]
   clip retrack ID --track ID    Keep exact timing, including sub-tick placement
   clip assign ID --pattern ID    Keep the clip's position and identity
   clip mute ID on|off            Silence one instance of a pattern
@@ -255,6 +255,8 @@ run :: proc(args: []string) -> int {
 		     "source-track",
 		     "channel",
 		     "ids",
+		     "from-take",
+		     "crossfade-ms",
 		     "amount",
 		     "min-key",
 		     "max-key",
@@ -301,6 +303,7 @@ run :: proc(args: []string) -> int {
 			     "bars",
 			     "source-track",
 			     "channel",
+			     "crossfade-ms",
 			     "amount",
 			     "min-key",
 			     "max-key",
@@ -338,6 +341,10 @@ run :: proc(args: []string) -> int {
 	   cmd != "vst3" {return usage(machine, "--freeze requires a CLAP or VST3 instrument bounce")}
 	if "in-mix" in options && (cmd != "clap" && cmd != "vst3" || "track" not_in options) {
 		return usage(machine, "--in-mix requires a CLAP or VST3 bounce with --track")
+	}
+	from_take, crossfade := "from-take" in options, "crossfade-ms" in options
+	if from_take != crossfade || from_take && (cmd != "clip" || n < 2 || pos[1] != "comp") {
+		return usage(machine, "use --from-take and --crossfade-ms together with clip comp")
 	}
 	if cmd == "help" || cmd == "version" || cmd == "-h" {
 		if n != 1 || len(options) != 0 {return usage(machine, "unexpected arguments")}
@@ -465,6 +472,8 @@ run :: proc(args: []string) -> int {
 		options["edits"] = proposal
 	}
 	aliases := [?][2]string {
+		{"from-take", "from_take"},
+		{"crossfade-ms", "crossfade_ms"},
 		{"start-tick", "start_tick"},
 		{"end-tick", "end_tick"},
 		{"min-key", "min_key"},
@@ -813,7 +822,7 @@ run :: proc(args: []string) -> int {
 			if n != 3 || "start_tick" not_in options || "end_tick" not_in options {
 				return usage(
 					machine,
-					"use sig clip comp WINNER --ids ID,ID,... --start-tick N --end-tick N",
+					"use sig clip comp WINNER --ids ID,ID,... --start-tick N --end-tick N [--from-take ID --crossfade-ms N]",
 				)
 			}
 			if !edit_ids(&options, 2, 32) {
@@ -1198,6 +1207,16 @@ show_project :: proc(obj: json.Object, data: []byte) {
 			clip.pattern,
 			clip.track,
 			"  (muted)" if clip.muted else "",
+		)
+	}
+	for b in overview.blends {
+		fmt.printf(
+			"  blend    %s → %s   ticks [%d,%d)   %d ms per edge\n",
+			b.from,
+			b.to,
+			b.start_tick,
+			b.end_tick,
+			b.milliseconds,
 		)
 	}
 	for p in overview.plugin_presets {

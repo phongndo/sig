@@ -162,7 +162,7 @@ See [the document contract](project-format.md) for ranges and units.
 | clip.insert | id, track, pattern, tick, optional muted |
 | clip.move | id, track, tick |
 | clip.retrack | id, track |
-| clip.comp | id (winner), ids (array of 2–32 clip IDs including the winner), start_tick, end_tick |
+| clip.comp | id (winner), ids (array of 2–32 clip IDs including the winner), start_tick, end_tick, optional from_take and crossfade_ms |
 | clip.mute | id, value (boolean) |
 | clip.assign | id, pattern |
 | arrangement.repeat | start_tick, end_tick, copies (1–64) |
@@ -527,7 +527,7 @@ sig clip comp take-b --ids take-a,take-b --start-tick 960 --end-tick 1920 --expe
 
 Replace 7 with the revision you inspected. Sig cuts each take at the
 corresponding source frames, keeping the original WAV and any fade ramps
-intact. Cuts are hard and add no crossfade. Sig rounds each boundary
+intact. The default is a hard cut. Sig rounds each boundary
 at the recording's own sample rate. With different rates the cuts can
 land on slightly different output frames, so audition both edges.
 
@@ -537,6 +537,30 @@ IDs, so you can choose `take-a` over the same interval without making
 more cuts. The surrounding pieces get fresh IDs and retain their previous
 mute settings. Other clips and mixer settings stay unchanged. One Undo
 restores the whole edit.
+
+### Crossfade between two recordings
+
+When a cut clicks or the two source rates differ, audition a short
+crossfade. Start with A audible and B muted. The first 5 ms blend from
+A to B, and the last 5 ms return to A. Both fades lie inside the selection.
+
+```sh
+sig clip comp take-b --ids take-a,take-b --start-tick 960 --end-tick 1920 \
+  --from-take take-a --crossfade-ms 5
+sig query blends --track vocal --json
+```
+
+Use two different tracks. Choose 1–100 ms per edge and leave at least
+2 ms between ramps. Both center clips remain unmuted. Each track still
+uses its own gain, effects and sends. Muting one side silences its part.
+It won't restore the other side to full volume.
+
+Repeat with the same IDs and range to change the duration. Omit both
+fade options to keep a single take and release the pair before trimming,
+splitting or changing its timing. Deleting one center leaves the other
+intact and removes the blend. Section repeats copy both members together.
+A repeat that can't preserve the source-frame boundaries fails atomically.
+See [blend timing](project-format.md#take-crossfades).
 
 ## Build a section
 

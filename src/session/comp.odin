@@ -11,6 +11,8 @@ Clip_Comp :: struct {
 	id:                   string,
 	ids:                  []string,
 	start_tick, end_tick: int,
+	from_take:            Maybe(string),
+	crossfade_ms:         Maybe(int),
 }
 
 @(private)
@@ -50,6 +52,8 @@ comp_clips :: proc(d: ^Draft, op: Clip_Comp) -> string {
 	if !selected {return "chosen take must be in ids"}
 	if extra > model.MAX_CLIPS - len(d.clips) {return "arrangement exceeds 2048 clips"}
 
+	if why := update_blend(d, op, takes[0].row, takes[1].row); why != "" {return why}
+
 	// Mark existing generated names once. At most MAX_CLIPS can be
 	// occupied after all cuts, independent of user-provided ID lengths.
 	used: [model.MAX_CLIPS + 1]bool
@@ -68,7 +72,7 @@ comp_clips :: proc(d: ^Draft, op: Clip_Comp) -> string {
 		if take.last < middle.end_frame {middle, outside[1] = split_recording(middle, take.last)}
 		d.audio[c.id] = middle
 		d.clips[take.row].tick = model.tick_at_source(middle, d.tempo, middle.start_frame)
-		d.clips[take.row].muted = c.id != op.id
+		d.clips[take.row].muted = op.from_take == nil && c.id != op.id
 		for part in outside {
 			if part.id == "" {continue}
 			for used[next] {next += 1}
@@ -81,5 +85,55 @@ comp_clips :: proc(d: ^Draft, op: Clip_Comp) -> string {
 			d.audio[side.id] = audio
 		}
 	}
+	return ""
+}
+
+// Only a deliberate choice across the same two center windows may
+// replace a blend. A hard choice removes it. A failed command discards
+// the whole draft, including this edit to the transition table.
+@(private)
+update_blend :: proc(d: ^Draft, op: Clip_Comp, first, second: int) -> string {
+	from, source_set := op.from_take.?
+	ms, fade_set := op.crossfade_ms.?
+	if !source_set && !fade_set && len(d.blends) == 0 {return ""}
+	if source_set != fade_set {return "set from_take and crossfade_ms together"}
+	index := -1
+	for b, i in d.blends {
+		for id in op.ids {
+			if b.from != id && b.to != id {continue}
+			if len(op.ids) != 2 ||
+			   (op.ids[0] != b.from && op.ids[1] != b.from) ||
+			   (op.ids[0] != b.to && op.ids[1] != b.to) ||
+			   b.start_tick != op.start_tick ||
+			   b.end_tick != op.end_tick {
+				return "choose a hard cut on the existing pair and range before recutting"
+			}
+			index = i
+			break
+		}
+		if index >= 0 {break}
+	}
+	if !fade_set {
+		if index >= 0 {ordered_remove(&d.blends, index)}
+		return ""
+	}
+	if len(op.ids) != 2 || from == op.id || (from != op.ids[0] && from != op.ids[1]) {
+		return "a crossfade needs two takes, from_take and a different winner"
+	}
+	b := model.Blend{from, op.id, op.start_tick, op.end_tick, ms}
+	if !model.valid_blend_time(b, d.tempo) {
+		return "choose a 1..100 ms crossfade and leave at least 2 ms beyond the two fades"
+	}
+	if index >= 0 {
+		if d.blends[index].from != from {return "choose a hard cut before reversing the blend"}
+		d.blends[index] = b
+		return ""
+	}
+	old, winner := d.clips[first], d.clips[second]
+	if old.id != from {old, winner = winner, old}
+	if old.muted ||
+	   !winner.muted {return "unmute from_take and mute the winning take before blending"}
+	if len(d.blends) >= model.MAX_BLENDS {return "too many take blends"}
+	append(&d.blends, b)
 	return ""
 }

@@ -223,3 +223,116 @@ wheel_whole_first_burst :: proc(t: ^testing.T) {
 	add(&v, -0.25, 112, 5)
 	testing.expect_value(t, v.offset, v.painted + 0.25 * step)
 }
+
+// A diagonal scroll can report a whole unit on just one axis. A redraw
+// between samples must not turn that unit into a partial wheel glide.
+@(test)
+palette_cross_axis_burst :: proc(t: ^testing.T) {
+	for split in ([2]bool{true, false}) {
+		for gap in ([4]u64{4, 8, 17, 33}) {
+			c := Canvas {
+				w     = 1280,
+				h     = 800,
+				scale = 2,
+			}
+			p := Palette {
+				active  = true,
+				count   = 64,
+				visible = PALETTE_VISIBLE_MAX,
+			}
+			lay := palette_layout(&c, p.count)
+			v := &p.viewport
+			v.paint_scale = c.scale
+			palette_position(&p, lay, p.count, 90)
+			if split {wheel_begin(&c, {x = 0.125, which = 7}, .Wheel, {}, 99)}
+			x: f32 = 0 if split else 0.125
+			wheel_begin(&c, {x = x, y = -1, which = 7}, .Wheel, {}, 100)
+			palette_wheel(&c, &p, -1, 100)
+			palette_position(&p, lay, p.count, 100 + gap)
+			unit := 10.0 when ODIN_OS == .Darwin else f64(PALETTE_ROW_H)
+			testing.expect_value(t, v.painted, unit)
+			wheel_begin(&c, {y = -0.25, which = 7}, .Wheel, {}, 100 + gap)
+			palette_wheel(&c, &p, -0.25, 100 + gap)
+			testing.expect_value(t, v.offset, 1.25 * unit)
+			testing.expect_value(t, v.goal, v.offset)
+		}
+	}
+
+	// A direct list handler can run without a new wheel_begin.
+	g := Wheel_Gesture {
+		last = 100,
+	}
+	testing.expect(t, wheel_fine(&g, 280) && !wheel_fine(&g, 281) && !wheel_fine(&g, 99))
+
+	// A different device or a gap after the X packet restores detents.
+	for device in ([2]s.MouseID{7, 8}) {
+		c := Canvas {
+			w = 1280,
+			h = 800,
+		}
+		p := Palette {
+			active = true,
+			count  = 64,
+		}
+		wheel_begin(&c, {x = 0.125, which = 7}, .Wheel, {}, 100)
+		now: u64 = 281 if device == 7 else 101
+		wheel_begin(&c, {y = -1, which = device}, .Wheel, {}, now)
+		palette_wheel(&c, &p, -1, now)
+		testing.expect(t, p.viewport.offset == 0 && p.viewport.goal == PALETTE_ROW_H)
+	}
+}
+
+@(test)
+wheel_ambiguous_first_paint :: proc(t: ^testing.T) {
+	// With no initial X or Y fraction, a Windows/Linux whole step is
+	// indistinguishable from a wheel detent. Take over a visible glide
+	// at the displayed position, without reinstating the cancelled span.
+	for gap in ([4]u64{4, 8, 17, 33}) {
+		for paint in ([2]bool{false, true}) {
+			v := List_Scroll {
+				has_paint   = true,
+				paint_scale = 2,
+			}
+			scroll_wheel(&v, -1, PALETTE_ROW_H, 1000, 100, fractional_rows = true)
+			testing.expect(t, v.offset == 0 && v.goal == PALETTE_ROW_H)
+			if paint {
+				scroll_advance(&v, 100 + gap)
+				v.painted = v.offset
+				testing.expect(t, v.painted > 0 && v.painted < v.goal)
+			}
+			from := v.painted if paint else v.goal
+			scroll_wheel(&v, -0.25, PALETTE_ROW_H, 1000, 100 + gap, fractional_rows = true)
+			testing.expect_value(t, v.offset, from + 0.25 * PALETTE_ROW_H)
+			testing.expect_value(t, v.goal, v.offset)
+		}
+	}
+}
+
+@(test)
+navigation_cross_axis_burst :: proc(t: ^testing.T) {
+	e := new(Editor)
+	defer free(e)
+	row_fixture(e)
+	defer delete(e.grid.rows)
+	c := Canvas {
+		w = 1060,
+		h = 680,
+	}
+	ev := s.MouseWheelEvent {
+		mouse_x = 440,
+		mouse_y = 180,
+		x       = 0.125,
+		y       = -1,
+	}
+	navigation_wheel(&c, e, ev, {})
+	axis := &e.nav.tracks
+	testing.expect_value(t, axis.motion.offset, f64(axis.step))
+	testing.expect(t, axis.step > 0 && !lists_animating(e))
+	sequencer_fixture(e)
+	r := sequencer_dock_rows(e)
+	ev.mouse_x, ev.mouse_y = f32(r.view.x + GUTTER + 8), f32(r.view.y + 4)
+	ev.which = 2
+	navigation_wheel(&c, e, ev, {})
+	testing.expect_value(t, r.v.offset, f64(r.step))
+	testing.expect(t, r.step > 0 && !lists_animating(e))
+}

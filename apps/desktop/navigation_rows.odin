@@ -123,6 +123,7 @@ wheel_rows :: proc(
 	now: u64,
 	precise: bool,
 	device: u32 = 0,
+	fine_burst := false,
 ) {
 	if dy == 0 {return}
 	h := e.space.geometry.panel_rects[panel].h
@@ -144,6 +145,7 @@ wheel_rows :: proc(
 		precise,
 		device,
 		fractional_rows = true,
+		fine_burst = fine_burst,
 	)
 	if panel == .Arrangement {e.first_track = row_goal(axis)} else {
 		e.base = 128 - e.visible_keys - row_goal(axis)

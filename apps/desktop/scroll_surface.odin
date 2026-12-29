@@ -40,6 +40,13 @@ wheel_keyboard :: proc(c: ^Canvas, p: ^Palette) {
 	}
 }
 
+// A list may be scrolled separately from the event that last updated
+// the gesture. Never extend a device's burst by reusing a stale timestamp.
+wheel_fine :: proc(g: ^Wheel_Gesture, now: u64) -> bool {
+	stamp := max(1, now)
+	return g.phase == .Wheel && g.last != 0 && stamp >= g.last && stamp - g.last <= 180
+}
+
 wheel_begin :: proc(
 	c: ^Canvas,
 	ev: s.MouseWheelEvent,
@@ -54,12 +61,7 @@ wheel_begin :: proc(
 		// Windows and Linux. Use the same local clock as list scrolling.
 		// Each packet gets a fresh hit test, even during a burst.
 		stamp := max(1, now)
-		same :=
-			g.phase == .Wheel &&
-			g.device == u32(ev.which) &&
-			g.last != 0 &&
-			stamp >= g.last &&
-			stamp - g.last <= 180
+		same := g.device == u32(ev.which) && wheel_fine(g, now)
 		if !same {
 			g^ = {}
 			g.device = u32(ev.which)

@@ -77,13 +77,16 @@ scroll_wheel :: proc(
 	precise := false,
 	device: u32 = 0,
 	fractional_rows := ODIN_OS != .Darwin,
+	fine_burst := false,
 ) {
 	if dy == 0 || s.dragging || math.is_nan(dy) || math.is_inf(dy) {return}
 	// SDL exposes precise and detent events through the same field. Preserve
 	// integral samples within a burst, but only from the same device.
 	same_device := s.device == device
 	burst := s.precise_until != 0 && now <= s.precise_until && same_device
-	if precise || math.trunc(dy) != dy || burst {
+	// On diagonal gestures only the other axis may be fractional. Use
+	// the same device-scoped burst hint for combined and split packets.
+	if precise || fine_burst || math.trunc(dy) != dy || burst {
 		s.precise_until = 0 if precise else now + 180
 		s.device = device
 		// SDL's Cocoa backend converts precise motion to 0.1 units per point.

@@ -160,12 +160,17 @@ Precise scrolling over BPM leaves the
 tempo alone. Drag the BPM number to change it. In a list, each mouse wheel
 detent moves one row and carries forward the velocity from the previous
 detent. Repeated turns against an edge finish at the original landing time.
-Switching to a trackpad takes over at the displayed position. On systems
-without gesture phases, Sig treats whole units within 180 ms of fractional
-motion as part of the same gesture. If an initial whole unit and a
-fraction arrive in the same direction before anything moves on screen,
-both count. A reversal starts at the last visible position. When SDL
-provides device IDs this applies only to the wheel or pad that started it.
+On systems without gesture phases, a fractional delta on either axis
+marks a fine scroll, even when the other axis moves by a whole unit.
+Whole steps from the same device within 180 ms continue that gesture.
+Windows and Linux can also report a whole vertical step first, with no
+hint of precision. Sig starts a wheel glide. If a fraction follows in
+the same direction before the glide moves a pixel, both steps count.
+Once the glide is visible, a fraction or reversal takes over from the
+displayed position. This drops the rest of that first step to avoid a
+jump when switching from a mouse to a trackpad. SDL can report the same
+device ID for both, so a switch during a fine scroll can also make a
+mouse notch move immediately.
 With fine-resolution wheels in the sequencer or workspace menu,
 fractions add up to one row per detent. In a long sequencer, swipe
 over the pads, turn the wheel or drag the scrollbar. Scrolling leaves
@@ -173,8 +178,7 @@ the active sound, live keys and velocity lane alone. If the selected
 row is offscreen, Down picks the first fully visible sound and Up picks
 the last. Lua panels use 24 points per
 detent. A whole unit in a recent fractional burst over BPM leaves tempo
-alone. SDL can report a shared device ID and cannot always distinguish
-an isolated whole unit from a physical wheel notch.
+alone.
 
 Drag the scrollbar for fine control, or click its rail to jump and keep
 dragging. Assigning a shortcut keeps a fully visible command in place.

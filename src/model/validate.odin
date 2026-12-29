@@ -40,6 +40,7 @@ index :: proc(items: []$T, id: string) -> int {
 
 unique :: proc(items: []$T) -> bool {
 	seen := make(map[string]bool, len(items))
+	defer delete(seen)
 	for item in items {
 		if !valid_id(item.id) || item.id in seen {return false}
 		seen[item.id] = true
@@ -96,6 +97,7 @@ validate :: proc(p: ^Project) -> string {
 	}
 	if len(p.audio_clips) > len(p.clips) {return "too many audio clips"}
 	sources := make(map[string]^Audio_Clip, min(len(p.samples), len(p.audio_clips)))
+	defer delete(sources)
 	for &a, i in p.audio_clips {
 		if i > 0 && p.audio_clips[i - 1].id >= a.id {return "unsorted or duplicate audio clip"}
 		if prev, ok := sources[a.sample]; ok && (prev.rate != a.rate || prev.frames != a.frames) {

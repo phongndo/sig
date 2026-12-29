@@ -48,6 +48,7 @@ validate_presets :: proc(tracks: []Track, presets: []Plugin_Preset) -> string {
 	if !unique(presets) {return "invalid or duplicate preset ID"}
 	// Each referenced file counts once, even when several tracks use it.
 	seen := make(map[string]int, len(presets))
+	defer delete(seen)
 	total := 0
 	for &p, i in presets {
 		if !valid_name(p.name) {return "invalid preset name"}

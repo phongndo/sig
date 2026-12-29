@@ -72,11 +72,11 @@ settings_command :: proc(args: []string, machine: bool) -> int {
 		if source, ok := sources[key].(string); ok {
 			actual := effective[key].(string)
 			if key == "plugin_folder" && actual == "" {actual = "Standard plug-in folders"}
-			fmt.printf("  %-19s %s  (%s)\n", key, actual, source)
+			fmt.printf("  %-23s %s  (%s)\n", key, actual, source)
 		} else {
 			if key == "audio_output" && value == "" {value = "System default"}
 			if key == "midi_input" && value == "" {value = "Not connected"}
-			fmt.printf("  %-19s %s\n", key, value)
+			fmt.printf("  %-23s %s\n", key, value)
 		}
 	}
 	return 0

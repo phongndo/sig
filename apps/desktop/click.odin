@@ -39,8 +39,8 @@ click_toggle :: proc(rt: ^Playback) {
 	click_set(rt, !v.enabled, v.db)
 }
 
-// A take can begin before there are clips to play. Anchor to the same
-// tick used for placement. New takes at the same tick need a fresh epoch.
+// Without backing clips, follow the tick containing the uncorrected input
+// start. New takes at the same tick need a fresh epoch.
 // Bits 0..29 are tick, 30..48 are milli-BPM and 49..63 are generation.
 // The capture callback may write once, on its first input frame. Stop advances
 // the epoch even before an input has opened. A late packet cannot re-arm it.

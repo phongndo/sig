@@ -13,9 +13,12 @@ import "core:unicode/utf8"
 
 Setting_Text :: [512]byte
 Setting_Path :: [4096]byte
+// One second in either direction at the desktop capture rate.
+MAX_RECORDING_OFFSET :: 48_000
 Settings :: struct {
 	audio_output, midi_input:       Setting_Text,
 	buffer_frames, preview_gain_db: int,
+	recording_offset_frames:        int,
 	follow_playhead, show_guides:   bool,
 	new_velocity:                   int,
 	clip_snap:                      [4]byte,
@@ -25,9 +28,10 @@ Setting_Change :: struct {
 	key, value: string,
 }
 
-SETTING_KEYS :: [10]string {
+SETTING_KEYS :: [11]string {
 	"audio_output",
 	"buffer_frames",
+	"recording_offset_frames",
 	"midi_input",
 	"preview_gain_db",
 	"follow_playhead",
@@ -73,6 +77,8 @@ get :: proc(s: ^Settings, key: string) -> string {
 	switch key {
 	case "buffer_frames":
 		return fmt.tprintf("%d", s.buffer_frames)
+	case "recording_offset_frames":
+		return fmt.tprintf("%d", s.recording_offset_frames)
 	case "preview_gain_db":
 		return fmt.tprintf("%d", s.preview_gain_db)
 	case "new_velocity":
@@ -121,6 +127,11 @@ setting_number :: proc(s: ^Settings, key: string, n: int) -> string {
 		   n != 512 &&
 		   n != 1024 {return "buffer_frames must be 64, 128, 256, 512 or 1024"}
 		s.buffer_frames = n
+	case "recording_offset_frames":
+		if n < -MAX_RECORDING_OFFSET || n > MAX_RECORDING_OFFSET {
+			return "recording_offset_frames must be -48000..48000"
+		}
+		s.recording_offset_frames = n
 	case "preview_gain_db":
 		if n < -60 || n > 0 {return "preview_gain_db must be -60..0"}
 		s.preview_gain_db = n
@@ -145,9 +156,13 @@ change_settings :: proc(s: ^Settings, changes: []Setting_Change) -> string {
 		value := c.value
 		if value == "" {value = get(&defaults, c.key)}
 		switch c.key {
-		case "buffer_frames", "preview_gain_db", "new_velocity":
+		case "buffer_frames", "preview_gain_db", "new_velocity", "recording_offset_frames":
 			if len(value) > 6 {return "expected a decimal integer"}
-			for ch, j in value {if !(ch >= '0' && ch <= '9' || j == 0 && ch == '-') {return "expected a decimal integer"}}
+			for ch, j in value {
+				if j == 0 &&
+				   (ch == '-' || (ch == '+' && c.key == "recording_offset_frames")) {continue}
+				if ch < '0' || ch > '9' {return "expected a decimal integer"}
+			}
 			n, ok := strconv.parse_int(value, 10)
 			if !ok {return "expected a decimal integer"}
 			if err := setting_number(&draft, c.key, n); err != "" {return err}
@@ -171,6 +186,8 @@ settings_object :: proc(s: ^Settings) -> json.Object {
 		switch k {
 		case "buffer_frames":
 			obj[k] = i64(s.buffer_frames)
+		case "recording_offset_frames":
+			obj[k] = i64(s.recording_offset_frames)
 		case "preview_gain_db":
 			obj[k] = i64(s.preview_gain_db)
 		case "new_velocity":
@@ -201,7 +218,7 @@ settings_decode :: proc(data: []byte) -> (Settings, string) {
 	for key, value in obj {
 		switch key {
 		case "version":
-		case "buffer_frames", "new_velocity", "preview_gain_db":
+		case "buffer_frames", "new_velocity", "preview_gain_db", "recording_offset_frames":
 			n, valid := value.(i64)
 			if !valid {return settings_default(), "expected a JSON integer"}
 			if why := setting_number(&s, key, int(n)); why != "" {return settings_default(), why}

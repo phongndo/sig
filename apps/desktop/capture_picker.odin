@@ -1,5 +1,6 @@
 package main
 
+import pref "../../src/preferences"
 import "core:fmt"
 
 CAPTURE_ROWS :: 7
@@ -135,12 +136,45 @@ capture_draw :: proc(c: ^Canvas, e: ^Editor, b: Box, a: ^Action) {
 		info = "Record only input 2 (right) as a mono WAV. Requires two input channels."
 	}
 	label(c, {x, y + 322, w, 28}, info, c.theme.dim, .Small)
-	fill(c, {x, y + 369, w, 1}, c.theme.rule)
+	fill(c, {x, y + 352, w, 1}, c.theme.rule)
+	label(c, {x, y + 362, 157, 40}, "Recording offset", c.theme.fg, .Bold)
+	capture_offset_draw(c, e, {x + 164, y + 362, w - 164, 40}, a)
 	label(
 		c,
-		{x, y + 385, w, 28},
-		"These choices apply to the next take and reset when you quit Sig.",
+		{x, y + 407, w, 24},
+		"Negative moves the next take earlier. Click the value to reset. Only the offset is saved.",
 		c.theme.dim,
 		.Small,
 	)
+}
+
+// Keep a stable target for every step, including at either limit.
+@(private)
+capture_offset_draw :: proc(c: ^Canvas, e: ^Editor, b: Box, a: ^Action) {
+	n := e.settings.draft.recording_offset_frames
+	ms :: RATE / 1000
+	limit :: pref.MAX_RECORDING_OFFSET
+	width := (b.w - 144) / 6
+	labels := [6]string{"−10 ms", "−1 ms", "−1 fr", "+1 fr", "+1 ms", "+10 ms"}
+	for step, i in ([6]int{-10 * ms, -ms, -1, 1, ms, 10 * ms}) {
+		x := b.x + i * width if i < 3 else b.x + b.w - (6 - i) * width
+		btn := Box{x + 1, b.y + 4, width - 2, 32}
+		target := clamp(n + step, -limit, limit)
+		hot := target != n && over(c, btn)
+		if hot {a^ = settings_option(.CaptureOffset, target)}
+		bg := c.theme.focus if hot else c.theme.rule
+		fill(c, btn, c.theme.armed if hot && c.pressed else bg)
+		label(c, btn, labels[i], c.theme.fg if target != n else c.theme.disabled, .Small, true)
+	}
+	v := Box{b.x + 3 * width + 3, b.y, b.w - 6 * width - 6, b.h}
+	hot := over(c, v)
+	if hot {a^ = settings_option(.CaptureOffset, 0)}
+	fill(c, v, c.theme.focus if hot else c.theme.bg)
+	frames := fmt.tprintf("%+d", n) if n != 0 else "0"
+	millis := fmt.tprintf("%+.3f", f64(n) / ms) if n != 0 else "0.000"
+	figures(c, {v.x + 4, v.y, 72, 22}, frames, c.theme.fg, .Bold)
+	label(c, {v.x + 82, v.y, 55, 22}, "frames", c.theme.dim, .Small)
+	figures(c, {v.x + 4, v.y + 20, 72, 18}, millis, c.theme.dim)
+	label(c, {v.x + 82, v.y + 20, 40, 18}, "ms", c.theme.dim, .Small)
+	settings_indicator(c, e, b, .CaptureOffset)
 }

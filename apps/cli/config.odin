@@ -161,7 +161,7 @@ config_summary :: proc(
 		fmt.println("Settings")
 		for key in pref.SETTING_KEYS {
 			text := pref.get(&c.settings, key)
-			fmt.printf("  %-19s %s\n", key, text if text != "" else "(default)")
+			fmt.printf("  %-23s %s\n", key, text if text != "" else "(default)")
 		}
 		fmt.println("Custom shortcuts")
 		changes := 0

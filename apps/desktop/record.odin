@@ -2,6 +2,8 @@ package main
 
 import "../../src/api"
 import "../../src/audio"
+import "../../src/model"
+import "core:encoding/json"
 import "core:fmt"
 import vm "core:mem/virtual"
 import "core:os"
@@ -16,20 +18,20 @@ Recorder :: struct {
 	input:      Capture,
 	view:       Capture_View,
 	base:       ^Snapshot,
-	tick:       int,
+	offset:     int,
 	next_meter: u64,
 	job:        ^Placement,
 }
 
 Placement :: struct {
-	worker:       ^thread.Thread,
-	root, path:   string,
-	base, result: ^Snapshot,
-	listen:       Listen_State,
-	tick:         int,
-	from_device:  bool,
-	receipt:      api.Commit,
-	status:       Report,
+	worker:            ^thread.Thread,
+	root, path:        string,
+	base, result:      ^Snapshot,
+	listen:            Listen_State,
+	tick, start_frame: int,
+	from_device:       bool,
+	receipt:           api.Commit,
+	status:            Report,
 }
 
 record_busy :: proc(e: ^Editor) -> bool {return e.recorder.base != nil}
@@ -40,11 +42,12 @@ record_enabled :: proc(e: ^Editor) -> bool {
 }
 
 @(private)
-record_retain :: proc(e: ^Editor, tick: int) {
+record_retain :: proc(e: ^Editor) {
 	r := &e.recorder
 	assert(r.base == nil && e.current != nil)
 	sync.atomic_add(&e.current.borrows, 1)
-	r.base, r.tick = e.current, tick
+	r.base = e.current
+	r.offset = e.settings.current.recording_offset_frames
 	r.view = capture_poll(&r.input)
 	notice(e, "")
 }
@@ -65,18 +68,22 @@ record_stop :: proc(e: ^Editor) {
 	r.view = capture_poll(&r.input)
 }
 
+@(private)
+record_clock :: proc(e: ^Editor) -> Capture_Clock {
+	return {
+		frame = &e.rt.frame,
+		anchor = &e.rt.click.anchor,
+		before = sync.atomic_load(&e.rt.click.anchor),
+		tempo = e.current.project.tempo_milli,
+	}
+}
+
 record_toggle :: proc(e: ^Editor) {
 	if record_busy(e) {record_stop(e); return}
 	if !record_enabled(e) {return}
-	clock := Capture_Clock {
-		frame  = &e.rt.frame,
-		anchor = &e.rt.click.anchor,
-		before = sync.atomic_load(&e.rt.click.anchor),
-		tempo  = e.current.project.tempo_milli,
-	}
-	if why := capture_begin(&e.recorder.input, e.root, e.settings.capture.choice, clock);
+	if why := capture_begin(&e.recorder.input, e.root, e.settings.capture.choice, record_clock(e));
 	   why != "" {notice(e, why, true); return}
-	record_retain(e, frame_to_tick(display_frame(e), e.current.project.tempo_milli))
+	record_retain(e)
 }
 
 @(private)
@@ -84,17 +91,20 @@ placement_worker :: proc(j: ^Placement) {
 	s := j.result
 	vm.arena_free_all(&s.arena)
 	context.allocator = vm.arena_allocator(&s.arena)
-	name := fmt.aprintf("Take %d", j.base.revision + 1) if j.from_device else ""
-	args := encode(struct {
-		path:                          string,
-		name:                          string `json:",omitempty"`,
-		start_tick, expected_revision: int,
-	}{j.path, name, j.tick, j.base.revision})
+	args := make(json.Object)
+	args["path"] = j.path
+	args["expected_revision"] = i64(j.base.revision)
+	if j.from_device {
+		args["name"] = fmt.aprintf("Take %d", j.base.revision + 1)
+		args["start_frame"] = i64(j.start_frame)
+	} else {
+		args["start_tick"] = i64(j.tick)
+	}
 	if !invoke(
 		j.root,
 		&j.status,
 		"audio_import",
-		strings.clone(args),
+		strings.clone(encode(args)),
 		&j.receipt,
 		&j.base.validated,
 	) {return}
@@ -112,11 +122,21 @@ placement_notice :: proc(e: ^Editor, why, path: string) {
 // The worker exclusively owns the result arena up to join. No mutable
 // editor state is accessed by the worker. Keep all paths in the UI heap.
 @(private)
-placement_start :: proc(e: ^Editor, path: string, from_device: bool) {
+placement_start :: proc(
+	e: ^Editor,
+	path: string,
+	tick := 0,
+	from_device := false,
+	start_frame := 0,
+) {
 	r := &e.recorder
 	j := new(Placement)
 	j.root, j.path = e.root, strings.clone(path)
-	j.base, j.tick, j.from_device = r.base, r.tick, from_device
+	j.base, j.tick, j.from_device = r.base, tick, from_device
+	if from_device {
+		j.start_frame = start_frame
+		j.tick = model.tick_at_frame(max(0, start_frame), r.base.project.tempo_milli, RATE)
+	}
 	j.result = snapshot_slot(e)
 	sync.atomic_add(&j.result.borrows, 1)
 	j.listen.bus = e.listen.bus
@@ -181,6 +201,18 @@ placement_finish :: proc(e: ^Editor, closing: bool) -> bool {
 		timeline_to(e, max(0, j.tick - int(v.span / 8)))
 	}
 	if len(p.clips) == 1 {fit_timeline(e, false)}
+	if j.start_frame < 0 {
+		notice(
+			e,
+			fmt.tprintf(
+				"Added %s   ·   Skipped %d frame%s before zero. Full WAV kept.",
+				p.tracks[len(p.tracks) - 1].name,
+				-j.start_frame,
+				"" if j.start_frame == -1 else "s",
+			),
+		)
+		return true
+	}
 	notice(
 		e,
 		fmt.tprintf(
@@ -193,8 +225,8 @@ placement_finish :: proc(e: ^Editor, closing: bool) -> bool {
 
 import_audio :: proc(e: ^Editor, path: string, tick: int) {
 	if record_busy(e) {notice(e, "Finish the current take or audio import first", true); return}
-	record_retain(e, tick)
-	placement_start(e, path, false)
+	record_retain(e)
+	placement_start(e, path, tick = tick)
 }
 
 // A file over the time axis creates its own lane. Elsewhere keep the
@@ -223,11 +255,20 @@ record_poll :: proc(e: ^Editor, now: u64, closing := false) -> bool {
 	if r.job != nil {return placement_finish(e, closing)}
 	if r.input.job == nil {return false}
 	v := capture_poll(&r.input)
-	if j := r.input.job; v.frames > 0 && j.clock.frame != nil {r.tick = j.start_tick}
 	if v.done {
 		click_record_stop(&e.rt)
-		if v.problem != "" || v.path == "" {
-			placement_notice(e, v.problem, v.path)
+		tempo := r.base.project.tempo_milli
+		start := r.input.job.start_frame + r.offset
+		problem := v.problem
+		if problem == "" && v.path != "" {
+			if start <= -v.frames {
+				problem = "The offset puts the entire take before zero"
+			} else if start > model.frame(model.MAX_TICK, tempo, RATE) - v.frames {
+				problem = "The take extends past the timeline"
+			}
+		}
+		if problem != "" || v.path == "" {
+			placement_notice(e, problem, v.path)
 			capture_close(&r.input)
 			record_release(e)
 		} else {
@@ -235,7 +276,7 @@ record_poll :: proc(e: ^Editor, now: u64, closing := false) -> bool {
 			path := strings.clone(v.path, context.temp_allocator)
 			capture_close(&r.input)
 			r.view = {}
-			placement_start(e, path, true)
+			placement_start(e, path, from_device = true, start_frame = start)
 			if closing && r.job != nil {placement_finish(e, true)}
 		}
 		return true

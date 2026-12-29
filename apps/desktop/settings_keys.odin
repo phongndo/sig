@@ -15,7 +15,13 @@ Settings_Field :: struct {
 SETTINGS_FIELDS := [Settings_Page][5]Settings_Field {
 	.Audio      = {{.Output, 0}, {.Rescan, 0}, {.Frames, 0}, {.Preview, 0}, {.Reset, 0}},
 	.MIDI       = {{.Input, 0}, {.Rescan, 0}, {.Panic, 0}, {.Reset, 0}, {}},
-	.Recording  = {{.CaptureDevice, 0}, {.Rescan, 0}, {.CaptureChannel, 0}, {.Reset, 0}, {}},
+	.Recording  = {
+		{.CaptureDevice, 0},
+		{.Rescan, 0},
+		{.CaptureChannel, 0},
+		{.CaptureOffset, 0},
+		{.Reset, 0},
+	},
 	.Editing    = {{.Snap, 0}, {.Velocity, 0}, {.Guides, 0}, {.Follow, 0}, {.Reset, 0}},
 	.Shortcuts  = {},
 	.Appearance = {{.Theme, 0}, {.Custom, 0}, {.Reset, 0}, {}, {}},
@@ -35,6 +41,10 @@ settings_terms :: proc(field: Settings_Field) -> string {
 		return "microphone input device recording source"
 	case .CaptureChannel:
 		return "mono stereo left right channel 1 2"
+	case .CaptureOffset:
+		return(
+			"recording offset latency correction compensation delay frames alignment earlier later" \
+		)
 	case .Input:
 		return "input keyboard port sustain device notes"
 	case .Rescan:
@@ -117,6 +127,9 @@ settings_choice :: proc(e: ^Editor, cmd: Settings_Cmd) -> (int, int) {
 		return capture_index(&st.capture.draft.source, st.capture.list), len(st.capture.list) + 1
 	case .CaptureChannel:
 		return int(st.capture.draft.channel), len(Capture_Channel)
+	case .CaptureOffset:
+		return d.recording_offset_frames + pref.MAX_RECORDING_OFFSET,
+			2 * pref.MAX_RECORDING_OFFSET + 1
 	case .Input:
 		name := pref.get(d, "midi_input")
 		for device, i in e.midi.devices {
@@ -161,6 +174,7 @@ settings_step_value :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	if n == 0 {return}
 	step := 1
 	if (cmd == .Velocity || cmd == .Preview) && event.mod & s.KMOD_SHIFT != {} {step = 10}
+	if cmd == .CaptureOffset && event.mod & s.KMOD_SHIFT != {} {step = RATE / 1000}
 	next := current
 	switch event.key {
 	case s.K_LEFT:
@@ -180,6 +194,8 @@ settings_step_value :: proc(e: ^Editor, event: s.KeyboardEvent) {
 		value = periods[next]
 	case .Preview:
 		value -= 60
+	case .CaptureOffset:
+		value -= pref.MAX_RECORDING_OFFSET
 	case .Velocity:
 		value += 1
 	case .Output:
@@ -209,6 +225,7 @@ settings_field_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 		if settings_field_enabled(e, st.focus) {settings_step_value(e, event)}
 		return true
 	case s.K_BACKSPACE, s.K_DELETE:
+		if field.cmd == .CaptureOffset {settings_action(e, settings_option(.CaptureOffset, 0))}
 		if field.cmd == .Folder && settings_field_enabled(e, field) {
 			settings_action(e, settings_option(.DefaultPath, field.slot))
 		}

@@ -73,6 +73,10 @@ schema :: proc() -> json.Object {
 		"settings" = defaults_map,
 		"constraints" = json.Object {
 			"buffer_frames" = json.Array{i64(64), i64(128), i64(256), i64(512), i64(1024)},
+			"recording_offset_frames" = json.Array {
+				i64(-pref.MAX_RECORDING_OFFSET),
+				i64(pref.MAX_RECORDING_OFFSET),
+			},
 			"preview_gain_db" = json.Array{i64(-60), i64(0)},
 			"new_velocity" = json.Array{i64(1), i64(127)},
 			"clip_snap" = json.Array{"bar", "beat", "step", "off"},

@@ -34,13 +34,14 @@ record_feed :: proc(j: ^Capture_Job, w: ^files.Writer) -> string {
 }
 
 @(private)
-record_synthetic :: proc(e: ^Editor, tick: int) -> bool {
+record_synthetic :: proc(e: ^Editor, tick: int, extra := 0) -> bool {
+	sync.atomic_store(&e.rt.frame, model.frame(tick, e.current.project.tempo_milli, RATE) + extra)
 	why := capture_launch(&e.recorder.input, e.root, proc(j: ^Capture_Job) {
-		j.problem = capture_save(j, record_feed)
-		sync.atomic_store(&j.done, true)
-	})
+			j.problem = capture_save(j, record_feed)
+			sync.atomic_store(&j.done, true)
+		}, clock = record_clock(e))
 	if why != "" {return false}
-	record_retain(e, tick)
+	record_retain(e)
 	start := time.tick_now()
 	for !e.recorder.view.ready {
 		if time.tick_since(start) > 4 * time.Second || !record_busy(e) {return false}
@@ -66,7 +67,8 @@ record_latch_and_meter :: proc(t: ^testing.T) {
 	// After the first input block the transport rolls over to the loop
 	// start. Both the recording and click must retain their original time.
 	constant := model.BAR - 2
-	frame := model.frame(constant, 120_000, RATE)
+	original := model.frame(constant, 120_000, RATE) + 17
+	frame := original
 	anchor: u64
 	j := new(Capture_Job)
 	defer free(j)
@@ -79,12 +81,12 @@ record_latch_and_meter :: proc(t: ^testing.T) {
 	pcm[0].x = -32768
 	capture_data(&d, nil, &pcm[0], 128)
 	frame = 0
-	testing.expect(t, j.start_tick == constant && int(anchor & 0x3fffffff) == constant)
+	testing.expect(t, j.start_frame == original && int(anchor & 0x3fffffff) == constant)
 	testing.expect_value(t, j.peak, 32768)
 	for at := 128; at < len(pcm); at += 221 {
 		capture_data(&d, nil, &pcm[at], u32(min(221, len(pcm) - at)))
 	}
-	testing.expect_value(t, j.start_tick, constant)
+	testing.expect_value(t, j.start_frame, original)
 	testing.expect(t, j.peak > 12900 && j.peak < 13100)
 	previous := j.peak
 	j^ = {}
@@ -169,6 +171,7 @@ record_to_arrangement :: proc(t: ^testing.T) {
 	testing.expect(t, len(e.current.project.tracks) == 1)
 	// Drag the same recording to a later timeline position. It must add a
 	// second track, never repoint the first clip or open a new project.
+	e.settings.current.recording_offset_frames = -48000
 	c := Canvas {
 		w = 1440,
 		h = 900,
@@ -247,6 +250,27 @@ click_control_and_record_hit_boxes :: proc(t: ^testing.T, c: ^Canvas) {
 			testing.expect_value(t, click_view(&e.rt).db, CLICK_DEFAULT_DB - 7)
 			cancel_drag(&e)
 			testing.expect_value(t, click_view(&e.rt).db, CLICK_DEFAULT_DB)
+		}
+	}
+	capture_settings(&e)
+	defer settings_close(&e)
+	for scale in ([2]int{2, 1}) {
+		if !testing.expect(t, configure_snapshot(c, 1060, 680, scale)) {return}
+		b := settings_area(c)
+		positions := [7]int{188, 240, 291, 489, 540, 591, 390}
+		for step, i in ([7]int{-480, -48, -1, 1, 48, 480, 0}) {
+			c.mx = b.x + positions[i]
+			c.my = b.y + 382
+			e.settings.draft.recording_offset_frames = 19
+			a: Action
+			draw_settings(c, &e, &a)
+			testing.expect_value(t, e.settings.draft.recording_offset_frames, 19)
+			settings_press(c, &e, a, false)
+			testing.expect_value(
+				t,
+				e.settings.draft.recording_offset_frames,
+				19 + step if step != 0 else 0,
+			)
 		}
 	}
 }

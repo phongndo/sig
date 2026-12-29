@@ -43,6 +43,7 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
         version=1,
         audio_output="",
         buffer_frames=256,
+        recording_offset_frames=0,
         midi_input="",
         preview_gain_db=-6,
         new_velocity=108,
@@ -55,6 +56,11 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
     assert Path(first["effective"]["sample_library"]) == root / "Music/Sig/Samples"
     run("settings", "set", "new_velocity", "1", "clip_snap", "wrong", code=2)
     assert not cfg.exists()
+
+    for offset in (-48000, -241, 1, 48000):
+        run("settings", "set", "recording_offset_frames", f"{offset:+d}")
+        assert run("settings", "show")["effective"]["recording_offset_frames"] == offset
+    assert run("settings", "reset", "recording_offset_frames")["settings"] == default
 
     run("settings", "set", "sample_library", samples, "plugin_folder", plugs)
     assert not samples.exists() and not plugs.exists()
@@ -95,6 +101,11 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
     assert json.loads(path.read_bytes()) == saved["settings"]
     original = path.read_bytes()
     for bad in (
+        ("set", "recording_offset_frames", "-48001"),
+        ("set", "recording_offset_frames", "48001"),
+        ("set", "recording_offset_frames", "0.5"),
+        ("set", "recording_offset_frames", "+"),
+        ("set", "recording_offset_frames", "+-1"),
         ("set", "audio_output", "Wrong", "buffer_frames", "96"),
         ("set", "clip_snap", "step", "clip_snap", "off"),
         ("set", "sample_library", "../relative"),
@@ -152,6 +163,13 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
         path.chmod(0o666)
         run("settings", "show", code=1)
         path.chmod(0o600)
+    legacy = restored.copy()
+    del legacy["recording_offset_frames"]
+    path.write_text(json.dumps(legacy))
+    assert run("settings", "show")["settings"] == restored
+    for bad_offset in (48001, -48001, 2.5, True, "-1"):
+        path.write_text(json.dumps(dict(legacy, recording_offset_frames=bad_offset)))
+        run("settings", "show", code=1)
     path.write_bytes(b'{"version":2}')
     run("settings", "set", "audio_output", "@offline", code=1)
     assert path.read_bytes() == b'{"version":2}'

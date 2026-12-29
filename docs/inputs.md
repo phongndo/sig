@@ -15,10 +15,9 @@ a free take. Use the [metronome](click.md) to keep time. Sig records the
 chosen input directly. For live monitoring, use your interface's headphone
 output and direct monitor control.
 
-The first input block latches the published output cursor at the nearest
-preceding tick. The take stays linear if the backing loops. Sig does not
-compensate for hardware latency or drift between separate device clocks.
-Check the start against the grid after recording.
+The first input block reads the output playhead in 48 kHz frames. Sig
+keeps that position even between musical ticks. The take stays linear if
+the backing loops.
 
 | Mode | Sound saved in the WAV |
 | --- | --- |
@@ -28,9 +27,37 @@ Check the start against the grid after recording.
 
 Sig uses the first channels in the order reported by the audio driver. Other
 channels are ignored. Input choices apply to subsequent takes in this editor
-session. **Reset section** restores System default and stereo. **Cancel**
-discards pending changes. Input choices stay out of the project and reset
-when you quit.
+session. **Reset section** restores System default, stereo and zero offset.
+**Cancel** discards pending changes. The device and channel reset on quit.
+
+## Correcting recording latency
+
+If a recorded transient lands 5 ms late, set **Recording offset** to
+**−240 frames** and click **Apply**. Negative values move new takes earlier.
+Positive values move them later. One millisecond is 48 frames. The range is
+−48,000 to +48,000 frames and the default is zero.
+
+Use the buttons to step by 10 ms, 1 ms or one frame. With the offset in
+focus, press Left or Right for one frame, or hold Shift for 1 ms. Click the
+value or press Delete to reset it. Sig saves this offset in your local
+settings and uses the value in effect when you press **Record**. It leaves
+the click, previous takes and imported files alone.
+
+```sh
+sig settings set recording_offset_frames -240
+sig settings show
+sig settings reset recording_offset_frames
+```
+
+If a take starts before project zero, playback skips just the frames before
+zero. If the whole take falls before zero or its end exceeds the timeline,
+Sig keeps the WAV and reports its location without adding a track. The
+original recording always retains those frames. Leave a little room before
+the first note when using a negative offset.
+
+Check the result after changing devices or buffer sizes. The correction
+shifts placement by an exact number of frames. Sig does not measure
+hardware latency, variable callback timing or drift between device clocks.
 
 ## Devices and permissions
 

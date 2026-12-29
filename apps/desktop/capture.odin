@@ -38,7 +38,7 @@ Capture_Clock :: struct {
 @(private)
 Capture_Job :: struct {
 	clock:                    Capture_Clock,
-	start_tick:               int, // published once with the first nonzero produced count
+	start_frame:              int, // published once with the first nonzero produced count
 	root, leaf, path:         string,
 	choice:                   Capture_Choice,
 	stop, ready, done:        bool,
@@ -134,8 +134,9 @@ capture_data :: proc "c" (d: ^ma.device, output, input: rawptr, frames: u32) {
 	start := sync.atomic_load(&j.produced)
 	if clock := j.clock; start == 0 && clock.frame != nil {
 		// Sample the published output cursor before any UI polling or loop wrap.
-		j.start_tick = model.tick_at_frame(sync.atomic_load(clock.frame), clock.tempo, RATE)
-		click_arm(clock.anchor, clock.before, j.start_tick, clock.tempo)
+		j.start_frame = sync.atomic_load(clock.frame)
+		tick := model.tick_at_frame(j.start_frame, clock.tempo, RATE)
+		click_arm(clock.anchor, clock.before, tick, clock.tempo)
 	}
 	space := CAPTURE_RING - (start - sync.atomic_load(&j.consumed))
 	n := min(int(frames), space, CAPTURE_LIMIT - start)

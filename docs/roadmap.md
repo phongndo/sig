@@ -8,7 +8,7 @@ a device. Protect the real-time path and measure release builds.
 
 - [CLI and MCP](agent-protocol.md) share typed transactions, revision
   checks, preview renders, [loudness](loudness.md), paged history,
-  musical diffs and undo. The portable
+  musical diffs and undo. The CLI can [watch saved revisions](commands.md). The portable
   [project format](project-format.md) has finite resource limits.
 - [Desktop](desktop.md) has arrangement clips, steps, a piano roll, MIDI
   input, capture, library, keyboard shortcuts and configurable workspaces.
@@ -23,7 +23,8 @@ a device. Protect the real-time path and measure release builds.
   paths. Draw [fader and pan curves](automation-editor.md), audition a
   temporary override, or splice points via the CLI or MCP. Third-party [plug-ins](plugins.md)
   can render in separate processes. One CLAP or VST3 instrument can play
-  through a mixer track, [record audio and MIDI](plugins.md#record-an-instrument),
+  through a mixer track, respond to [wheel and pressure changes](midi-expression.md),
+  [record audio and MIDI](plugins.md#record-an-instrument),
   save a project preset and freeze a clip into the project.
   [Listen through a CLAP or VST3 effect](track-print.md), adjust it
   during a pass, compare with aligned bypass and print a channel or mix.

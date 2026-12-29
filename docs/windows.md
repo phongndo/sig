@@ -78,8 +78,11 @@ until the worker signals its first progress. The [object name](https://learn.mic
 can disappear when the last handle closes, even with live memory views.
 The fixture ZIP also contains a hidden desktop test built from the same
 revision. It uses the release's `sig-worker.exe`, Inter font and DLLs to
-exercise Track → In mix → Listen, Bypass and Stop at 1× and 2×. It drives
-audio callbacks directly without opening a device.
+exercise Track → In mix → Listen, Bypass and Stop at 1× and 2×. It also
+records synthetic CLAP and VST3 instruments, checks a stereo WAV and
+the accompanying MIDI file, verifies a held voice during the transition
+and cancels a count-in. It drives audio callbacks directly without
+opening a device.
 
 Verify each digest against your local files. Remove both test assets from
 the draft before publishing the end-user archives.
@@ -257,7 +260,7 @@ snapshots and CLAP and VST3 fixture checks above. The Hyperhouse render
 contained 2,119,719 stereo frames. Its reported peak and RMS matched
 the macOS render. This check compares summary levels and length only.
 
-The 0.3.1 portable ZIP ran on a hosted Windows Server 2025 runner. The
+The 0.3.1 and 0.6.0 portable ZIPs ran on hosted Windows Server 2025 runners. The
 native smoke test verified first launch, settings replacement, a Unicode
 directory, project locking, the visible editor and menus, named pipes,
 CLI and MCP changes and reopening. The hidden snapshots use SDL's

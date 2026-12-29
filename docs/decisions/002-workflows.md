@@ -26,7 +26,9 @@ samples, track names and order, tempo, levels and pan in a fresh project.
 Reset mute and solo so the first note can sound. Independent sample copies
 cost disk space but allow either project to move. An inline track rename
 updates the arrangement and mixer together. The same eight track colours
-repeat in display order. Custom palettes and mix routing remain open.
+repeat in display order. [Personal themes](../configuration.md) now set
+those colours. Save a [setup template](../templates.md) to reuse buses,
+sends, effects and instrument presets across projects.
 
 ### Recover a phrase without interrupting play
 

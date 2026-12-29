@@ -41,7 +41,8 @@ Search commands with **Cmd/Ctrl+K**.
   or two-bar count-in under Recording. **Cmd/Ctrl+Shift+C** toggles the
   [click](docs/click.md).
 - **Edit** by dropping audio or MIDI on the timeline. Hold Shift to snap
-  the guide to your clip grid. Drag to seek,
+  the guide to your clip grid. Hold Option or Alt to layer audio on an
+  existing track or import muted MIDI for editing. Drag to seek,
   [split at the playhead](docs/linear.md) with **Cmd/Ctrl+Shift+X**, trim
   the edges and pull the top handles inward for fades.
 - **Mix** by routing a strip to a bus, adding parallel sends and adjusting
@@ -52,6 +53,8 @@ Search commands with **Cmd/Ctrl+K**.
 - **Play** a trusted [CLAP or VST3 instrument](docs/plugins.md) live through
   a selected mixer strip. In Play live, press **Cmd/Ctrl+R** to
   [record its audio and notes](docs/plugins.md#record-an-instrument).
+  Try [pitch bend, modulation and pressure](docs/midi-expression.md) on
+  a compatible plug-in.
   Save [presets](docs/plugins.md#project-presets)
   with the song, recall them with **Cmd/Ctrl+P** inside Plug-ins or freeze
   the result to audio.

@@ -874,11 +874,9 @@ def freeze(root, kind, path, tone_id):
     assert any(s["id"] == "take" for s in run("--project", copy, "inspect")["samples"])
 
 
-def desktop(root, clap, vst):
+def build_editor(root):
     exe = ".exe" if sys.platform == "win32" else ""
-    flags = ["-define:ODIN_TEST_THREADS=1", "-define:ODIN_TEST_FANCY=false"]
     if sys.platform == "win32":
-        flags.append("-extra-linker-flags:/STACK:16777216")
         # The hidden editor test runs outside the installation folder.
         for dll in ("SDL3.dll", "SDL3_ttf.dll"):
             shutil.copy2(sig.parent / dll, root)
@@ -894,6 +892,14 @@ def desktop(root, clap, vst):
         check=True,
         timeout=120,
     )
+    return child
+
+
+def desktop(root, clap, vst, child):
+    exe = ".exe" if sys.platform == "win32" else ""
+    flags = ["-define:ODIN_TEST_THREADS=1", "-define:ODIN_TEST_FANCY=false"]
+    if sys.platform == "win32":
+        flags.append("-extra-linker-flags:/STACK:16777216")
     env = dict(
         os.environ,
         SIG_CLI=str(sig),
@@ -930,9 +936,19 @@ def desktop(root, clap, vst):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
+        child = None
+        if "--desktop" in sys.argv[2:]:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            from tools.watch import check_worker_pair
+
+            child = build_editor(root)
+            try:
+                check_worker_pair(sig, child, os.environ)
+            except RuntimeError as err:
+                raise SystemExit(str(err)) from err
         clap = build_fixture(root, "clap")
         vst = build_fixture(root, "vst3")
         for kind, binary in [("clap", clap), ("vst3", vst)]:
             exercise(root, kind, fixture(root, kind, binary))
-        if "--desktop" in sys.argv[2:]:
-            desktop(root, clap, root / "Trusted vst3.vst3")
+        if child is not None:
+            desktop(root, clap, root / "Trusted vst3.vst3", child)

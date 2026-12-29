@@ -1,6 +1,7 @@
 package main
 
 import "../../src/model"
+import bridge "../../src/monitor"
 import pref "../../src/preferences"
 import "core:fmt"
 import "core:os"
@@ -457,6 +458,7 @@ default_project :: proc(home: string) -> string {
 main :: proc() {
 	usage :: "Usage   sig-editor [PROJECT.sigproj [--config FILE.lua] [--snapshot FILE.png [steps|roll|compose|mixer|loudness [CLIP_ID [TICK [SWAP_SAMPLE_ID]]]]]]\n        sig-editor PROJECT.sigproj --probe native|64|128|256|512|1024"
 	args := os.args
+	if len(args) == 2 && args[1] == "--worker-abi" {fmt.println(bridge.worker_abi()); return}
 	if len(args) > 1 && args[1] == "--plugin-window" {os.exit(plugin_window_child(args[2:]))}
 	preview := ""
 	if len(args) >= 4 && args[len(args) - 2] == "--config" {

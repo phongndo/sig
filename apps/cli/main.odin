@@ -4,6 +4,7 @@ package main
 import "../../src/api"
 import "../../src/files"
 import "../../src/mcp"
+import bridge "../../src/monitor"
 import "core:encoding/json"
 import "core:fmt"
 import vm "core:mem/virtual"
@@ -148,6 +149,7 @@ usage :: proc(machine: bool, message: string) -> int {
 }
 
 run :: proc(args: []string) -> int {
+	if len(args) == 1 && args[0] == "--worker-abi" {fmt.println(bridge.worker_abi()); return 0}
 	if len(args) != 0 && args[0] == "_listen" {return listen_child(args[1:])}
 	if len(args) != 0 && args[0] == "_instrument" {return instrument_child(args[1:])}
 	machine := false

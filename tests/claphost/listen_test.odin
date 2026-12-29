@@ -202,6 +202,15 @@ listen_child :: proc(
 		if result == .Timeout {time.sleep(time.Millisecond); continue}
 		done = result == nil
 		if !testing.expect(t, done) {return}
+		if state.exit_code == 2 && sync.atomic_load(&p.progress) == 0 {
+			testing.expectf(
+				t,
+				false,
+				"Cannot attach audio worker %s (exit 2). Rebuild sig and check SIG_LISTEN_TEST_CLI for this checkout.",
+				cli,
+			)
+			return
+		}
 		msg := strings.trim_right(string(p.error[:]), "\x00")
 		if stale || mode == .Fail || mode == .Bad_Read {
 			testing.expect(t, !state.success && p.phase == .Failed)
@@ -246,6 +255,7 @@ finite_effect_audition :: proc(t: ^testing.T) {
 			listen_direct(t, project, kind, fh.path, id, frames)
 			if !child {continue}
 			listen_child(t, cli, project, expected, kind, fh.path, id, frames, .Play)
+			if testing.failed(t) {return}
 			if frames == 60 {continue}
 			for mode in ([?]Case{.Early, .Cancel, .Revision, .Tempo, .Fail, .Bad_Read, .Stale}) {
 				listen_child(
@@ -259,6 +269,7 @@ finite_effect_audition :: proc(t: ^testing.T) {
 					frames,
 					mode,
 				)
+				if testing.failed(t) {return}
 			}
 		}
 	}

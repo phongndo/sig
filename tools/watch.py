@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -40,6 +41,31 @@ def sources():
     return state
 
 
+def check_worker_pair(cli, editor, env):
+    """Check the actual launch pair before a snapshot or plug-in test."""
+    hint = "Rebuild sig and sig-editor from the same checkout."
+
+    def query(binary):
+        try:
+            result = subprocess.run(
+                [binary, "--worker-abi"], capture_output=True, timeout=10, env=env
+            )
+        except (OSError, subprocess.TimeoutExpired) as err:
+            raise RuntimeError(f"Cannot query worker ABI from {binary}. {hint}") from err
+        reply = result.stdout.strip()
+        if result.returncode or not re.fullmatch(rb"[0-9a-f]{16} [1-9][0-9]*", reply):
+            raise RuntimeError(
+                f"Cannot query worker ABI from {binary} (exit {result.returncode}). {hint}"
+            )
+        return reply.decode("ascii")
+
+    worker, host = query(cli), query(editor)
+    if worker != host:
+        raise RuntimeError(
+            f"Worker ABI mismatch between {cli} ({worker}) and {editor} ({host}). {hint}"
+        )
+
+
 def compile_preview(folder, project, env):
     # Build the pair together, never replacing an executable that is in use.
     cli, editor = folder / ("sig" + EXT), folder / ("sig-editor" + EXT)
@@ -63,10 +89,6 @@ def compile_preview(folder, project, env):
         if target == "desktop":
             args.extend(["-define:SIG_WATCH=true", "-define:SIG_FONT=" + env.get("SIG_FONT", "")])
         subprocess.run(args, check=True, env=env)
-    if not project.exists() and project == LIVE / "Live.sigproj":
-        subprocess.run([cli, "studio", project], env=env, check=True)
-    if not project.is_dir():
-        raise RuntimeError(f"Missing project {project}")
     if sys.platform == "darwin":
         import plistlib
 
@@ -86,6 +108,12 @@ def compile_preview(folder, project, env):
             stderr=subprocess.PIPE,
         )
         editor = bundle / "Contents" / "MacOS" / "sig-editor"
+    cli = editor.with_name(cli.name)
+    check_worker_pair(cli, editor, env)
+    if not project.exists() and project == LIVE / "Live.sigproj":
+        subprocess.run([cli, "studio", project], env=env, check=True)
+    if not project.is_dir():
+        raise RuntimeError(f"Missing project {project}")
     probe = folder / "frame.png"
     subprocess.run([editor, project, "--snapshot", probe], check=True, env=env, timeout=30)
     probe.unlink()

@@ -10,6 +10,44 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import watch
 
 
+class WorkerPair(TestCase):
+    def test_pair(self):
+        cli, editor = Path("test-cli"), Path("test-editor")
+        env = {"SIG_CONFIG_HOME": "test"}
+        worker = b"0123456789abcdef 12345\n"
+        for reply, code, error in [
+            (worker.replace(b"\n", b"\r\n"), 0, ""),
+            (b"0123456789abcdee 12345", 0, "ABI mismatch"),
+            (b"0123456789abcdef 12346", 0, "ABI mismatch"),
+            (b"", 2, "Cannot query"),
+            (b"usage", 0, "Cannot query"),
+        ]:
+            with self.subTest(reply=reply), mock.patch.object(watch.subprocess, "run") as run:
+                run.side_effect = [
+                    mock.Mock(returncode=0, stdout=worker),
+                    mock.Mock(returncode=code, stdout=reply),
+                ]
+                if error:
+                    with self.assertRaisesRegex(RuntimeError, error + ".*test-editor.*Rebuild"):
+                        watch.check_worker_pair(cli, editor, env)
+                else:
+                    watch.check_worker_pair(cli, editor, env)
+                self.assertEqual(
+                    run.call_args_list,
+                    [
+                        mock.call([path, "--worker-abi"], capture_output=True, timeout=10, env=env)
+                        for path in (cli, editor)
+                    ],
+                )
+
+    def test_missing_or_stalled_worker(self):
+        for issue in [FileNotFoundError(), watch.subprocess.TimeoutExpired("test-cli", 10)]:
+            with mock.patch.object(watch.subprocess, "run", side_effect=issue) as run:
+                with self.assertRaisesRegex(RuntimeError, "Cannot query.*test-cli.*Rebuild"):
+                    watch.check_worker_pair(Path("test-cli"), Path("test-editor"), {})
+                self.assertEqual(run.call_count, 1)
+
+
 class Handoff(TestCase):
     def setUp(self):
         temp = TemporaryDirectory()

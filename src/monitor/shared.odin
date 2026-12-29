@@ -4,6 +4,7 @@
 package monitor
 
 import "core:crypto"
+import "core:fmt"
 import "core:sync"
 
 RATE :: 48000
@@ -90,6 +91,11 @@ Page :: struct {
 	write, read:                 u32,
 	underruns, dropped:          u32,
 	held:                        u32,
+}
+
+// Private build diagnostic. Report the same signature and size attach checks.
+worker_abi :: proc() -> string {
+	return fmt.tprintf("%016x %d", SIGNATURE, size_of(Page))
 }
 
 Mapping :: struct {

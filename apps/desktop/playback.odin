@@ -240,13 +240,13 @@ publish_preview :: proc(rt: ^Playback, slot: ^Preview) {
 	}
 }
 
-audition_sample :: proc(rt: ^Playback, root, id: string, key: int) -> string {
+audition_sample :: proc(rt: ^Playback, root, id: string, key: int, kind := "") -> string {
 	slot := vacant_preview(&rt.preview_slots)
 	virtual.arena_free_all(&slot.arena)
 	slot.plan = nil
 	context.allocator = virtual.arena_allocator(&slot.arena)
 	slot.assets.cache = rt.preview_cache
-	plan, err := audio.audition(root, id, key, RATE, &slot.assets)
+	plan, err := audio.audition(root, id, key, RATE, &slot.assets, kind)
 	if err != "" {return err}
 	if plan == nil || plan.frames <= 0 {
 		audio.release_assets(&slot.assets)

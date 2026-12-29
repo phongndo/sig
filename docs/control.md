@@ -150,12 +150,14 @@ direct calls fail. Project queries and effect edits need neither flag.
 Choose **MIDI input** in the command palette or click the piano icon in
 the Keys panel header. Select an input with the arrows and Enter, or click
 its name. MIDI starts off and requires an audio output. The input plays
-the current project sample across all 16 channels, independently of computer
-keyboard mode.
+the selected sound across all 16 channels independently of computer
+keyboard mode. You can play [electric keys](native-keys.md) on a blank
+project, or capture a MIDI-only lane silently.
 
 Note velocity, note-off timing and sustain pedal releases enter the
 256-note take buffer. Choose one, two or four bars and **Keep take** to
-commit them to a new track. Notes follow the transport during playback.
+commit the phrase. Mixed WAV and keyboard takes use two aligned tracks
+with separate gain settings. Notes follow the transport during playback.
 With playback stopped, timing follows elapsed audio frames.
 
 The sampler plays the first event of a burst at the next processing

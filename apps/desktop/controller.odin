@@ -298,30 +298,56 @@ recording_sound :: proc(p: ^model.Project, sample: string) -> bool {
 	return false
 }
 
+// An empty project has no binding. The MIDI import command creates
+// a playable source in the same transaction as the score.
+@(private)
+score_target :: proc(e: ^Editor) -> string {
+	if len(e.grid.rows) == 0 {return ""}
+	return e.current.project.samples[e.grid.row].id
+}
+
+@(private)
+Score_Start :: struct {
+	first, track: int,
+	adopt:        bool,
+}
+
 import_score :: proc(e: ^Editor, path: string, tick := 0, muted := false) {
-	if len(e.grid.rows) ==
-	   0 {notice(e, "Import a WAV first and select its sound for the MIDI notes", true); return}
 	p := e.current.project
 	if edit_busy(e) {defer_file(e, path, .Midi, tick, muted = muted); return}
 	first, track := len(p.clips), len(p.tracks)
-	sample := p.samples[e.grid.row].id
+	sample := score_target(e)
+	instrument := model.SOUND_KEYS if sample == "" else ""
 	// Selecting the just-recorded take also selects its backing sample.
 	// Preserve that explicit binding, but do not retrigger the whole
 	// recording on every note as soon as the import finishes.
 	quiet := muted || recording_sound(p, sample)
+	// Only inherit the file clock when opening a score on a pristine
+	// default timeline. A chosen tempo, template or placement wins.
+	adopt :=
+		tick == 0 &&
+		e.current.revision == 0 &&
+		track == 0 &&
+		first == 0 &&
+		len(p.patterns) == 0 &&
+		len(p.samples) == 0 &&
+		p.tempo_milli == 120000 &&
+		model.resolved_meter(p.meter) == (model.Meter{4, 4})
 	args := encode(struct {
-		path, sample:            string,
-		tick, expected_revision: int,
-		muted:                   bool,
-	}{path, sample, tick, e.current.revision, quiet})
+		path:                            string,
+		sample:                          string `json:",omitempty"`,
+		instrument:                      string `json:",omitempty"`,
+		tick, expected_revision:         int,
+		muted, adopt_tempo, adopt_meter: bool,
+	}{path, sample, instrument, tick, e.current.revision, quiet, adopt, adopt})
 	if submit_edit(e, "midi_import", args) {
-		on_edited(e, [2]int{first, track}, score_added)
+		on_edited(e, Score_Start{first, track, adopt}, score_added)
 	}
 }
 
 @(private)
-score_added :: proc(e: ^Editor, start: [2]int) {
-	first, track := start[0], start[1]
+score_added :: proc(e: ^Editor, start: Score_Start) {
+	first, track := start.first, start.track
 	e.view = .Roll
 	e.roll.zoom = 2
 	select_and_reveal_clip(e, first)
@@ -347,7 +373,18 @@ score_added :: proc(e: ^Editor, start: [2]int) {
 			fmt.tprintf("%s to unmute selected clip", mute.shortcut) if mute.shortcut != "" else mute.title
 		notice(e, fmt.tprintf("Imported %d muted MIDI clip%s   ·   %s", n, suffix, hint))
 	} else {
-		notice(e, fmt.tprintf("Imported %d MIDI track%s   ·   Kept project tempo", n, suffix))
+		clock := "Kept project tempo"
+		if start.adopt {
+			p := e.current.project
+			meter := model.resolved_meter(p.meter)
+			clock = fmt.tprintf(
+				"%.2f BPM   ·   %d/%d",
+				f64(p.tempo_milli) / 1000,
+				meter.numerator,
+				meter.denominator,
+			)
+		}
+		notice(e, fmt.tprintf("Imported %d MIDI track%s   ·   %s", n, suffix, clock))
 	}
 }
 
@@ -422,7 +459,11 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		focus_pitch(e)
 	case .Hold:
 		end_typing(e)
-		e.hold = !e.hold
+		if keyboard_source(e).kind == "" {
+			e.hold = !e.hold
+		} else {
+			e.short_keys = !e.short_keys
+		}
 	case .ClearLoop:
 		set_wave_loop(e, 0, 0)
 	case .RollMenu:
@@ -514,11 +555,7 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		kind: Dialog_Kind = .Sample
 		if a.op == .ImportAudio {kind = .AudioTrack}
 		if a.op == .Open {kind = .Open}
-		if a.op == .ImportMidi {
-			if len(g.rows) ==
-			   0 {notice(e, "Import a WAV first and select its sound for the MIDI notes", true); return}
-			kind = .Midi
-		}
+		if a.op == .ImportMidi {kind = .Midi}
 		if a.op == .New || a.op == .Sketch {kind = .New}
 		if !show_dialog(
 			e.window,
@@ -659,19 +696,12 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		if g.row != a.row {reset_selection(e)}
 		g.row, g.column = a.row, a.col
 		if a.op != .Select {edit(e, note_edit(g, s, a.delta, default_velocity(e)))}
-	case .First:
-		track := fresh_id(p.tracks, "track", s.revision)
-		pattern := fresh_id(p.patterns, "pattern", s.revision)
-		clip := fresh_id(p.clips, "clip", s.revision)
-		edit(e, fmt.tprint(encode(struct {
-					op, id, name: string,
-				}{"track.create", track, "Main"}), encode(struct {
-					op, id, name: string,
-					bars:         int,
-				}{"pattern.create", pattern, "Pattern 1", 1}), encode(struct {
-					op, id, track, pattern: string,
-					tick:                   int,
-				}{"clip.insert", clip, track, pattern, 0}), sep = ","))
+	case .SourceMenu:
+		open_source_menu(e)
+	case .First, .AddKeys, .AddMidi, .SeedStep, .SeedPitch:
+		browser_blur(e)
+		e.browser.library = false
+		start_phrase(e, a)
 	}
 }
 
@@ -813,8 +843,13 @@ preview :: proc(e: ^Editor, key: int) {
 	if !e.device {notice(e, "No audio output available", true); return}
 	if len(e.grid.rows) == 0 {return}
 	e.preview_row = e.grid.row
-	id := e.current.project.samples[e.grid.row].id
-	if why := audition_sample(&e.rt, e.root, id, key); why != "" {notice(e, why, true)}
+	sample := e.current.project.samples[e.grid.row]
+	if sample.kind == model.SOUND_MIDI {
+		notice(e, "MIDI only   ·   Press S to assign a sound")
+		return
+	}
+	if why := audition_sample(&e.rt, e.root, sample.id, key, sample.kind);
+	   why != "" {notice(e, why, true)}
 }
 
 // Only transfer ownership once the new manifest is valid. An active export

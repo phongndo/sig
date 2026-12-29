@@ -16,7 +16,7 @@ Key_Player :: struct {
 }
 Key_Bank :: struct {
 	arena:                virtual.Arena,
-	id, root:             string,
+	id, root, kind:       string,
 	loop_start, loop_end: int,
 	keys:                 ^audio.Keyboard,
 }
@@ -49,6 +49,7 @@ trigger_key :: proc(
 	loop_start := 0,
 	loop_end := 0,
 	gated := false,
+	kind := "",
 ) -> (
 	Voice_Handle,
 	string,
@@ -65,6 +66,7 @@ trigger_key :: proc(
 		if b.keys != nil &&
 		   b.id == id &&
 		   b.root == root &&
+		   b.kind == kind &&
 		   b.loop_start == loop_start &&
 		   b.loop_end == loop_end {
 			bank = &b
@@ -81,13 +83,15 @@ trigger_key :: proc(
 		bank.keys = nil
 		bank.id = ""
 		bank.root = ""
+		bank.kind = ""
 		bank.loop_start = 0
 		bank.loop_end = 0
 		context.allocator = virtual.arena_allocator(&bank.arena)
 		err: string
-		bank.keys, err = audio.prepare_keyboard(root, id, RATE, loop_start, loop_end)
+		bank.keys, err = audio.prepare_keyboard(root, id, RATE, loop_start, loop_end, kind)
 		if err != "" {return {}, err}
 		bank.id = strings.clone(id)
+		bank.kind = strings.clone(kind)
 		bank.root = strings.clone(root)
 		bank.loop_start = loop_start
 		bank.loop_end = loop_end
@@ -97,7 +101,13 @@ trigger_key :: proc(
 	slot.bank = bank
 	slot.gated = gated
 	slot.generation = token
-	slot.voice = audio.trigger(bank.keys, key, 0.25, gated)
+	if kind == "" {
+		slot.voice = audio.trigger(bank.keys, key, 0.25, gated)
+	} else {
+		// Keep the velocity and timbre of the take re-playable.
+		velocity := f32(TYPING_VELOCITY) / 127
+		slot.voice = audio.trigger(bank.keys, key, velocity, gated, velocity)
+	}
 	sync.atomic_store(&slot.release_gen, 0)
 	sync.atomic_store(&slot.active, true)
 	return {slot = slot_index, token = token}, ""
@@ -109,8 +119,9 @@ play_key :: proc(
 	key: int,
 	loop_start := 0,
 	loop_end := 0,
+	kind := "",
 ) -> string {
-	_, err := trigger_key(player, root, id, key, loop_start, loop_end, false)
+	_, err := trigger_key(player, root, id, key, loop_start, loop_end, false, kind)
 	return err
 }
 

@@ -205,7 +205,7 @@ defer_file :: proc(
 		track = track,
 		muted = muted,
 	}
-	if kind == .Midi {w.import_file.sample = mix_id(e.current.project.samples[e.grid.row].id)}
+	if kind == .Midi {w.import_file.sample = mix_id(score_target(e))}
 	notice(e, "Finishing edits before import…")
 }
 
@@ -223,8 +223,7 @@ finish_file :: proc(e: ^Editor, ok: bool) {
 	case .AudioTrack:
 		import_audio(e, pending.path, pending.tick, pending.track)
 	case .Midi:
-		if len(e.grid.rows) == 0 ||
-		   e.current.project.samples[e.grid.row].id != listen_id(&pending.sample) {
+		if score_target(e) != listen_id(&pending.sample) {
 			notice(e, "Sound changed   ·   MIDI file not imported", true)
 			return
 		}

@@ -183,20 +183,27 @@ desktop_midi_interchange :: proc(t: ^testing.T) {
 	dispatch(&e, {op = .ClipMute})
 	testing.expect(t, !e.grid.clip.muted)
 
-	// Shortcuts and empty-sample dialog guard (without opening an OS panel).
+	// Shortcuts and drag-in on a blank score, without opening an OS panel.
 	mod_gui := s.KMOD_GUI | s.KMOD_SHIFT
 	mod_ctl := s.KMOD_CTRL | s.KMOD_SHIFT
 	testing.expect(t, keyboard(&e.grid, {key = s.K_I, mod = mod_gui}).op == .ImportMidi)
 	testing.expect(t, keyboard(&e.grid, {key = s.K_E, mod = mod_ctl}).op == .ExportMidi)
 	testing.expect(t, keyboard(&e.grid, {key = s.K_I, mod = s.KMOD_GUI}).op == .Import)
 	testing.expect(t, keyboard(&e.grid, {key = s.K_E, mod = s.KMOD_CTRL}).op == .Export)
-	empty_proj: model.Project
-	empty := Editor {
-		current = &Snapshot{project = &empty_proj},
-	}
-	dispatch(&empty, {op = .ImportMidi})
-	testing.expect(t, empty.error)
-	empty.error = false
+	empty: Editor
+	if !init_composer(t, &empty, dir) {return}
+	defer close_editor(&empty)
+	if !testing.expect(t, command_item(&empty, .FileImportMidi).enabled) {return}
+	empty.writes.enabled = true
 	drop(&empty, upper_midi)
-	testing.expect(t, empty.error)
+	if !testing.expect(t, wait_edits(&empty) && !empty.error) {return}
+	p := empty.current.project
+	if !testing.expect(t, len(p.samples) == 1 && empty.current.revision == 1) {return}
+	testing.expect(t, p.samples[0].kind == model.SOUND_KEYS)
+	testing.expect(t, active_roll(&empty) && len(empty.grid.pattern.notes) > 0)
+	testing.expect(t, empty.grid.pattern.notes[0].sample == p.samples[0].id)
+	dispatch(&empty, {op = .Undo})
+	if !testing.expect(t, wait_edits(&empty) && !empty.error) {return}
+	p = empty.current.project
+	testing.expect(t, len(p.samples) == 0 && len(p.tracks) == 0 && len(p.clips) == 0)
 }

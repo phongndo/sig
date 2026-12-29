@@ -80,6 +80,8 @@ Key_Command :: enum u8 {
 	NotesVelocityDown,
 	NotesOctaveUp,
 	NotesOctaveDown,
+	SoundsKeys,
+	SoundsMidi,
 }
 
 Key_Info :: struct {
@@ -432,6 +434,20 @@ key_info :: proc(id: Key_Command) -> Key_Info {
 			"Tools",
 			"Measure loop loudness",
 			"lufs dBTP true peak selection",
+			{},
+		},
+		.SoundsKeys         = {
+			"sounds.add_keys",
+			"Tools",
+			"Add electric keys",
+			"instrument piano native play keyboard",
+			{},
+		},
+		.SoundsMidi         = {
+			"sounds.add_midi",
+			"Tools",
+			"Add MIDI-only lane",
+			"silent instrument notes score plug-in",
 			{},
 		},
 		.SoundsCompare      = {

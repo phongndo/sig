@@ -2,6 +2,7 @@ package main
 
 import "../../src/audio"
 import lib "../../src/library"
+import "../../src/model"
 import "core:fmt"
 import vm "core:mem/virtual"
 import "core:strings"
@@ -13,6 +14,8 @@ import s "vendor:sdl3"
 // another worker. No worker retains a pointer to a project or a UI snapshot.
 Browser :: struct {
 	library, searching, focused:    bool,
+	adding:                         bool,
+	choice:                         int,
 	filter:                         Rename,
 	dir:                            string,
 	list:                           ^Sound_List,
@@ -169,6 +172,7 @@ browser_blur :: proc(e: ^Editor) {
 	b := &e.browser
 	if b.searching && e.window != nil {_ = s.StopTextInput(e.window)}
 	b.searching, b.focused = false, false
+	b.adding = false
 	b.filter.selected = false
 	b.audition = false
 	b.generation += 1
@@ -251,6 +255,7 @@ save_sound :: proc(e: ^Editor) {
 	p := e.current.project
 	if e.grid.row < 0 || e.grid.row >= len(p.samples) {return}
 	sample := p.samples[e.grid.row]
+	if sample.kind != "" {notice(e, "The library stores WAV files"); return}
 	filename := sample.name
 	if len(filename) <= 4 ||
 	   !strings.equal_fold(filename[len(filename) - 4:], ".wav") ||
@@ -289,6 +294,7 @@ browser_action :: proc(e: ^Editor, a: Action) {
 		if b.dir == "" {notice(e, "Choose a sample library in Settings", true); return}
 	}
 	if a.op == .OpenLibrary {
+		b.adding = false
 		cancel_lists(e)
 		if b.library {
 			browser_blur(e)
@@ -336,6 +342,7 @@ browser_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 	b := &e.browser
 	if e.swap.active || e.rename.active || e.drag.action.op != .None {return false}
 	command := event.mod & (s.KMOD_CTRL | s.KMOD_GUI) != {}
+	if b.adding && !command {return source_key(e, event)}
 	if !b.library || !b.focused {return false}
 	if is_library_shortcut(e, event) {
 		if !event.repeat {dispatch(e, {op = .OpenLibrary})}
@@ -451,6 +458,10 @@ draw_sounds :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 
 	p := e.current.project
 	n := len(p.samples)
+	if (b.adding || n == 0) && !e.swap.active {
+		draw_source_menu(c, e, a)
+		return
+	}
 	r := browser_rows(e, {0, 0, c.w, c.h})
 	if r.v == nil {return}
 	e.sound_rows = max(1, r.view.h / SOUND_HEIGHT)
@@ -477,7 +488,7 @@ draw_sounds :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		if e.swap.active && (i == e.swap.source || i == e.swap.target) {
 			number = "A" if i == e.swap.source else "B"
 		}
-		if hot && !e.swap.active {
+		if hot && !e.swap.active && p.samples[i].kind != model.SOUND_MIDI {
 			icon(c, {4, y, 24, row.h}, .Play, c.theme.accent)
 		} else {
 			label(c, {3, y, 26, row.h}, number, color if selected else c.theme.soft, .Small, true)
@@ -490,21 +501,15 @@ draw_sounds :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 			c.theme.fg if selected || hot else c.theme.dim,
 			.Bold if selected else .Body,
 		)
-		wave(
+		voice_mark(
 			c,
-			{d.w - width - 10, y + 5, width, 14},
-			envelope(e, i),
+			e,
+			i,
+			{d.w - width - 10, y + 2, width, 20},
 			color if selected || hot else tint(c.theme.soft, color, 50),
 		)
 	}
 	rows_end(c, r, d)
-	if n == 0 && footer >= 58 {
-		label(c, {4, footer / 2 - 22, c.w - 8, 22}, "Drop a WAV here", c.theme.fg, .Bold, true)
-		label(c, {4, footer / 2, c.w - 8, 21}, "or open the library", c.theme.dim, .Caption, true)
-		if over(c, {0, 0, c.w, footer}) {a^ = {
-				op = .OpenLibrary,
-			}}
-	}
 	y := footer + 4
 	if e.swap.active {
 		half := (c.w - 12) / 2
@@ -530,7 +535,13 @@ draw_sounds :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 	if sound_button(c, {7 + width, y, width, 24}, .Swap, "Swap", can_swap(e)) {a^ = {
 			op = .Swap,
 		}}
-	if sound_button(c, {10 + 2 * width, y, c.w - 14 - 2 * width, 24}, .Export, "Save", n > 0) {
+	if sound_button(
+		c,
+		{10 + 2 * width, y, c.w - 14 - 2 * width, 24},
+		.Export,
+		"Save",
+		n > 0 && p.samples[e.grid.row].kind == "",
+	) {
 		a^ = {
 			op    = .BrowserAction,
 			delta = int(Browser_Op.Save),

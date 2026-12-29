@@ -64,9 +64,9 @@ PANEL_NAMES :: [ws.Panel]string {
 	.Sequencer   = "Sequencer",
 	.Roll        = "Piano roll",
 	.Mixer       = "Mixer",
-	.Sounds      = "Samples",
+	.Sounds      = "Sounds",
 	.Spectrum    = "Spectrum",
-	.Inspector   = "Sample",
+	.Inspector   = "Source",
 	.Keyboard    = "Keys",
 }
 PANEL_ICONS :: [ws.Panel]Icon {
@@ -261,7 +261,9 @@ panel_tab :: proc(g: ^ws.Group_Rect, i: int) -> Box {
 	reserved := 56
 	for p in g.tabs[:g.tab_count] {
 		#partial switch p {
-		case .Sounds, .Keyboard:
+		case .Sounds:
+			reserved = max(reserved, 108)
+		case .Keyboard:
 			reserved = max(reserved, 82)
 		case .Spectrum:
 			if g.tab_count == 1 {reserved = 138}
@@ -430,6 +432,13 @@ draw_tabs :: proc(c: ^Canvas, e: ^Editor, g: ^ws.Group_Rect, a: ^Action) {
 	}
 	if p == .Keyboard && tool(c, {end - 80, r.y + 2, 26, 28}, .Piano, e.midi.input.active) {a^ = {
 			op = .MidiDevice,
+		}}
+	if p == .Sounds &&
+	   !e.swap.active &&
+	   r.w >= 108 + 22 * g.tab_count &&
+	   len(e.current.project.samples) > 0 &&
+	   tool(c, {end - 106, r.y + 2, 26, 28}, .Plus, e.browser.adding) {a^ = {
+			op = .SourceMenu,
 		}}
 	if p == .Sounds && tool(c, {end - 80, r.y + 2, 26, 28}, .Folder, e.browser.library) {a^ = {
 			op = .OpenLibrary,
@@ -877,7 +886,7 @@ panel_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool, mod:
 		return
 	}
 	if !right && browser_scroll_press(c, e) {return}
-	if a.op != .BrowserAction && a.op != .OpenLibrary {browser_blur(e)}
+	if a.op != .BrowserAction && a.op != .OpenLibrary && a.op != .SourceMenu {browser_blur(e)}
 	if e.swap.active && !swap_action(a.op) {return}
 	if a.op == .DockTab || a.op == .Split {
 		if double &&

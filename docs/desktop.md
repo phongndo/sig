@@ -7,15 +7,29 @@ tracks and an eight-bar arrangement. Later runs reopen it. On macOS use
 creates or reopens a separate example under `~/Music/Sig/Afterglow.sigproj`.
 The project name opens the file menu. Choose a project **folder** to open.
 
+## Write from the first note
+
+Create a blank song with **Cmd/Ctrl+N**. Click a step, or press **2**
+and draw a note at the pitch you want. The first edit adds the missing
+sound, track, pattern and clip. Undo removes them together. Snap and
+Length work before you draw. You can also press **K** and play immediately.
+The temporary [electric keys](native-keys.md) become a project instrument
+only when you keep a take or add them explicitly.
+
+Use **+** in Sounds to add an instrument or WAV. Pick **MIDI only** for
+a silent score. Both new options are bindable in Settings → Shortcuts.
+A blank project shows these choices directly. A recording stays on its
+own track when you add a new instrument over it.
+
 ## Try a writing session
 
 1. Play with Space. Click the bass clip and open Piano roll. Play the keys
-   on its left, or choose a different sound in Samples. Click a pitch to
+   on its left, or choose a different sound in Sounds. Click a pitch to
    write a note. Drag it to another beat or pitch. Right click to erase.
 2. Click Repeat to append another instance. Edits affect both clips.
    Unlink the new clip, change a note and listen for the difference.
    Clone appends an independent copy directly.
-3. Choose Glass Keys in Samples, enable Keys with K, and play Z, C and B
+3. Choose Glass Keys in Sounds, enable Keys with K, and play Z, C and B
    together. Try the row beginning with Q one octave higher. Use −/+ by
    Keys to transpose the keyboard. Choose one, two or four bars, then
    Keep take. A separate track appears. Turn off Keys with K.
@@ -36,7 +50,7 @@ missing or invalid WAV blocks creation. See the [design evidence](decisions/002-
 | Shift Cmd/Ctrl N, S | [Start from a template or save one](templates.md) |
 | Shift Cmd/Ctrl O | [Create a project from a recording](reference.md) |
 | Shift Cmd/Ctrl I, E | Import MIDI using the selected sound, export notes to `renders/` including muted parts. The export reports any skipped audio clips. |
-| Drop .mid or .midi | Place new tracks at the drop time in Arrangement, or at the song start elsewhere. Keep project tempo and meter. |
+| Drop .mid or .midi | Place new tracks at the drop time in Arrangement, or at the song start elsewhere. On an untouched blank song, a file placed at tick zero sets tempo and meter. Other imports keep the song clock. |
 | Option or Alt while dropping MIDI on the timeline | Import muted clips on new tracks and open the piano roll. Press M to unmute the selected clip. |
 | Drop a WAV, MP3 or FLAC on the timeline | Add an [audio track](linear.md) at the drop position |
 | Option (Mac) or Alt (Windows/Linux) while dropping audio | Layer a new clip on the highlighted track, keeping its fader, sends and effects. Hold Shift as well to snap. |
@@ -223,18 +237,20 @@ notes. Clipboard values survive project changes for copying phrases.
 ### Playing and keeping takes
 
 Keys mode takes precedence over unmodified mapped shortcuts, including 2,
-3, L, R and brackets. Z starts at MIDI 60, Q at 72. Choose Hold keys in
-the sample inspector for key-up durations. Drag on the large waveform
+3, L, R and brackets. Z starts at MIDI 60, Q at 72. Keys default to held notes. Choose Hold keys in
+the WAV inspector for key-up durations. Drag on the large waveform
 to sustain a section of the source and enable Hold keys. Right click to
 clear the sample loop. One-shots always ignore it. Each new note starts in
 the first callback that sees it. Its captured time comes from the last
 published transport frame, or the monotonic clock since the first hit
 when stopped. Device and event latency are uncompensated.
 
-Only successful instrument triggers while Keys is enabled enter the local
-256-note memory. No microphone, other applications or general typing are
+The local 256-note memory accepts computer keys while Keys is enabled
+and input from the active MIDI device independently. No microphone, other applications or general typing are
 recorded. Keep take ends its window on the bar containing the last hit.
-You can keep playing or scroll away while the new track saves. On success,
+WAV and instrument notes use separate aligned tracks in a mixed take.
+One Undo removes the entire take. You can keep playing or scroll away
+while it saves. On success,
 only the submitted portion of the take buffer clears. New notes and
 their pending releases stay available for the next take. If saving
 fails, the take stays in memory, subject to the same 256-note limit.

@@ -121,7 +121,7 @@ keys_live_and_offline :: proc(t: ^testing.T) {
 		for s in full {peak = max(peak, abs(s.x), abs(s.y))}
 		testing.expect(
 			t,
-			peak > 0.20 && peak < 0.48 && full[0] == {} && abs(full[rate - 1].x) < 0.001,
+			peak > 0.05 && peak < 0.12 && full[0] == {} && abs(full[rate - 1].x) < 0.001,
 		)
 		for at in ([5]int{1, 73, rate / 3, gate - 1, rate - 71}) {
 			audio.seek(plan, &cursor, at)
@@ -137,7 +137,7 @@ keys_score_and_silent_midi :: proc(t: ^testing.T) {
 	arena: vm.Arena
 	defer vm.arena_destroy(&arena)
 	context.allocator = vm.arena_allocator(&arena)
-	p := keys_song(70)
+	p := keys_song(audio.MAX_VOICES + 6)
 	p.tempo_milli = 117543
 	p.clips[0].tick = 27
 	part := &p.patterns[0]
@@ -200,9 +200,9 @@ keys_score_and_silent_midi :: proc(t: ^testing.T) {
 	for &n in part.notes {n.sample = "k"; n.tick = 0; n.duration = part.length}
 	_, why = audio.compile(&p, "", 44100)
 	testing.expect(t, why != "")
-	part.notes = part.notes[:64]
+	part.notes = part.notes[:audio.MAX_VOICES]
 	plan, why = audio.compile(&p, "", 44100)
-	testing.expect(t, why == "" && plan.voices == 64)
+	testing.expect(t, why == "" && plan.voices == audio.MAX_VOICES)
 }
 
 @(private = "file")
@@ -245,7 +245,7 @@ keys_timbre :: proc(t: ^testing.T) {
 		if rate == 8000 {testing.expect_value(t, peak, 0)} else {
 			testing.expect(
 				t,
-				peak > 0.15 &&
+				peak > 0.0375 &&
 				keys_energy(out[:], 12543.85) >
 					10000 * keys_energy(out[:], 48000 - 2.001 * 12543.85),
 			)
@@ -326,13 +326,7 @@ keys_silent_capture :: proc(t: ^testing.T) {
 		context.allocator, context.temp_allocator = mem.panic_allocator(), mem.panic_allocator()
 		audio.controller_push(c, ON)
 		audio.controller_mix(c, buf[:], 868, true)
-		voice := audio.trigger(
-			keys,
-			69,
-			audio.CONTROLLER_GAIN * f32(88) / 127,
-			true,
-			f32(88) / 127,
-		)
+		voice := audio.trigger(keys, 69, f32(88) / 127, true, f32(88) / 127)
 		audio.play_voice(&voice, want[:])
 	}
 	testing.expect(t, buf == want && buf[250] != {})
@@ -505,4 +499,35 @@ keys_linked_midi :: proc(t: ^testing.T) {
 	p.patterns[0].notes[0].key = 128
 	_, why = audio.compile(&p, "", 48000)
 	testing.expect(t, why != "")
+}
+
+@(test)
+keys_polyphonic_headroom :: proc(t: ^testing.T) {
+	arena: vm.Arena
+	defer vm.arena_destroy(&arena)
+	context.allocator = vm.arena_allocator(&arena)
+	p := keys_song(8)
+	out := make([][2]f32, 48000)
+	for pitches in ([3][8]int{{36, 37, 38, 39, 40, 41, 42, 43}, {60, 60, 60, 60, 60, 60, 60, 60}, {43, 48, 52, 55, 62, 65, -1, -1}}) {
+		for &note, i in p.patterns[0].notes {
+			if pitches[i] < 0 {p.patterns[0].notes = p.patterns[0].notes[:i]; break}
+			note.key = pitches[i]
+		}
+		plan, why := audio.compile(&p, "", 48000)
+		if !testing.expect_value(t, why, "") {return}
+		cursor: audio.Cursor
+		audio.process(plan, &cursor, out, false)
+		peak: f32
+		energy: f64
+		for f in out {
+			peak = max(peak, abs(f.x), abs(f.y))
+			energy += f64(f.x) * f64(f.x)
+		}
+		rms := math.sqrt(energy / f64(len(out)))
+		if #config(
+			SIG_KEYS_BENCH,
+			false,
+		) {fmt.printf("keys-v1 pitches=%v peak=%.6f rms=%.6f\n", pitches, peak, rms)}
+		testing.expect(t, peak > 0.25 && peak < 0.94 && rms > 0.01)
+	}
 }

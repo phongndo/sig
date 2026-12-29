@@ -39,7 +39,10 @@ keys_bank :: proc(rate: int) -> ^Keys_Bank {
 			f := root * ratio / f64(rate)
 			if f >= 0.47 {continue}
 			p.step[i] = u32(f * 4294967296 + 0.5)
-			p.level[i] = f32(min(1.0, (0.47 - f) / 0.09))
+			// The absolute sum of all partials is <0.468 before trim.
+			// Eight simultaneous strikes stay below unity on a dry channel,
+			// including identical pitches. Stronger sums need mixer headroom.
+			p.level[i] = 0.25 * f32(min(1.0, (0.47 - f) / 0.09))
 		}
 	}
 	return bank

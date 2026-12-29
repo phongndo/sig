@@ -9,24 +9,7 @@ detail :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	fill(c, {SIDE, 0, c.w - SIDE, TABS}, c.theme.bg)
 	if e.view == .Mixer {mixer(c, e, l, a); return}
 	if g.pattern == nil || len(g.rows) == 0 {
-		if g.pattern == nil {
-			label(
-				c,
-				{SIDE + 28, y + 80, 480, 28},
-				"Select a clip or create a track to start editing.",
-				c.theme.dim,
-			)
-		} else {
-			label(
-				c,
-				{SIDE + 28, y + 80, 480, 28},
-				"Drop a PCM WAV into the window to add a sound.",
-				c.theme.dim,
-			)
-			if action_button(c, {SIDE + 28, y + 123, 138, 34}, .Plus, "Import WAV", true) {a^ = {
-					op = .Import,
-				}}
-		}
+		first_notes(c, e, l, a)
 		return
 	}
 	x := c.w - 208
@@ -89,6 +72,21 @@ detail :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	first, columns := page_tick(g), page_steps(g)
 	active := e.tick - g.clip.tick - first
 	step := active / STEP if active >= 0 && active < min(bar, g.pattern.length - first) else -1
+	step_labels(c, g, y, a, bar, beat, columns, first, step)
+	steps(c, e, l, a, step)
+	velocity(c, e, l, a)
+	if columns < bar / STEP {
+		pattern_edge(c, l, LEFT + (c.w - PAD - LEFT) * columns / (bar / STEP))
+	}
+}
+
+step_labels :: proc(
+	c: ^Canvas,
+	g: ^Grid,
+	y: int,
+	a: ^Action,
+	bar, beat, columns, first, step: int,
+) {
 	// Thin labels in powers of two on dense meters. The actual cells
 	// and scrub targets stay at sixteenth-note resolution.
 	stride := 1
@@ -105,16 +103,11 @@ detail :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 			if stride > 1 {title.w = min(c.w - PAD - b.x, 21)}
 			label(c, title, fmt.tprintf("%02d", col + 1), color, .Small, stride == 1)
 		}
-		if over(c, b) {a^ = {
+		if g.clip != nil && over(c, b) {a^ = {
 				op    = .Seek,
 				seek  = .Steps,
 				delta = g.clip.tick + first + col * STEP,
 			}}
-	}
-	steps(c, e, l, a, step)
-	velocity(c, e, l, a)
-	if columns < bar / STEP {
-		pattern_edge(c, l, LEFT + (c.w - PAD - LEFT) * columns / (bar / STEP))
 	}
 }
 

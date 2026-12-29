@@ -496,7 +496,11 @@ prepare_keyboard :: proc(
 ) {
 	if rate < MIN_RATE || rate > MAX_RATE {return nil, "invalid rate"}
 	if kind != "" {
-		if !model.valid_sound(kind) || !model.valid_id(id) {return nil, "invalid sound"}
+		// A live keyboard can audition the default instrument before there
+		// is a document entity. Compiling a project still requires every ID.
+		anonymous := kind == model.SOUND_KEYS && id == ""
+		if !anonymous &&
+		   (!model.valid_sound(kind) || !model.valid_id(id)) {return nil, "invalid sound"}
 		if loop_start != 0 || loop_end != 0 {return nil, "only WAVs can loop"}
 		keys := new(Keyboard)
 		keys.rate = rate

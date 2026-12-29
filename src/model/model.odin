@@ -42,8 +42,31 @@ Clip :: struct {
 SOUND_KEYS :: "keys-v1"
 SOUND_MIDI :: "midi"
 
+// An editor or device can retain this small discriminant past the lifetime
+// of its project snapshot. Only the versioned string is written to disk.
+Sound_Class :: enum u8 {
+	Wave,
+	Keys,
+	Midi,
+	Unknown,
+}
+
+sound_class :: proc(kind: string) -> Sound_Class {
+	switch kind {
+	case "":
+		return .Wave
+	case SOUND_KEYS:
+		return .Keys
+	case SOUND_MIDI:
+		return .Midi
+	case:
+		return .Unknown
+	}
+}
+
 valid_sound :: proc(kind: string) -> bool {
-	return kind == SOUND_KEYS || kind == SOUND_MIDI
+	c := sound_class(kind)
+	return c == .Keys || c == .Midi
 }
 
 Sample :: struct {

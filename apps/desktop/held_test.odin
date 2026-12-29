@@ -9,7 +9,7 @@ import "core:sync"
 import "core:testing"
 import s "vendor:sdl3"
 
-@(private = "file")
+@(private)
 block_peak :: proc(buf: [][2]f32) -> f32 {
 	peak: f32
 	for frame in buf {
@@ -18,7 +18,7 @@ block_peak :: proc(buf: [][2]f32) -> f32 {
 	return peak
 }
 
-@(private = "file")
+@(private)
 active_voice_count :: proc(player: ^Key_Player) -> int {
 	n := 0
 	for &v in player.voices {

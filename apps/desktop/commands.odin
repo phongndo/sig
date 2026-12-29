@@ -105,7 +105,6 @@ command_item :: proc(
 		item.action = {
 			op = .ImportMidi,
 		}
-		item.enabled = wav
 	case .FileExportMix:
 		item.action = {
 			op = .Export,
@@ -378,6 +377,14 @@ command_item :: proc(
 		loop := id == .MeasureLoop
 		item.action = measure_button(.Loop if loop else .Mix)
 		item.enabled = can_measure(e) && (!loop || area)
+	case .SoundsKeys:
+		item.action = {
+			op = .AddKeys,
+		}
+	case .SoundsMidi:
+		item.action = {
+			op = .AddMidi,
+		}
 	case .SoundsCompare:
 		item.action = {
 			op = .Swap,
@@ -387,7 +394,6 @@ command_item :: proc(
 		item.action = {
 			op = .Typing,
 		}
-		item.enabled = wav
 	case .KeysKeepTake:
 		item.action = {
 			op = .Keep,
@@ -452,7 +458,7 @@ command_item :: proc(
 	}
 	if record_busy(e) {
 		#partial switch item.action.op {
-		case .New, .Templates, .Reference, .Sketch, .Open, .Swap:
+		case .New, .Templates, .Reference, .Sketch, .Open, .Swap, .AddKeys, .AddMidi:
 			item.enabled = false
 		}
 	}

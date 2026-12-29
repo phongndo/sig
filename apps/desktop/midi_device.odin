@@ -117,10 +117,23 @@ midi_capture :: proc(e: ^Editor, ev: ^audio.Performance) {
 	code := MIDI_MASK | s.Keycode(ev.channel * 128 + ev.key)
 	if ev.velocity == 0 {
 		release_held_hit(&e.take, code, tick, tempo, ev.playing, ns)
-	} else if ev.size > 0 && ev.size <= len(ev.sample) {
+	} else if ev.size >= 0 && ev.size <= len(ev.sample) {
 		id := string(ev.sample[:ev.size])
-		if model.index(p.samples, id) >= 0 {
-			remember_held(&e.take, code, id, ev.key, tick, tempo, ev.playing, ns, ev.velocity)
+		// An unbound controller never emits attacks. A zero-length ID
+		// identifies the temporary Keys bank until the user keeps a take.
+		if id == "" && ev.source == .Keys || id != "" && model.index(p.samples, id) >= 0 {
+			remember_held(
+				&e.take,
+				code,
+				id,
+				ev.key,
+				tick,
+				tempo,
+				ev.playing,
+				ns,
+				ev.velocity,
+				ev.source,
+			)
 		}
 	}
 }
@@ -210,22 +223,18 @@ midi_tick :: proc(e: ^Editor) -> bool {
 	if e.current == nil || sync.atomic_load(&e.rt.monitor.current) != nil {return changed}
 	if d.bound && d.row == e.grid.row && d.revision == e.current.revision {return changed}
 	d.row, d.revision, d.bound = e.grid.row, e.current.revision, true
-	p := e.current.project
-	if d.row >= 0 && d.row < len(p.samples) {
-		sample := p.samples[d.row]
-		err := audio.bind_controller(
-			e.rt.controller,
-			e.root,
-			sample.id,
-			RATE,
-			sample.loop_start,
-			sample.loop_end,
-		)
-		if err == "" {return true}
-		if err == audio.CONTROLLER_BANK_BUSY {d.bound = false} else {notice(e, err, true)}
-	} else {
-		notice(e, "Import a sample to play from MIDI")
-	}
+	sample := keyboard_source(e)
+	err := audio.bind_controller(
+		e.rt.controller,
+		e.root,
+		sample.id,
+		RATE,
+		sample.loop_start,
+		sample.loop_end,
+		sample.kind,
+	)
+	if err == "" {return true}
+	if err == audio.CONTROLLER_BANK_BUSY {d.bound = false} else {notice(e, err, true)}
 	_ = audio.bind_controller(e.rt.controller, "", "", RATE, 0, 0)
 	return true
 }

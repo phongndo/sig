@@ -98,7 +98,7 @@ help :: proc(a: Action) -> string {
 	case .RollMenu:
 		return "Choose timing for the piano roll"
 	case .Preview, .Key:
-		return "Audition one shot   ·   Select this sample for editing"
+		return "Select a sound   ·   Preview its pitch"
 	case .Signature:
 		return(
 			"Time signature    ·    Enter beats / unit or use arrow keys    ·    Enter applies    ·    Esc closes" \
@@ -136,8 +136,18 @@ help :: proc(a: Action) -> string {
 		return "Open menu"
 	case .Commands:
 		return "Find an action or keyboard shortcut    ·    Cmd / Ctrl K"
+	case .SourceMenu:
+		return "Add a sound   ·   Choose an instrument, WAV or MIDI-only lane"
+	case .SeedStep, .SeedPitch:
+		return "Write the first note   ·   Create the sound and pattern in one undo step"
+	case .First:
+		return "Create a one-bar pattern on a new track"
+	case .AddKeys:
+		return "Electric keys   ·   Play with MIDI or press K for the typing keyboard"
+	case .AddMidi:
+		return "Silent lane for MIDI export, sound assignment or plug-in rendering"
 	case .ImportMidi:
-		return "Add tracks using the selected sound   ·   Keep project tempo"
+		return "Add MIDI tracks with the selected sound or start with electric keys"
 	case .ExportMidi:
 		return "Export notes to renders   ·   Include muted parts and skip audio clips"
 	case .Export:

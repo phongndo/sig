@@ -78,6 +78,12 @@ Mixer_Channel :: struct {
 }
 
 @(private)
+impulse_count :: proc(p: ^model.Project) -> (n: int) {
+	for sample in p.samples {if sample.kind == "" {n += 1}}
+	return
+}
+
+@(private)
 mix_channel :: proc(e: ^Editor) -> Mixer_Channel {
 	p := e.current.project
 	m := &e.mix
@@ -339,7 +345,8 @@ mix_action :: proc(e: ^Editor, a: Action) {
 	case .Insert:
 		if m.page == .Impulse {
 			if a.row >= 0 &&
-			   a.row < len(p.samples) {mix_add(e, &ch, "convolver", p.samples[a.row].id)}
+			   a.row < len(p.samples) &&
+			   p.samples[a.row].kind == "" {mix_add(e, &ch, "convolver", p.samples[a.row].id)}
 		} else {
 			switch a.row {
 			case 0:
@@ -348,7 +355,7 @@ mix_action :: proc(e: ^Editor, a: Action) {
 				rooms := [3]string{":studio", ":plate", ":hall"}
 				mix_add(e, &ch, "convolver", rooms[a.row - 1])
 			case 4:
-				mix_page(m, .Impulse)
+				if impulse_count(p) > 0 {mix_page(m, .Impulse)}
 			case 5:
 				mix_add(e, &ch, "limiter", "")
 			}

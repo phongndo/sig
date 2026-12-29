@@ -1,5 +1,6 @@
 package audio
 
+import "../model"
 import vm "core:mem/virtual"
 import "core:strings"
 import "core:sync"
@@ -14,6 +15,7 @@ CONTROLLER_GAIN :: f32(0.3162)
 // Audio-to-UI capture record for sounded live MIDI controller events.
 // velocity == 0 indicates release; key == -1 indicates global panic.
 Performance :: struct {
+	source:                                     model.Sound_Class,
 	sample:                                     [64]byte,
 	size, key, channel, velocity, frame, clock: int,
 	playing, dropped:                           bool,
@@ -24,7 +26,8 @@ Performance :: struct {
 Controller_Bank :: struct {
 	arena:                vm.Arena,
 	keys:                 ^Keyboard,
-	root, id, kind:       string,
+	root, id:             string,
+	source:               model.Sound_Class,
 	rate:                 int,
 	loop_start, loop_end: int,
 	sample:               [64]byte,
@@ -90,7 +93,8 @@ Controller :: struct {
 }
 
 // Load and publish a prepared Keyboard on the control thread, or clear the
-// binding when id == "". No-op without reloading when the binding is unchanged.
+// binding when id and kind are both empty. A temporary Keys bank has no
+// project ID and publishes zero-length IDs for retrospective capture.
 bind_controller :: proc(
 	p: ^Controller,
 	root, id: string,
@@ -98,17 +102,18 @@ bind_controller :: proc(
 	kind := "",
 ) -> string {
 	if p == nil {return "missing controller"}
-	if id == "" {
+	if id == "" && kind == "" {
 		if p.bound_bank == nil {return ""}
 		publish_controller_bank(p, &empty_controller_bank)
 		p.bound_bank = nil
 		return ""
 	}
+	source := model.sound_class(kind)
 	if b := p.bound_bank;
 	   b != nil &&
 	   b.id == id &&
 	   b.root == root &&
-	   b.kind == kind &&
+	   b.source == source &&
 	   b.rate == rate &&
 	   b.loop_start == loop_start &&
 	   b.loop_end == loop_end {
@@ -130,7 +135,7 @@ bind_controller :: proc(
 	slot.keys = nil
 	slot.root = ""
 	slot.id = ""
-	slot.kind = ""
+	slot.source = .Wave
 	slot.rate = 0
 	slot.loop_start = 0
 	slot.loop_end = 0
@@ -151,7 +156,7 @@ bind_controller :: proc(
 	slot.keys = keys
 	slot.root = strings.clone(root, alloc)
 	slot.id = strings.clone(id, alloc)
-	slot.kind = strings.clone(kind, alloc)
+	slot.source = source
 	slot.rate = rate
 	slot.loop_start = loop_start
 	slot.loop_end = loop_end
@@ -585,7 +590,9 @@ controller_note_on :: proc "contextless" (
 	slot := controller_alloc_voice(p, frame, clock, playing)
 	sync.atomic_add(&bank.borrows, 1)
 	p.next_order += 1
-	gain := CONTROLLER_GAIN * f32(vel) / 127.0
+	strength := f32(vel) / 127
+	gain := strength
+	if bank.source == .Wave {gain = CONTROLLER_GAIN * f32(vel) / 127.0}
 	slot^ = Controller_Voice {
 		active  = true,
 		held    = true,
@@ -593,7 +600,7 @@ controller_note_on :: proc "contextless" (
 		key     = key,
 		order   = p.next_order,
 		bank    = bank,
-		voice   = trigger(bank.keys, key, gain, true, f32(vel) / 127),
+		voice   = trigger(bank.keys, key, gain, true, strength),
 	}
 	p.active_voices += 1
 
@@ -601,6 +608,7 @@ controller_note_on :: proc "contextless" (
 		p,
 		Performance {
 			sample = bank.sample,
+			source = bank.source,
 			size = bank.sample_len,
 			key = key,
 			channel = ch,

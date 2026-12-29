@@ -399,7 +399,7 @@ mix_choices :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, a: ^Acti
 	output := m.page == .Output
 	asset := m.page == .Impulse
 	count := len(p.tracks) + (1 if output else 0)
-	if asset {count = len(p.samples)}
+	if asset {count = impulse_count(p)}
 	if add {count = 6}
 	h := min(35, max(24, b.h / max(1, min(6, count))))
 	m.list_area, m.list_step = b, h
@@ -480,11 +480,18 @@ mix_choice :: proc(e: ^Editor, ch: ^Mixer_Channel, i: int) -> (Action, string, b
 	if add {
 		title = add_titles[i]
 		if i > 0 &&
-		   i < 5 {enabled = convolvers < model.MAX_CONVOLVERS && (i != 4 || len(p.samples) > 0)}
+		   i < 5 {enabled = convolvers < model.MAX_CONVOLVERS && (i != 4 || impulse_count(p) > 0)}
 		if i == 5 {enabled = !limiter}
 	} else if asset {
-		if i < 0 || i >= len(p.samples) {return {}, "", false, false}
-		title = p.samples[i].name
+		// Visible ordinals skip virtual instruments. Actions always carry
+		// the original project row, including for keyboard navigation.
+		index := i
+		for sample, row in p.samples {
+			if sample.kind != "" {continue}
+			if index == 0 {return mix_button(.Insert, row), sample.name, true, false}
+			index -= 1
+		}
+		return {}, "", false, false
 	} else {
 		dst := i - (1 if output else 0)
 		if dst >= len(p.tracks) {return {}, "", false, false}

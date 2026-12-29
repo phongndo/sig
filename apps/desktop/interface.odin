@@ -37,7 +37,7 @@ Editor :: struct {
 	menu_index:                                  int,
 	palette:                                     Palette,
 	visible_keys:                                int,
-	hold:                                        bool,
+	hold, short_keys:                            bool,
 	channels:                                    [model.MAX_ITEMS][2]f32,
 	root, manifest:                              string,
 	owned_root:                                  bool,
@@ -117,6 +117,11 @@ Operation :: enum {
 	Toggle,
 	Velocity,
 	First,
+	SourceMenu,
+	AddKeys,
+	AddMidi,
+	SeedStep,
+	SeedPitch,
 	Stop,
 	Back,
 	Loop,
@@ -311,7 +316,9 @@ clear_waves :: proc(e: ^Editor) {
 }
 envelope :: proc(e: ^Editor, i: int) -> ^audio.Waveform {
 	if e.root == "" {return nil}
-	id := e.current.project.samples[i].id
+	sample := e.current.project.samples[i]
+	if sample.kind != "" {return nil}
+	id := sample.id
 	w := e.waves[i]
 	if w == nil {w = new(Cached_Wave); e.waves[i] = w}
 	generation := audio.sample_generation(e.current.plan, id)
@@ -353,19 +360,29 @@ sample_name :: proc(s: string) -> string {return strings.trim_suffix(
 sample_inspector :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 	p := e.current.project
 	if len(p.samples) == 0 {
-		label(c, {12, 0, c.w - 24, c.h}, "Import a sample to edit", c.theme.dim)
+		label(c, {8, 0, c.w - 44, 28}, "Electric keys", c.theme.fg, .Bold)
+		if tool(c, {c.w - 34, 0, 28, 28}, .Play) {a^ = {
+				op    = .Key,
+				delta = 60,
+			}}
+		instrument_inspector(c, e, a, model.SOUND_KEYS)
 		return
 	}
 	if e.swap.active {compare_controls(c, e, a); return}
 	i := clamp(e.grid.row, 0, len(p.samples) - 1)
 	w, h := c.w, c.h
 	head := Box{8, 0, w - 48, 28}
-	label(c, head, sample_name(p.samples[i].name), c.theme.fg, .Bold)
-	if tool(c, {w - 34, 0, 28, 28}, .Play) {a^ = {
+	fitted_label(c, head, sample_name(p.samples[i].name), c.theme.fg, .Bold)
+	kind := p.samples[i].kind
+	if kind != model.SOUND_MIDI && tool(c, {w - 34, 0, 28, 28}, .Play) {a^ = {
 			op    = .Preview,
 			row   = i,
 			delta = 60,
 		}}
+	if kind != "" {
+		instrument_inspector(c, e, a, kind)
+		return
+	}
 	data := envelope(e, i)
 	wavebox := Box{8, 29, w - 16, max(4, h - 93)}
 	fill(c, wavebox, c.theme.bg)
@@ -404,19 +421,7 @@ sample_inspector :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		c.theme.fg,
 	)
 	label(c, {w - 23, h - 62, 14, 25}, "s", c.theme.dim, .Small)
-	hit := Box{9, h - 34, 84, 26}
-	fill(c, hit, c.theme.armed if e.hold else (c.theme.hover if over(c, hit) else c.theme.rule))
-	label(
-		c,
-		hit,
-		"Hold keys" if e.hold else "One-shot",
-		c.theme.accent if e.hold else c.theme.fg,
-		.Caption,
-		true,
-	)
-	if over(c, hit) {a^ = {
-			op = .Hold,
-		}}
+	hold_switch(c, e, a)
 	if p.samples[i].loop_end > 0 {
 		clear := Box{w - 88, h - 34, 80, 26}
 		if over(c, clear) {fill(c, clear, c.theme.hover); a^ = {

@@ -6,6 +6,8 @@ import "core:strings"
 import "core:sync"
 import s "vendor:sdl3"
 
+TYPING_VELOCITY :: 100
+
 // Only notes actually sent to the instrument enter this in-memory buffer.
 // A key pressed in the name editor, or outside Keys mode, is never recorded.
 Take :: struct {
@@ -17,6 +19,7 @@ Take :: struct {
 	held:                     [MAX_HELD_KEYS]Held_Hit,
 }
 Hit :: struct {
+	source:                              model.Sound_Class,
 	sample:                              [64]byte,
 	size, key, tick, duration, velocity: int,
 	seq, started_ns:                     u64,
@@ -45,7 +48,8 @@ remember_hit :: proc(
 	playing: bool,
 	now: u64,
 	gated := false,
-	velocity := 100,
+	velocity := TYPING_VELOCITY,
+	source: model.Sound_Class = .Wave,
 ) -> (
 	index: int,
 	seq: u64,
@@ -78,6 +82,7 @@ remember_hit :: proc(
 	seq = t.next_seq
 	h := &t.notes[index]
 	h^ = {}
+	h.source = source
 	h.size = copy(h.sample[:], sample)
 	h.key, h.tick = key, at
 	h.seq, h.started_ns = seq, now
@@ -89,8 +94,15 @@ remember_hit :: proc(
 	return index, seq
 }
 
-remember :: proc(t: ^Take, sample: string, key, tick, tempo: int, playing: bool, now: u64) {
-	remember_hit(t, sample, key, tick, tempo, playing, now, false)
+remember :: proc(
+	t: ^Take,
+	sample: string,
+	key, tick, tempo: int,
+	playing: bool,
+	now: u64,
+	source: model.Sound_Class = .Wave,
+) {
+	remember_hit(t, sample, key, tick, tempo, playing, now, source = source)
 }
 
 @(private)
@@ -138,10 +150,11 @@ remember_held :: proc(
 	key, tick, tempo: int,
 	playing: bool,
 	now: u64,
-	velocity := 100,
+	velocity := TYPING_VELOCITY,
+	source: model.Sound_Class = .Wave,
 ) {
 	release_held_hit(t, code, tick, tempo, playing, now)
-	index, seq := remember_hit(t, sample, key, tick, tempo, playing, now, true, velocity)
+	index, seq := remember_hit(t, sample, key, tick, tempo, playing, now, true, velocity, source)
 	free_idx := -1
 	oldest_idx := 0
 	for &entry, i in t.held {
@@ -186,25 +199,42 @@ release_all_held_hits :: proc(t: ^Take, tick, tempo: int, playing: bool, now: u6
 	}
 }
 
+// The default keyboard can sound and capture a take before the first
+// edit. An empty ID is confined to the runtime binding and the take ring.
+keyboard_source :: proc(e: ^Editor) -> model.Sample {
+	if len(e.current.project.samples) ==
+	   0 {return {name = "Electric keys", kind = model.SOUND_KEYS}}
+	return e.current.project.samples[e.grid.row]
+}
+
+hold_notes :: proc(e: ^Editor) -> bool {
+	return e.hold if keyboard_source(e).kind == "" else !e.short_keys
+}
+
 play_pitch :: proc(e: ^Editor, key: int) {
-	if len(e.grid.rows) == 0 {notice(e, "Import a WAV to play keys", true); return}
 	if !e.device {notice(e, "No audio output available", true); return}
 	p := e.current.project
-	sample := p.samples[e.grid.row]
+	sample := keyboard_source(e)
 	now := s.GetTicksNS()
 	frame := sync.atomic_load(&e.rt.frame)
 	tick := int(i128(frame) * i128(p.tempo_milli) * model.PPQ / (RATE * 60000))
 	playing := transport_running(&e.rt)
-	if err := play_key(&e.rt.keys, e.root, sample.id, key, sample.loop_start, sample.loop_end);
-	   err != "" {notice(e, err, true); return}
-	if e.typing {remember(&e.take, sample.id, key, tick, p.tempo_milli, playing, now)}
+	if err := play_key(
+		&e.rt.keys,
+		e.root,
+		sample.id,
+		key,
+		sample.loop_start,
+		sample.loop_end,
+		sample.kind,
+	); err != "" {notice(e, err, true); return}
+	if e.typing {remember(&e.take, sample.id, key, tick, p.tempo_milli, playing, now, model.sound_class(sample.kind))}
 }
 
 play_typing :: proc(e: ^Editor, code: s.Keycode, key: int) {
-	if len(e.grid.rows) == 0 {notice(e, "Import a WAV to play keys", true); return}
 	if !e.device {notice(e, "No audio output available", true); return}
 	p := e.current.project
-	sample := p.samples[e.grid.row]
+	sample := keyboard_source(e)
 	now := s.GetTicksNS()
 	frame := sync.atomic_load(&e.rt.frame)
 	tick := int(i128(frame) * i128(p.tempo_milli) * model.PPQ / (RATE * 60000))
@@ -212,7 +242,7 @@ play_typing :: proc(e: ^Editor, code: s.Keycode, key: int) {
 	// Close any stale binding if a previous key-up for this key was dropped.
 	release_key_voice(&e.rt.keys, code)
 	release_held_hit(&e.take, code, tick, p.tempo_milli, playing, now)
-	gated := e.hold
+	gated := hold_notes(e)
 	handle, err := trigger_key(
 		&e.rt.keys,
 		e.root,
@@ -221,14 +251,34 @@ play_typing :: proc(e: ^Editor, code: s.Keycode, key: int) {
 		sample.loop_start,
 		sample.loop_end,
 		gated,
+		sample.kind,
 	)
 	if err != "" {notice(e, err, true); return}
 	if gated {hold_key_voice(&e.rt.keys, code, handle)}
 	if e.typing {
 		if gated {
-			remember_held(&e.take, code, sample.id, key, tick, p.tempo_milli, playing, now)
+			remember_held(
+				&e.take,
+				code,
+				sample.id,
+				key,
+				tick,
+				p.tempo_milli,
+				playing,
+				now,
+				source = model.sound_class(sample.kind),
+			)
 		} else {
-			remember(&e.take, sample.id, key, tick, p.tempo_milli, playing, now)
+			remember(
+				&e.take,
+				sample.id,
+				key,
+				tick,
+				p.tempo_milli,
+				playing,
+				now,
+				model.sound_class(sample.kind),
+			)
 		}
 	}
 }
@@ -278,29 +328,44 @@ take_batch :: proc(t: ^Take, p: ^model.Project, revision, bars: int) -> (string,
 		extent = min(max_extent, max(extent, needed))
 	}
 	pattern_length := extent * bar
-	lane := fresh_id(p.tracks, "take", revision)
-	pat := fresh_id(p.patterns, "take", revision)
-	clip := fresh_id(p.clips, "take", revision)
-	title := fmt.tprintf("Take %d", revision + 1)
+	// Keys and WAVs have different live trims. Split only a mixed take
+	// into two aligned clips so velocity and playback level both survive.
+	patterns: [2]string
 	b := strings.builder_make(context.temp_allocator)
-	strings.write_string(&b, fmt.tprint(encode(struct {
-				op, id, name: string,
-			}{"track.create", lane, title}), encode(struct {
-				op, track:    string,
-				gain_db, pan: f64,
-			}{"mixer.set", lane, -10, 0}), encode(struct {
-				op, id, name: string,
-				bars:         int,
-			}{"pattern.create", pat, title, extent}), encode(struct {
-				op, id, pattern, track: string,
-				tick:                   int,
-			}{"clip.insert", clip, pat, lane, start}), sep = ","))
 	kept := 0
+	keys := ""
 	for i in 0 ..< t.count {
 		h := &t.notes[(t.head - t.count + len(t.notes) + i) % len(t.notes)]
 		if h.tick < start {continue}
+		group := int(h.source != .Wave)
+		if patterns[group] == "" {
+			if kept > 0 {strings.write_byte(&b, ',')}
+			patterns[group] = take_lane(&b, p, revision, start, extent, group == 1)
+		}
+		pat := patterns[group]
 		id := string(h.sample[:h.size])
-		if model.index(p.samples, id) < 0 {return "", 0, "A sound from this take is missing"}
+		if id == "" && h.source == .Keys {
+			if keys == "" {
+				for sample in p.samples {
+					if sample.kind == model.SOUND_KEYS {keys = sample.id; break}
+				}
+				if keys == "" {
+					keys = fresh_id(p.samples, "keys", revision)
+					strings.write_byte(&b, ',')
+					strings.write_string(
+						&b,
+						sound_command(keys, "Electric keys", model.SOUND_KEYS),
+					)
+				}
+			}
+			id = keys
+		} else {
+			row := model.index(p.samples, id)
+			if row < 0 {return "", 0, "A sound from this take is missing"}
+			if model.sound_class(p.samples[row].kind) != h.source {
+				return "", 0, "A sound from this take has changed"
+			}
+		}
 		rel_tick := h.tick - start
 		// IDs are validated by the document. Match the live velocity and trim.
 		strings.write_byte(&b, ',')
@@ -329,6 +394,33 @@ take_batch :: proc(t: ^Take, p: ^model.Project, revision, bars: int) -> (string,
 		kept += 1
 	}
 	return strings.to_string(b), kept, ""
+}
+
+@(private)
+take_lane :: proc(
+	b: ^strings.Builder,
+	p: ^model.Project,
+	revision, start, bars: int,
+	instrument: bool,
+) -> string {
+	prefix := "keys-take" if instrument else "take"
+	lane := fresh_id(p.tracks, prefix, revision)
+	pat := fresh_id(p.patterns, prefix, revision)
+	clip := fresh_id(p.clips, prefix, revision)
+	title := fmt.tprintf("Keys %d" if instrument else "Take %d", revision + 1)
+	strings.write_string(b, fmt.tprint(encode(struct {
+				op, id, name: string,
+			}{"track.create", lane, title}), encode(struct {
+				op, track:    string,
+				gain_db, pan: f64,
+			}{"mixer.set", lane, 0 if instrument else -10, 0}), encode(struct {
+				op, id, name: string,
+				bars:         int,
+			}{"pattern.create", pat, title, bars}), encode(struct {
+				op, id, pattern, track: string,
+				tick:                   int,
+			}{"clip.insert", clip, pat, lane, start}), sep = ","))
+	return pat
 }
 
 keep_take :: proc(e: ^Editor) {
@@ -392,7 +484,7 @@ take_done :: proc(e: ^Editor, count: int) {
 	reveal_track(e, len(e.current.project.tracks) - 1)
 	timeline_to(e, e.grid.clip.tick / bar_ticks(e) * bar_ticks(e))
 	e.view = .Roll
-	notice(e, fmt.tprintf("Kept %d notes in a separate track   ·   Undo to remove", count))
+	notice(e, fmt.tprintf("Kept %d notes   ·   Undo to remove", count))
 }
 
 typing_controls :: proc(c: ^Canvas, e: ^Editor, a: ^Action, y: int) {

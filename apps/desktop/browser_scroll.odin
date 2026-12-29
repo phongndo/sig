@@ -204,7 +204,7 @@ rows_end :: proc(c: ^Canvas, r: List_Rows, d: Rows_Paint) {
 
 browser_rows :: proc(e: ^Editor, bounds: Box) -> List_Rows {
 	b := &e.browser
-	if bounds.w < 90 || bounds.h < 34 {return {}}
+	if bounds.w < 90 || bounds.h < 34 || b.adding {return {}}
 	view := Box{bounds.x, bounds.y + 1, bounds.w, bounds.h - 34}
 	if b.library && !e.swap.active {
 		view.y += 32

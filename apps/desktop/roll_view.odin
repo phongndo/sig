@@ -52,8 +52,11 @@ roll_index :: proc(e: ^Editor, kind: Roll_Menu) -> int {
 roll_toolbar :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	y := l.split + 48
 	fill(c, {SIDE, y, c.w - SIDE, 34}, c.theme.strip)
+	seeding := e.grid.pattern == nil || len(e.grid.rows) == 0
 	for k, i in ([3]Roll_Menu{.Grid, .Length, .Span}) {
+		if seeding && k == .Span {break}
 		b := roll_control(k, y)
+		if b.x + b.w > c.w - PAD {break}
 		hot := over(c, b)
 		fill(c, b, c.theme.hover if hot else c.theme.focus)
 		prefix := [3]string{"Snap   ", "Length   ", ""}
@@ -70,6 +73,18 @@ roll_toolbar :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 				op    = .RollMenu,
 				delta = int(k),
 			}}
+	}
+	if seeding {
+		if c.w > SIDE + 440 {
+			fitted_label(
+				c,
+				{SIDE + 314, y, c.w - SIDE - 326, 34},
+				"Draw the first note",
+				c.theme.dim,
+				.Caption,
+			)
+		}
+		return
 	}
 	b := Box{SIDE + 407, y + 4, 86, 26}
 	if over(c, b) {fill(c, b, c.theme.hover); a^ = {
@@ -237,14 +252,15 @@ roll_grid :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	// Draw fixed lines past the bottom and let that viewport clip them.
 	overscan := 2 if rows.points != 0 || rows.pixels != 0 else 0
 	line_h := area.h + overscan
-	sample := e.current.project.samples[g.row]
+	empty := g.pattern == nil || len(g.rows) == 0
 	color := sample_color(c, g.row)
 	view := roll_window(e)
 	grid := roll_snap(e)
 	beat := beat_ticks(e)
 	first, last := visible_ticks(view)
 	over_grid := over(c, area)
-	stop := min(last, g.pattern.length)
+	stop := min(last, grid.bar)
+	if g.pattern != nil {stop = min(last, g.pattern.length)}
 	for slot := snap_slot(grid, int(view.first));; slot += 1 {
 		tick := snap_onset(grid, slot)
 		if tick >= stop {break}
@@ -253,7 +269,7 @@ roll_grid :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		if x >= LEFT &&
 		   tick % beat != 0 &&
 		   right - x >= 3 {fill(c, {x, area.y, 1, line_h}, c.theme.bg)}
-		if over_grid && c.mx >= x && c.mx < right && tick < g.pattern.length {
+		if over_grid && c.mx >= x && c.mx < right {
 			key := 127 - row_at(rows, c.my)
 			a^ = {
 				op    = .Pitch,
@@ -261,6 +277,12 @@ roll_grid :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 				col   = slot - g.page * grid.count,
 				delta = -1,
 			}
+			if empty {a^ = {
+					op    = .SeedPitch,
+					row   = g.row,
+					col   = tick,
+					delta = key,
+				}}
 			left := max(LEFT, x + 1)
 			fill(
 				c,
@@ -274,6 +296,8 @@ roll_grid :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		col := c.theme.soft if tick % grid.bar == 0 else c.theme.hover
 		fill(c, {roll_x(c, e, tick), area.y, 1, line_h}, col)
 	}
+	if empty {return}
+	sample := e.current.project.samples[g.row]
 	if !e.hide_guides {guides(c, e, l, rows)}
 	d := e.drag.roll
 	for n, i in g.pattern.notes {
@@ -312,7 +336,9 @@ roll_ruler :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	view := roll_window(e)
 	first, last := visible_ticks(view)
 	y := l.pad_top - 30
-	last = min(last, e.grid.pattern.length)
+	limit := bar_ticks(e)
+	if e.grid.pattern != nil {limit = e.grid.pattern.length}
+	last = min(last, limit)
 	right := min(c.w - PAD, roll_x(c, e, last))
 	bar, beat := bar_ticks(e), beat_ticks(e)
 	for at := ((first + beat - 1) / beat) * beat; at < last; at += beat {
@@ -330,7 +356,7 @@ roll_ruler :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 			label(c, r, text, c.theme.fg if index == 0 else c.theme.dim, .Small)
 		}
 	}
-	if inside({LEFT, y, right - LEFT, 30}, c.mx, c.my) {
+	if e.grid.clip != nil && inside({LEFT, y, right - LEFT, 30}, c.mx, c.my) {
 		tick := roll_tick(c, e, c.mx)
 
 		a^ = {

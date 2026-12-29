@@ -501,6 +501,22 @@ and eliminated reverse movement in all six cases. These are headless
 checks of input handling and layout. The Metal trials below measure a
 different part of the path.
 
+### Physical pixel alignment
+
+On the same Apple M4 Max, 60 successive one-physical-pixel offsets at
+2× previously produced 30 holds and 30 two-pixel jumps in both the piano
+roll and arrangement. The row renderer now applies the residual offset in
+the clipped viewport. Both paths moved one pixel on all 60 steps. The
+palette regression also checks that changing the first visible row leaves
+text in the same horizontal column at 125% and 175% scaling.
+
+After this change a hidden 2× Metal editor on a 120 Hz display with
+continuous redraw and paced input submitted 120.02 fps for 240 synthetic
+packets at 120 Hz (zero repeats or bundled packets). At 119 and 121 Hz it
+measured one repeat and two bundled packets respectively. These are short
+synthetic trials. Real trackpad momentum, compositor latency and visible
+frame delivery still require a hands-on check.
+
 ### Metal scroll timing, 29 December 2026
 
 On macOS with an attached display, run `just bench-metal`. It creates a

@@ -13,6 +13,13 @@ audio data.
 
 ## Playing and arranging
 
+Press **K** on a blank project and play the Z and Q rows. Enable a MIDI
+device from the Keys header to play a controller. Keep take commits a new
+part. Use **+** in Sounds to add keys or a silent MIDI lane directly.
+Choose another row to change the sound for new notes. The inspector shows
+held pitches from the local take buffer, including sustained MIDI notes.
+Changing the computer keyboard octave leaves already held pitches alone.
+
 - A held key rings until release. The live controller honors sustain and
   fades over 5 ms after release. A tapped audition plays for one second.
   Live notes use the same dry, post-master monitor path as the sampler.
@@ -35,6 +42,13 @@ take about 16 KiB per plan or prepared keyboard using Keys. Phase and
 envelope use the absolute note offset, so seeking and splitting a block
 need no oscillator warm-up.
 
+The output trim is 0.25 per voice. At 48 kHz and velocity 127 with a
+unity fader, eight simultaneous low keys (MIDI 36–43) peaked at 0.656
+and eight stacked C4s at 0.751 in the one-second reference check.
+This leaves headroom for those voicings. More voices, track gain and
+processors can still overload a mix. The dry keyboard uses the same
+velocity response live and on a kept take. Compare before the mixer.
+
 Run the optimized audio tests in the pinned shell with the optional
 benchmark enabled.
 
@@ -49,11 +63,11 @@ per 64-frame block. Each run warmed up for 128 blocks and measured 4,096
 with both Odin allocators set to panic during processing.
 
 | Rate | Median | p95 | p99 | Max |
-|---|---:|---:|---:|---:|
-| 48 kHz | 25.3 | 30.2 | 31.7 | 46.0 |
-| 192 kHz | 25.5 | 30.8 | 31.8 | 55.8 |
+| --- | ---: | ---: | ---: | ---: |
+| 48 kHz | 24.8 | 25.3 | 29.5 | 40.1 |
+| 192 kHz | 24.8 | 25.2 | 29.6 | 41.7 |
 
 A separate compile of 2,048 linked clips sharing one Keys note and 32,767
-MIDI-only notes took 0.43 ms. These synthetic checks exclude device I/O,
+MIDI-only notes took 0.39 ms. These synthetic checks exclude device I/O,
 editor work, effects and plug-ins. They do not establish device latency or
 dropout rates.

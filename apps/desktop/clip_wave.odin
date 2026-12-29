@@ -72,7 +72,7 @@ sync_clip_waves :: proc(e: ^Editor) {
 		n := pat.notes[0]
 		if n.duration != 0 || n.key != 60 || n.tick != 0 {continue}
 		if j := model.index(p.samples, n.sample);
-		   j >= 0 {needed[j] = true; pattern_sample[i] = j + 1}
+		   j >= 0 && p.samples[j].kind == "" {needed[j] = true; pattern_sample[i] = j + 1}
 	}
 	sources: [model.MAX_ITEMS]audio.Sample
 	remaining := audio.MAX_PROJECT_WAVE / size_of([2]f32)

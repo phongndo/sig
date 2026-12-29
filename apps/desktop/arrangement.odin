@@ -324,17 +324,7 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		}
 	}
 	restore_rows(c, saved)
-	if len(p.tracks) == 0 {
-		if action_button(
-			c,
-			{LEFT + 30, LANES + 24, 183, 36},
-			.Plus,
-			"Create first pattern",
-			true,
-		) {a^ = {
-				op = .First,
-			}}
-	}
+	if len(p.tracks) == 0 {first_arrangement(c, l, a)}
 	if last > first {
 		fill(c, {first, LANES - 28, last - first, 2}, c.theme.accent)
 		for edge in ([2]int{first, last - 1}) {

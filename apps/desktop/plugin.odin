@@ -51,6 +51,7 @@ Plugin_Browser :: struct {
 	key, duration:              int,
 	source:                     [64]byte,
 	source_len:                 int,
+	virtual_source:             bool,
 	clip:                       [64]byte,
 	clip_len, revision:         int,
 	track:                      Mixer_Id,
@@ -171,7 +172,9 @@ plugin_open :: proc(e: ^Editor) {
 		if e.grid.clip != nil {b.clip_len = copy(b.clip[:], e.grid.clip.id)}
 	}
 	if e.current != nil && e.grid.row >= 0 && e.grid.row < len(e.current.project.samples) {
-		b.source_len = copy(b.source[:], e.current.project.samples[e.grid.row].id)
+		sound := e.current.project.samples[e.grid.row]
+		b.source_len = copy(b.source[:], sound.id)
+		b.virtual_source = sound.kind != ""
 	}
 	if e.window != nil {_ = s.StartTextInput(e.window)}
 	plugin_scan(e)
@@ -238,7 +241,7 @@ plugin_input_available :: proc(b: ^Plugin_Browser, input: Plugin_Input) -> bool 
 	r := &b.page.reply
 	switch input {
 	case .Sample:
-		return r.has_audio_input && b.source_len > 0
+		return r.has_audio_input && b.source_len > 0 && !b.virtual_source
 	case .Note:
 		return r.has_note_input
 	case .Lane:

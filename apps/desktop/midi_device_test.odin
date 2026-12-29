@@ -377,3 +377,41 @@ midi_expression_route :: proc(t: ^testing.T) {
 	testing.expect_value(t, p.midi.write, 3)
 	testing.expect_value(t, e.rt.controller.event_write, 3)
 }
+
+@(test)
+midi_blank_to_take :: proc(t: ^testing.T) {
+	driver := new(midiin.Driver)
+	defer free(driver)
+	driver^ = test_midi_driver()
+	if !testing.expect(t, midiin.set_test_driver(driver)) {return}
+	defer testing.expect(t, midiin.set_test_driver(nil))
+	dir, err := os.mkdir_temp("", "sig-midi-blank-*", context.allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer delete(dir)
+	defer os.remove_all(dir)
+	e: Editor
+	if !init_composer(t, &e, dir) {return}
+	defer close_editor(&e)
+	midi_init(&e)
+	dispatch(&e, {op = .MidiDevice})
+	if !testing.expect(t, midi_key(&e, {key = s.K_RETURN}) && e.midi.input.active) {return}
+	buf: [480][2]f32
+	if !post_midi(t, &e, 0x93, 60, 97) {return}
+	process(&e.rt, buf[:])
+	midi_tick(&e)
+	if !testing.expect(t, block_peak(buf[:]) > 0.01 && e.take.count == 1) {return}
+	testing.expect(t, e.take.notes[0].velocity == 97 && e.take.notes[0].size == 0)
+	testing.expect(t, e.current.revision == 0 && len(e.current.project.samples) == 0)
+	if !post_midi(t, &e, 0x83, 60, 0) {return}
+	process(&e.rt, buf[:])
+	midi_tick(&e)
+	testing.expect(t, e.take.notes[0].duration > 0)
+	dispatch(&e, {op = .Keep})
+	if !testing.expect(t, !e.error && e.current.revision == 1 && active_roll(&e)) {return}
+	testing.expect(t, e.take.count == 0 && len(e.grid.rows) == 1 && len(e.grid.pattern.notes) == 1)
+	if !testing.expect(t, len(e.grid.pattern.notes) == 1) {return}
+	n := e.grid.pattern.notes[0]
+	testing.expect(t, n.velocity == 97 && n.sample == "keys-1" && n.duration > 0)
+	dispatch(&e, {op = .Undo})
+	testing.expect(t, !e.error && len(e.current.project.samples) == 0 && e.current.revision == 2)
+}

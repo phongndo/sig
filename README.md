@@ -36,6 +36,10 @@ adds your last phrase as a separate track. Edits save immediately.
 **Export** writes a new stereo WAV under the project's `renders/` directory.
 Search commands with **Cmd/Ctrl+K**.
 
+- **Play from a blank project** with **Cmd/Ctrl+N**, then **K** or a MIDI
+  keyboard. [Electric keys](docs/native-keys.md) are built in. Draw a note
+  or click a step to create the first part, or drop in a MIDI file to
+  inherit its starting tempo and meter.
 - **Record** with **Cmd/Ctrl+R**. Right-click the record icon to [choose
   an input](docs/inputs.md). Select the meter next to BPM and set a one-
   or two-bar count-in under Recording. **Cmd/Ctrl+Shift+C** toggles the

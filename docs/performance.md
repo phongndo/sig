@@ -517,3 +517,26 @@ Metal frames. Observed CoreAudio quantum sizes matched the requests at
 No body ran longer than its nominal period. No interval reached two
 periods. A physical input-to-output loopback and a sustained session on a
 loaded system are still needed to measure overdub alignment and dropouts.
+
+## Track effect auditions
+
+Run `python3 tests/pluginhost_real.py build/sig --listen` on Apple silicon
+after building the CLI. This explicitly runs third-party code as described
+in [the plug-in check](plugins.md#optional-third-party-check-on-apple-silicon).
+These two runs used an M4 Max, 64 GiB, macOS 27.2.1, Odin dev-2026-12,
+`-o:speed` and Nebula De-Esser 3.4.0 VST3 on the hats in the built-in
+hyperhouse project. Times cover the single thread preparing each 128-frame
+stereo block at 48 kHz, including native routing and the effect. They
+exclude startup, reference comparison, IPC and the output device.
+
+| Run | Calls | Median µs | p95 µs | p99 µs | Maximum µs | Over 2.667 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Wet 1 | 16,567 | 106.58 | 187.42 | 196.75 | 257.58 | 0 |
+| Wet 2 | 16,567 | 108.46 | 192.96 | 212.88 | 26,996.88 | 11 |
+
+Both passes and their time-aligned bypasses matched all 2,119,719 frames
+of their respective offline references within 0.5 PCM16 steps after
+clamping. A separate 500-frame impulse project checks the case where the
+reported latency of 512 frames exceeds the signal length. The long stall
+is wall time. This test cannot tell whether the worker was descheduled
+or whether buffered playback would have run dry.

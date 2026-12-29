@@ -8,7 +8,8 @@ plays on machines without the plug-in.
 permissions. Browsing, filtering, highlighting a file and opening a project
 never start that code. Opening a class, loading state, previewing, rendering
 and saving with monitoring off each start a fresh instance in the CLI
-process. **Play live** keeps one separate instance running until disarmed.
+process. **Play live** keeps one separate instrument running until disarmed.
+**Listen** runs a separate effect for one pass through the mix.
 **Open editor** starts a dedicated window process only when you click it.
 A separate process can contain a crash
 but gives the plug-in no security restrictions. The local CLI can hang or
@@ -29,6 +30,11 @@ crash if a plug-in misbehaves. These commands are unavailable through MCP.
    Preview requires an output device. In Sample or Note mode, **Add sample**
    renders again and imports a separate, selected sound. Undo removes it.
 5. Choose [Track](track-print.md) to process a mixer strip or return bus.
+   Choose **In mix**, pause the transport and press **Cmd/Ctrl+L** to listen
+   from the start while adjusting parameters. **Cmd/Ctrl+B** crossfades
+   between the aligned dry and processed signals in 5 ms. **Esc** stops
+   the pass. Saving a preset retains the settings for reuse. The project
+   does not run the effect automatically when you reopen it.
    **Print WAV** exports the full result to the project's renders folder.
    In Track mode, Print WAV and Add sample reuse an unchanged preview,
    including sounds with random variation. The dry mix stays intact.
@@ -79,8 +85,8 @@ overlapping notes on the same channel and pitch. Changes are block-timed.
 The displayed plug-in delay excludes device and queue latency. An underrun
 ramps down the last sample, and a nonresponsive process is stopped.
 The editor does not execute plug-in code in its callback.
-System-exclusive messages, aftertouch, MIDI learn, live third-party effects
-and restoring live instances with the project remain future work.
+System-exclusive messages, aftertouch, MIDI learn, persistent third-party
+inserts and restoring live instances with the project remain future work.
 
 If the instrument stops, check the message below its controls. A restart
 request or a change to the plug-in's configuration or parameter definitions
@@ -500,3 +506,10 @@ including a 511-frame input. A second check compares four impulses in a
 500-frame WAV and a post-fader track, both with and without a project
 preset. Nebula’s Filter Solo mode can bypass the delay while still
 reporting it.
+
+For the live effect comparison, run
+`python3 tests/pluginhost_real.py build/sig --listen`. This adds the
+built-in hyperhouse project and checks every sample of the 128-frame
+Listen path against an offline mix and a bypass reference. It times
+processing without the worker queue or hardware. See
+[measurements](performance.md#track-effect-auditions).

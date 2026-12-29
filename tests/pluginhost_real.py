@@ -53,7 +53,7 @@ def impulses(path, frames, positions):
         )
 
 
-def exercise(sig, work, module, param, value, original, effect=False):
+def exercise(sig, work, module, param, value, original, effect=False, listen=False):
     kind = module.suffix[1:]
     print(module)
     assert module.is_dir() and module.resolve().is_relative_to("/nix/store")
@@ -69,8 +69,8 @@ def exercise(sig, work, module, param, value, original, effect=False):
         "SDL_VIDEODRIVER": "dummy",
     }
 
-    def run(*args):
-        cmd = [
+    def command(binary, *args):
+        return [
             SANDBOX,
             "-D",
             f"SIG={sig}",
@@ -78,10 +78,12 @@ def exercise(sig, work, module, param, value, original, effect=False):
             f"WORK={work}",
             "-p",
             POLICY,
-            sig,
+            binary,
             *args,
-            "--json",
         ]
+
+    def run(*args):
+        cmd = command(sig, *args, "--json")
         result = subprocess.run(cmd, cwd=work, env=env, capture_output=True, timeout=15)
         assert result.returncode == 0, (args, result.stdout, result.stderr)
         data = json.loads(result.stdout)
@@ -166,6 +168,47 @@ def exercise(sig, work, module, param, value, original, effect=False):
         source = ["--project", project, "--track", "src", "--expected-revision", "2"]
         assert direct == bounce("track")
         assert recalled == bounce("preset-track", "--preset", "tone")
+        if listen:
+            probe = work / "probe"
+            subprocess.run(
+                ["odin", "build", "benchmarks/listen", "-o:speed", "-vet", f"-out:{probe}"],
+                cwd=ROOT,
+                check=True,
+                timeout=120,
+            )
+
+            def check_mix(song, track, revision):
+                for mode in ("wet", "dry"):
+                    reference = work / f"{track}-{mode}.wav"
+                    if mode == "dry":
+                        run("--project", song, "render", "--output", reference)
+                    else:
+                        run(
+                            kind,
+                            "bounce",
+                            module,
+                            "--project",
+                            song,
+                            "--track",
+                            track,
+                            "--expected-revision",
+                            revision,
+                            "--in-mix",
+                            "--output",
+                            reference,
+                        )
+                    subprocess.run(
+                        command(probe, song, track, module, info["id"], reference, mode),
+                        cwd=work,
+                        env=env,
+                        check=True,
+                        timeout=30,
+                    )
+
+            check_mix(project, "src", "2")
+            full = work / "Studio.sigproj"
+            run("studio", full, "--style", "hyperhouse")
+            check_mix(full, "hats", "1")
         assert (project / "project.json").read_bytes() == before
     return plain, sound
 
@@ -173,8 +216,8 @@ def exercise(sig, work, module, param, value, original, effect=False):
 def main():
     if sys.platform != "darwin" or platform.machine() != "arm64" or not Path(SANDBOX).is_file():
         raise SystemExit("Requires Apple silicon macOS and sandbox-exec")
-    if len(sys.argv) != 2 or not __debug__:
-        raise SystemExit("Run python3 tests/pluginhost_real.py build/sig")
+    if len(sys.argv) < 2 or sys.argv[2:] not in ([], ["--listen"]) or not __debug__:
+        raise SystemExit("Run python3 tests/pluginhost_real.py build/sig [--listen]")
     sig = Path(sys.argv[1]).resolve(strict=True)
     dexed = pinned("dexed")
     nebula = pinned("nebula-de-esser")
@@ -186,7 +229,16 @@ def main():
             outputs.append(exercise(sig, root / kind, module, 2029770765, 0.2, 1))
         assert outputs[0] == outputs[1]
         module = nebula / "VST3/Nebula De-Esser.vst3"
-        exercise(sig, root / "effect", module, 205427398, 0.25, 0.5, effect=True)
+        exercise(
+            sig,
+            root / "effect",
+            module,
+            205427398,
+            0.25,
+            0.5,
+            effect=True,
+            listen=len(sys.argv) == 3,
+        )
 
 
 if __name__ == "__main__":

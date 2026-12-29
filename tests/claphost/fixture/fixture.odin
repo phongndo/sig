@@ -27,6 +27,7 @@ Fixture_Slot :: struct {
 	offline:             bool,
 	delay:               [1025][2]f32,
 	delay_index:         int,
+	timing:              fixture.Timing,
 	sample_rate:         f64,
 	min_frames:          u32,
 	max_frames:          u32,
@@ -303,6 +304,7 @@ plugin_activate :: proc "c" (
 		return false
 	}
 	s.sample_rate = sample_rate
+	fixture.timing_setup(&s.timing, sample_rate)
 	s.min_frames = min_frames_count
 	s.max_frames = max_frames_count
 	s.active = true
@@ -357,13 +359,17 @@ g_render := claphost.Plugin_Render {
 g_latency := claphost.Plugin_Frame_Count {
 	get = proc "c" (p: ^claphost.Plugin) -> u32 {
 		s := slot_from_plugin(p)
+		if s.kind != .Separate_Effect {return s.timing.latency}
 		return u32(len(s.delay)) if s.offline && s.active else 0
 	},
 }
 
 @(private)
 g_tail := claphost.Plugin_Frame_Count {
-	get = proc "c" (p: ^claphost.Plugin) -> u32 {return 3},
+	get = proc "c" (p: ^claphost.Plugin) -> u32 {
+		s := slot_from_plugin(p)
+		return 3 if s.kind == .Separate_Effect else s.timing.tail
+	},
 }
 
 @(private = "file")
@@ -376,9 +382,9 @@ plugin_get_extension :: proc "c" (plugin: ^claphost.Plugin, id: cstring) -> rawp
 	if name == "clap.timer-support" {return &window_timer}
 	if s.kind == .Separate_Effect {
 		if name == "clap.render" {return &g_render}
-		if name == "clap.latency" {return &g_latency}
-		if name == "clap.tail" {return &g_tail}
 	}
+	if name == "clap.latency" {return &g_latency}
+	if name == "clap.tail" {return &g_tail}
 	if name == claphost.EXT_STATE && s.kind != .Separate_Effect {return &state_table}
 	if name == claphost.EXT_PARAMS {return &g_params_ext}
 	if name == claphost.EXT_AUDIO_PORTS {return &g_audio_ports_ext}
@@ -612,6 +618,8 @@ plugin_process :: proc "c" (
 			return .Error
 		}
 	}
+	if s.kind !=
+	   .Separate_Effect {_ = fixture.timing_process(&s.timing, out_l, out_r, int(proc_data.frames_count))}
 	return .Continue
 }
 

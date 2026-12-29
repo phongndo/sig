@@ -111,37 +111,31 @@ bounce :: proc(req: Request) -> (Report, string) {
 	   !inst.info.has_note_input {return {}, "plug-in has no supported note input"}
 	if err := prepare(inst, src.rate, req.settings); err != "" {return {}, err}
 	if inst.latency > src.rate * 10 {return {}, "plug-in latency exceeds 10 seconds"}
-	tail := min(inst.tail, src.rate * 10)
-	rendered := frames + tail
-	if rendered > src.rate * 600 {return {}, "render with tail exceeds 10 minutes"}
 	report := Report {
-		clip            = score.clip,
-		sample          = score.sample,
-		revision        = score.revision,
-		whole_pattern   = score.whole_pattern,
-		ok              = true,
-		format          = req.format,
-		id              = inst.info.id,
-		source          = req.source,
-		output          = req.output,
-		sample_rate     = src.rate,
-		input_frames    = frames,
-		latency_frames  = inst.latency,
-		tail_frames     = tail,
-		tail_capped     = tail < inst.tail,
-		rendered_frames = rendered,
+		clip          = score.clip,
+		sample        = score.sample,
+		revision      = score.revision,
+		whole_pattern = score.whole_pattern,
+		ok            = true,
+		format        = req.format,
+		id            = inst.info.id,
+		source        = req.source,
+		output        = req.output,
+		sample_rate   = src.rate,
+		input_frames  = frames,
 	}
 	writer, begin_err := files.begin(req.output)
 	if begin_err != "" {return {}, begin_err}
 	defer files.discard(&writer)
-	header := audio.header(src.rate, 2, rendered)
-	if !files.write(&writer, header[:]) {return {}, "cannot write WAV header"}
 
 	in_buf, out_buf: [2][BLOCK_FRAMES]f32
 	pcm: [BLOCK_FRAMES * 4]byte
 	stride := src.width * src.channels
 	origin := score_position(&score, src.rate)
-	total := rendered + inst.latency
+	// Some processors discover their timing on the first nonempty block.
+	// Process the actual input once, with its controls, events and clock.
+	// Only schedule padding and write the header once that block returns.
+	total := frames
 	for pos := 0; pos < total; {
 		n := min(BLOCK_FRAMES, total - pos)
 		input: [2][]f32
@@ -176,7 +170,25 @@ bounce :: proc(req: Request) -> (Report, string) {
 			at_frame(origin, pos),
 		) {return {}, "plug-in processing failed"}
 		events = events[count:]
-		skip := clamp(inst.latency - pos, 0, n)
+		latency, tail := offline_timing(inst)
+		if pos == 0 {
+			if latency > src.rate * 10 {return {}, "plug-in latency exceeds 10 seconds"}
+			inst.latency, inst.tail = latency, tail
+			report.latency_frames = latency
+			report.tail_frames = min(tail, src.rate * 10)
+			report.tail_capped = report.tail_frames < tail
+			report.rendered_frames = frames + report.tail_frames
+			if report.rendered_frames >
+			   src.rate * 600 {return {}, "render with tail exceeds 10 minutes"}
+			total = report.rendered_frames + latency
+			header := audio.header(src.rate, 2, report.rendered_frames)
+			if !files.write(&writer, header[:]) {return {}, "cannot write WAV header"}
+		} else if latency != inst.latency {
+			return {}, "plug-in latency changed after the first block"
+		} else if tail != inst.tail {
+			return {}, "plug-in tail changed after the first block"
+		}
+		skip := clamp(latency - pos, 0, n)
 		for i in 0 ..< n {
 			clipped := false
 			for ch in 0 ..< 2 {

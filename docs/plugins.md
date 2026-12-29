@@ -219,10 +219,13 @@ rate, input and output lengths, compensated latency, tail length and cap
 status, peak level and clipped frame count. Output is stereo integer PCM16
 without dither. Sig rejects non-finite audio and never replaces an existing
 destination. It accepts 8,000–192,000 Hz, up to 16 MiB of input audio and
-10 minutes of rendered audio including tails. Reported latency above ten
-seconds is rejected. Reported tails are capped at ten seconds. Project
-samples and desktop previews are limited to 16 MiB even when a standalone
-CLI bounce is longer.
+10 minutes of rendered audio including tails. Sig checks latency and tail
+length again after processing the first block of real input. It keeps
+that block, trims the reported latency and flushes the end of the signal.
+If either value changes in a later block, the bounce fails and leaves no
+new WAV. Reported latency above ten seconds is rejected. Reported tails
+are capped at ten seconds. Project samples and desktop previews are
+limited to 16 MiB even when a standalone CLI bounce is longer.
 
 On macOS, use `sig au list`, `sig au inspect MFR SUB` and
 `sig au bounce MFR SUB dry.wav --output wet.wav` for stereo Audio Unit
@@ -422,3 +425,20 @@ has changed, export a fresh score before trying again.
   The SDK is unnecessary for the build. See
   [Steinberg's licensing information](https://www.steinberg.net/developers/vstsdk/)
   and the [MIT notice](../src/vst3host/LICENSE.txt).
+
+### Optional third-party check on Apple silicon
+
+After building the CLI, run `python3 tests/pluginhost_real.py build/sig` from
+the checkout. This explicitly runs third-party code. Nix may fetch or build
+the `dexed` and `nebula-de-esser` packages from the pinned input. The test
+uses `sandbox-exec` with a temporary home and network access denied for
+the CLI and plug-ins. It uses only those package paths, a generated note
+and stereo impulses. It opens no editor or playback device.
+
+The test compares repeated bounces, direct controls, saved state, preset
+export and project recall at 48 kHz. On Apple silicon, Dexed 1.0.1 produced
+identical PCM across its CLAP and VST3 builds before and after a cutoff
+change. Nebula De-Esser 3.4.0 VST3 reported 512 frames of latency after its
+first block. The test checks both ends of the compensated main output,
+including a 511-frame input. Nebula’s Filter Solo mode can bypass the delay
+while still reporting it.

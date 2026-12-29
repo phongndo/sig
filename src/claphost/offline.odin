@@ -19,8 +19,10 @@ set_render_mode :: proc(inst: ^Instance, offline: bool) -> Error {
 	return .None
 }
 
+// Only query from the host thread outside a processing call. An offline
+// instance remains active between successive process calls.
 timing :: proc(inst: ^Instance) -> (latency, tail: int) {
-	if inst == nil || inst.state != .Active {return}
+	if inst == nil || inst.state != .Active && inst.state != .Processing {return}
 	p := inst.plugin
 	lat := (^Plugin_Frame_Count)(p.get_extension(p, "clap.latency"))
 	if lat != nil && lat.get != nil {latency = int(lat.get(p))}

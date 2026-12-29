@@ -247,6 +247,12 @@ prepare_native :: proc(inst: ^Instance, rate, max_frames: int, overrides: []Sett
 }
 
 @(private)
+offline_timing :: proc(inst: ^Instance) -> (latency, tail: int) {
+	if p := inst.vst_instance; p != nil {return vst.timing(p)}
+	return clap.timing(inst.clap_instance)
+}
+
+@(private)
 valid_events :: proc(events: []Event, frames, n_settings: int) -> bool {
 	if len(events) > MAX_NOTES * 2 ||
 	   len(events) + n_settings > clap.MAX_EVENTS_PER_BLOCK {return false}

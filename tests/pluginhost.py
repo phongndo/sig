@@ -77,6 +77,64 @@ def read(path, rate, frames):
         return list(struct.iter_unpack("<hh", wav.readframes(frames)))
 
 
+def initial_timing(root, kind, path, tone_id):
+    # The first actual block, including gain and events, must be used
+    # exactly once even for a render shorter than the new latency.
+    def render(rate, frames, error=""):
+        stem = root / f"{kind}-{rate}-{frames}"
+        source, out = stem.with_suffix(".wav"), root / f"{stem.name}-out.wav"
+        with wave.open(str(source), "wb") as wav:
+            wav.setparams((2, 2, rate, frames, "NONE", ""))
+            wav.writeframes(
+                b"".join(struct.pack("<hh", 2 * i, -4 * i) for i in range(1, frames + 1))
+            )
+        before = set(root.iterdir())
+        result = run(
+            kind, "bounce", path, source, "--set", "1=0.5", "--output", out, code=int(bool(error))
+        )
+        if error:
+            assert result["error"]["message"] == error, result
+            assert set(root.iterdir()) == before
+            return
+        tail = {44001: 3, 44007: 440070}.get(rate, 0)
+        assert result["tail_frames"] == tail and result["tail_capped"] == (rate == 44007)
+        assert result["latency_frames"] == (512 if rate == 44001 else 0)
+        assert result["rendered_frames"] == frames + tail
+        assert result["peak"] == 2 * frames / 32768 and result["clipped_frames"] == 0
+        expected = b"".join(struct.pack("<hh", i, -2 * i) for i in range(1, frames + 1))
+        with wave.open(str(out), "rb") as wav:
+            assert wav.getframerate() == rate and wav.getnframes() == frames + tail
+            assert wav.readframes(frames + tail) == expected + bytes(4 * tail)
+
+    render(44001, 17)
+    render(44001, 2051)
+    render(44002, 17)
+    render(44003, 2051, "plug-in latency changed after the first block")
+    render(44004, 2051, "plug-in latency changed after the first block")
+    render(44005, 17, "plug-in latency exceeds 10 seconds")
+    render(44006, 2051, "plug-in tail changed after the first block")
+    render(44007, 17)
+
+    out = root / f"timed-{kind}.wav"
+    result = run(
+        kind,
+        "bounce",
+        path,
+        "--plugin-id",
+        tone_id,
+        "--notes",
+        "60:127:1:32",
+        "--rate",
+        "44001",
+        "--set",
+        "10=0.25",
+        "--output",
+        out,
+    )
+    assert result["latency_frames"] == 512 and result["tail_frames"] == 3
+    assert read(out, 44001, 1455) == [(0, 0)] * 44 + [(8192, -4096)] * 1408 + [(0, 0)] * 3
+
+
 def exercise(root, kind, path):
     info = run(kind, "inspect", path)
     assert info["format"] == kind and info["has_audio_input"] and not info["has_note_input"]
@@ -165,6 +223,7 @@ def exercise(root, kind, path):
         assert "non-finite" in error["error"]["message"]
     assert not bad.exists() and not list(root.glob(".sig-render-*"))
     state_roundtrip(root, kind, path, info, source)
+    initial_timing(root, kind, path, tone_id)
     project_preset(root, kind, path, info)
     freeze(root, kind, path, tone_id)
     print(f"{kind} inspection, stereo WAV, timed notes, saved state and clip freeze passed")

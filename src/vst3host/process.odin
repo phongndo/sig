@@ -91,6 +91,13 @@ activate_buses :: proc(inst: ^Instance) -> string {
 	return ""
 }
 
+// Only query from the host thread outside a processing call.
+timing :: proc(inst: ^Instance) -> (latency, tail: int) {
+	if inst == nil || !inst.active {return}
+	p := inst.processor
+	return int(p.v.latency(p)), int(p.v.tail(p))
+}
+
 prepare :: proc(inst: ^Instance, rate, max_frames: int, settings: []Setting) -> string {
 	if inst == nil ||
 	   !inst.initialized ||
@@ -124,8 +131,7 @@ prepare :: proc(inst: ^Instance, rate, max_frames: int, settings: []Setting) -> 
 	}
 	if c.v.set_active(c, true) != 0 {return "cannot activate VST3 component"}
 	inst.active = true
-	inst.latency = int(p.v.latency(p))
-	inst.tail = int(p.v.tail(p))
+	inst.latency, inst.tail = timing(inst)
 	inst.max_frames = max_frames
 	// Standalone bounces default to 120 BPM in 4/4. Only claim valid
 	// fields that can be derived exactly from the output sample position.

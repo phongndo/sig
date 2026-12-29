@@ -18,6 +18,7 @@ held: [256]f32
 mode, max_frames: i32
 live_origin: i64
 rate: f64
+timing: fixture.Timing
 frame: i64
 restore_stage: int
 controller_synced: bool
@@ -239,6 +240,7 @@ processor_table := v.Processor_VTable {
 	setup = proc "c" (self: ^v.Processor, setup: ^v.Setup) -> i32 {
 		if !initialized || setup.mode != mode || setup.size != 0 || setup.max_frames < 1 {return 1}
 		rate = setup.rate
+		fixture.timing_setup(&timing, rate)
 		max_frames = setup.max_frames
 		return 0
 	},
@@ -248,8 +250,8 @@ processor_table := v.Processor_VTable {
 		return 0
 	},
 	process = process,
-	latency = proc "c" (self: ^v.Processor) -> u32 {return 0},
-	tail = proc "c" (self: ^v.Processor) -> u32 {return 0},
+	latency = proc "c" (self: ^v.Processor) -> u32 {return timing.latency},
+	tail = proc "c" (self: ^v.Processor) -> u32 {return timing.tail},
 }
 
 process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
@@ -359,6 +361,10 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 		for i in i32(0) ..< data.frames {
 			for ch in 0 ..< 2 {out[ch][i] = data.input[0].buffers[ch][i] * gain}
 		}
+	}
+	if fixture.timing_process(&timing, out[0], out[1], int(data.frames)) && handler != nil {
+		h := (^^v.Handler_VTable)(handler)^
+		_ = h.restart(handler, 1 << 3)
 	}
 	if nonfinite && frame > 0 {out[0][0] = transmute(f32)u32(0x7fc00000)}
 	frame += i64(data.frames)

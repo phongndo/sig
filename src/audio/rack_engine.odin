@@ -40,7 +40,35 @@ run_inserts :: proc "contextless" (
 	loop: Region,
 	meter: ^Levels,
 ) {
+	if len(out) == 0 {return}
 	run_insert_core(plan, cursor, out, loop, meter, false)
+}
+
+// Prime the same history as a playing process call, without advancing the
+// audible frame or consuming any live input. Seek first, pass the effective
+// loop (including {0, plan.length} for whole-song repeat) and transfer both
+// the cursor and levels.mix to the consumer under exclusive ownership.
+prime_cursor :: proc "contextless" (
+	plan: ^Plan,
+	cursor: ^Cursor,
+	window: Region,
+	levels: ^Levels,
+) -> bool {
+	if plan == nil ||
+	   cursor == nil ||
+	   plan.frames == 0 ||
+	   cursor.inserts == nil ||
+	   cursor.inserts.plan != plan.inserts ||
+	   window != {} &&
+		   (window.start < 0 || window.end <= window.start || window.end > plan.length) {
+		return false
+	}
+	if live_track(plan) >= 0 {
+		run_insert_core(plan, cursor, nil, window, levels, true, Live_Feed{playing = true})
+	} else {
+		run_insert_core(plan, cursor, nil, window, levels, false)
+	}
+	return true
 }
 
 @(private)
@@ -53,7 +81,6 @@ run_insert_core :: proc "contextless" (
 	$armed: bool,
 	feed := Live_Feed{},
 ) {
-	if len(out) == 0 {return}
 	state := cursor.inserts
 	// An unprepared or stale cursor must never silently bypass a limiter.
 	if state == nil || state.plan != plan.inserts || !armed && plan.frames == 0 {

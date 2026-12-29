@@ -41,7 +41,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
             bounce PLUGIN [SOURCE.wav] --output OUT.wav [--set ID=VALUE,...]
                    [--notes KEY:VELOCITY:START_MS:DURATION_MS,... | --score FILE] [--rate HZ]
             bounce PLUGIN --project DIR.sigproj --track ID --expected-revision N
-                   --output OUT.wav [--in-mix] [--rate HZ] [--set ID=VALUE,...]
+                   --output OUT.wav [--lane MIDI_SOUND_ID] [--in-mix] [--rate HZ] [--set ID=VALUE,...]
             All three accept [--plugin-id ID] and one trusted state source
               --state FILE | --project DIR.sigproj --preset ID [--expected-revision N]
   au list | inspect MFR SUB | bounce MFR SUB SRC.wav --output DST.wav [--set K=V,...]
@@ -239,6 +239,7 @@ run :: proc(args: []string) -> int {
 		     "listen-bus",
 		     "solo-lanes",
 		     "mute-lanes",
+		     "lane",
 		     "track",
 		     "parameter",
 		     "pattern",
@@ -321,6 +322,9 @@ run :: proc(args: []string) -> int {
 	n := len(pos)
 	if cmd != "watch" && ("after" in options || "after-id" in options || "timeout-ms" in options) {
 		return usage(machine, "--after, --after-id and --timeout-ms require watch")
+	}
+	if "lane" in options && (cmd != "clap" && cmd != "vst3" || "track" not_in options) {
+		return usage(machine, "--lane requires a CLAP or VST3 bounce with --track")
 	}
 	if "in-mix" in options && (cmd != "clap" && cmd != "vst3" || "track" not_in options) {
 		return usage(machine, "--in-mix requires a CLAP or VST3 bounce with --track")

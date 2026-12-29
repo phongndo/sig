@@ -34,6 +34,8 @@ plugin_command :: proc(
 	save := args[0] == "save-state"
 	preset, selected := options["preset"].(string)
 	track, printing := options["track"].(string)
+	lane, instrument := options["lane"].(string)
+	if instrument && lane == "" {return usage(machine, "expected --lane MIDI_SOUND_ID")}
 	if printing {
 		if inspect ||
 		   save ||
@@ -57,7 +59,7 @@ plugin_command :: proc(
 	for key in options {
 		if (selected || printing) && key == "expected-revision" {continue}
 		if selected && key == "preset" ||
-		   printing && (key == "track" || key == "in-mix") {continue}
+		   printing && (key == "track" || key == "lane" || key == "in-mix") {continue}
 		if key == "plugin-id" || key == "state" {continue}
 		if !inspect && (key == "set" || key == "output") {continue}
 		if !inspect && !save && (key == "notes" || key == "score" || key == "rate") {continue}
@@ -67,6 +69,7 @@ plugin_command :: proc(
 		format = format,
 		path   = args[1],
 		track  = track,
+		lane   = lane,
 		in_mix = "in-mix" in options,
 	}
 	req.id, _ = options["plugin-id"].(string)
@@ -194,7 +197,17 @@ plugin_command :: proc(
 	if err != "" {return plugin_failure(machine, err, "audio", req.revision if printing else -1)}
 	if code := publish_bounce(&writer, root, keep.manifest, machine); code != 0 {return code}
 	if machine {return plugin_json(rep)}
-	if printing {fmt.printf("Track %s · post-fader · revision %d\n", rep.track, rep.revision)}
+	if instrument {
+		fmt.printf(
+			"Track %s · lane %s · %s · revision %d\n",
+			rep.track,
+			rep.lane,
+			rep.tap,
+			rep.revision,
+		)
+	} else if printing {
+		fmt.printf("Track %s · post-fader · revision %d\n", rep.track, rep.revision)
+	}
 	if req.in_mix {
 		fmt.printf(
 			"Full mix · compensated %d frames · added tail %d frames\n",

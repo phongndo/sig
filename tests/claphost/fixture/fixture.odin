@@ -559,7 +559,9 @@ plugin_process :: proc "c" (
 	if probe && proc_data.transport == nil {return .Error}
 	if clock := proc_data.transport; clock != nil {
 		if clock.flags & 15 != 15 || clock.header.type != claphost.EVENT_TRANSPORT {return .Error}
-		if s.kind == .Tone_Instrument && s.max_frames == 128 && s.sample_rate == 48000 {
+		if s.kind == .Tone_Instrument &&
+		   s.max_frames == 128 &&
+		   (s.sample_rate == 48000 || clock.tsig_num == 5) {
 			if clock.tsig_num == 5 {
 				// Rehearsal uses real-time DSP, scheduled note flags and a
 				// separate project clock held through the end of the score.
@@ -567,7 +569,7 @@ plugin_process :: proc "c" (
 				if clock.tsig_denom != 8 || clock.flags & 64 != 0 {return .Error}
 				if clock.flags & 16 != 0 &&
 				   abs(
-					   f64(clock.song_pos_seconds) / (1 << 31) * 48000 -
+					   f64(clock.song_pos_seconds) / (1 << 31) * s.sample_rate -
 					   f64(proc_data.steady_time),
 				   ) >
 					   0.001 {return .Error}

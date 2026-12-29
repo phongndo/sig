@@ -8,7 +8,8 @@ import "../model"
 // Project notes retain their unique gate IDs throughout the pass.
 @(private)
 Rehearsal :: struct {
-	plan:    ^audio.Plan,
+	plan:    ^audio.Plan, // nil for a pre-fader print with no backing
+	length:  int,
 	events:  []Event,
 	next:    int,
 	held:    []bool,
@@ -24,7 +25,15 @@ SCORE_PACKET :: MAX_BLOCK_EVENTS - MAX_LIVE_SETTINGS
 // Filter unique patterns once, before counting linked occurrences. A project
 // can contain millions of silent scheduled notes outside the requested lane.
 @(private)
-lane_events :: proc(p: ^model.Project, track, source: string, rate: int) -> ([]Event, string) {
+lane_events :: proc(
+	p: ^model.Project,
+	track, source: string,
+	rate: int,
+	length: ^int,
+) -> (
+	[]Event,
+	string,
+) {
 	if p == nil || len(p.patterns) > model.MAX_ITEMS {
 		return nil, "Unknown MIDI track"
 	}
@@ -54,6 +63,7 @@ lane_events :: proc(p: ^model.Project, track, source: string, rate: int) -> ([]E
 		if pi < 0 {return nil, "Unknown MIDI pattern"}
 		if len(lane[pi]) == 0 {continue}
 		pat := &p.patterns[pi]
+		length^ = max(length^, model.frame(clip.tick + pat.length, p.tempo_milli, rate))
 		if len(pat.expression) != 0 {
 			if len(lane[pi]) != len(pat.notes) {return nil, "Use one sound per expressive pattern"}
 			gestures += len(pat.expression)
@@ -116,6 +126,7 @@ plan_rehearsal :: proc(
 	root, track, source: string,
 	rate: int,
 	expected_meter: Maybe([2]int) = nil,
+	with_mix := true,
 ) -> (
 	^Listener,
 	string,
@@ -126,12 +137,18 @@ plan_rehearsal :: proc(
 		if meter.numerator != expected[0] ||
 		   meter.denominator != expected[1] {return nil, "Project changed. Reopen Plug-ins."}
 	}
-	events, err := lane_events(project, track, source, rate)
-	if err != "" {return nil, err}
-	plan, why := audio.plan_instrument_mix(project, root, track, rate)
-	if why != "" {return nil, why}
+	if rate < audio.MIN_RATE || rate > audio.MAX_RATE {return nil, "Invalid rehearsal sample rate"}
 	q := new(Rehearsal)
-	q.plan, q.events = plan, events
+	events, err := lane_events(project, track, source, rate, &q.length)
+	if err != "" {return nil, err}
+	if with_mix {
+		plan, why := audio.plan_instrument_mix(project, root, track, rate)
+		if why != "" {return nil, why}
+		q.plan, q.length = plan, plan.length
+	} else if q.length > rate * 600 {
+		return nil, "MIDI lane through its last unmuted clip exceeds 10 minutes"
+	}
+	q.events = events
 	q.held = make([]bool, len(events) / 2)
 	active: [128]int
 	for e in events {
@@ -166,7 +183,7 @@ check_rehearsal :: proc(q: ^Rehearsal, inst: ^Instance) -> string {
 @(private)
 score_packet :: proc(q: ^Rehearsal, pos, limit: int) -> (int, []Event) {
 	n := limit
-	if pos < q.plan.length {n = min(n, q.plan.length - pos)}
+	if pos < q.length {n = min(n, q.length - pos)}
 	events := q.events[q.next:]
 	if len(events) > SCORE_PACKET {n = min(n, events[SCORE_PACKET].offset - pos)}
 	count := 0
@@ -228,7 +245,7 @@ send_releases :: proc(s: ^Listener, events: []Event) -> string {
 	}
 	out := [2][]f32{s.effect[0][:1], s.effect[1][:1]}
 	song := Song_Time {
-		frame = min(inst.next_frame, s.score.plan.length),
+		frame = min(inst.next_frame, s.score.length),
 		meter = {s.clock.meter.numerator, s.clock.meter.denominator},
 	}
 	if !process_live_at(

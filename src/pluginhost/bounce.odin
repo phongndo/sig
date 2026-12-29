@@ -13,17 +13,17 @@ Note :: struct {
 }
 
 Request :: struct {
-	state:            State_Source,
-	format, path, id: string,
-	source, output:   string,
-	score:            string,
-	project:          ^model.Project,
-	root, track:      string,
-	in_mix:           bool,
-	revision:         int,
-	rate:             int,
-	settings:         []Setting,
-	notes:            []Note,
+	state:             State_Source,
+	format, path, id:  string,
+	source, output:    string,
+	score:             string,
+	project:           ^model.Project,
+	root, track, lane: string,
+	in_mix:            bool,
+	revision:          int,
+	rate:              int,
+	settings:          []Setting,
+	notes:             []Note,
 }
 
 Report :: struct {
@@ -33,6 +33,7 @@ Report :: struct {
 	latency_frames, tail_frames:                int,
 	tail_capped:                                bool,
 	track:                                      string `json:",omitempty"`,
+	lane:                                       string `json:",omitempty"`,
 	tap:                                        string `json:",omitempty"`,
 	in_mix:                                     Maybe(bool) `json:",omitempty"`,
 	mix_latency_frames:                         Maybe(int) `json:",omitempty"`,
@@ -161,6 +162,7 @@ mix_aligned :: proc(
 stage_bounce :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
 	if writer == nil || req.output == "" {return {}, "an output WAV path is required"}
 	if req.in_mix && req.track == "" {return {}, "--in-mix requires --track"}
+	if req.lane != "" {return stage_lane(req, writer)}
 	src: audio.PCM
 	stream: ^audio.Track_Stream
 	if req.project != nil || req.track != "" {

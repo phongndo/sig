@@ -59,7 +59,7 @@ prepare_listener :: proc(
 	rate, frames := 0, 0
 	if q := s.score; q != nil {
 		if why := check_rehearsal(q, inst); why != "" {return why}
-		rate, frames = q.plan.rate, q.plan.length
+		rate, frames = int(s.clock.rate), q.length
 	} else {
 		if !inst.info.has_audio_input {return "plug-in has no stereo audio input"}
 		rate, frames = s.source.plan.rate, s.source.frames
@@ -79,6 +79,10 @@ prepare_listener :: proc(
 	first, issue := listen_native(s, min(frames, block), nil)
 	if issue != "" {return issue}
 	s.first = first
+	if s.score != nil && s.score.plan == nil {
+		s.frames = s.timing.rendered_frames
+		return ""
+	}
 	mix: ^audio.Track_Mix
 	why: string
 	if s.score != nil {
@@ -101,9 +105,9 @@ listen_native :: proc(s: ^Listener, limit: int, settings: []Setting) -> (int, st
 	clock: ^Song_Time
 	if q := s.score; q != nil {
 		n, packet = score_packet(q, s.pos, n)
-		if s.pos >= q.plan.length {
+		if s.pos >= q.length {
 			song = {
-				frame = q.plan.length,
+				frame = q.length,
 				meter = {s.clock.meter.numerator, s.clock.meter.denominator},
 			}
 			clock = &song
@@ -133,8 +137,12 @@ listen_native :: proc(s: ^Listener, limit: int, settings: []Setting) -> (int, st
 		// One latency-only reactivation before any samples are published.
 		// Retry the same deterministic packet without advancing the tap
 		// or the schedule. Live keyboard input never enters this path.
-		if s.pos != 0 {return 0, live_error_message(.VST3_Restart)}
+		if s.pos != 0 {
+			if why := check_timing(inst, &s.timing, false); why != "" {return 0, why}
+			return 0, live_error_message(.VST3_Restart)
+		}
 		latency, tail := vst.timing(p)
+		if latency > 10 * inst.rate {return 0, "plug-in latency exceeds 10 seconds"}
 		if !vst.restart_latency(p) {return 0, live_error_message(.VST3_Restart)}
 		for ch in 0 ..< 2 {copy(input[ch], s.master[ch][:n])}
 		inst.next_frame = 0
@@ -195,7 +203,7 @@ listen_blend :: proc(s: ^Listener, n: int, wet: u32) {
 // next call. Initial blocks may return zero frames during compensation.
 // Stop after receiving exactly s.frames. No allocations or waits here.
 listen_block :: proc(s: ^Listener, settings: []Setting, wet: u32) -> ([2][]f32, string) {
-	if s == nil || s.mix == nil || wet > 1000 {return {}, "invalid listening controls"}
+	if s == nil || s.frames <= 0 || wet > 1000 {return {}, "invalid listening controls"}
 	frame := s.pos - s.inst.latency
 	n := s.inst.max_frames
 	if frame < s.timing.rendered_frames {
@@ -210,10 +218,15 @@ listen_block :: proc(s: ^Listener, settings: []Setting, wet: u32) -> ([2][]f32, 
 		}
 		listen_blend(s, n, wet)
 	} else {
+		if s.mix == nil {return {}, "listening pass finished"}
 		n = min(n, s.mix.frames + s.mix.latency - frame)
 		if n <= 0 {return {}, "listening pass finished"}
 		for ch in 0 ..< 2 {for &x in s.effect[ch][:n] {x = 0}}
 	}
 	s.pos += n
+	if s.mix == nil {
+		skip := clamp(-frame, 0, n)
+		return {s.effect[0][skip:n], s.effect[1][skip:n]}, ""
+	}
 	return mix_aligned(s.mix, {s.effect[0][:n], s.effect[1][:n]}, &s.master, frame)
 }

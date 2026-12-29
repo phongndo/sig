@@ -137,6 +137,182 @@ def initial_timing(root, kind, path, tone_id):
     assert read(out, 44001, 1455) == [(0, 0)] * 44 + [(8192, -4096)] * 1408 + [(0, 0)] * 3
 
 
+def stale_bounce(manifest, folder, args):
+    # Same length and same revision, but an external editor changed the
+    # document after the snapshot. The writer must discard its staged file.
+    before = manifest.read_bytes()
+    replacement = before.replace(b'"Song"', b'"song"', 1)
+    assert before != replacement and len(before) == len(replacement)
+    wait = folder / "fixture-wait"
+    wait.touch()
+    log = folder / "fixture.log"
+    command = [sig, *args, folder / "stale.wav", "--rate", "44009", "--json"]
+    with log.open("wb") as stderr:
+        child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=stderr, cwd=folder)
+        try:
+            deadline = time.monotonic() + 5
+            while b"Track fixture ready" not in log.read_bytes():
+                assert child.poll() is None and time.monotonic() < deadline
+                time.sleep(0.01)
+            manifest.write_bytes(replacement)
+            wait.unlink()
+            stdout, _ = child.communicate(timeout=10)
+            assert child.returncode == 3 and json.loads(stdout)["error"]["code"] == "conflict"
+            assert not (folder / "stale.wav").exists() and manifest.read_bytes() == replacement
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+            manifest.write_bytes(before)
+
+
+def lane_print(root, kind, path, tone_id):
+    folder = root / f"Lane {kind}"
+    folder.mkdir()
+    project = folder / "Song.sigproj"
+    p = ["--project", project]
+    run("new", project)
+    manifest = project / "project.json"
+
+    def edit(*commands):
+        edits = folder / "edit.json"
+        edits.write_text(json.dumps(dict(version=1, commands=commands)))
+        return run(*p, "apply", edits)["revision"]
+
+    def note(key, tick, duration):
+        return dict(
+            op="note.insert",
+            pattern="part",
+            sample="lane",
+            id=f"n{key}",
+            key=key,
+            velocity=127,
+            tick=tick,
+            duration=duration,
+        )
+
+    def gesture(kind, tick, value):
+        return dict(
+            op="expression.insert",
+            pattern="part",
+            kind=kind,
+            tick=tick,
+            id=f"e{tick}",
+            value=value,
+            phase="before",
+        )
+
+    edit(
+        dict(op="project.meter", numerator=5, denominator=8),
+        dict(op="track.create", id="src", name="Source"),
+        dict(op="track.midi_channel", id="src", channel=16),
+        dict(op="mixer.set", track="src", gain_db=-6.020599913279624, pan=0),
+        dict(op="sound.create", id="lane", name="MIDI", kind="midi"),
+        dict(op="pattern.create", id="part", name="Pulse", bars=1),
+        dict(op="pattern.resize", id="part", length=10),
+        note(60, 0, 2),
+        note(63, 6, 4),
+        note(65, 6, 4),
+        gesture("sustain", 2, 127),
+        gesture("bend", 3, 8192),
+        gesture("sustain", 4, 0),
+        gesture("bend", 6, 16383),
+        dict(op="clip.insert", id="clip", track="src", pattern="part", tick=2),
+        dict(op="clip.insert", id="mute", track="src", pattern="part", tick=20, muted=True),
+    )
+    select = ["--plugin-id", tone_id]
+    state = folder / "Quarter.sigstate"
+    run(kind, "save-state", path, *select, "--set", "10=0.25", "--output", state)
+    rev = run(*p, "preset", "import", state, "--id", "quarter")["revision"]
+    before = manifest.read_bytes()
+    cmd = [kind, "bounce", path, *p, "--track", "src", "--lane", "lane"]
+    pin = ["--expected-revision", str(rev)]
+    preset = ["--preset", "quarter"]
+    dest = folder / "solo.wav"
+    info = run(*cmd, *pin, *preset, "--output", dest)
+    assert (info["id"], info["revision"], info["track"], info["lane"], info["tap"]) == (
+        tone_id,
+        rev,
+        "src",
+        "lane",
+        "pre-fader",
+    )
+    assert info["output"] == str(dest) and info["sample_rate"] == 48000 and "in_mix" not in info
+    assert info["rendered_frames"] == info["input_frames"] == 300
+    assert info["latency_frames"] == info["tail_frames"] == 0 and not info["tail_capped"]
+    assert info["peak"] == 2 and info["clipped_frames"] == 100
+
+    # First two ticks silent. The pedal defers the first release until
+    # tick four. The chord clips only when heard before the strip fader.
+    raw = [0] * 50 + [8192] * 75 + [16384] * 25 + [0] * 50 + [65536] * 100
+    assert read(dest, 48000, 300) == [(min(x, 32767), -x // 2) for x in raw]
+    solo = dest.read_bytes()
+    mixed = folder / "mix.wav"
+    info = run(*cmd, *pin, "--state", state, "--in-mix", "--output", mixed)
+    assert info["in_mix"] and info["peak"] == 1 and info["clipped_frames"] == 0
+    assert info["mix_tail_frames"] == info["mix_latency_frames"] == 0
+    assert info["rendered_frames"] == info["input_frames"] == 750
+    assert read(mixed, 48000, 750) == [(min(x // 2, 32767), -x // 4) for x in raw] + [(0, 0)] * 450
+    quiet = folder / "override.wav"
+    run(*cmd, *pin, *preset, "--set", "10=0.125", "--output", quiet)
+    assert read(quiet, 48000, 300)[50] == (4096, -2048)
+
+    run(*cmd, *pin, *preset, "--output", dest, code=1)
+    assert dest.read_bytes() == solo
+    run(*cmd, *preset, "--output", dest, code=2)
+    run(*cmd, *pin, "--notes", "60:127:0:5", "--output", dest, code=2)
+    run(*cmd, *pin, "--lane", "lane", "--output", dest, code=2)
+    run(*cmd[:-1], "", *pin, "--output", dest, code=2)
+    run(kind, "bounce", path, "--lane", "lane", "--output", dest, code=2)
+    run(*p, "render", "--track", "src", "--lane", "lane", "--output", dest, code=2)
+    bad = folder / "bad.wav"
+    missing = [kind, "bounce", folder / "missing", *cmd[3:]]
+    assert (
+        run(*missing, "--expected-revision", "0", "--output", bad, code=3)["error"]["code"]
+        == "conflict"
+    )
+    assert (
+        run(*missing[:-1], "unknown", *pin, "--output", bad, code=1)["error"]["message"]
+        == "Select a MIDI-only sound"
+    )
+    for rate, reason in [
+        (44003, "latency changed"),
+        (44005, "latency exceeds"),
+        (44006, "tail changed"),
+    ]:
+        result = run(*cmd, *select, *pin, "--rate", str(rate), "--output", bad, code=1)
+        assert reason in result["error"]["message"], result
+    for rate in [8000, 192000, 44007]:
+        dest = folder / f"rate-{rate}.wav"
+        result = run(*cmd, *select, *pin, "--rate", str(rate), "--output", dest)
+        tail = 10 * rate if rate == 44007 else 0
+        assert result["tail_capped"] == bool(tail) and result["tail_frames"] == tail
+        assert result["rendered_frames"] == round(rate / 160) + tail
+        with wave.open(str(dest), "rb") as wav:
+            assert wav.getframerate() == rate and wav.getnframes() == result["rendered_frames"]
+    stale_bounce(manifest, folder, [*cmd, *select, *pin, "--output"])
+    assert not bad.exists() and not list(folder.glob(".sig-render-*"))
+    assert manifest.read_bytes() == before
+
+    rev = edit(dict(op="mixer.mute", track="src", value=True))
+    pin = ["--expected-revision", str(rev)]
+    muted = folder / "muted.wav"
+    run(*cmd, *pin, *preset, "--output", muted)
+    assert muted.read_bytes() == solo
+    assert (
+        "muted" in run(*cmd, *pin, *preset, "--in-mix", "--output", bad, code=1)["error"]["message"]
+    )
+    # The last placement fits exactly, but its reported tail would overflow.
+    rev = edit(dict(op="clip.move", id="clip", track="src", tick=1151990))
+    result = run(
+        *cmd, *select, "--expected-revision", str(rev), "--rate", "44007", "--output", bad, code=1
+    )
+    assert result["error"]["message"] == "render with tail exceeds 10 minutes" and not bad.exists()
+    rev = edit(dict(op="clip.move", id="clip", track="src", tick=1152000))
+    result = run(*missing, "--expected-revision", str(rev), "--output", bad, code=1)
+    assert "10 minutes" in result["error"]["message"] and not bad.exists()
+
+
 def track_print(root, kind, path, tone_id):
     folder = root / f"Track {kind}"
     folder.mkdir()
@@ -248,32 +424,7 @@ def track_print(root, kind, path, tone_id):
         bounce("missing", "none.wav", code=1, module=absent)["error"]["message"] == "unknown track"
     )
 
-    # Same length and same revision, but an external editor changed the
-    # document after the snapshot. The writer must discard its staged file.
-    before = manifest.read_bytes()
-    replacement = before.replace(b'"Song"', b'"song"', 1)
-    assert before != replacement and len(before) == len(replacement)
-    wait = folder / "fixture-wait"
-    wait.touch()
-    log = folder / "fixture.log"
-    command = [sig, *args[:-1], folder / "stale.wav", *pin, "--rate", "44009", "--json"]
-    with log.open("wb") as stderr:
-        child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=stderr, cwd=folder)
-        try:
-            deadline = time.monotonic() + 5
-            while b"Track fixture ready" not in log.read_bytes():
-                assert child.poll() is None and time.monotonic() < deadline
-                time.sleep(0.01)
-            manifest.write_bytes(replacement)
-            wait.unlink()
-            stdout, _ = child.communicate(timeout=10)
-            assert child.returncode == 3 and json.loads(stdout)["error"]["code"] == "conflict"
-            assert not (folder / "stale.wav").exists() and manifest.read_bytes() == replacement
-        finally:
-            if child.poll() is None:
-                child.kill()
-                child.wait()
-            manifest.write_bytes(before)
+    stale_bounce(manifest, folder, [*args[:-2], *pin, "--output"])
 
     rev = edit(
         dict(op="project.tempo", tempo_milli=100000),
@@ -532,6 +683,7 @@ def exercise(root, kind, path):
     assert not bad.exists() and not list(root.glob(".sig-render-*"))
     state_roundtrip(root, kind, path, info, source)
     track_print(root, kind, path, tone_id)
+    lane_print(root, kind, path, tone_id)
     short_mix(root, kind, path)
     initial_timing(root, kind, path, tone_id)
     dense_scores(root, kind, path, tone_id)

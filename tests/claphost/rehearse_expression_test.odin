@@ -107,7 +107,7 @@ rehearsal_expression :: proc(t: ^testing.T) {
 		rehearsal_direct(t, &state.project, root, kind, fh.path, id, want, 1000)
 		if kind ==
 		   "clap" {rehearsal_direct(t, &state.project, root, kind, fh.path, "dev.sig.test.midi", want, 1000)}
-		if child {rehearsal_child(t, cli, root, expected, kind, fh.path, id, want, .Play)}
+		if child {rehearsal_child(t, cli, root, expected, kind, fh.path, id, want, .Play, print_mix = false)}
 	}
 }
 

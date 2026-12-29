@@ -1,6 +1,7 @@
 package claphost_tests
 
 import "../../src/audio"
+import "../../src/files"
 import "../../src/model"
 import m "../../src/monitor"
 import h "../../src/pluginhost"
@@ -8,6 +9,7 @@ import "../../src/session"
 import "../../src/store"
 import le "core:encoding/endian"
 import "core:fmt"
+import "core:math"
 import "core:mem"
 import vm "core:mem/virtual"
 import "core:os"
@@ -288,6 +290,7 @@ rehearsal_child :: proc(
 	cli, root, expected, kind, path, id: string,
 	want: [][2]f32,
 	mode: Rehearse_Case,
+	print_mix := true,
 ) {
 	region, ok := m.create(128, 100000, {{10, 0.125}}, audition = true, meter = {5, 8})
 	if !testing.expect(t, ok) {return}
@@ -390,6 +393,9 @@ rehearsal_child :: proc(
 			)
 			testing.expect_value(t, at, len(want) if mode == .Play else 0)
 			if mode == .Stop {testing.expect(t, p.stop && p.write > 0 && int(p.write) < len(want))}
+			if mode == .Play && !testing.failed(t) {
+				rehearsal_print(t, cli, root, kind, path, id, want, print_mix)
+			}
 		}
 		return
 	}
@@ -599,5 +605,70 @@ rehearsal_controls :: proc(t: ^testing.T, p: ^model.Project, root, kind, path, i
 			sample,
 			want[i],
 		) {return}
+	}
+}
+
+// Print with exactly the snapshot used by the child and compare every
+// PCM16 value with the independent stereo reference just heard over IPC.
+@(private = "file")
+rehearsal_print :: proc(
+	t: ^testing.T,
+	cli, root, kind, path, id: string,
+	want: [][2]f32,
+	in_mix: bool,
+) {
+	dst := fmt.aprintf("%s/%s.wav", root, kind)
+	stage := fmt.aprintf("%s/%s.sigstate", root, kind)
+	args := []string {
+		cli,
+		kind,
+		"bounce",
+		path,
+		"--project",
+		root,
+		"--track",
+		"lead",
+		"--lane",
+		"lane",
+		"--expected-revision",
+		"0",
+		"--plugin-id",
+		id,
+		"--state",
+		stage,
+		"--output",
+		dst,
+		"--json",
+		"--in-mix",
+	}
+	command := args
+	if !in_mix {command = command[:len(args) - 1]}
+	status, stdout, stderr, err := os.process_exec({command = command}, context.allocator)
+	if !testing.expectf(
+		t,
+		err == nil && status.success,
+		"%s: %s %s",
+		kind,
+		string(stdout),
+		string(stderr),
+	) {return}
+	pcm, why := files.read(dst, 44 + 4 * len(want))
+	if !testing.expect_value(t, why, "") ||
+	   !testing.expect_value(t, len(pcm), 44 + 4 * len(want)) {return}
+	for sample, i in want {
+		for x, ch in sample {
+			q := i16(clamp(math.round(f64(x) * 32768), -32768.0, 32767.0))
+			got := i16(le.unchecked_get_u16le(pcm[44 + 4 * i + 2 * ch:]))
+			if !testing.expectf(
+				t,
+				got == q,
+				"%s print %d/%d: got %d want %d",
+				kind,
+				i,
+				ch,
+				got,
+				q,
+			) {return}
+		}
 	}
 }

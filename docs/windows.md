@@ -71,6 +71,11 @@ For native plug-in validation, run
 `build/windows-x64/fixtures.zip` with its own asset ID and SHA-256. The
 runner loads both modules in Sig's workers, saves and recalls instrument
 state and checks every sample through a 512-frame latency change at startup.
+The fixture ZIP also contains a hidden desktop test built from the same
+revision. It uses the release's `sig-worker.exe`, Inter font and DLLs to
+exercise Track → In mix → Listen, Bypass and Stop at 1× and 2×. It drives
+audio callbacks directly without opening a device.
+
 Verify each digest against your local files. Remove both test assets from
 the draft before publishing the end-user archives.
 

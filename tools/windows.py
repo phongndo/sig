@@ -21,6 +21,8 @@ MODULES = {
     "clap": Path("Sig Test.clap"),
     "vst3": Path("Sig Test.vst3/Contents/x86_64-win/Sig Test.vst3"),
 }
+LISTEN_TEST = Path("listen-test.exe")
+FIXTURE_FILES = (*MODULES.values(), LISTEN_TEST)
 APPS = {"apps/cli": "sig.exe", "apps/desktop": "sig-editor.exe"}
 SUITES = (
     "files",
@@ -238,10 +240,50 @@ def link_files(zig):
         exe.replace(OUTPUT / exe.name)
 
 
+def link_listen_test(zig, stage, marker, vendor, destination):
+    """Offscreen desktop test only. No runner or fixture is part of APPS."""
+    obj, exe = stage / "listen.obj", stage / LISTEN_TEST
+    run(
+        "odin",
+        "test",
+        "apps/desktop",
+        TARGET,
+        "-build-mode:obj",
+        "-use-single-module",
+        "-define:SIG_LISTEN_SMOKE=true",
+        "-define:ODIN_TEST_NAMES=main.listen_release",
+        "-define:ODIN_TEST_INLINE=true",
+        "-define:ODIN_TEST_FANCY=false",
+        "-vet",
+        "-o:speed",
+        f"-path-prefix-map:{ROOT}=.",
+        f"-path-prefix-map:{vendor.parent}=odin",
+        f"-out:{obj}",
+    )
+    run(
+        zig,
+        "build-exe",
+        *GNU_FLAGS,
+        "-municode",
+        "--subsystem",
+        "console",
+        "--stack",
+        str(STACK),
+        marker,
+        obj,
+        vendor / LUA_LIB,
+        *desktop_inputs(stage, vendor),
+        f"-femit-bin={exe}",
+    )
+    check_pe(exe, CONSOLE)
+    exe.replace(destination / LISTEN_TEST)
+
+
 def link_fixtures(zig, destination=FIXTURES):
     """Test-only modules stay separate from the distributable files."""
     run(zig, "version")
     destination.parent.mkdir(parents=True, exist_ok=True)
+    vendor = vendor_root()
     with tempfile.TemporaryDirectory(dir=destination.parent) as work:
         stage = Path(work)
         marker = cross_marker(stage)
@@ -257,6 +299,7 @@ def link_fixtures(zig, destination=FIXTURES):
                 "-use-single-module",
                 "-vet",
                 f"-path-prefix-map:{ROOT}=.",
+                f"-path-prefix-map:{vendor.parent}=odin",
                 f"-out:{obj}",
             )
             run(zig, "build-lib", "-dynamic", *GNU_FLAGS, marker, obj, f"-femit-bin={dll}")
@@ -269,12 +312,13 @@ def link_fixtures(zig, destination=FIXTURES):
                 raise SystemExit(f"Missing {kind} fixture export")
             (destination / relative).parent.mkdir(parents=True, exist_ok=True)
             dll.replace(destination / relative)
+        link_listen_test(zig, stage, marker, vendor, destination)
         bundle = destination.with_suffix(".zip")
         with zipfile.ZipFile(stage / bundle.name, "w") as archive:
-            for relative in MODULES.values():
+            for relative in FIXTURE_FILES:
                 archive.writestr(relative.as_posix(), (destination / relative).read_bytes())
         (stage / bundle.name).replace(bundle)
-    print(f"Cross-linked test modules in {destination} and {bundle}")
+    print(f"Cross-linked test modules and Listen runner in {destination} and {bundle}")
 
 
 def portable_lua(zig, stage):
@@ -294,6 +338,35 @@ def portable_lua(zig, stage):
     check_pe(dll)
 
 
+def desktop_inputs(stage, vendor):
+    if not os.getenv("SIG_PORTMIDI_SRC"):
+        raise SystemExit("Use the pinned Windows shell with nix develop .#windows")
+    midi = Path(os.environ["SIG_PORTMIDI_SRC"]).resolve()
+    sources = [midi / f for f in MIDI_SOURCES]
+    for path in sources:
+        if not path.is_file():
+            raise SystemExit(f"Missing required audio dependency source {path}")
+    # Odin's shipped static .libs require the Microsoft CRT.
+    # Rebuild the same Windows backends using MinGW instead.
+    return [
+        sync_import(stage),
+        "-ldwmapi",
+        "-luuid",
+        "-lwinmm",
+        "-lole32",
+        "-lgdi32",
+        "-lshell32",
+        vendor / "sdl3/SDL3.lib",
+        vendor / "sdl3/ttf/SDL3_ttf.lib",
+        "-I",
+        midi / "pm_common",
+        "-I",
+        midi / "porttime",
+        vendor / "miniaudio/src/miniaudio.c",
+        *sources,
+    ]
+
+
 def cross_link(zig, pair, portable=None, resource=None):
     """Use MinGW's wide entry point and CRT for all objects in the final link."""
     run(zig, "version")
@@ -301,14 +374,6 @@ def cross_link(zig, pair, portable=None, resource=None):
     decoder = vendor / "miniaudio/src/miniaudio.c"
     if not decoder.is_file():
         raise SystemExit(f"Missing decoder source {decoder}")
-    if pair:
-        if not os.getenv("SIG_PORTMIDI_SRC"):
-            raise SystemExit("Use nix develop .#windows -c python3 tools/windows.py link-pair")
-        midi = Path(os.environ["SIG_PORTMIDI_SRC"]).resolve()
-        sources = [midi / f for f in MIDI_SOURCES]
-        for path in sources:
-            if not path.is_file():
-                raise SystemExit(f"Missing required audio dependency source {path}")
     output = portable.parent if portable else OUTPUT
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as work:
@@ -324,25 +389,7 @@ def cross_link(zig, pair, portable=None, resource=None):
             extra = ["-DMA_NO_DEVICE_IO", "-DMA_NO_ENGINE", "-DMA_NO_RESOURCE_MANAGER", decoder]
             if desktop:
                 options = ["-define:SIG_FONT=C:/Windows/Fonts/segoeui.ttf"]
-                # Odin's shipped static .libs require the Microsoft CRT.
-                # Rebuild the same Windows backends using MinGW instead.
-                extra = [
-                    sync_import(stage),
-                    "-ldwmapi",
-                    "-luuid",
-                    "-lwinmm",
-                    "-lole32",
-                    "-lgdi32",
-                    "-lshell32",
-                    vendor / "sdl3/SDL3.lib",
-                    vendor / "sdl3/ttf/SDL3_ttf.lib",
-                    "-I",
-                    midi / "pm_common",
-                    "-I",
-                    midi / "porttime",
-                    decoder,
-                    *sources,
-                ]
+                extra = desktop_inputs(stage, vendor)
             run(
                 "odin",
                 "build",
@@ -398,6 +445,63 @@ def cross_link(zig, pair, portable=None, resource=None):
         else:
             (stage / "lua54.dll").replace(OUTPUT / "lua54.dll")
             (stage / "sig.exe").replace(OUTPUT / "sig-cross.exe")
+
+
+def check_snapshot(path, width, height):
+    with path.open("rb") as f:
+        header = f.read(24)
+    if (
+        header[:8] != b"\x89PNG\r\n\x1a\n"
+        or len(header) != 24
+        or struct.unpack_from(">II", header, 16) != (width, height)
+    ):
+        raise SystemExit(f"Unexpected snapshot header in {path}")
+
+
+def smoke_listen(root, launcher, cli, env, fixtures, invoke):
+    """Test the matching desktop code with the release's worker, font and DLLs."""
+    check_pe(fixtures / LISTEN_TEST, CONSOLE)
+    stage = root / "Listen"
+    stage.mkdir()
+    for name in (WORKER, "Inter.ttc", *(Path(dll).name for dll in DLLS)):
+        shutil.copyfile(cli.parent / name, stage)
+    for name in FIXTURE_FILES:
+        (stage / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(fixtures / name, stage / name)
+    with wave.open(str(stage / "input.wav"), "wb") as source:
+        source.setparams((2, 2, 48000, 48000, "NONE", ""))
+        source.writeframes(struct.pack("<hh", 8192, -4096) * 48000)
+    project = "Listen/Listen.sigproj"
+    invoke(cli, "new", project, "--json")
+    invoke(
+        cli,
+        "--project",
+        project,
+        "audio",
+        "import",
+        "Listen/input.wav",
+        "--id",
+        "src",
+        "--expected-revision",
+        "0",
+        "--json",
+    )
+    manifest = root / project / "project.json"
+    before = manifest.read_bytes()
+    plugins = "Z:" + str(stage).replace("/", "\\") if launcher else str(stage)
+    subprocess.run(
+        [*launcher, stage / LISTEN_TEST],
+        cwd=stage,
+        env=dict(env, SIG_PLUGIN_DIR=plugins),
+        timeout=120,
+        check=True,
+    )
+    # Require both images so a filtered-out Odin test cannot look successful.
+    check_snapshot(stage / "clap-listen.png", 1060, 680)
+    check_snapshot(stage / "vst3-listen.png", 2120, 1360)
+    if manifest.read_bytes() != before:
+        raise SystemExit("Listen changed the project")
+    print("Hidden desktop CLAP/VST3 Track, In mix, Listen, Bypass and Stop passed")
 
 
 def smoke_in(root, launcher, cli, editor, env, fixtures=None, version=None):
@@ -482,14 +586,7 @@ def smoke_in(root, launcher, cli, editor, env, fixtures=None, version=None):
     print("Lua profile, template and reference audio round trips passed")
     for image in ("editor.png", "settings.png"):
         invoke(editor, project, "--snapshot", image, settings=image == "settings.png")
-        with (root / image).open("rb") as f:
-            header = f.read(24)
-        if (
-            header[:8] != b"\x89PNG\r\n\x1a\n"
-            or len(header) != 24
-            or struct.unpack_from(">II", header, 16) != (1440, 900)
-        ):
-            raise SystemExit(f"Unexpected snapshot header in {image}")
+        check_snapshot(root / image, 1440, 900)
     if filecmp.cmp(root / "editor.png", root / "settings.png", shallow=False):
         raise SystemExit("Settings snapshot did not change the editor")
     print("Settings, Unicode project, stereo WAV and two 1440 × 900 snapshots passed")
@@ -559,6 +656,8 @@ def smoke_in(root, launcher, cli, editor, env, fixtures=None, version=None):
                     ):
                         raise SystemExit(f"Incorrect {kind} timing or samples in {path}")
             print(f"{kind} native state, instrument, effect and latency compensation passed")
+        if version:
+            smoke_listen(root, launcher, cli, env, fixtures, invoke)
 
 
 def smoke(folder, wine=None, font=None, fixtures=None, version=None):
@@ -576,7 +675,7 @@ def smoke(folder, wine=None, font=None, fixtures=None, version=None):
             raise SystemExit("Portable release is missing Inter.ttc")
     with tempfile.TemporaryDirectory(prefix="sig-smoke-") as tmp:
         root = Path(tmp).resolve()
-        env = {k: v for k, v in os.environ.items() if not k.startswith("SIG_")}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("SIG_", "SDL_"))}
         launch, server = [], None
         config = str(root / "config")
         selected = font or (None if bundled else os.getenv("SIG_FONT"))

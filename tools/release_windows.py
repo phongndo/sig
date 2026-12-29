@@ -163,12 +163,12 @@ def unpack(path):
 
 
 def unpack_fixtures(path, destination):
-    """Only the two test DLLs from link-fixtures, never archive-supplied paths."""
+    """Only the test modules and Listen runner, never archive-supplied paths."""
     limit = 16 * 1024 * 1024
-    if path.stat().st_size > 2 * limit + 4096:
+    if path.stat().st_size > len(windows.FIXTURE_FILES) * limit + 4096:
         raise SystemExit("Unexpected fixture archive size")
     with zipfile.ZipFile(path) as archive:
-        modules = windows.MODULES.values()
+        modules = windows.FIXTURE_FILES
         if sorted(archive.namelist()) != sorted(m.as_posix() for m in modules):
             raise SystemExit("Unexpected plug-in fixtures")
         for info in archive.infolist():
@@ -198,7 +198,9 @@ if __name__ == "__main__":
     )
     parser.add_argument("--wine", help="Wine executable for verification on Linux")
     parser.add_argument(
-        "--fixtures", type=Path, help="Trusted plug-in fixture directory or link-fixtures ZIP"
+        "--fixtures",
+        type=Path,
+        help="Trusted link-fixtures folder or ZIP with modules and test runner",
     )
     args = parser.parse_args()
     if args.verify:

@@ -14,7 +14,8 @@ import windows
 
 
 def test_fixtures():
-    names = [m.as_posix() for m in windows.MODULES.values()]
+    names = [m.as_posix() for m in windows.FIXTURE_FILES]
+    assert release.FILES.isdisjoint(names)
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / "fixtures.zip"
         target = Path(temp) / "fixtures"

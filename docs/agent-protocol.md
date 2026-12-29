@@ -38,7 +38,7 @@ sig mcp --project New.sigproj --allow-new --import-dir ./incoming
   stays read-only.
 - Read `meter`, `bar_ticks` and `beat_ticks` with `sig_inspect`. Change the
   project grid through `sig_apply` with a [project.meter edit](commands.md#set-the-musical-grid).
-  For `sig_render` and `sig_analyze`, choose musical positions such as
+  For `sig_render`, `sig_analyze` and [`sig_loudness`](loudness.md), choose musical positions such as
   `{"from":"3:2","to":"4"}` or a pair of absolute tick values. Endpoints
   in bar notation use the previewed signature when `edits` is present.
 - `--transport` grants `sig_transport` for the desktop session matching
@@ -96,8 +96,8 @@ an `outputSchema` for their structured replies.
 3. Send `sig_apply` the same versioned request as `sig apply`. Start with
    `dry_run: true` and the revision just read as `expected_revision`.
    To commit, remove the dry-run flag and keep the revision guard.
-4. Run `sig_analyze` to measure peak and RMS of the full arrangement,
-   or `sig_render` with
+4. Run `sig_analyze` for peak and RMS or `sig_loudness` for integrated
+   loudness, window maxima and estimated true peak. Use `sig_render` with
    `{"output":"preview.wav"}` to write a preview under `renders/`
    (30 seconds maximum). Both accept `expected_revision` and the optional
    pair `start_tick`, `end_tick`. For example, audition bars 5–8 of a

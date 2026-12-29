@@ -97,6 +97,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
     --tap source|pre-master      Isolate sources (default) or print active master feeds
     [--rate HZ] [--from BAR --to BAR | --start-tick N --end-tick N]
   analyze peaks                  Measure peak, RMS and clipped frames
+  analyze loudness               Measure integrated LUFS, window maxima and true peak (dBTP)
                                  Both accept --rate HZ (default 48000)
   fixture FILE.wav [--kind KIND] Generate pulse (default), kick, snare, hat,
                                  clap, shaker, sub, keys or pluck
@@ -331,7 +332,7 @@ run :: proc(args: []string) -> int {
 	}
 	if "from" in options || "to" in options {
 		if !offline {
-			return usage(machine, "--from and --to require render, analyze peaks or export stems")
+			return usage(machine, "--from and --to require render, analyze or export stems")
 		}
 		if "start-tick" in options || "end-tick" in options {
 			return usage(machine, "choose either musical positions or absolute ticks")
@@ -482,7 +483,10 @@ run :: proc(args: []string) -> int {
 		}
 		method = "stems"
 	case "analyze":
-		if n != 2 || sub != "peaks" {return usage(machine, "use sig analyze peaks")}
+		if n != 2 || sub != "peaks" && sub != "loudness" {
+			return usage(machine, "use sig analyze peaks or sig analyze loudness")
+		}
+		if sub == "loudness" {method = "loudness"}
 	case "apply":
 		stdin := "stdin" in options
 		if "dry-run" in options {method = "validate"}
@@ -840,9 +844,18 @@ execute :: proc(root, method: string, args: []byte, machine: bool) -> int {
 			obj["tracks"].(i64),
 			obj["revision"].(i64),
 		)
-	case "render", "analyze":
+	case "render", "analyze", "loudness":
 		if audition, _ := obj["audition"].(bool); audition {
 			fmt.printf("Audition · revision %v unchanged\n", obj["revision"])
+		}
+		if method == "loudness" {
+			fmt.printf(
+				"Integrated %s · Momentary max %s · Short-term max %s · True peak %s\n",
+				level_text(obj["integrated_lufs"], "LUFS"),
+				level_text(obj["momentary_max_lufs"], "LUFS"),
+				level_text(obj["short_term_max_lufs"], "LUFS"),
+				level_text(obj["true_peak_dbtp"], "dBTP"),
+			)
 		}
 		if method == "render" {fmt.printf("Wrote %s\n", obj["output"].(string))}
 		fmt.printf(
@@ -949,4 +962,10 @@ show_project :: proc(obj: json.Object, data: []byte) {
 		)
 	}
 	for id in overview.missing {fmt.printf("  missing  assets/%s.wav\n", id)}
+}
+
+level_text :: proc(v: json.Value, unit: string) -> string {
+	if x, ok := v.(f64); ok {return fmt.aprintf("%.2f %s", x, unit)}
+	if x, ok := v.(i64); ok {return fmt.aprintf("%.2f %s", f64(x), unit)}
+	return "unavailable"
 }

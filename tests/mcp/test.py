@@ -91,12 +91,15 @@ def protocol(project):
         "sig_apply",
         "sig_render",
         "sig_analyze",
+        "sig_loudness",
         "sig_history",
         "sig_history_list",
         "sig_diff",
         "sig_midi_export",
     }
     assert all(t["inputSchema"]["type"] == "object" for t in tools)
+    schemas = {t["name"]: t["inputSchema"] for t in tools}
+    assert schemas["sig_loudness"] == schemas["sig_analyze"]
     readers = {t["name"]: t for t in tools if t["name"] in ("sig_query", "sig_inspect")}
     for reader in readers.values():
         assert reader["annotations"]["readOnlyHint"]
@@ -238,6 +241,16 @@ def edits(project, other):
     assert "hit" in json.dumps(content(notes))
     content(render)
     assert "rms" in json.dumps(content(stats))
+    measured, denied = exchange(
+        project,
+        tool(10, "loudness", rate=44100),
+        tool(11, "loudness", output="denied.wav"),
+    )
+    report = content(measured)
+    assert report["true_peak"] >= report["peak"] > 0
+    assert content(stats).items() <= report.items()
+    content(denied, ok=False)
+    assert not (project / "renders" / "denied.wav").exists()
 
     # Replay the same changes into an independent project and compare actual audio.
     run("apply", "--project", other, "--stdin", "--json", data=json.dumps(batch).encode())

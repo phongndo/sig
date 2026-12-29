@@ -288,7 +288,7 @@ call_object :: proc(
 			"start_tick",
 			"end_tick",
 		)
-	case "analyze":
+	case "analyze", "loudness":
 		why = arguments(
 			obj,
 			"rate",
@@ -369,6 +369,7 @@ call_object :: proc(
 			"redo",
 			"render",
 			"analyze",
+			"loudness",
 			"schema",
 			"capabilities",
 			"midi_export",
@@ -432,7 +433,7 @@ call_object :: proc(
 		}{true, display_path, rev})
 	case "history_list", "diff":
 		return read_history(root, method, origin, obj)
-	case "inspect", "query", "render", "analyze", "midi_export", "stems", "clip_score":
+	case "inspect", "query", "render", "analyze", "loudness", "midi_export", "stems", "clip_score":
 		p, r, err := snapshot(root)
 		if err != "" {return failure("project", err)}
 		if number(obj, "expected_revision", r) != r {
@@ -783,6 +784,9 @@ bounce :: proc(
 	if rate < 8000 || rate > 192000 {return failure("invalid", "rate must be 8000..192000 Hz", r)}
 	listen, problem := parse_listen(p, obj)
 	if problem != "" {return failure("invalid", problem, r)}
+	if method == "loudness" {
+		return loudness(p, r, root, rate, start, end, listen, "edits" in obj || "listen" in obj)
+	}
 	stats: audio.Stats
 	err: string
 	if preview || origin == "desktop" && method == "render" {

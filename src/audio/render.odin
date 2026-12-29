@@ -6,11 +6,20 @@ import le "core:encoding/endian"
 import "core:math"
 import vm "core:mem/virtual"
 import "core:strings"
+import "core:sync"
 
 Stats :: struct {
 	rate, frames:   int,
 	peak, rms:      f64, // Linear amplitude on the float bus, before PCM16 conversion.
 	clipped_frames: int,
+}
+
+// Optional synchronous tap for offline analysis. Frames are read-only and
+// borrowed for one call. Effect preroll is outside the measured interval.
+Offline_Tap :: struct {
+	data:    rawptr,
+	consume: proc(data: rawptr, frames: [][2]f32),
+	stop:    ^bool, // Optional cancellation flag, written and observed atomically.
 }
 
 // Empty output selects analysis only. The same float bus feeds the meter and
@@ -24,11 +33,12 @@ render :: proc(
 	start_tick: int = 0,
 	end_tick: int = 0,
 	listen := Listen{},
+	tap := Offline_Tap{},
 ) -> (
 	Stats,
 	string,
 ) {
-	return render_internal(p, root, output, rate, 0, dir, start_tick, end_tick, listen)
+	return render_internal(p, root, output, rate, 0, dir, start_tick, end_tick, listen, tap)
 }
 
 preview :: proc(
@@ -80,6 +90,7 @@ render_internal :: proc(
 	start_tick: int = 0,
 	end_tick: int = 0,
 	listen := Listen{},
+	tap := Offline_Tap{},
 ) -> (
 	Stats,
 	string,
@@ -101,11 +112,11 @@ render_internal :: proc(
 	if frames > rate * 600 {return {}, "offline render exceeds 10 minutes"}
 	seed, cursor_err := prepare_cursor(plan, vm.arena_allocator(&state))
 	if cursor_err != "" {return {}, cursor_err}
-	if output == "" {return stream(plan, seed, start, frames, nil)}
+	if output == "" {return stream(plan, seed, start, frames, nil, tap)}
 	file, open_err := files.begin(output, dir)
 	if open_err != "" {return {}, open_err}
 	defer files.discard(&file)
-	stats, write_err := stream(plan, seed, start, frames, &file)
+	stats, write_err := stream(plan, seed, start, frames, &file, tap)
 	if write_err != "" {return {}, write_err}
 	if why := files.commit(&file); why != "" {return {}, why}
 	return stats, ""
@@ -117,6 +128,7 @@ stream :: proc(
 	seed: Cursor,
 	start, frames: int,
 	file: ^files.Writer,
+	tap := Offline_Tap{},
 ) -> (
 	Stats,
 	string,
@@ -131,28 +143,38 @@ stream :: proc(
 	}
 	cursor := seed
 	buffer: [1024][2]f32
-	offline_seek(plan, &cursor, start, buffer[:])
+	if !offline_seek(plan, &cursor, start, buffer[:], tap.stop) {return {}, "analysis cancelled"}
 	pcm: [len(buffer) * 4]byte
 	power: f64
 	for at := 0; at < frames; {
+		if tap.stop != nil && sync.atomic_load(tap.stop) {return {}, "analysis cancelled"}
 		n := min(len(buffer), frames - at)
 		if plan.voices > 0 {process(plan, &cursor, buffer[:n], false)}
 		measure_pcm16(buffer[:n], &stats, &power, pcm[:n * 4] if file != nil else nil)
+		if tap.consume != nil {tap.consume(tap.data, buffer[:n])}
 		if file != nil && !files.write(file, pcm[:n * 4]) {return {}, "cannot write WAV samples"}
 		at += n
 	}
+	if tap.stop != nil && sync.atomic_load(tap.stop) {return {}, "analysis cancelled"}
 	stats.rms = math.sqrt(power / (2 * f64(frames)))
 	return stats, ""
 }
 
 @(private)
-offline_seek :: proc(plan: ^Plan, cursor: ^Cursor, start: int, buffer: [][2]f32) {
+offline_seek :: proc(
+	plan: ^Plan,
+	cursor: ^Cursor,
+	start: int,
+	buffer: [][2]f32,
+	stop: ^bool = nil,
+) -> bool {
 	if start > 0 && plan.inserts != nil && plan.voices > 0 {
 		// Advance the same cursor as a full render. Ignore preroll samples
 		// in both the PCM writer and the meter. The limiter still reads
 		// ahead of the requested end as it would during uninterrupted play.
 		seek(plan, cursor, 0)
 		for remaining := start; remaining > 0; {
+			if stop != nil && sync.atomic_load(stop) {return false}
 			n := min(remaining, len(buffer))
 			process(plan, cursor, buffer[:n], false)
 			remaining -= n
@@ -160,6 +182,7 @@ offline_seek :: proc(plan: ^Plan, cursor: ^Cursor, start: int, buffer: [][2]f32)
 	} else {
 		seek(plan, cursor, start)
 	}
+	return true
 }
 
 @(private)

@@ -288,7 +288,7 @@ MCP render.
 
 ## Monitor individual lanes and buses
 
-Use these options with `render` or `analyze peaks`. They apply to one
+Use these options with `render`, `analyze peaks` or `analyze loudness`. They apply to one
 request after any `--edits` draft. The result sets `audition` to true.
 The project, undo history and desktop monitor are unchanged.
 
@@ -335,6 +335,9 @@ with no clips can still have an audible return.
   filename and an automatically generated ID.
 - `sig sample import PATH --id ID` consolidates a WAV as one transaction.
   `sig fixture PATH --kind kick` creates a synthetic sample outside history.
+- [`sig analyze loudness`](loudness.md) also measures integrated LUFS,
+  the highest 400 ms and 3 s readings, and estimated 4× true peak in dBTP.
+  Use `--edits` to compare an uncommitted proposal.
 - `sig analyze peaks` and `sig render --output mix.wav` report linear peak,
   RMS and clipped frame count, before PCM16 conversion. Use `--rate 44100`
   to change the default 48 kHz. Output paths are relative to the working

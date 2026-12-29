@@ -85,6 +85,10 @@ async def exercise(root):
         preview = await call("render", edits=proposal, output="preview.wav", expected_revision=1)
         meter = await call("analyze", edits=proposal, expected_revision=1)
         assert preview["audition"] and meter["audition"] and preview["peak"] == meter["peak"] > 0
+        report = await call("loudness", edits=proposal, expected_revision=1)
+        assert meter.items() <= report.items() and report["true_peak_dbtp"] is not None
+        assert report["short_term_max_lufs"] is None
+        await call("loudness", edits=proposal, expected_revision=0, ok=False)
         wav = project / preview["output"]
         with wave.open(str(wav)) as stream:
             assert stream.getnchannels() == 2 and stream.getnframes() == preview["frames"]

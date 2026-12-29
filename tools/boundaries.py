@@ -40,6 +40,7 @@ allowed = {
     "src/midi": {"src/model"},
     "src/midiin": set(),
     "src/api": {
+        "src/analysis",
         "src/files",
         "src/recording",
         "src/midi",

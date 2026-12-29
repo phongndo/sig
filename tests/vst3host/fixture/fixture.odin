@@ -309,10 +309,7 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 	dense := mode == v.OFFLINE && rate == 8000 && clock.tempo == 400
 	from_track :=
 		mode == v.OFFLINE && rate == 44008 ||
-		mode == v.REALTIME &&
-			!tone &&
-			clock.numerator == 7 &&
-			fixture.listening(&timing, clock.tempo)
+		!tone && clock.numerator == 7 && fixture.listening(&timing, clock.tempo)
 	probe :=
 		from_track ||
 		dense ||

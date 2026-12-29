@@ -20,8 +20,9 @@ Request :: struct {
 	project:           ^model.Project,
 	root, track, lane: string,
 	in_mix:            bool,
-	// Request a private, readable, bounded pre-fader print for the session.
-	freeze:            bool,
+	// Private readable prints. Freeze selects a MIDI lane. Preinsert
+	// captures one channel's local voices through a stereo effect.
+	freeze, preinsert: bool,
 	revision:          int,
 	rate:              int,
 	settings:          []Setting,
@@ -161,8 +162,20 @@ mix_aligned :: proc(
 // Validate input before entering native code. The caller supplies an empty
 // writer and must discard it on every exit. Publication follows teardown and
 // any project revision checks, outside the native module's lifetime.
+// A successful private stage can still report clipping. Reject clipped
+// prints before adopting them as a replacement for the original voices.
 stage_bounce :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
 	if writer == nil || req.output == "" {return {}, "an output WAV path is required"}
+	if req.preinsert &&
+	   (req.project == nil ||
+			   req.track == "" ||
+			   req.lane != "" ||
+			   req.in_mix ||
+			   req.freeze ||
+			   len(req.settings) != 0 ||
+			   req.rate != 0 && req.rate != model.FREEZE_RATE) {
+		return {}, "a pre-insert print requires one 48 kHz project track without overrides"
+	}
 	if req.in_mix && req.track == "" {return {}, "--in-mix requires --track"}
 	if req.lane != "" {return stage_lane(req, writer)}
 	src: audio.PCM
@@ -175,13 +188,17 @@ stage_bounce :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
 		if src.rate < audio.MIN_RATE ||
 		   src.rate > audio.MAX_RATE {return {}, "invalid track sample rate"}
 		why: string
-		stream, why = audio.open_track_stream(
-			req.project,
-			req.root,
-			req.track,
-			src.rate,
-			req.in_mix,
-		)
+		if req.preinsert {
+			stream, why = audio.open_preinsert_stream(req.project, req.root, req.track, src.rate)
+		} else {
+			stream, why = audio.open_track_stream(
+				req.project,
+				req.root,
+				req.track,
+				src.rate,
+				req.in_mix,
+			)
+		}
 		if why != "" {return {}, why}
 		src.frames = stream.frames
 	} else if req.source != "" {
@@ -235,7 +252,7 @@ stage_bounce :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
 		input_frames  = frames,
 	}
 	begin_err: string
-	writer^, begin_err = files.begin(req.output)
+	writer^, begin_err = files.begin(req.output, readable = req.preinsert)
 	if begin_err != "" {return {}, begin_err}
 
 	in_buf, out_buf: [2][BLOCK_FRAMES]f32
@@ -243,7 +260,8 @@ stage_bounce :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
 	stride := src.width * src.channels
 	origin := score_position(&score, src.rate)
 	if stream != nil {
-		report.track, report.tap, report.revision = req.track, "post-fader", req.revision
+		report.track, report.revision = req.track, req.revision
+		report.tap = "pre-insert" if req.preinsert else "post-fader"
 		origin = track_position(req.project, src.rate)
 	}
 	// Some processors discover their timing on the first nonempty block.

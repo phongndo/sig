@@ -3,7 +3,7 @@ package audio
 import "../model"
 import "core:math"
 
-// One offline cursor over a saved post-fader path. The caller's request arena
+// One offline cursor over a single mixer tap. The caller's request arena
 // owns both the plan and this stream. Never share with the playback cursor.
 Track_Stream :: struct {
 	frames:      int,
@@ -54,8 +54,51 @@ open_track_stream :: proc(
 	return s, ""
 }
 
-// Copy each aligned post-fader tile before the next call reuses it. This
-// tap precedes send and main output trims. Keep float headroom until the
+// A channel print replaces just the local voices before the first insert.
+// A private unity mix keeps recording cuts, releases, Keys and current MIDI
+// prints on the same grid as playback. Only this row's assets are decoded.
+// A bus is ambiguous even if today's mute or solo hides its incoming links.
+open_preinsert_stream :: proc(
+	p: ^model.Project,
+	root, track: string,
+	rate: int,
+) -> (
+	^Track_Stream,
+	string,
+) {
+	if p == nil || !model.valid_id(track) {return nil, "invalid track ID"}
+	if len(p.tracks) > model.MAX_ITEMS {return nil, "too many tracks"}
+	row := model.index(p.tracks, track)
+	if row < 0 {return nil, "unknown track"}
+	for route in p.routes {
+		if route.destination == track {return nil, "choose a source track without incoming routes"}
+	}
+	view := p^
+	view.routes, view.effects, view.automation = nil, nil, nil
+	view.tracks = make([]model.Track, len(p.tracks))
+	for t, i in p.tracks {
+		view.tracks[i] = {
+			id           = t.id,
+			midi_channel = t.midi_channel,
+			muted        = i != row,
+		}
+	}
+	plan, why := compile(&view, root, rate)
+	if why != "" {return nil, why}
+	// End at the last local voice, independently of empty pattern space,
+	// other tracks, and the native effects that will process the print.
+	frames := 0
+	for lane in plan.lanes[:plan.voices] {frames = max(frames, lane[len(lane) - 1].end)}
+	if frames == 0 {return nil, "no unmuted audio on this source track"}
+	if frames > rate * MAX_STEM_SECONDS {return nil, "source track exceeds 10 minutes"}
+	plan.frames, plan.length = frames, frames
+	s := new(Track_Stream)
+	s.plan, s.row, s.frames = plan, row, frames
+	return s, ""
+}
+
+// Copy each aligned tile before the next call reuses it. Both taps
+// precede send and main output trims. Keep float headroom until the
 // final processor, and feed silence after EOF for latency and tail drain.
 read_track_stream :: proc(s: ^Track_Stream, output: [2][]f32) -> bool {
 	n := len(output[0])

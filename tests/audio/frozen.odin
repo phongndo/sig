@@ -485,3 +485,25 @@ frozen_benchmark :: proc(t: ^testing.T) {
 		cached[253],
 	)
 }
+
+@(test)
+preinsert_frozen :: proc(t: ^testing.T) {
+	arena: vm.Arena
+	defer vm.arena_destroy(&arena)
+	context.allocator = vm.arena_allocator(&arena)
+	p, root, _ := freeze_media(t)
+	defer os.remove_all(root)
+	p.tracks[0].pan = 0.5
+	s, why := audio.open_preinsert_stream(&p, root, "t", 48000)
+	if !testing.expect_value(t, why, "") {return}
+	testing.expect_value(t, s.frames, 17003)
+	left, right: [1]f32
+	testing.expect(t, audio.read_track_stream(s, {left[:], right[:]}))
+	testing.expect_value(t, [2]f32{left[0], right[0]}, freeze_signal(0))
+	p.tempo_milli += 1
+	_, why = audio.open_preinsert_stream(&p, root, "t", 48000)
+	testing.expect(t, strings.contains(why, "stale"))
+	p.freezes[0].bypassed = true
+	_, why = audio.open_preinsert_stream(&p, root, "t", 48000)
+	testing.expect_value(t, why, "no unmuted audio on this source track")
+}

@@ -1,6 +1,7 @@
 package claphost_tests
 
 import "../../src/audio"
+import "../../src/files"
 import "../../src/model"
 import m "../../src/monitor"
 import h "../../src/pluginhost"
@@ -273,4 +274,156 @@ finite_effect_audition :: proc(t: ^testing.T) {
 			}
 		}
 	}
+}
+
+// Print the same 7/8 clock and dynamic delay as the audition. Six copies
+// are hotter than full scale before the effect. Only the output may clip.
+@(test)
+preinsert_print :: proc(t: ^testing.T) {
+	arena: vm.Arena
+	defer vm.arena_destroy(&arena)
+	context.allocator = vm.arena_allocator(&arena)
+	dir, err := os.mkdir_temp("", "sig-print-*", context.allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer os.remove_all(dir)
+	for frames in ([2]int{60, 2087}) {
+		root := fmt.aprintf("%s/Song %d.sigproj", dir, frames)
+		if len(song(t, root, frames)) == 0 {return}
+		s, why := store.load(root)
+		if !testing.expect_value(t, why, "") {return}
+		p := &s.project
+		p.tracks[0].muted, p.tracks[0].pan = true, 0.5
+		p.clips = make([]model.Clip, 6)
+		for &c, i in p.clips {c = {fmt.aprintf("c%d", i), "src", "p", 0, false}}
+		for kind in ([2]string{"clap", "vst3"}) {
+			fh, ok := acquire_fixture(t, kind)
+			if !ok {return}
+			defer release_fixture(&fh)
+			id := "dev.sig.test.gain" if kind == "clap" else "BA43010174724D0EA6ED32719D412F71"
+			saved := fmt.aprintf("%s/%s.sigstate", root, kind)
+			inst, issue := h.open(kind, fh.path, id)
+			if !testing.expect_value(t, issue, "") {return}
+			_, issue = h.save_state(inst, {{1, 0.5}}, saved)
+			h.close(inst)
+			if !testing.expect_value(t, issue, "") {return}
+			snapshot, io_err := os.read_entire_file(saved, context.allocator)
+			if !testing.expect(t, io_err == nil) {return}
+			req := h.Request {
+				format    = kind,
+				path      = fh.path,
+				id        = id,
+				project   = p,
+				root      = root,
+				track     = "src",
+				revision  = 29,
+				output    = fmt.aprintf("%s/print.wav", dir),
+				preinsert = true,
+			}
+			for copies in ([2]int{6, 3}) {
+				if copies == 3 {req.state = snapshot}
+				writer: files.Writer
+				defer files.discard(&writer)
+				report, problem := h.stage_bounce(req, &writer)
+				if !testing.expect_value(t, problem, "") {return}
+				testing.expect(
+					t,
+					report.ok &&
+					report.tap == "pre-insert" &&
+					report.track == "src" &&
+					report.revision == 29,
+				)
+				testing.expect(
+					t,
+					report.id == id &&
+					report.sample_rate == 48000 &&
+					report.input_frames == frames,
+				)
+				testing.expect(
+					t,
+					report.latency_frames == 301 && report.tail_frames == 3 && !report.tail_capped,
+				)
+				testing.expect_value(t, report.rendered_frames, frames + 3)
+				testing.expect_value(t, report.clipped_frames, frames if copies == 6 else 0)
+				testing.expect_value(
+					t,
+					report.peak,
+					f64(copies * value(min(frames - 1, 396))) / 32768,
+				)
+				testing.expect(t, !os.exists(req.output))
+				data := make([]byte, 4 * (frames + 3))
+				reader, _, readable := files.borrow_staged(&writer, 44 + len(data))
+				if !testing.expect(t, readable) {return}
+				_, issue = audio.frozen_wave_digest(&reader, frames + 3)
+				if !testing.expect_value(t, issue, "") ||
+				   !testing.expect(t, files.read_exact(&reader, 44, data)) {return}
+				for i in 0 ..< frames + 3 {
+					v := value(i) * copies if i < frames else 0
+					left := i16(le.unchecked_get_u16le(data[4 * i:]))
+					right := i16(le.unchecked_get_u16le(data[4 * i + 2:]))
+					if !testing.expectf(
+						t,
+						left == i16(min(v, 32767)) && right == i16(-v / 2),
+						"%s frame %d",
+						kind,
+						i,
+					) {return}
+				}
+			}
+			// At 100 BPM the 60-frame source can end exactly at ten
+			// minutes. Discover the excess tail on the first block.
+			if frames == 60 {
+				late := p^
+				late.clips = []model.Clip{{"end", "src", "p", 959998, false}}
+				req.project = &late
+				writer: files.Writer
+				defer files.discard(&writer)
+				_, problem := h.stage_bounce(req, &writer)
+				testing.expect_value(t, problem, "render with tail exceeds 10 minutes")
+				testing.expect(t, !os.exists(req.output))
+			}
+		}
+	}
+}
+
+@(test)
+preinsert_scope :: proc(t: ^testing.T) {
+	p := model.Project {
+		tracks = {{id = "src"}, {id = "bus"}},
+	}
+	req := h.Request {
+		preinsert = true,
+		project   = &p,
+		track     = "src",
+		output    = "invalid",
+	}
+	w: files.Writer
+	defer files.discard(&w)
+	for i in 0 ..< 7 {
+		q := req
+		switch i {
+		case 0:
+			q.project = nil
+		case 1:
+			q.track = ""
+		case 2:
+			q.rate = 44100
+		case 3:
+			q.in_mix = true
+		case 4:
+			q.lane = "m"
+		case 5:
+			q.freeze = true
+		case 6:
+			q.settings = []h.Setting{{1, 0.5}}
+		}
+		_, why := h.stage_bounce(q, &w)
+		testing.expect_value(
+			t,
+			why,
+			"a pre-insert print requires one 48 kHz project track without overrides",
+		)
+	}
+	p.routes = []model.Route{{"bus", "src", 0, true}}
+	_, why := h.stage_bounce(req, &w)
+	testing.expect_value(t, why, "choose a source track without incoming routes")
 }

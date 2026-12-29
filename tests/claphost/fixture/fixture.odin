@@ -541,8 +541,7 @@ plugin_process :: proc "c" (
 	// pickup has exactly 30 frames per tick and starts at tick 1824.
 	from_track :=
 		s.sample_rate == 44008 ||
-		s.max_frames == 128 &&
-			s.kind == .Gain_Effect &&
+		s.kind == .Gain_Effect &&
 			proc_data.transport != nil &&
 			proc_data.transport.tsig_num == 7 &&
 			fixture.listening(&s.timing, proc_data.transport.tempo)

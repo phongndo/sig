@@ -15,7 +15,8 @@ MAX_ENCODE_CONTAINERS :: 140_000
 #assert(session.SCHEMA == 16)
 #assert(intrinsics.type_struct_field_count(Disk_State) == 7)
 #assert(intrinsics.type_struct_field_count(Disk_Snapshot) == 4)
-#assert(intrinsics.type_struct_field_count(model.Project) == 14)
+#assert(intrinsics.type_struct_field_count(model.Project) == 15)
+#assert(intrinsics.type_struct_field_count(model.Channel_Print) == 7)
 #assert(intrinsics.type_struct_field_count(model.Blend) == 5)
 #assert(intrinsics.type_struct_field_count(model.Frozen_Lane) == 6)
 #assert(intrinsics.type_struct_field_count(model.Sample) == 6)
@@ -82,6 +83,17 @@ add_clamped :: proc(acc: ^int, delta: int) {
 preflight_project :: proc(p: ^model.Project, containers, min_bytes, est: ^int) -> bool {
 	// Every head and snapshot has a project object, eleven arrays and a meter object.
 	if !add_cap(containers, 13, MAX_ENCODE_CONTAINERS) {return false}
+	if len(p.prints) > 0 {
+		if len(p.prints) > model.MAX_PRINTS ||
+		   !add_cap(containers, len(p.prints) + 1, MAX_ENCODE_CONTAINERS) {return false}
+		for &c in p.prints {
+			add_clamped(est, 114)
+			for text in ([5]string{c.track, c.preset, c.source_sha256, c.media_sha256, c.wav_sha256}) {
+				if !add_cap(min_bytes, len(text), MAX_ENCODE_BYTES) {return false}
+				add_clamped(est, len(text))
+			}
+		}
+	}
 	if len(p.blends) > model.MAX_BLENDS ||
 	   !add_cap(containers, len(p.blends), MAX_ENCODE_CONTAINERS) {return false}
 	for &b in p.blends {
@@ -426,6 +438,7 @@ write_project :: proc(e: ^Encoder, p: ^model.Project) {
 	write_json(e, p.freezes)
 	write_raw(e, `,"blends":`)
 	write_json(e, p.blends)
+	if len(p.prints) > 0 {write_raw(e, `,"prints":`); write_json(e, p.prints)}
 	write_byte(e, '}')
 }
 

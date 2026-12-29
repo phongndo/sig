@@ -15,6 +15,7 @@ Project :: struct {
 	plugin_presets: []Plugin_Preset,
 	freezes:        []Frozen_Lane,
 	blends:         []Blend,
+	prints:         []Channel_Print `json:",omitempty"`,
 }
 
 Track :: struct {

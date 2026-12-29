@@ -107,6 +107,7 @@ check_lengths :: proc(
 	   len(p.plugin_presets) > model.MAX_PLUGIN_PRESETS ||
 	   len(p.freezes) > model.MAX_FREEZES ||
 	   len(p.blends) > model.MAX_BLENDS ||
+	   len(p.prints) > model.MAX_PRINTS ||
 	   !automation_fits(p.automation) {
 		return {}, "project entity limit exceeded"
 	}

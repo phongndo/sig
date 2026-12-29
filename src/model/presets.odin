@@ -16,10 +16,11 @@ Plugin_Preset :: struct {
 	bytes:                    int,
 }
 
-// Track tags organize the bank. Only a MIDI sound can refer to a preset.
+// Track tags organize the bank. MIDI sounds and channel prints retain links.
 preset_in_use :: proc(p: ^Project, id: string) -> bool {
 	if id == "" {return false}
 	for &s in p.samples {if s.preset == id {return true}}
+	for &c in p.prints {if c.preset == id {return true}}
 	return false
 }
 

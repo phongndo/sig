@@ -115,6 +115,7 @@ template_setup :: proc(p: ^model.Project) {
 	p.automation = nil
 	p.freezes = nil
 	p.blends = nil
+	p.prints = nil
 	if len(p.tracks) == 0 {
 		p.tracks = make([]model.Track, 1)
 		p.tracks[0] = {

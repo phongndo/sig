@@ -75,6 +75,7 @@ open_preinsert_stream :: proc(
 	}
 	view := p^
 	view.routes, view.effects, view.automation = nil, nil, nil
+	view.prints = nil // Always feed the original sources to a replacement print.
 	view.tracks = make([]model.Track, len(p.tracks))
 	for t, i in p.tracks {
 		view.tracks[i] = {

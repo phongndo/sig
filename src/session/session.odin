@@ -148,6 +148,17 @@ Import :: struct {
 Lane_Freeze :: struct {
 	lane: model.Frozen_Lane,
 }
+Track_Print :: struct {
+	print: model.Channel_Print,
+}
+Print_Bypass :: struct {
+	track: string,
+	value: bool,
+}
+Print_Remove :: struct {
+	track: string,
+}
+
 Lane_Bypass :: struct {
 	track, sample: string,
 	bypassed:      bool,
@@ -231,6 +242,9 @@ Command :: union {
 	Lane_Freeze,
 	Lane_Bypass,
 	Lane_Thaw,
+	Track_Print,
+	Print_Bypass,
+	Print_Remove,
 	Preset_Import,
 	Preset_Assign,
 	Preset_Rename,
@@ -317,6 +331,7 @@ Draft :: struct {
 	plugin_presets:       [dynamic]model.Plugin_Preset,
 	freezes:              [dynamic]model.Frozen_Lane,
 	blends:               [dynamic]model.Blend,
+	prints:               [dynamic]model.Channel_Print,
 	submitted_points:     int,
 	curve_buffers:        map[Curve_Key][]model.Automation_Point,
 	lanes:                map[string]^Lane,
@@ -368,6 +383,7 @@ apply :: proc(
 		plugin_presets = slice.clone_to_dynamic(p.plugin_presets),
 		freezes        = slice.clone_to_dynamic(p.freezes),
 		blends         = slice.clone_to_dynamic(p.blends),
+		prints         = slice.clone_to_dynamic(p.prints),
 		lanes          = make(map[string]^Lane),
 		lookup         = lookup,
 		audio          = make(map[string]model.Audio_Clip, len(p.audio_clips)),
@@ -428,6 +444,7 @@ apply :: proc(
 		d.plugin_presets[:],
 		d.freezes[:],
 		d.blends[:],
+		d.prints[:],
 	}
 	// Dropping a lane's last placement cannot strand an unselectable
 	// print. Compact only the draft, once after all moves and inserts.
@@ -451,6 +468,16 @@ apply :: proc(
 		if i >= 0 && s.project.freezes[i].bypassed && !model.freeze_current(&p, &f) {
 			return "frozen lane is stale, reprint before enabling"
 		}
+	}
+	// A bypassed print can be repaired in the same transaction.
+	for &c in p.prints {
+		if c.bypassed {continue}
+		i := model.print_index(&s.project, c.track)
+		if i < 0 || !s.project.prints[i].bypassed {continue}
+		source, why := model.print_source(&p, c.track, c.preset)
+		if why != "" ||
+		   c.source_sha256 !=
+			   source.sha256 {return "channel print is stale, reprint before enabling"}
 	}
 	if !b.dry_run {
 		s.undo = push(s.undo, s)
@@ -785,6 +812,20 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		i := model.freeze_index(&model.Project{freezes = d.freezes[:]}, c.track, c.sample)
 		if i < 0 {return "no frozen lane for this track and sound"}
 		ordered_remove(&d.freezes, i)
+	case Track_Print:
+		i := model.print_index(&model.Project{prints = d.prints[:]}, c.print.track)
+		if i < 0 {
+			if len(d.prints) >= model.MAX_PRINTS {return "too many channel prints"}
+			append(&d.prints, c.print)
+		} else {d.prints[i] = c.print}
+	case Print_Bypass:
+		i := model.print_index(&model.Project{prints = d.prints[:]}, c.track)
+		if i < 0 {return "no channel print on this track"}
+		d.prints[i].bypassed = c.value
+	case Print_Remove:
+		i := model.print_index(&model.Project{prints = d.prints[:]}, c.track)
+		if i < 0 {return "no channel print on this track"}
+		ordered_remove(&d.prints, i)
 	case Preset_Import:
 		i := model.index(d.plugin_presets[:], c.preset.id)
 		if c.replace {
@@ -815,6 +856,10 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		if model.preset_in_use(&model.Project{samples = d.samples[:]}, c.id) {
 			return "detach the preset from MIDI sounds before removing it"
 		}
+		if model.preset_in_use(
+			&model.Project{prints = d.prints[:]},
+			c.id,
+		) {return "remove the channel print before removing its preset"}
 		ordered_remove(&d.plugin_presets, i)
 	case Import:
 		append(&d.samples, model.Sample{id = c.id, name = c.name})

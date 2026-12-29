@@ -38,6 +38,7 @@ Report :: struct {
 	track:                                      string `json:",omitempty"`,
 	lane:                                       string `json:",omitempty"`,
 	tap:                                        string `json:",omitempty"`,
+	media_sha256:                               string `json:",omitempty"`,
 	in_mix:                                     Maybe(bool) `json:",omitempty"`,
 	mix_latency_frames:                         Maybe(int) `json:",omitempty"`,
 	mix_tail_frames:                            Maybe(int) `json:",omitempty"`,

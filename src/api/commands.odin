@@ -41,6 +41,8 @@ registry :: proc() -> []Registration {
 			{"sound.preset", session.Sound_Preset{}},
 			{"lane.bypass", session.Lane_Bypass{}},
 			{"lane.thaw", session.Lane_Thaw{}},
+			{"print.bypass", session.Print_Bypass{}},
+			{"print.remove", session.Print_Remove{}},
 			{"sample.loop", session.Sample_Loop{}},
 			{"clip.create", session.Clip_Create{}},
 			{"clip.duplicate", session.Clip_Duplicate{}},

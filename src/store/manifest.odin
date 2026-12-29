@@ -55,6 +55,7 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 		// Reject oversized envelopes before the general decoder allocates
 		// point arrays. A project owns its own budget, including in history.
 		for count := 1;; count += 1 {
+			if elem == model.Channel_Print && count > model.MAX_PRINTS {return false}
 			if elem == model.Blend && count > model.MAX_BLENDS {return false}
 			if elem == model.Frozen_Lane && count > model.MAX_FREEZES {return false}
 			if elem == model.Plugin_Preset && count > model.MAX_PLUGIN_PRESETS {return false}
@@ -156,6 +157,15 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 	}
 	all := (u64(1) << uint(count)) - 1
 	if id == model.Project {
+		// Empty channel print arrays are omitted on write. A declared
+		// array, even when empty, belongs to schema 16 or newer.
+		for name, i in names {
+			if name != "prints" {continue}
+			bit := u64(1) << uint(i)
+			if seen & bit != 0 {ms.oldest = max(ms.oldest, 16)}
+			seen &~= bit
+			all &~= bit
+		}
 		if seen == all {
 			ms.oldest = max(ms.oldest, 16)
 			return true

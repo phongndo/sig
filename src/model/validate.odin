@@ -160,6 +160,9 @@ validate :: proc(p: ^Project) -> string {
 	if len(p.freezes) > 0 {
 		if err := validate_freezes(p); err != "" {return err}
 	}
+	if len(p.prints) > 0 {
+		if err := validate_prints(p); err != "" {return err}
+	}
 	if len(p.effects) > 0 {
 		if err := validate_effects(p.tracks, p.samples, p.effects); err != "" {return err}
 	}

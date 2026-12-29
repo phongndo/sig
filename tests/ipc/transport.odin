@@ -120,6 +120,7 @@ transport_response_roundtrip_and_untrusted_rejected :: proc(t: ^testing.T) {
 			duration_ticks = 30720,
 			device = "MacBook Pro Speakers",
 			click = ipc.Click_State{true, -18},
+			grid = ipc.Transport_Grid{480, 3360},
 		},
 	}
 	raw_ok, enc_err := ipc.encode_response(ok_resp)
@@ -127,6 +128,13 @@ transport_response_roundtrip_and_untrusted_rejected :: proc(t: ^testing.T) {
 	got_ok, dec_err := ipc.decode_response(raw_ok)
 	testing.expect_value(t, dec_err, "")
 	testing.expect_value(t, got_ok, ok_resp)
+
+	for grid in ([3]ipc.Transport_Grid{{0, 0}, {960, 480}, {480, 3361}}) {
+		bad := ok_resp
+		bad.state.grid = grid
+		_, why := ipc.encode_response(bad)
+		testing.expect(t, why != "")
+	}
 
 	// Null range + idle device (sample_rate 0, device "") + failed response with no state.
 	idle_resp := ipc.Transport_Response {

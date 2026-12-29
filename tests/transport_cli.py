@@ -54,6 +54,7 @@ class MockTransportServer:
         self.tick = 0
         self.range = None
         self.looping = False
+        self.grid = None
         self.click = {"enabled": False, "db": -18}
         self.received = []
         self.stop_ev = threading.Event()
@@ -149,6 +150,7 @@ class MockTransportServer:
                 "sample_rate": 48000,
                 "duration_ticks": 30720,
                 "device": "Mock Output",
+                **({"grid": self.grid} if self.grid else {}),
                 **({"click": self.click} if op == "click" else {}),
             },
         }
@@ -242,6 +244,12 @@ def main():
             assert r["state"]["playing"] is False
             paused_txt, _ = cli("--project", proj, "transport", "status", machine=False)
             assert paused_txt.startswith("Paused")
+            srv.grid = {"beat_ticks": 480, "bar_ticks": 3360}
+            now = cli("--project", proj, "transport", "status")
+            assert now["state"]["grid"] == srv.grid
+            odd, _ = cli("--project", proj, "transport", "status", machine=False)
+            assert "1:3.000" in odd and "tick 960 / 30720" in odd
+            srv.grid = None
 
             r = cli("--project", proj, "transport", "clear")
             assert r["state"]["range"] is None and r["state"]["looping"] is False
@@ -266,13 +274,15 @@ def main():
             )
             assert "expected revision 9" in cerr
 
-            assert [m["op"] for m in srv.received[:9]] == [
+            assert [m["op"] for m in srv.received[:11]] == [
                 "status",
                 "play",
                 "seek",
                 "loop",
                 "status",
                 "pause",
+                "status",
+                "status",
                 "status",
                 "clear",
                 "stop",

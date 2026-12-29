@@ -201,7 +201,13 @@ remote_snapshot :: proc(e: ^Editor) -> ipc.Transport_State {
 	if sec.last > sec.first {
 		rng = ipc.Tick_Range{sec.first, sec.last}
 	}
+	#assert(ipc.LEGACY_GRID.beat_ticks == model.PPQ && ipc.LEGACY_GRID.bar_ticks == model.BAR)
+	grid: Maybe(ipc.Transport_Grid)
+	if model.resolved_meter(p.meter) != (model.Meter{4, 4}) {
+		grid = ipc.Transport_Grid{model.beat_ticks(p.meter), model.bar_ticks(p.meter)}
+	}
 	return ipc.Transport_State {
+		grid = grid,
 		tick = frame_to_tick(frame, p.tempo_milli),
 		frame = frame,
 		playing = transport_running(&e.rt),

@@ -167,9 +167,10 @@ transport_error :: proc(
 show_transport :: proc(resp: ipc.Transport_Response) {
 	st := resp.state
 	status := "Playing" if st.playing else ("Stopped" if st.tick == 0 else "Paused")
-	bar := st.tick / 3840 + 1
-	beat := (st.tick % 3840) / 960 + 1
-	sub := st.tick % 960
+	grid := st.grid.? or_else ipc.LEGACY_GRID
+	bar := st.tick / grid.bar_ticks + 1
+	beat := (st.tick % grid.bar_ticks) / grid.beat_ticks + 1
+	sub := st.tick % grid.beat_ticks
 	fmt.printf(
 		"%s · %d:%d.%03d (tick %d / %d) · frame %d @ %d Hz · revision %d\n",
 		status,

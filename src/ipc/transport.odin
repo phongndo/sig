@@ -45,6 +45,13 @@ Click_State :: struct {
 	db:      int,
 }
 
+// The editor owns the musical clock. Older sessions omit grid and use 4/4.
+Transport_Grid :: struct {
+	beat_ticks, bar_ticks: int,
+}
+
+LEGACY_GRID :: Transport_Grid{960, 3840}
+
 Transport_State :: struct {
 	tick:           int,
 	frame:          int,
@@ -55,6 +62,7 @@ Transport_State :: struct {
 	duration_ticks: int,
 	device:         string,
 	click:          Maybe(Click_State),
+	grid:           Maybe(Transport_Grid),
 }
 
 Transport_Response :: struct {
@@ -259,6 +267,14 @@ encode_response :: proc(
 		)
 		if json.marshal_to_builder(&b, st.device) !=
 		   nil {err = "cannot encode response"; return nil, err}
+		if grid, ok := st.grid.?; ok {
+			fmt.sbprintf(
+				&b,
+				`,"grid":{{"beat_ticks":%d,"bar_ticks":%d}}`,
+				grid.beat_ticks,
+				grid.bar_ticks,
+			)
+		}
 		if click, ok := st.click.?; ok {
 			fmt.sbprintf(
 				&b,
@@ -488,13 +504,29 @@ validate_state :: proc(st: Transport_State) -> string {
 	if st.duration_ticks < 0 ||
 	   st.duration_ticks > MAX_TICK {return "invalid state duration_ticks"}
 	if c, ok := st.click.?; ok && (c.db < -60 || c.db > 0) {return "invalid state click level"}
+	if g, ok := st.grid.?; ok {
+		if g.beat_ticks <= 0 ||
+		   g.bar_ticks < g.beat_ticks ||
+		   g.bar_ticks > MAX_TICK ||
+		   g.bar_ticks % g.beat_ticks != 0 {return "invalid state grid"}
+	}
 	if !valid_text(st.device, 0, 128) {return "invalid state device"}
 	return ""
 }
 
 @(private = "file")
 decode_state :: proc(obj: json.Object) -> (Transport_State, string, string) {
-	if len(obj) != 8 + int("click" in obj) {return {}, "", "invalid state fields"}
+	if len(obj) !=
+	   8 + int("click" in obj) + int("grid" in obj) {return {}, "", "invalid state fields"}
+	grid: Maybe(Transport_Grid)
+	if v, present := obj["grid"]; present {
+		g, ok := v.(json.Object)
+		if !ok || len(g) != 2 {return {}, "", "invalid state grid"}
+		beat, b_ok := g["beat_ticks"].(i64)
+		bar, n_ok := g["bar_ticks"].(i64)
+		if !b_ok || !n_ok {return {}, "", "invalid state grid"}
+		grid = Transport_Grid{int(beat), int(bar)}
+	}
 	click: Maybe(Click_State)
 	if v, present := obj["click"]; present {
 		value, ok := v.(json.Object)
@@ -536,6 +568,7 @@ decode_state :: proc(obj: json.Object) -> (Transport_State, string, string) {
 		duration_ticks = int(dur),
 		device         = dev,
 		click          = click,
+		grid           = grid,
 	}
 	if why := validate_state(st); why != "" {return {}, "", why}
 	st.device = ""

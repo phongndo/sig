@@ -111,7 +111,9 @@ sig transport stop
 
 Target the project open in the desktop editor. The transport uses local IPC.
 Playback changes leave the manifest and history untouched. Ticks start at zero
-with 960 per beat. The loop end is exclusive. `clear` removes the loop.
+with 960 per quarter note. With a signature other than 4/4, the response
+includes `state.grid` with `beat_ticks` and `bar_ticks`. Omitted grid means
+960 and 3,840 ticks, respectively. The loop end is exclusive. `clear` removes the loop.
 An empty project accepts seeks on its 64-bar ruler to place a first take.
 Play and Loop need arranged material. Stop also finishes an active take.
 Only a local editor action can open an input for recording.

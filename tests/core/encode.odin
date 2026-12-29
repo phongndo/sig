@@ -72,16 +72,17 @@ encode_differential_empty_and_all_fields :: proc(t: ^testing.T) {
 		{`esc"id\n`, "s\t\x01\u0300\xff", 480, 67, 80, 120},
 	}
 	head_proj := model.Project {
-		name        = "Mix \"Final\" 🎚\n\u0300",
-		tempo_milli = 128500,
-		tracks      = tracks,
-		patterns    = []model.Pattern {
+		tempo_points = {{tick = 960, tempo_milli = 76321, elapsed = 1 << 63}},
+		name         = "Mix \"Final\" 🎚\n\u0300",
+		tempo_milli  = 128500,
+		tracks       = tracks,
+		patterns     = []model.Pattern {
 			{"p0", "Main\t\"A\"\\B", model.BAR, notes, {{"e1", "bend", "attack", 0, 8192}}},
 			{"p1", "Empty", 2 * model.BAR, nil, nil},
 		},
-		clips       = clips,
-		samples     = samples,
-		automation  = []model.Automation_Lane {
+		clips        = clips,
+		samples      = samples,
+		automation   = []model.Automation_Lane {
 			{
 				"t0",
 				"gain_db",

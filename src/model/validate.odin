@@ -58,6 +58,7 @@ validate :: proc(p: ^Project) -> string {
 	if !valid_meter(resolved_meter(p.meter)) {return "invalid time signature"}
 	if p.tempo_milli < 20000 ||
 	   p.tempo_milli > 400000 {return "tempo must be 20000..400000 milli-BPM"}
+	if !valid_clock(clock(p)) {return "invalid or unindexed tempo map"}
 	if max(len(p.tracks), len(p.patterns), len(p.samples)) > MAX_ITEMS ||
 	   len(p.clips) > MAX_CLIPS {return "project entity limit exceeded"}
 	// Reuse the sample index across every note in this snapshot.
@@ -140,7 +141,7 @@ validate :: proc(p: ^Project) -> string {
 		i := index(p.patterns, c.pattern)
 		if i < 0 || index(p.tracks, c.track) < 0 {return "clip refers to missing track or pattern"}
 		if a, ok := audio_clip(p, c.id); ok {
-			if !valid_audio_clip(a, c, p.patterns[i], p.tempo_milli) {
+			if !valid_audio_clip(a, c, p.patterns[i], clock(p)) {
 				return "audio clip requires the original recording and valid frame bounds"
 			}
 			edits += 1

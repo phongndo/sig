@@ -12,7 +12,7 @@ import "core:reflect"
 // allocating arrays. Intersect the versions allowed by each object so
 // schema may appear anywhere and a mixed head/history cannot pass.
 manifest :: proc(data: []byte) -> bool {
-	#assert(session.SCHEMA == 16)
+	#assert(session.SCHEMA == 17)
 	if !wire.safe(data) {return false}
 	t := json.make_tokenizer(string(data), .JSON, true)
 	ms := Manifest_State {
@@ -55,6 +55,7 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 		// Reject oversized envelopes before the general decoder allocates
 		// point arrays. A project owns its own budget, including in history.
 		for count := 1;; count += 1 {
+			if elem == model.Tempo_Point && count > model.MAX_TEMPO_POINTS {return false}
 			if elem == model.Channel_Print && count > model.MAX_PRINTS {return false}
 			if elem == model.Blend && count > model.MAX_BLENDS {return false}
 			if elem == model.Frozen_Lane && count > model.MAX_FREEZES {return false}
@@ -92,7 +93,7 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 			for candidate, i in names {
 				if candidate == name {idx = i; break}
 			}
-			if idx < 0 {return false}
+			if idx < 0 || id == model.Tempo_Point && name == "elapsed" {return false}
 			bit := u64(1) << uint(idx)
 			if seen & bit != 0 {return false}
 			seen |= bit
@@ -132,6 +133,8 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 					ms.schema = 15
 				case "16":
 					ms.schema = 16
+				case "17":
+					ms.schema = 17
 				case:
 					return false
 				}
@@ -156,13 +159,20 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 		}
 	}
 	all := (u64(1) << uint(count)) - 1
-	if id == model.Project {
-		// Empty channel print arrays are omitted on write. A declared
-		// array, even when empty, belongs to schema 16 or newer.
+	if id == model.Tempo_Point {
+		// Only the input tuple is serialized. Never accept a derived time.
 		for name, i in names {
-			if name != "prints" {continue}
+			if name == "elapsed" {all &~= u64(1) << uint(i)}
+		}
+		return seen == all
+	}
+	if id == model.Project {
+		// A declared optional array, even empty, needs its feature version.
+		for name, i in names {
+			if name != "prints" && name != "tempo_points" {continue}
 			bit := u64(1) << uint(i)
-			if seen & bit != 0 {ms.oldest = max(ms.oldest, 16)}
+			since := 17 if name == "tempo_points" else 16
+			if seen & bit != 0 {ms.oldest = max(ms.oldest, since)}
 			seen &~= bit
 			all &~= bit
 		}

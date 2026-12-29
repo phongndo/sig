@@ -372,7 +372,7 @@ take_blend_manifest :: proc(t: ^testing.T) {
 	if !testing.expect_value(t, why, "") {return}
 	if !testing.expect_value(t, session.travel(reloaded, true, nil, "cli"), "") {return}
 	testing.expect(t, slice.equal(s.redo[0].project.blends, reloaded.project.blends))
-	for pair in ([][2]string{{`"schema":16`, `"schema":15`}, {`,"blends":[]`, ``}, {`"from":"a"`, `"from":"b"`}, {`"milliseconds":5`, `"milliseconds":0`}, {`"start_tick":24`, `"start_tick":25`}, {`"milliseconds":5`, `"milliseconds":5.0`}}) {
+	for pair in ([][2]string{{`"schema":17`, `"schema":15`}, {`,"blends":[]`, ``}, {`"from":"a"`, `"from":"b"`}, {`"milliseconds":5`, `"milliseconds":0`}, {`"start_tick":24`, `"start_tick":25`}, {`"milliseconds":5`, `"milliseconds":5.0`}}) {
 		bad, changed := strings.replace(string(data), pair[0], pair[1], 1)
 		if !testing.expect(t, changed && os.write_entire_file(path, bad) == nil) {return}
 		_, issue := store.load(root)

@@ -105,6 +105,19 @@ freeze_text :: proc(h: ^sha2.Context_256, text: string) {
 	sha2.update(h, transmute([]byte)text)
 }
 
+// Append a tagged map only for mapped projects. The empty-map digest
+// remains byte-for-byte identical to the original constant-tempo one.
+@(private)
+freeze_tempos :: proc(h: ^sha2.Context_256, p: ^Project) {
+	if len(p.tempo_points) == 0 {return}
+	freeze_text(h, "Sig tempo points v1")
+	freeze_word(h, len(p.tempo_points))
+	for pt in p.tempo_points {
+		freeze_word(h, pt.tick)
+		freeze_word(h, pt.tempo_milli)
+	}
+}
+
 @(private)
 Freeze_Pattern :: struct {
 	checked: bool,
@@ -149,6 +162,7 @@ freeze_digest :: proc(p: ^Project, track, sample: string) -> (Freeze_Digest, str
 	if p == nil || len(p.patterns) > MAX_ITEMS || len(p.clips) > MAX_CLIPS {
 		return {}, "invalid freeze project"
 	}
+	if len(p.tempo_points) > 0 && !valid_clock(clock(p)) {return {}, "invalid tempo map"}
 	ti := index(p.tracks, track)
 	if ti < 0 {return {}, "unknown frozen lane track"}
 	si := index(p.samples, sample)
@@ -192,6 +206,7 @@ freeze_digest :: proc(p: ^Project, track, sample: string) -> (Freeze_Digest, str
 		sha2.update(&h, part.digest[:])
 	}
 	if total == 0 {return {}, "No unmuted notes on this MIDI lane"}
+	freeze_tempos(&h, p)
 	digest: Freeze_Digest
 	sha2.final(&h, digest[:])
 	return digest, ""

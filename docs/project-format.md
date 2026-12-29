@@ -1,4 +1,4 @@
-# Project format 16
+# Project format 17
 
 A portable project is a directory ending in `.sigproj`. Copy it as a unit.
 `project.json` is UTF-8 JSON with a stable field order on save and no
@@ -6,7 +6,7 @@ platform data. A blank bundle has this logical content.
 
 ```json
 {
-  "schema": 16,
+  "schema": 17,
   "revision": 0,
   "project": {
     "name": "Session",
@@ -59,9 +59,17 @@ these defaults for fields absent from older schemas.
 | 14 | Optional track `midi_channel`, pattern `expression` and MIDI sound `preset` | Unassigned channel, no controller events or preset link |
 | 15 | Project `freezes` and [negative audio anchors](linear.md) for exact repeats | Empty array, anchors inside the recording |
 | 16 | Project `blends` for crossfades and optional `prints` for channel effects | Empty arrays |
+| 17 | Optional `tempo_points` with a tick and milli-BPM for each change | Empty array |
 
-Only a successful write upgrades the manifest to schema 16. Keep a copy
+Only a successful write upgrades the manifest to schema 17. Keep a copy
 before editing if you need to reopen a project with an older binary.
+
+The [tempo map](tempo.md) holds at most 4,096 changes per snapshot, each
+with a positive `tick` below 1,000,000,000 and `tempo_milli` in
+20,000–400,000. Ticks must increase strictly. The project-level tempo
+applies from tick zero. A derived time index exists only in memory.
+The writer omits an empty map. A declared map needs schema 17 even
+when it is empty or only appears in undo history.
 
 The writer emits an integer `midi_channel` on every track. Zero means
 unassigned and exports as channel 1. Values 1–16 select the MIDI channel
@@ -286,11 +294,11 @@ conversion uses 128-bit products.
 beat_ticks = 3840 / denominator
 bar_ticks = numerator * beat_ticks
 tick = (bar - 1) * bar_ticks + (beat - 1) * beat_ticks + subdivision_ticks
-seconds = tick * 60000 / (tempo_milli * 960)
+seconds = sum(segment_ticks * 60000 / (segment_tempo_milli * 960))
 frame = floor(seconds * rate + 1/2)
 ```
 
-Evaluate the rational from the absolute tick including clip start. Round
+Integrate from tick zero to the absolute tick including clip start. Round
 once, ties toward the later frame. `model.frame` and `model.position`
 return −1 on invalid inputs. Rendering uses integer frames and half-open
 spans. Subdivisions that cannot be expressed in whole ticks, changes of meter

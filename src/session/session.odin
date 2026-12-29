@@ -6,7 +6,7 @@ import "../model"
 import "core:fmt"
 import "core:slice"
 
-SCHEMA :: 16
+SCHEMA :: 17
 MAX_HISTORY :: 16
 MAX_COMMANDS :: 4096
 MAX_NOTE_SCANS :: 8 * model.MAX_NOTES
@@ -139,6 +139,18 @@ Meter :: struct {
 Tempo :: struct {
 	tempo_milli: int,
 }
+Tempo_Set :: struct {
+	tick, tempo_milli: int,
+}
+Tempo_Remove :: struct {
+	tick: int,
+}
+// MIDI adoption replaces the conductor track in one validated edit.
+// Individual timing changes use tempo.set and tempo.remove.
+Tempo_Import :: struct {
+	tempo_milli: int,
+	points:      []model.Tempo_Point,
+}
 // Only the local importer can supply a new asset.
 Import :: struct {
 	id, name: string,
@@ -237,6 +249,9 @@ Command :: union {
 	Effect_Move,
 	Parameter_Set,
 	Tempo,
+	Tempo_Set,
+	Tempo_Remove,
+	Tempo_Import,
 	Meter,
 	Import,
 	Lane_Freeze,
@@ -319,7 +334,8 @@ Lane :: struct {
 	by_id:      map[string]int,
 }
 Draft :: struct {
-	tempo:                int,
+	tempo:                model.Clock,
+	tempo_edit:           [dynamic]model.Tempo_Point,
 	meter:                model.Meter,
 	tracks:               [dynamic]model.Track,
 	patterns:             [dynamic]model.Pattern,
@@ -371,7 +387,7 @@ apply :: proc(
 	if !metadata_ok(b.origin, b.request_id) {return "invalid origin or request ID"}
 	p := s.project
 	d := Draft {
-		tempo          = p.tempo_milli,
+		tempo          = model.clock(&p),
 		meter          = model.resolved_meter(p.meter),
 		tracks         = slice.clone_to_dynamic(p.tracks),
 		patterns       = slice.clone_to_dynamic(p.patterns),
@@ -431,7 +447,7 @@ apply :: proc(
 	slice.sort_by(regions, proc(a, b: model.Audio_Clip) -> bool {return a.id < b.id})
 	p = model.Project {
 		p.name,
-		d.tempo,
+		d.tempo.base_milli,
 		d.tracks[:],
 		d.patterns[:],
 		d.clips[:],
@@ -445,6 +461,7 @@ apply :: proc(
 		d.freezes[:],
 		d.blends[:],
 		d.prints[:],
+		d.tempo.points,
 	}
 	// Dropping a lane's last placement cannot strand an unselectable
 	// print. Compact only the draft, once after all moves and inserts.
@@ -501,14 +518,18 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		}
 		d.meter = meter
 	case Tempo:
-		d.tempo = c.tempo_milli
-		if len(d.audio) != 0 {
-			for &clip in d.clips {
-				if a, ok := d.audio[clip.id]; ok {
-					clip.tick = model.tick_at_source(a, d.tempo, a.start_frame)
-				}
-			}
-		}
+		return change_tempo(d, 0, c.tempo_milli, false)
+	case Tempo_Import:
+		if len(c.points) > model.MAX_TEMPO_POINTS {return "too many tempo changes"}
+		d.tempo.base_milli = c.tempo_milli
+		clear(&d.tempo_edit)
+		append(&d.tempo_edit, ..c.points)
+		return reindex_tempo(d)
+	case Tempo_Set:
+		if c.tick == 0 {return "use project.tempo at the song start"}
+		return change_tempo(d, c.tick, c.tempo_milli, false)
+	case Tempo_Remove:
+		return change_tempo(d, c.tick, 0, true)
 	case Track_Create:
 		if model.index(d.tracks[:], c.id) >= 0 {return "duplicate track"}
 		append(&d.tracks, model.Track{id = c.id, name = c.name})

@@ -14,15 +14,21 @@ MAX_BLENDS :: MAX_CLIPS / 2
 // resampler step to 32.32 adds at most 0.39 ms at the most distant
 // allowed anchor (8 kHz into 192 kHz). The compiler checks the actual
 // shared output interval as well.
-valid_blend_time :: proc(b: Blend, tempo_milli: int) -> bool {
+valid_blend_time :: proc "contextless" (b: Blend, tempo_milli: $T) -> bool {
 	if b.start_tick < 0 ||
 	   b.end_tick > MAX_TICK ||
 	   b.end_tick <= b.start_tick ||
 	   b.milliseconds < 1 ||
-	   b.milliseconds > 100 ||
-	   tempo_milli < 20000 ||
-	   tempo_milli > 400000 {return false}
-	return (b.end_tick - b.start_tick) * 60_000_000 >= (2 * b.milliseconds + 2) * tempo_milli * PPQ
+	   b.milliseconds > 100 {return false}
+	c := as_clock(tempo_milli)
+	if !valid_tempo(c.base_milli) {return false}
+	ms := 2 * b.milliseconds + 2
+	if len(c.points) != 0 {
+		span := elapsed_at(c, b.end_tick) - elapsed_at(c, b.start_tick)
+		// Subtraction can lose one unit to ceiling the starting interval.
+		return (span + 1) * 1000 >= i128(ms) * Q64
+	}
+	return (b.end_tick - b.start_tick) * 60_000_000 >= ms * c.base_milli * PPQ
 }
 
 validate_blends :: proc(p: ^Project) -> string {
@@ -38,7 +44,7 @@ validate_blends :: proc(p: ^Project) -> string {
 	for b in p.blends {
 		if !valid_blend_time(
 			b,
-			p.tempo_milli,
+			clock(p),
 		) {return "take blend needs two 1..100 ms fades and 2 ms of extra audio"}
 		from_track: string
 		for id, i in ([2]string{b.from, b.to}) {
@@ -52,8 +58,8 @@ validate_blends :: proc(p: ^Project) -> string {
 			if i == 0 {from_track = p.clips[row].track} else if from_track == p.clips[row].track {
 				return "blended takes require different tracks"
 			}
-			if source_at_tick(a, p.tempo_milli, b.start_tick) != a.start_frame ||
-			   source_at_tick(a, p.tempo_milli, b.end_tick) != a.end_frame {
+			if source_at_tick(a, clock(p), b.start_tick) != a.start_frame ||
+			   source_at_tick(a, clock(p), b.end_tick) != a.end_frame {
 				return "take blend no longer matches its cuts, choose a hard cut first"
 			}
 		}

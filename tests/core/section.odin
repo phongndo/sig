@@ -11,7 +11,7 @@ import "core:testing"
 draft_from_state :: proc(s: ^session.State) -> session.Draft {
 	p := s.project
 	return session.Draft {
-		tempo = p.tempo_milli,
+		tempo = model.clock(&p),
 		tracks = slice.clone_to_dynamic(p.tracks),
 		patterns = slice.clone_to_dynamic(p.patterns),
 		clips = slice.clone_to_dynamic(p.clips),

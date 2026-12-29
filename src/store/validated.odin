@@ -52,6 +52,7 @@ detach_project :: proc(p: ^model.Project) -> model.Project {
 		freezes        = slice.clone(p.freezes),
 		blends         = slice.clone(p.blends),
 		prints         = slice.clone(p.prints),
+		tempo_points   = slice.clone(p.tempo_points),
 	}
 	for &t in result.tracks {t.id, t.name = strings.clone(t.id), strings.clone(t.name)}
 	for &s in result.samples {

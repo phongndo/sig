@@ -32,15 +32,33 @@ single_shot :: proc(p: Pattern) -> bool {
 	return n.tick == 0 && n.duration == 0 && n.key == 60
 }
 
+// The nominal pattern length rounds the duration once, relative to its
+// musical origin. Actual cuts below use the recording's absolute anchor.
+recording_ticks :: proc "contextless" (origin_tick, frames: int, c: Clock, rate: int) -> int {
+	if origin_tick < 0 ||
+	   origin_tick >= MAX_TICK ||
+	   frames < 0 ||
+	   frames > MAX_AUDIO_FRAMES {return -1}
+	if len(c.points) == 0 || origin_tick == 0 {return tick_at_frame(frames, c, rate)}
+	if rate < 8000 || rate > 192000 {return -1}
+	start := elapsed_at(c, origin_tick)
+	if start < 0 {return -1}
+	// The start of a partial segment may have rounded up by less than
+	// one Q64 unit. Guard that unit so exact half-frame ties still round up.
+	return tick_at_limit(c, start + time_limit(frames, rate) - 1) - origin_tick
+}
+
 initial_audio_clip :: proc(
 	c: Clip,
 	pattern: Pattern,
-	tempo_milli, rate, frames: int,
+	tempo_milli: $T,
+	rate, frames: int,
 ) -> (
 	Audio_Clip,
 	bool,
 ) {
-	if !single_shot(pattern) || pattern.length != tick_at_frame(frames, tempo_milli, rate) {
+	if !single_shot(pattern) ||
+	   pattern.length != recording_ticks(c.tick, frames, as_clock(tempo_milli), rate) {
 		return {}, false
 	}
 	a := Audio_Clip {
@@ -55,7 +73,7 @@ initial_audio_clip :: proc(
 	return a, valid_audio_clip(a, c, pattern, tempo_milli)
 }
 
-source_at_tick :: proc "contextless" (a: Audio_Clip, tempo_milli, tick: int) -> int {
+source_at_tick :: proc "contextless" (a: Audio_Clip, tempo_milli: $T, tick: int) -> int {
 	return(
 		a.origin_frame +
 		frame(tick, tempo_milli, a.rate) -
@@ -63,14 +81,14 @@ source_at_tick :: proc "contextless" (a: Audio_Clip, tempo_milli, tick: int) -> 
 	)
 }
 
-tick_at_source :: proc "contextless" (a: Audio_Clip, tempo_milli, source_frame: int) -> int {
+tick_at_source :: proc "contextless" (a: Audio_Clip, tempo_milli: $T, source_frame: int) -> int {
 	at := frame(a.origin_tick, tempo_milli, a.rate) + source_frame - a.origin_frame
 	return tick_at_frame(at, tempo_milli, a.rate)
 }
 
 clip_length :: proc(p: ^Project, c: Clip, pattern_length: int) -> int {
 	if a, ok := audio_clip(p, c.id); ok {
-		return max(1, tick_at_source(a, p.tempo_milli, a.end_frame) - c.tick)
+		return max(1, tick_at_source(a, clock(p), a.end_frame) - c.tick)
 	}
 	return pattern_length
 }
@@ -84,7 +102,7 @@ MAX_AUDIO_FRAMES :: (32 << 20) - 1
 MAX_AUDIO_PREROLL :: 1 << 30
 #assert((MAX_AUDIO_PREROLL + MAX_AUDIO_FRAMES + 24) << 32 <= max(int))
 
-valid_audio_clip :: proc(a: Audio_Clip, c: Clip, pattern: Pattern, tempo_milli: int) -> bool {
+valid_audio_clip :: proc(a: Audio_Clip, c: Clip, pattern: Pattern, tempo_milli: $T) -> bool {
 	if a.id != c.id ||
 	   !single_shot(pattern) ||
 	   pattern.notes[0].sample != a.sample ||

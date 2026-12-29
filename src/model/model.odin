@@ -16,6 +16,7 @@ Project :: struct {
 	freezes:        []Frozen_Lane,
 	blends:         []Blend,
 	prints:         []Channel_Print `json:",omitempty"`,
+	tempo_points:   []Tempo_Point `json:",omitempty"`,
 }
 
 Track :: struct {
@@ -136,7 +137,13 @@ BAR :: 4 * PPQ // Common time only. Use bar_ticks for project positions.
 MAX_TICK :: 1_000_000_000
 
 // Absolute tick -> absolute sample frame. Round half up, never accumulate deltas.
-frame :: proc "contextless" (tick, tempo_milli, rate: int) -> int {
+frame :: proc {
+	frame_constant,
+	frame_clock,
+}
+
+@(private)
+frame_constant :: proc "contextless" (tick, tempo_milli, rate: int) -> int {
 	if tick < 0 ||
 	   tick > MAX_TICK ||
 	   tempo_milli < 20_000 ||
@@ -149,7 +156,13 @@ frame :: proc "contextless" (tick, tempo_milli, rate: int) -> int {
 
 // Last tick whose rounded frame has started, including exact half-frame
 // ties. Inverting round-half-up requires a strict upper bound on tick.
-tick_at_frame :: proc "contextless" (sample_frame, tempo_milli, rate: int) -> int {
+tick_at_frame :: proc {
+	tick_at_frame_constant,
+	tick_at_frame_clock,
+}
+
+@(private)
+tick_at_frame_constant :: proc "contextless" (sample_frame, tempo_milli, rate: int) -> int {
 	if sample_frame < 0 || frame(0, tempo_milli, rate) < 0 {return -1}
 	n := (2 * i128(sample_frame) + 1) * i128(tempo_milli) * PPQ - 1
 	return int(min(n / (2 * 60000 * i128(rate)), MAX_TICK))

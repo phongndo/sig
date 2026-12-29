@@ -14,13 +14,14 @@ Clip_Score :: struct {
 	tempo_milli, start_tick, length: int,
 	notes:                           []Score_Note,
 	meter:                           Meter,
+	tempo_points:                    []Tempo_Point `json:",omitempty"`,
 }
 
 MAX_SCORE_NOTES :: MAX_NOTES
 MAX_SCORE_BYTES :: 4 << 20
 
 validate_score :: proc(s: ^Clip_Score) -> string {
-	if (s.version != 1 && s.version != 2) ||
+	if (s.version < 1 || s.version > 3) ||
 	   s.revision < 0 ||
 	   !valid_id(s.clip) ||
 	   s.whole_pattern != (s.sample == "") ||
@@ -28,8 +29,12 @@ validate_score :: proc(s: ^Clip_Score) -> string {
 		return "invalid score version, source or revision"
 	}
 	// Version 1 omitted the signature and always used common time.
-	if (s.version == 1 && s.meter != {}) || (s.version == 2 && !valid_meter(s.meter)) {
+	if (s.version == 1 && s.meter != {}) || (s.version >= 2 && !valid_meter(s.meter)) {
 		return "invalid score time signature"
+	}
+	if (s.version == 3) != (len(s.tempo_points) > 0) ||
+	   (s.version == 3 && !valid_clock({s.tempo_milli, s.tempo_points})) {
+		return "invalid score tempo map"
 	}
 	if s.tempo_milli < 20_000 ||
 	   s.tempo_milli > 400_000 ||
@@ -81,6 +86,12 @@ clip_score :: proc(
 		tempo_milli   = p.tempo_milli,
 		start_tick    = c.tick,
 		length        = pattern.length,
+	}
+	if len(p.tempo_points) > 0 {
+		if !valid_clock(clock(p)) {return {}, "invalid score tempo map"}
+		s.version = 3
+		s.tempo_points = make([]Tempo_Point, len(p.tempo_points))
+		copy(s.tempo_points, p.tempo_points)
 	}
 	notes := make([]Score_Note, min(len(pattern.notes), MAX_SCORE_NOTES))
 	count := 0

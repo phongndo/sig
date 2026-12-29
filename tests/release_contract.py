@@ -168,7 +168,10 @@ def exercise(root, cli, run):
     blank = json.loads(manifest.read_bytes())
     caps = cli("capabilities")
     version = tuple(map(int, caps["version"].split(".")))
-    schema = 16 if version >= (0, 11, 0) else 15 if version >= (0, 10, 0) else 14
+    schema = 14
+    for since, number in [((0, 10, 0), 15), ((0, 11, 0), 16), ((0, 12, 0), 17)]:
+        if version >= since:
+            schema = number
     assert caps["schema"] == schema
     if schema >= 15:
         assert blank["project"].pop("freezes") == []

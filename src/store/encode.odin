@@ -12,10 +12,11 @@ import "core:io"
 MAX_ENCODE_BYTES :: 16 << 20
 MAX_ENCODE_CONTAINERS :: 140_000
 
-#assert(session.SCHEMA == 16)
+#assert(session.SCHEMA == 17)
 #assert(intrinsics.type_struct_field_count(Disk_State) == 7)
 #assert(intrinsics.type_struct_field_count(Disk_Snapshot) == 4)
-#assert(intrinsics.type_struct_field_count(model.Project) == 15)
+#assert(intrinsics.type_struct_field_count(model.Project) == 16)
+#assert(intrinsics.type_struct_field_count(model.Tempo_Point) == 3)
 #assert(intrinsics.type_struct_field_count(model.Channel_Print) == 7)
 #assert(intrinsics.type_struct_field_count(model.Blend) == 5)
 #assert(intrinsics.type_struct_field_count(model.Frozen_Lane) == 6)
@@ -83,6 +84,13 @@ add_clamped :: proc(acc: ^int, delta: int) {
 preflight_project :: proc(p: ^model.Project, containers, min_bytes, est: ^int) -> bool {
 	// Every head and snapshot has a project object, eleven arrays and a meter object.
 	if !add_cap(containers, 13, MAX_ENCODE_CONTAINERS) {return false}
+	if len(p.tempo_points) > 0 {
+		n := len(p.tempo_points)
+		if n > model.MAX_TEMPO_POINTS || !add_cap(containers, n + 1, MAX_ENCODE_CONTAINERS) {
+			return false
+		}
+		add_clamped(est, 18 + n * 40)
+	}
 	if len(p.prints) > 0 {
 		if len(p.prints) > model.MAX_PRINTS ||
 		   !add_cap(containers, len(p.prints) + 1, MAX_ENCODE_CONTAINERS) {return false}
@@ -439,6 +447,18 @@ write_project :: proc(e: ^Encoder, p: ^model.Project) {
 	write_raw(e, `,"blends":`)
 	write_json(e, p.blends)
 	if len(p.prints) > 0 {write_raw(e, `,"prints":`); write_json(e, p.prints)}
+	if len(p.tempo_points) > 0 {
+		write_raw(e, `,"tempo_points":[`)
+		for point, i in p.tempo_points {
+			if i > 0 {write_raw(e, ",")}
+			write_raw(e, `{"tick":`)
+			write_int(e, point.tick)
+			write_raw(e, `,"tempo_milli":`)
+			write_int(e, point.tempo_milli)
+			write_raw(e, "}")
+		}
+		write_raw(e, "]")
+	}
 	write_byte(e, '}')
 }
 

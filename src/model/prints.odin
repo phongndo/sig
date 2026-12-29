@@ -149,6 +149,7 @@ print_source :: proc(p: ^Project, track, preset: string) -> (Print_Source, strin
 	   len(p.audio_clips) > len(p.clips) ||
 	   len(p.freezes) > MAX_FREEZES ||
 	   len(p.blends) > MAX_BLENDS {return {}, "invalid channel print project"}
+	if len(p.tempo_points) > 0 && !valid_clock(clock(p)) {return {}, "invalid tempo map"}
 	if index(p.tracks, track) < 0 {return {}, "unknown channel print track"}
 	for &r in p.routes {
 		if r.destination == track {return {}, "choose a source track without incoming routes"}
@@ -217,6 +218,7 @@ print_source :: proc(p: ^Project, track, preset: string) -> (Print_Source, strin
 		freeze_word(&h, f.frames)
 	}
 	if !playable {return {}, "no unmuted audio on this source track"}
+	freeze_tempos(&h, p)
 	digest: Freeze_Digest
 	sha2.final(&h, digest[:])
 	src.sha256 = string(hex.encode(digest[:]))

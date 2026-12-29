@@ -5,28 +5,6 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:strings"
 
-// Parse a decimal tempo exactly in the project's thousandths of a BPM.
-parse_tempo_milli :: proc(s: string) -> int {
-	if len(s) < 1 || len(s) > 7 {return 0}
-	whole, fraction, scale := 0, 0, 0
-	for c, i in s {
-		if c == '.' && scale == 0 && i > 0 && i + 1 < len(s) {
-			scale = 1000
-			continue
-		}
-		if c < '0' || c > '9' {return 0}
-		digit := int(c - '0')
-		if scale == 0 {
-			whole = whole * 10 + digit
-		} else {
-			scale /= 10
-			if scale == 0 {return 0}
-			fraction += digit * scale
-		}
-	}
-	return whole * 1000 + fraction
-}
-
 reference_command :: proc(args: []string, options: json.Object, machine: bool) -> int {
 	syntax :: "use sig reference SOURCE DEST [--bpm BPM] [--linear] with a local WAV, MP3 or FLAC file"
 	if len(args) != 2 || args[0] == "" || args[1] == "" {return usage(machine, syntax)}
@@ -34,7 +12,7 @@ reference_command :: proc(args: []string, options: json.Object, machine: bool) -
 	for key, value in options {
 		if key == "linear" {continue}
 		if key != "bpm" {return usage(machine, syntax)}
-		tempo = parse_tempo_milli(value.(string) or_else "")
+		tempo = api.parse_tempo_milli(value.(string) or_else "")
 		if tempo < 20_000 ||
 		   tempo >
 			   400_000 {return usage(machine, "expected 20 to 400 BPM with up to three decimal places")}

@@ -56,7 +56,7 @@ own track when you add a new instrument over it.
    file under the project's `renders/` directory.
 
 **New with these sounds** starts an independent project from this one's samples,
-tempo, track names, order, gain and pan. Each track gets a blank two-bar
+initial tempo, track names, order, gain and pan. Each track gets a blank two-bar
 pattern. Mute and solo reset. Only the new destination is written. A
 missing or invalid WAV blocks creation. See the [design evidence](decisions/002-workflows.md).
 
@@ -85,7 +85,9 @@ missing or invalid WAV blocks creation. See the [design evidence](decisions/002-
 | A or a mixer readout | Draw [gain and pan automation](automation-editor.md) on the arrangement timeline |
 | M or right-click on clip | Mute or restore one occurrence |
 | S or Swap | Loop this clip and compare sounds on the selected pattern lane |
-| Drag BPM vertically or wheel | Change tempo in 1 BPM increments |
+| Click the BPM number or its label | Edit the current tempo or place a [change at the playhead](#tempo-map) |
+| Drag the number or turn a mouse wheel over BPM | Adjust the current tempo in 1 BPM steps. Shift-drag for tenths |
+| Shift + right click on the ruler | Place a change on the clip grid. Add Alt/Option for free timing |
 | 1, 2, 3 | Sequencer, Piano roll, Mixer |
 | Double-click an empty track lane | Create an empty one-bar clip in the bar you clicked |
 | Shift-click a recording header | Add or remove a [take](#comp-recorded-takes). Click a member to choose it, then press Enter to use it in the range |
@@ -117,6 +119,31 @@ missing or invalid WAV blocks creation. See the [design evidence](decisions/002-
 | Drag fader or pan | Hear the adjustment immediately. Release to commit once, Esc to restore. Right-click resets |
 | Cmd/Ctrl Z, add Shift | Undo or redo a transaction |
 | Escape, R | Cancel gesture or rename, reload project and media |
+
+### Tempo map
+
+Click the **number** to adjust the tempo already in effect. To set a new
+tempo from the current playhead position, click **BPM**, right-click the
+number or search for **Edit tempo map** in the command palette. The editor
+keeps that position even if playback continues. **At playhead** updates it.
+
+- Type a tempo from 20 to 400, with up to three decimal places. The up
+  and down arrows step by one BPM. Hold Shift for tenths. Press T or
+  click **Tap** on the beat to average the last four intervals. A gap
+  over three seconds starts a fresh count.
+- Use Left and Right to browse saved changes without seeking. Home selects
+  the start and End takes the current playhead position. Space toggles
+  playback. Enter commits one change. Escape or a click outside discards it.
+- Click a marker at the lower edge of the ruler to edit it. Drag to move
+  it on the clip grid or hold Alt/Option to move freely. A move is one
+  undo step. Dropping onto another marker leaves both intact. **Remove**
+  or Cmd/Ctrl+Backspace deletes the selected change. The initial tempo
+  always remains.
+
+A change lasts until the next marker. Notes keep their musical positions
+and recordings run at their original speed. Tempo edits can leave a
+frozen instrument or printed effect out of date. Refresh the render
+before exporting. [Clock and precision](tempo.md) · [MIDI files](midi-tempo.md)
 
 ### Time signature
 
@@ -295,8 +322,8 @@ CLI and MCP imports use the explicitly supplied sample and mute flag.
 
 Choose **File → Import MIDI with expression…** to create silent MIDI-only
 tracks. This preserves key releases, sustain, pitch bend, modulation and
-channel pressure. On a fresh default project the file sets the tempo and
-meter. Undo removes the whole import. Regular **Import MIDI** and file
+channel pressure. On a fresh default project the file sets the [tempo map](#tempo-map)
+and meter. Undo removes the whole import. Regular **Import MIDI** and file
 drops keep their existing behavior, using the selected sound or Electric
 keys and folding sustain into note lengths.
 

@@ -22,6 +22,7 @@ Editor :: struct {
 	arranged_ticks:                              int,
 	recording_view:                              bool,
 	signature:                                   Signature_Edit,
+	tempo:                                       Tempo_Edit,
 	channel:                                     Channel_Choice,
 	freezes:                                     Freeze_Cache,
 	freeze_cursor:                               int,
@@ -109,6 +110,7 @@ Operation :: enum {
 	Record,
 	Click,
 	Signature,
+	TempoMap,
 	Undo,
 	Redo,
 	Export,
@@ -464,7 +466,9 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	mx, my := c.mx, c.my
 	if e.starter.active ||
 	   e.channel.track.n > 0 ||
-	   e.roll.form.active {c.mx, c.my = -10000, -10000}
+	   e.roll.form.active ||
+	   e.tempo.open ||
+	   e.signature.open {c.mx, c.my = -10000, -10000}
 	if e.settings.active {c.theme = e.settings.theme; c.mx, c.my = -10000, -10000}
 	p := e.current.project
 	e.frame = display_frame(e)
@@ -490,11 +494,13 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	}
 	workspace_menu(c, e, &a)
 	if e.midi.menu {draw_midi_menu(c, e, &a)}
-	if e.signature.open {signature_draw(c, e, &a)}
+	if e.signature.open {c.mx, c.my = mx, my; signature_draw(c, e, &a)}
+	if e.tempo.open {c.mx, c.my = mx, my; tempo_draw(c, e, &a)}
 	if e.plugin.active {plugin_draw(c, e, &a)}
 	fill(c, {0, c.h - FOOT, c.w, FOOT}, c.theme.bg)
 	fill(c, {0, c.h - FOOT, c.w, 1}, c.theme.rule)
 	hint := help(a)
+	if a.op == .TempoMap && a.grip {hint = tempo_marker_hint(e, a)}
 	if a.op == .None && wave_visible(e) && !navigation_overlay(e) {hint = WAVE_HINT}
 	if trim_locked(e, a.audio_edge) ||
 	   a.op == .SplitAudio && pair_at(e, e.grid.clip_index) != nil {
@@ -526,6 +532,8 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 				   a.op != .WaveEditor &&
 				   !(a.op == .Seek && a.seek == .Waveform) &&
 				   a.op != .MidiChannel &&
+				   a.op != .Tempo &&
+				   a.op != .TempoMap &&
 				   a.op != .ShowFreeze &&
 				   a.op != .FreezeBypass &&
 				   a.op != .Thaw &&

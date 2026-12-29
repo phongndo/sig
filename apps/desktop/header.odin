@@ -132,17 +132,26 @@ header :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		.Title,
 	)
 	bpm := tempo_box()
-	if !e.swap.active && (over(c, bpm) || e.drag.action.op == .Tempo) {
-		fill(c, bpm, c.theme.focus)
-		a^ = {
-			op = .Tempo,
-		}
-	}
-	milli := e.drag.value if e.drag.action.op == .Tempo else p.tempo_milli
-	figures(c, {bpm.x, y, 49, h}, fmt.tprintf("%.1f", f64(milli) / 1000), c.theme.fg, .Title)
-	label(c, {bpm.x + 54, y, 32, h}, "BPM", c.theme.soft, .Small, true)
-	signature := signature_box()
 	can_change := !e.swap.active && !record_busy(e)
+	tempo_hot := can_change && over(c, bpm)
+	if tempo_hot || e.drag.action.op == .Tempo || e.tempo.open {
+		fill(c, bpm, c.theme.focus)
+	}
+	if tempo_hot {a^ = {
+			op = .TempoMap if c.mx >= bpm.x + 52 else .Tempo,
+		}}
+	milli := tempo_display(e)
+	figures(c, {bpm.x, y, 49, h}, fmt.tprintf("%.1f", f64(milli) / 1000), c.theme.fg, .Title)
+	mapped := len(p.tempo_points) != 0
+	label(
+		c,
+		{bpm.x + 54, y, 32, h},
+		"BPM",
+		c.theme.accent if mapped || e.tempo.open else c.theme.dim if tempo_hot else c.theme.soft,
+		.Small,
+		true,
+	)
+	signature := signature_box()
 	hot := can_change && over(c, signature)
 	if hot || e.signature.open {fill(c, signature, c.theme.focus)}
 	if hot {a^ = {

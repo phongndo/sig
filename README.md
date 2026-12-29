@@ -38,7 +38,8 @@ sequencer, **2** for the piano roll or **3** for the mixer. Click a sound
 to hear it. Enable **Keys** with K and play the Z and Q rows. **Keep take**
 adds your last phrase as a separate track. Edits save immediately.
 **Export** writes a new stereo WAV under the project's `renders/` directory.
-Search commands with **Cmd/Ctrl+K**.
+Search commands with **Cmd/Ctrl+K**. Click **BPM** to [tap a tempo or
+add a tempo change](docs/desktop.md#tempo-map) at the playhead.
 
 - **Play from a blank project** with **Cmd/Ctrl+N**, then **K** or a MIDI
   keyboard. [Electric keys](docs/native-keys.md) are built in. Draw a note

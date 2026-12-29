@@ -302,7 +302,7 @@ Integrate from tick zero to the absolute tick including clip start. Round
 once, ties toward the later frame. `model.frame` and `model.position`
 return −1 on invalid inputs. Rendering uses integer frames and half-open
 spans. Subdivisions that cannot be expressed in whole ticks, changes of meter
-within a song, swing and tempo maps are future work. See [audio](audio.md) for loop tails.
+within a song, swing and continuous tempo ramps are future work. See [audio](audio.md) for loop tails.
 
 ## Storage, limits and recovery
 

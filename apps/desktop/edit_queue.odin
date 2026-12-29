@@ -50,7 +50,9 @@ defer_action :: proc(e: ^Editor, a: Action) -> bool {
 	}
 	g := &e.grid
 	#partial switch a.op {
-	case .Tempo, .Undo, .Redo:
+	case .Tempo:
+		if a.row == 0 {q.action.row = active_tempo(e).tick + 1}
+	case .Undo, .Redo:
 	case .Mute, .Solo, .Fader, .Pan:
 		q.target = mix_id(e.current.project.tracks[a.row].id)
 	case .ClipMute:
@@ -84,7 +86,9 @@ resume_one :: proc(e: ^Editor, queued: Edit_Intent) -> bool {
 	p := e.current.project
 	id := listen_id(&q.target)
 	#partial switch a.op {
-	case .Undo, .Redo, .Tempo:
+	case .Tempo:
+		if a.row <= 0 || tempo_start(model.clock(p), a.row - 1) != a.row - 1 {return false}
+	case .Undo, .Redo:
 	case .Mute, .Solo, .Fader, .Pan:
 		a.row = model.index(p.tracks, id)
 		if a.row < 0 {return false}

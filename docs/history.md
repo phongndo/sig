@@ -86,7 +86,9 @@ and any outer `expected_revision` must both match.
 
 Each item has `kind`, `change`, `before_index`, `after_index`, `before` and
 `after`. Values contain the complete fields of the entity. An absent value
-is `null` and its index is −1. The `project` item holds name, tempo and meter.
+is `null` and its index is −1. The `project` item holds name, initial tempo and meter.
+A `tempo` item identifies a later change by its absolute tick. Moving one
+removes the old tick and adds the new one in the same transaction.
 Other kinds use their project IDs, with these details.
 
 - A `route` uses `source>destination` as its ID. Its value includes gain

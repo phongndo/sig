@@ -2,7 +2,7 @@
 
 Save a project once and start as many independent sessions from it as you
 like. The default template includes the full arrangement, linked patterns,
-notes, tempo, samples and loop points, mixer levels, mute and solo settings,
+notes, tempo map, samples and loop points, mixer levels, mute and solo settings,
 bus routing, sends, native effects, saved plug-in presets, frozen MIDI
 lanes and printed channel effects. Every copy starts at revision 0 with fresh undo and redo history.
 
@@ -36,7 +36,7 @@ sig template new "Band setup" "New song"
 ```
 
 This version keeps the sounds, mixer, routing, effects, MIDI channel
-assignments, tempo and meter. It leaves out frozen renders and clears gain
+assignments, tempo map and meter. It leaves out frozen renders and clears gain
 and pan automation. A blank two-bar clip replaces the music on each
 track that had a clip or has no incoming routes. Empty returns and buses
 stay empty. An entirely trackless setup gets one playable track.

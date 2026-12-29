@@ -258,6 +258,7 @@ run :: proc(
 				browser_blur(&e)
 				e.menu = false
 				e.signature = {}
+				e.tempo = {}
 				e.channel = {}
 				e.roll.form = {}
 				close_commands(&e)
@@ -414,7 +415,15 @@ run :: proc(
 					if !s.StartTextInput(
 						c.window,
 					) {e.rename = {}; notice(&e, "Text input unavailable", true)}
-				} else {panel_press(&c, &e, action, button == 3, double_click, s.GetModState())}
+				} else {panel_press(
+						&c,
+						&e,
+						action,
+						button == 3,
+						double_click,
+						s.GetModState(),
+						event.button.timestamp,
+					)}
 				action = draw(&c, &e)
 			}
 			set_pointer(&c, &e, action)

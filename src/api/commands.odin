@@ -241,3 +241,25 @@ batch :: proc(obj: json.Object, origin: string, force_dry: bool) -> (session.Bat
 	}
 	return b, ""
 }
+
+// Parse a decimal tempo exactly in the project's thousandths of a BPM.
+parse_tempo_milli :: proc(s: string) -> int {
+	if len(s) < 1 || len(s) > 7 {return 0}
+	whole, fraction, scale := 0, 0, 0
+	for c, i in s {
+		if c == '.' && scale == 0 && i > 0 && i + 1 < len(s) {
+			scale = 1000
+			continue
+		}
+		if c < '0' || c > '9' {return 0}
+		digit := int(c - '0')
+		if scale == 0 {
+			whole = whole * 10 + digit
+		} else {
+			scale /= 10
+			if scale == 0 {return 0}
+			fraction += digit * scale
+		}
+	}
+	return whole * 1000 + fraction
+}

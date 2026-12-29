@@ -853,7 +853,14 @@ end_dock :: proc(e: ^Editor, d: Drag, cancel: bool) {
 
 // Keep a captured coordinate space through mouse-up, even beyond its pane.
 // Coordinates are restored immediately so keyboard/menu and render logic stay global.
-panel_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool, mod: s.Keymod) {
+panel_press :: proc(
+	c: ^Canvas,
+	e: ^Editor,
+	a: Action,
+	right, double: bool,
+	mod: s.Keymod,
+	stamp: u64 = 0,
+) {
 	st := &e.space
 	if e.starter.active {
 		if !right && starter_scroll_press(c, e) {return}
@@ -873,6 +880,7 @@ panel_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool, mod:
 		return
 	}
 	if e.signature.open {signature_press(e, a, right); return}
+	if e.tempo.open {tempo_press(e, a, right, stamp); return}
 	if e.midi.menu {if !right && a.op == .MidiDevice {midi_action(e, a)}; return}
 	if st.colors.active && !right {
 		if a.op == .ColorsAction && a.row == int(Color_Cmd.Channel) {
@@ -1012,6 +1020,8 @@ set_pointer :: proc(c: ^Canvas, e: ^Editor, a: Action) {
 	act := e.drag.action if e.drag.action.op != .None else a
 	cursor := s.SystemCursor.DEFAULT
 	#partial switch act.op {
+	case .TempoMap:
+		if act.grip {cursor = .EW_RESIZE} else if !e.tempo.open || Tempo_Op(act.row) != .Idle && Tempo_Op(act.row) != .Outside {cursor = .POINTER}
 	case .WaveEditor:
 		cursor = .EW_RESIZE if Wave_Op(act.delta) == .Edge else .POINTER
 	case .Automation:

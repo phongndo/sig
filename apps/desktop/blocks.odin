@@ -86,10 +86,7 @@ block_motion :: proc(c: ^Canvas, e: ^Editor, d: ^Drag) -> bool {
 	initial := d.action.delta
 	#partial switch d.action.op {
 	case .Tempo:
-		// The shared tempo command takes whole BPM deltas. Clamp that
-		// delta so a fractional starting tempo previews exactly what commits.
-		bpm := clamp((d.y - c.my) / 2, (20_000 - initial) / 1000, (400_000 - initial) / 1000)
-		d.value = initial + bpm * 1000
+		tempo_motion(d, c.my)
 		return true
 	case .Fader:
 		d.value = clamp(initial + (d.y - c.my) * 2, -1200, 120)

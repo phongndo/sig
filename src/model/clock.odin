@@ -27,7 +27,6 @@ as_clock :: proc "contextless" (tempo: $T) -> Clock {
 @(private)
 Q64 :: i128(1) << 64
 
-@(private)
 valid_tempo :: proc "contextless" (milli: int) -> bool {
 	return milli >= 20_000 && milli <= 400_000
 }

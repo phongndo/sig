@@ -197,7 +197,7 @@ block_value :: proc(e: ^Editor, source: blocks.Source, track: int) -> Block_Valu
 			numeric = true,
 		}
 	case .Tempo:
-		v := e.drag.value if e.drag.action.op == .Tempo else p.tempo_milli
+		v := tempo_display(e)
 		return {
 			fmt.tprintf("%.1f BPM", f64(v) / 1000),
 			{op = .Tempo, delta = v, grip = true},

@@ -41,6 +41,8 @@ sig mcp --project New.sigproj --allow-new --import-dir ./incoming
   take without doubling playback. Only the new clips are muted. The
   default is `false`. Other options include `tick`, `adopt_tempo`,
   `adopt_meter`, `request_id`, `expected_revision` and `dry_run`.
+  `adopt_tempo` replaces the complete tempo map. Place a file with tempo
+  changes at tick zero to adopt it. Check `source_tempo_changes` in the receipt.
   Use `expression: true` for CC1, CC64, pitch bend and channel pressure
   with physical key releases. Each part and the whole receipt include
   `expression_events` in this mode. The default import bakes sustain into

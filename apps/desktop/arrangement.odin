@@ -383,6 +383,8 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		fill(c, {head, LANES - 18, 1, l.split - LANES + 18}, c.theme.playhead)
 		tri(c, head - 5, LANES - 21, head + 6, LANES - 21, head, LANES - 13, c.theme.playhead)
 	}
+	tempo_marks(c, e, int(view.first), to_tick, a)
+	if e.drag.action.op == .TempoMap && e.drag.moved {tempo_guide(c, e, l.split, a)}
 	if e.file_target.valid {draw_file_guide(c, e, l, rows)}
 }
 

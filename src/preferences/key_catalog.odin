@@ -63,6 +63,7 @@ Key_Command :: enum u8 {
 	TransportRecord,
 	TransportClick,
 	ProjectMeter,
+	ProjectTempo,
 	TransportStop,
 	TransportRewind,
 	TransportLoop,
@@ -429,6 +430,13 @@ key_info :: proc(id: Key_Command) -> Key_Info {
 			"Metronome",
 			"click beat tempo monitor",
 			{'C', {.Primary, .Shift}},
+		},
+		.ProjectTempo       = {
+			"project.tempo",
+			"Tools",
+			"Edit tempo map",
+			"bpm change timing conductor playhead speed",
+			{},
 		},
 		.ProjectMeter       = {
 			"project.meter",

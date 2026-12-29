@@ -14,7 +14,13 @@ Channel_Choice :: struct {
 }
 
 picker_open :: proc(e: ^Editor) -> bool {
-	return e.roll.form.active || e.channel.track.n > 0 || e.signature.open || e.midi.menu
+	return(
+		e.roll.form.active ||
+		e.channel.track.n > 0 ||
+		e.signature.open ||
+		e.tempo.open ||
+		e.midi.menu \
+	)
 }
 
 channel_blocked :: proc(e: ^Editor) -> string {

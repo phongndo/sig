@@ -75,7 +75,7 @@ help :: proc(a: Action) -> string {
 		)
 	case .Ruler:
 		return(
-			"Drag to seek   ·   Loop by bar (Cmd/Ctrl), beat (Shift), step (Alt) or tick (Shift Alt)   ·   Right click clears" \
+			"Drag to seek   ·   Loop with Cmd/Ctrl, Shift or Alt   ·   Right click clears   ·   Shift + right click for tempo" \
 		)
 	case .RepeatArea:
 		return "Repeat complete clips across tracks in one edit   ·   Cmd / Ctrl D"
@@ -117,7 +117,11 @@ help :: proc(a: Action) -> string {
 			"Time signature    ·    Enter beats / unit or use arrow keys    ·    Enter applies    ·    Esc closes" \
 		)
 	case .Tempo:
-		return "Drag vertically or scroll to adjust tempo"
+		return(
+			"Click to edit this tempo   ·   Drag or scroll for BPM   ·   Shift for fine drag   ·   Right click at playhead" \
+		)
+	case .TempoMap:
+		return tempo_help(a)
 	case .Record:
 		return "Record audio at the playhead   ·   Right click for input and channel"
 	case .Click:
@@ -216,6 +220,10 @@ press :: proc(
 	}
 	if e.swap.active && !swap_action(a.op) {return}
 	if e.drag.action.op != .None {cancel_drag(e); return}
+	if right && (a.op == .Tempo || a.op == .TempoMap) {
+		tempo_open(e, a.delta if a.op == .TempoMap && a.grip else e.tick)
+		return
+	}
 	if right && a.op == .Record && !record_busy(e) {capture_settings(e); return}
 	if right &&
 	   a.op == .Click {click_set(&e.rt, click_view(&e.rt).enabled, CLICK_DEFAULT_DB); return}
@@ -256,6 +264,11 @@ press :: proc(
 	case .MixDrag:
 		if !mix_begin(c, e, &d, right) {return}
 	case .Ruler:
+		if right && mod & s.KMOD_SHIFT != {} {
+			step := 1 if mod & s.KMOD_ALT != {} else clip_grid(e)
+			tempo_open(e, ruler_tick(c, e, c.mx, max(step, 1)))
+			return
+		}
 		if right {clear_section(&e.rt); return}
 		if mod & (s.KMOD_CTRL | s.KMOD_GUI | s.KMOD_SHIFT | s.KMOD_ALT) == {} {
 			begin_scrub(c, e, a)
@@ -320,8 +333,17 @@ press :: proc(
 		if !a.grip {dispatch(e, a); return}
 		d.initial = click_view(&e.rt).db
 		d.value = d.initial
+	case .TempoMap:
+		if !a.grip {dispatch(e, a); return}
+		if record_busy(e) || e.swap.active {return}
+		d.row, d.initial = e.current.revision, a.delta
+		d.col = 1 if mod & s.KMOD_ALT != {} else clip_grid(e)
 	case .Tempo:
-		d.value = e.current.project.tempo_milli
+		if record_busy(e) {return}
+		point := active_tempo(e)
+		d.initial, d.value = point.tempo_milli, point.tempo_milli
+		d.row = point.tick
+		d.col = 100 if mod & s.KMOD_SHIFT != {} else 1000
 	case .Pan, .Fader:
 		if right && automation_touch(e, a) {
 			dispatch(e, automation_action(.Pan if a.op == .Pan else .Gain, a.row))
@@ -389,8 +411,10 @@ motion :: proc(c: ^Canvas, e: ^Editor) {
 	case .Click:
 		d.value = clamp(d.initial - dy / 2, CLICK_MIN_DB, 0)
 		click_set(&e.rt, click_view(&e.rt).enabled, d.value)
+	case .TempoMap:
+		d.value = ruler_tick(c, e, timeline_x(c, e, d.initial) + dx, d.col)
 	case .Tempo:
-		d.value = clamp(e.current.project.tempo_milli - dy / 2 * 1000, 20000, 400000)
+		tempo_motion(d, c.my)
 	case .Fader, .Pan:
 		mixer_drag(e, c, l, d)
 	case .MixDrag:
@@ -514,8 +538,13 @@ release :: proc(e: ^Editor) {
 		finish_note(e, d)
 	case .WaveLoop:
 		if !d.moved {preview(e, 60)} else if abs(d.value - d.initial) < 32 {notice(e, "Drag over at least 32 source frames", true)} else {set_wave_loop(e, min(d.value, d.initial), max(d.value, d.initial))}
+	case .TempoMap:
+		tempo_drop(e, &d)
 	case .Tempo:
-		dispatch(e, {op = .Tempo, delta = (d.value - e.current.project.tempo_milli) / 1000})
+		if !d.moved && d.value == d.initial {tempo_open(e, d.row); return}
+		change := d.value - d.initial
+		if change !=
+		   0 {dispatch(e, {op = .Tempo, row = d.row + 1, delta = change / 1000, col = change % 1000})}
 	case .Pan, .Fader:
 		if automation_touch(e, d.action) || d.action.grip && d.value == d.action.delta {
 			sync.atomic_store(&e.current.mix_row, 0)

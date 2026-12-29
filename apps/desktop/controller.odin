@@ -719,12 +719,10 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		channel_open(e)
 	case .Signature:
 		signature_open(e)
+	case .TempoMap:
+		tempo_open(e, a.delta if a.grip else e.tick)
 	case .Tempo:
-		tempo := clamp(p.tempo_milli + a.delta * 1000, 20_000, 400_000)
-		if tempo != p.tempo_milli {edit(e, encode(struct {
-					op:          string,
-					tempo_milli: int,
-				}{"project.tempo", tempo}))}
+		tempo_adjust(e, a)
 	case .Gain:
 		if g.track == nil {return}
 		gain := clamp(g.track.gain_db + f64(a.delta), -120, 12)
@@ -1002,6 +1000,7 @@ key_event :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	if e.roll.form.active {point_editor_key(e, event); return}
 	if e.channel.track.n > 0 {channel_key(e, event); return}
 	if e.signature.open {signature_key(e, event); return}
+	if e.tempo.open {tempo_key(e, event); return}
 	if midi_key(e, event) {return}
 	if workspace_key(e, event) {return}
 	if e.palette.active {search_key(e, event); return}

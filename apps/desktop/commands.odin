@@ -363,6 +363,11 @@ command_item :: proc(
 		}
 		item.enabled = record_enabled(e)
 		if e.recorder.input.job != nil {item.title = "Finish recording"}
+	case .ProjectTempo:
+		item.action = {
+			op = .TempoMap,
+		}
+		item.enabled = !record_busy(e)
 	case .ProjectMeter:
 		item.action = {
 			op = .Signature,

@@ -786,7 +786,7 @@ run :: proc(args: []string) -> int {
 				"tick" = tick,
 			}
 		} else {
-			milli := parse_tempo_milli(sub)
+			milli := api.parse_tempo_milli(sub)
 			if milli ==
 			   0 {return usage(machine, "expected 20..400 BPM with up to 3 decimal places")}
 			options = json.Object {

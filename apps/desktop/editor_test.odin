@@ -272,6 +272,7 @@ software_canvas :: proc(t: ^testing.T) {
 	verify_icons(t, &c)
 	click_control_and_record_hit_boxes(t, &c)
 	signature_hit_targets(t, &c)
+	tempo_hit_targets(t, &c)
 	verify_starter(t, &c, &e)
 	verify_mixer_outputs(t, &c)
 	verify_mixer_scroll(t)

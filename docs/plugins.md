@@ -249,10 +249,13 @@ sig --project Song.sigproj undo
 ```
 
 Replace `--sample pluck` with `--whole-pattern` in both project commands to
-render every lane. The version 1 JSON score contains `revision`, `clip`,
-`sample`, `whole_pattern`, `tempo_milli`, `start_tick`, `length` and `notes`. Each note
-has tick, duration, key and velocity. The score uses 960 ticks per quarter,
-1–256 notes and at most 64 KiB. It contains no paths or plug-in settings.
+render every lane. A version 2 JSON score contains `version`, `revision`,
+`clip`, `sample`, `whole_pattern`, `tempo_milli`, `meter`, `start_tick`, `length`
+and `notes`. The meter is the project signature, for example
+`{"numerator":7,"denominator":8}`. Version 1 scores omit the meter and
+still bounce in 4/4. Each note has tick, duration, key and velocity.
+The score uses 960 ticks per quarter, 1–256 notes and at most 64 KiB.
+It contains no paths or plug-in settings.
 One-shots get a 240-tick gate shortened at the pattern end. Held notes keep
 their original gates. Sig rounds absolute note boundaries to sample frames
 at the requested rate. Leading and trailing rests stay in the WAV.
@@ -280,8 +283,11 @@ has changed, export a fresh score before trying again.
   native CLAP notes on the first note input and falls back to MIDI 1.0
   note-on and note-off messages when supported. VST3 uses the first stereo
   main output, optional main input and first event input. Other buses are
-  inactive. Both hosts send a 4/4 clock with the score tempo and position,
-  or 120 BPM from zero for standalone notes or a WAV. A plug-in requiring
+  inactive. Both hosts send the score tempo, time signature, absolute
+  position and start of the current bar. Musical positions count quarter
+  notes from the start of the project, so a bar of 7/8 spans 3.5 quarters.
+  CLAP also receives a zero-based bar number. Standalone notes and WAV
+  bounces start at zero in 4/4 at 120 BPM. A plug-in requiring
   additional host services, messages, UI or a loaded library may fail or
   produce silence. Compatibility with Kontakt has not been tested.
 - macOS uses bundles. Linux and Windows support architecture-specific VST3

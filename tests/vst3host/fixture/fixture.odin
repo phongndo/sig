@@ -258,21 +258,40 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 	   data.transport.rate != rate ||
 	   data.transport.continuous_frame != data.transport.project_frame {return 1}
 	clock := data.transport
+	fractional := mode == v.OFFLINE && rate == 31728
+	probe := fractional || mode == v.OFFLINE && (rate == 32766 || rate == 32768 || rate == 32770)
+	clock_fields :: 1 << 1 | 1 << 17 | 1 << 9 | 1 << 10 | 1 << 11 | 1 << 13
+	if clock.flags & clock_fields != clock_fields ||
+	   clock.numerator != (7 if probe else 4) ||
+	   clock.denominator != (8 if probe else 4) {return 1}
+	bar := 3.5 if probe else 4.0
 	origin: i64
 	beat := 0.0
 	if mode == v.REALTIME {
 		if frame == 0 {live_origin = clock.project_frame}
 		origin = live_origin
 		beat = f64(origin) * clock.tempo / (60 * rate)
+	} else if fractional {
+		if clock.tempo != 66.1 {return 1}
+		origin = 1824 * 30
+	} else if probe {
+		// Score starts two and a half quarters into the sixth 7/8 bar.
+		if clock.tempo != 120 {return 1}
+		origin = i64(10 * rate)
+		beat = 20
 	} else if clock.tempo == 106 && clock.project_frame != frame {
 		// Integration score starts at bar six of a 106 BPM song.
 		origin = i64(20 * 60 * rate / 106 + 0.5)
 		beat = 20
 	}
-	beat += f64(frame) * clock.tempo / (60 * rate)
+	if fractional {
+		beat = f64(origin + frame) / 28800
+	} else {
+		beat += f64(frame) * clock.tempo / (60 * rate)
+	}
 	if clock.project_frame != origin + frame ||
 	   abs(clock.beat - beat) > 1e-9 ||
-	   clock.bar != f64(i64(beat / 4) * 4) {return 1}
+	   clock.bar != f64(i64(beat / bar)) * bar {return 1}
 	changes := data.params_in
 	if changes == nil {return 1}
 	cv := (^v.Changes_VTable)(changes.table)

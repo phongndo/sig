@@ -29,6 +29,7 @@ freeze_clip :: proc(t: ^testing.T) {
 		session.Pattern_Create{"p", "Source", 1},
 		session.Pattern_Resize{"p", 971},
 		session.Tempo{109300},
+		session.Meter{7, 8},
 		session.Import{"tone", "Tone"},
 		session.Import{"noise", "Noise"},
 		session.Note_Insert{"p", "first", "tone", 13, 71, 105, 301},
@@ -41,6 +42,8 @@ freeze_clip :: proc(t: ^testing.T) {
 	testing.expect_value(t, store.save(root, &s), "")
 	part, why := model.clip_score(&s.project, 1, "a", "tone", false)
 	if !testing.expect(t, why == "" && len(part.notes) == 2) {return}
+	testing.expect_value(t, part.version, 2)
+	testing.expect_value(t, part.meter, model.Meter{7, 8})
 	testing.expect_value(t, part.start_tick, 937)
 	testing.expect_value(t, part.notes[0], model.Score_Note{13, 301, 71, 105})
 	testing.expect_value(t, part.notes[1], model.Score_Note{968, 3, 48, 55})

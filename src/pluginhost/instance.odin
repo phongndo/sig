@@ -288,6 +288,8 @@ process :: proc(
 			}
 		}
 		p.transport.tempo = pos.tempo
+		p.transport.numerator = i32(pos.meter.numerator)
+		p.transport.denominator = i32(pos.meter.denominator)
 		p.transport.project_frame = pos.frame
 		p.transport.continuous_frame = pos.frame
 		ok := vst.process(p, input, output, notes, pos.beat, settings)

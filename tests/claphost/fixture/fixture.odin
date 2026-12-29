@@ -500,15 +500,36 @@ plugin_process :: proc "c" (
 	if proc_data.frames_count < s.min_frames || proc_data.frames_count > s.max_frames {
 		return .Error
 	}
+	// Reserved rates for the 7/8 integration scores. The fractional
+	// pickup has exactly 30 frames per tick and starts at tick 1824.
+	fractional := s.sample_rate == 31728
+	probe :=
+		fractional || s.sample_rate == 32766 || s.sample_rate == 32768 || s.sample_rate == 32770
+	if probe && proc_data.transport == nil {return .Error}
 	if clock := proc_data.transport; clock != nil {
 		if clock.flags & 31 != 31 ||
-		   clock.tsig_num != 4 ||
-		   clock.tsig_denom != 4 ||
+		   clock.tsig_num != (7 if probe else 4) ||
+		   clock.tsig_denom != (8 if probe else 4) ||
 		   clock.header.type != claphost.EVENT_TRANSPORT {return .Error}
-		if s.sample_rate == 32000 && clock.tempo == 106 {
-			beat := 20.0 + f64(proc_data.steady_time) * 106 / (60 * 32000)
-			if abs(f64(clock.song_pos_beats) / (1 << 31) - beat) > 1e-9 ||
-			   clock.bar_number != i32(beat / 4) {return .Error}
+		if probe || s.sample_rate == 32000 && clock.tempo == 106 {
+			tempo := 120.0 if probe else 106.0
+			bar := 3.5 if probe else 4.0
+			beat := 20.0 + f64(proc_data.steady_time) * tempo / (60 * s.sample_rate)
+			origin := i64(20 * 60 * s.sample_rate / tempo + 0.5)
+			if fractional {
+				tempo, origin = 66.1, 1824 * 30
+				beat = f64(origin + proc_data.steady_time) / 28800
+			}
+			number := i32(beat / bar)
+			if clock.tempo != tempo ||
+			   abs(f64(clock.song_pos_beats) / (1 << 31) - beat) > 1e-9 ||
+			   abs(
+				   f64(clock.song_pos_seconds) / (1 << 31) -
+				   f64(origin + proc_data.steady_time) / s.sample_rate,
+			   ) >
+				   1e-9 ||
+			   clock.bar_number != number ||
+			   clock.bar_start != i64(f64(number) * bar * (1 << 31)) {return .Error}
 		}
 	}
 	if proc_data.audio_outputs_count != 1 || proc_data.audio_outputs == nil {

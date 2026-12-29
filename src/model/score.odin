@@ -13,17 +13,22 @@ Clip_Score :: struct {
 	whole_pattern:                   bool,
 	tempo_milli, start_tick, length: int,
 	notes:                           []Score_Note,
+	meter:                           Meter,
 }
 
 MAX_SCORE_NOTES :: 256
 
 validate_score :: proc(s: ^Clip_Score) -> string {
-	if s.version != 1 ||
+	if (s.version != 1 && s.version != 2) ||
 	   s.revision < 0 ||
 	   !valid_id(s.clip) ||
 	   s.whole_pattern != (s.sample == "") ||
 	   !s.whole_pattern && !valid_id(s.sample) {
 		return "invalid score version, source or revision"
+	}
+	// Version 1 omitted the signature and always used common time.
+	if (s.version == 1 && s.meter != {}) || (s.version == 2 && !valid_meter(s.meter)) {
+		return "invalid score time signature"
 	}
 	if s.tempo_milli < 20_000 ||
 	   s.tempo_milli > 400_000 ||
@@ -66,7 +71,8 @@ clip_score :: proc(
 	if pi < 0 {return {}, "unknown pattern"}
 	pattern := p.patterns[pi]
 	s := Clip_Score {
-		version       = 1,
+		version       = 2,
+		meter         = resolved_meter(p.meter),
 		revision      = revision,
 		clip          = clip,
 		sample        = sample,

@@ -165,7 +165,9 @@ process :: proc(
 	t := &inst.transport
 	beats_per_frame := t.tempo / (60 * t.rate)
 	t.beat = beat if beat >= 0 else f64(t.project_frame) * beats_per_frame
-	t.bar = f64(i64(t.beat / 4) * 4)
+	// VST3 reports both musical positions in quarters, even in e.g. 7/8.
+	quarters_per_bar := f64(t.numerator) * 4 / f64(t.denominator)
+	t.bar = f64(i64(t.beat / quarters_per_bar)) * quarters_per_bar
 	t.flags |= 1 << 11
 	for &e, i in events {
 		if e.offset < 0 ||

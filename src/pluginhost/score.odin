@@ -46,8 +46,10 @@ read_score :: proc(
 
 @(private)
 Position :: struct {
-	frame:             i64,
-	tempo, beat, rate: f64,
+	frame:                   i64,
+	tempo, beat, rate:       f64,
+	meter:                   model.Meter,
+	start_tick, tempo_milli: int,
 }
 
 @(private)
@@ -55,6 +57,9 @@ score_position :: proc(score: ^model.Clip_Score, rate: int) -> Position {
 	if score.version == 0 {return {tempo = 120, rate = f64(rate)}}
 	return {
 		tempo = f64(score.tempo_milli) / 1000,
+		meter = score.meter,
+		start_tick = score.start_tick,
+		tempo_milli = score.tempo_milli,
 		frame = i64(model.frame(score.start_tick, score.tempo_milli, rate)),
 		beat = f64(score.start_tick) / model.PPQ,
 		rate = f64(rate),
@@ -68,24 +73,36 @@ score_position :: proc(score: ^model.Clip_Score, rate: int) -> Position {
 at_frame :: proc(origin: Position, offset: int) -> Position {
 	pos := origin
 	pos.frame += i64(offset)
-	pos.beat += f64(offset) * pos.tempo / (60 * pos.rate)
+	pos.meter = model.resolved_meter(origin.meter)
+	if origin.tempo_milli == 0 {
+		pos.beat += f64(offset) * pos.tempo / (60 * pos.rate)
+	} else {
+		// Sum the fractional start and the elapsed quarters before
+		// rounding. An exact downbeat must land in the new bar, even
+		// when both terms on their own have inexact binary expansions.
+		scale := 60_000 * int(pos.rate)
+		frac := origin.start_tick % model.PPQ * scale + offset * origin.tempo_milli * model.PPQ
+		pos.beat = f64(origin.start_tick / model.PPQ) + f64(frac) / f64(model.PPQ * scale)
+	}
 	return pos
 }
 
 @(private)
 clap_transport :: proc(pos: Position) -> clap.Event_Transport {
-	bar := i32(pos.beat / 4)
 	FACTOR :: 1 << 31
+	quarters := i64(math.round(pos.beat * FACTOR))
+	bar_length := i64(pos.meter.numerator) * 4 * FACTOR / i64(pos.meter.denominator)
+	bar := quarters / bar_length
 	return {
 		header = {size = size_of(clap.Event_Transport), type = clap.EVENT_TRANSPORT},
 		// tempo, beats and seconds timelines, time signature, playing
 		flags = 1 << 0 | 1 << 1 | 1 << 2 | 1 << 3 | 1 << 4,
-		song_pos_beats = i64(math.round(pos.beat * FACTOR)),
+		song_pos_beats = quarters,
 		song_pos_seconds = i64(math.round(f64(pos.frame) * FACTOR / pos.rate)),
-		bar_number = bar,
-		bar_start = i64(bar) * 4 * FACTOR,
+		bar_number = i32(bar),
+		bar_start = bar * bar_length,
 		tempo = pos.tempo,
-		tsig_num = 4,
-		tsig_denom = 4,
+		tsig_num = u16(pos.meter.numerator),
+		tsig_denom = u16(pos.meter.denominator),
 	}
 }

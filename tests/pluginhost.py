@@ -299,6 +299,65 @@ def state_roundtrip(root, kind, path, info, source):
     assert loaded["state_controls"] == 0 and loaded["parameters"][0]["value"] == 0.375
 
 
+def score_clocks(root, project, kind, synth, part, output):
+    # The original v1 score omitted meter. It must still render identically.
+    legacy = dict(part, version=1)
+    del legacy["meter"]
+    old = root / f"{kind}-v1.json"
+    old.write_text(json.dumps(legacy))
+    bounced = root / f"{kind}-v1.wav"
+    args = synth.copy()
+    args[args.index("--output") + 1] = bounced
+    run(*args, old)
+    assert bounced.read_bytes() == output.read_bytes()
+
+    # Keep the existing notes and clip location. Both native fixtures
+    # independently verify position, bar start, and signature each block.
+    edited = root / f"{kind}-meter.sigproj"
+    shutil.copytree(project, edited)
+    change = root / f"{kind}-clock.json"
+    change.write_text(
+        json.dumps(
+            dict(
+                version=1,
+                request_id="change-meter",
+                expected_revision=1,
+                commands=[
+                    dict(op="project.meter", numerator=7, denominator=8),
+                    dict(op="project.tempo", tempo_milli=120000),
+                ],
+            )
+        )
+    )
+    run("--project", edited, "apply", change)
+    score = root / f"{kind}-7-8.json"
+    run("--project", edited, "sample", "score", "call-5", "--sample", "pluck", "--output", score)
+    assert json.loads(score.read_bytes()) == dict(
+        part, revision=2, tempo_milli=120000, meter=dict(numerator=7, denominator=8)
+    )
+    # Start at quarter 20. Quarter 21 is a 7/8 downbeat. At frame
+    # 16,384, the block begins one frame after, on, or before that beat.
+    for rate in (32766, 32768, 32770):
+        bounce = root / f"{kind}-{rate}.wav"
+        args[args.index("--output") + 1] = bounce
+        args[args.index("--rate") + 1] = str(rate)
+        run(*args, score)
+        read(bounce, rate, rate * 2)
+
+    # At 66.1 BPM and 31,728 Hz, a tick takes exactly 30 frames. The
+    # downbeat lands on block 45. Summing rounded 1.9 + 1.6 separately
+    # can put the block in the previous bar.
+    fractional = root / f"{kind}-fractional.json"
+    fractional.write_text(
+        json.dumps(dict(json.loads(score.read_bytes()), start_tick=1824, tempo_milli=66100))
+    )
+    bounce = root / f"{kind}-fractional.wav"
+    args[args.index("--output") + 1] = bounce
+    args[args.index("--rate") + 1] = "31728"
+    run(*args, fractional)
+    read(bounce, 31728, 3840 * 30)
+
+
 def freeze(root, kind, path, tone_id):
     project = root / f"{kind}.sigproj"
     run("studio", project)
@@ -310,6 +369,7 @@ def freeze(root, kind, path, tone_id):
     assert not score.exists()
     run(*export, "--expected-revision", "1")
     part = json.loads(score.read_bytes())
+    assert part["version"] == 2 and part["meter"] == dict(numerator=4, denominator=4)
     assert part["revision"] == 1 and part["tempo_milli"] == 106000
     assert part["start_tick"] == 19200 and part["length"] == 3840 and len(part["notes"]) == 5
     synth = [
@@ -333,6 +393,11 @@ def freeze(root, kind, path, tone_id):
         b"",
         b"0" * 65537,
         json.dumps(dict(part, path="x")).encode(),
+        json.dumps(dict(part, version=3)).encode(),
+        json.dumps(dict(part, version=1, meter=dict(numerator=7, denominator=8))).encode(),
+        json.dumps({k: v for k, v in part.items() if k != "meter"}).encode(),
+        json.dumps(dict(part, meter=dict(numerator=7, denominator=3))).encode(),
+        json.dumps(dict(part, meter=dict(numerator=16, denominator=2))).encode(),
         json.dumps(dict(part, start_tick=10**9)).encode(),
         json.dumps(dict(part, notes=part["notes"] * 52)).encode(),
     ]:
@@ -356,6 +421,7 @@ def freeze(root, kind, path, tone_id):
         (left > 0 and right < 0) if on else (left == right == 0)
         for (left, right), on in zip(pcm, active)
     )
+    score_clocks(root, project, kind, synth, part, output)
     edit = [*cmd, "freeze", "call-5", output, "--id", "take", "--sample", "pluck"]
     asset = project / "assets/take.wav"
     run(*edit, code=2)

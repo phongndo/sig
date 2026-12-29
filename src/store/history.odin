@@ -104,6 +104,7 @@ check_lengths :: proc(
 	   len(p.audio_clips) > len(p.clips) ||
 	   len(p.routes) > model.MAX_ROUTES ||
 	   len(p.effects) > model.MAX_EFFECTS ||
+	   len(p.plugin_presets) > model.MAX_PLUGIN_PRESETS ||
 	   !automation_fits(p.automation) {
 		return {}, "project entity limit exceeded"
 	}

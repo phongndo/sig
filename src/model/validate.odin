@@ -121,6 +121,9 @@ validate :: proc(p: ^Project) -> string {
 	} else if len(p.automation) > 0 {
 		if err := validate_automation(p); err != "" {return err}
 	}
+	if len(p.plugin_presets) > 0 {
+		if err := validate_presets(p.tracks, p.plugin_presets); err != "" {return err}
+	}
 	if len(p.effects) > 0 {
 		if err := validate_effects(p.tracks, p.samples, p.effects); err != "" {return err}
 	}

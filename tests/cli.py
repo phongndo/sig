@@ -123,7 +123,7 @@ print("CLI transactions, file safety and concurrent writers passed")
 
 
 def durations():
-    """Exercise schemas 1–10 in every history position, plus non-destructive gates."""
+    """Exercise schemas 1–11 in every history position, plus non-destructive gates."""
     with tempfile.TemporaryDirectory(prefix="sig durations ") as tmp:
         bundle = Path(tmp) / "Held.sigproj"
         run("new", bundle)
@@ -143,12 +143,14 @@ def durations():
             return run(*target, "inspect", "--pattern", "part")["notes"][0]
 
         now = path.read_bytes()
-        for legacy in range(1, 11):
+        for legacy in range(1, 12):
             disk = json.loads(now)
             disk.pop("schema")
             disk["schema"] = legacy  # header order must not influence shape checks
             for version in [disk, *disk["undo"], *disk["redo"]]:
-                del version["project"]["automation"]
+                del version["project"]["plugin_presets"]
+                if legacy < 11:
+                    del version["project"]["automation"]
                 if legacy < 10:
                     del version["project"]["meter"]
                 if legacy < 9:
@@ -182,7 +184,7 @@ def durations():
             run(*target, "redo")
             migrated = json.loads(path.read_bytes())
             assert (
-                migrated["schema"] == 11
+                migrated["schema"] == 12
                 and migrated["project"]["routes"] == []
                 and head()["duration"] == 0
             )
@@ -206,7 +208,10 @@ def durations():
             for snapshot in [migrated, *migrated["undo"], *migrated["redo"]]:
                 assert snapshot["project"]["meter"] == {"numerator": 4, "denominator": 4}
                 assert snapshot["project"]["automation"] == []
-            if legacy == 10:
+                assert snapshot["project"]["plugin_presets"] == []
+            if legacy == 11:
+                disk["redo"][0]["project"]["plugin_presets"] = []
+            elif legacy == 10:
                 disk["redo"][0]["project"]["automation"] = []
             elif legacy == 9:
                 disk["redo"][0]["project"]["meter"] = {"numerator": 4, "denominator": 4}

@@ -12,7 +12,7 @@ import "core:reflect"
 // allocating arrays. Intersect the versions allowed by each object so
 // schema may appear anywhere and a mixed head/history cannot pass.
 manifest :: proc(data: []byte) -> bool {
-	#assert(session.SCHEMA == 11)
+	#assert(session.SCHEMA == 12)
 	if !wire.safe(data) {return false}
 	t := json.make_tokenizer(string(data), .JSON, true)
 	ms := Manifest_State {
@@ -55,6 +55,7 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 		// Reject oversized envelopes before the general decoder allocates
 		// point arrays. A project owns its own budget, including in history.
 		for count := 1;; count += 1 {
+			if elem == model.Plugin_Preset && count > model.MAX_PLUGIN_PRESETS {return false}
 			if elem == model.Automation_Lane && count > 2 * model.MAX_ITEMS {return false}
 			if elem == model.Automation_Point {
 				ms.automation_points += 1
@@ -114,7 +115,15 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 					ms.schema = 10
 				case "11":
 					ms.schema = 11
+				case "12":
+					ms.schema = 12
 				case:
+					return false
+				}
+			} else if id == model.Plugin_Preset && name == "class_id" {
+				// CLAP IDs can exceed normal name limits. Allow JSON escapes
+				// here and check the decoded UTF-8 byte length in the model.
+				if val.kind != .String || len(val.text) > 2 + 6 * model.MAX_PLUGIN_CLASS_BYTES {
 					return false
 				}
 			} else if !matches(t, val, types[idx].id, ms) {
@@ -128,6 +137,14 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 	}
 	all := (u64(1) << uint(count)) - 1
 	if id == model.Project {
+		if seen == all {
+			ms.oldest = max(ms.oldest, 12)
+			return true
+		}
+		for name, i in names {
+			if name == "plugin_presets" {all &~= u64(1) << uint(i)}
+		}
+		ms.newest = min(ms.newest, 11)
 		if seen == all {
 			ms.oldest = max(ms.oldest, 11)
 			return true

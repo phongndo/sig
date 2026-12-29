@@ -241,16 +241,17 @@ encode_caps_and_errors :: proc(t: ^testing.T) {
 	reject_no_alloc(t, {schema = session.SCHEMA, undo = over_undo}, "undo > container cap")
 
 	// Exercise the encoder alone with empty snapshots as cheap padding.
-	// State and head use 13 containers and this single-point lane adds 3.
-	// Each snapshot adds 12. Fill the remainder with reuse rows.
-	n :: (store.MAX_ENCODE_CONTAINERS - 16) / 12
-	pad :: store.MAX_ENCODE_CONTAINERS - 16 - n * 12
+	// State and head use 14 containers, a single-point lane adds 3 and a preset adds 1.
+	// Each snapshot adds 13. Fill the remainder with reuse rows.
+	n :: (store.MAX_ENCODE_CONTAINERS - 18) / 13
+	pad :: store.MAX_ENCODE_CONTAINERS - 18 - n * 13
 	boundary := store.Disk_State {
 		schema = session.SCHEMA,
 		undo   = over_undo[:n / 2],
 		redo   = over_undo[n / 2:n],
 	}
 	boundary.project.automation = []model.Automation_Lane{{"t", "pan", false, {{0, 0, "step"}}}}
+	boundary.project.plugin_presets = []model.Plugin_Preset{{}}
 	boundary.redo[0].reuse = make([]store.Reuse, pad)
 	bytes, ok := store.encode(boundary)
 	if !testing.expect(t, ok && wire.safe(bytes)) {return}

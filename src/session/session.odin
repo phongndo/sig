@@ -6,7 +6,7 @@ import "../model"
 import "core:fmt"
 import "core:slice"
 
-SCHEMA :: 11
+SCHEMA :: 12
 MAX_HISTORY :: 16
 MAX_COMMANDS :: 4096
 // Account for both the initial draft and a full replacement. Repeated
@@ -124,6 +124,19 @@ Tempo :: struct {
 Import :: struct {
 	id, name: string,
 }
+Preset_Import :: struct {
+	preset:  model.Plugin_Preset,
+	replace: bool,
+}
+Preset_Assign :: struct {
+	id, track: string,
+}
+Preset_Rename :: struct {
+	id, name: string,
+}
+Preset_Remove :: struct {
+	id: string,
+}
 Command :: union {
 	Track_Create,
 	Track_Rename,
@@ -173,6 +186,10 @@ Command :: union {
 	Tempo,
 	Meter,
 	Import,
+	Preset_Import,
+	Preset_Assign,
+	Preset_Rename,
+	Preset_Remove,
 }
 Batch :: struct {
 	commands:           []Command,
@@ -251,6 +268,7 @@ Draft :: struct {
 	routes:           [dynamic]model.Route,
 	effects:          [dynamic]model.Effect,
 	automation:       [dynamic]model.Automation_Lane,
+	plugin_presets:   [dynamic]model.Plugin_Preset,
 	submitted_points: int,
 	curve_buffers:    map[Curve_Key][]model.Automation_Point,
 	lanes:            map[string]^Lane,
@@ -283,18 +301,19 @@ apply :: proc(s: ^State, b: Batch, lookup := Recording_Lookup{}) -> string {
 	if !metadata_ok(b.origin, b.request_id) {return "invalid origin or request ID"}
 	p := s.project
 	d := Draft {
-		tempo      = p.tempo_milli,
-		meter      = model.resolved_meter(p.meter),
-		tracks     = slice.clone_to_dynamic(p.tracks),
-		patterns   = slice.clone_to_dynamic(p.patterns),
-		clips      = slice.clone_to_dynamic(p.clips),
-		samples    = slice.clone_to_dynamic(p.samples),
-		routes     = slice.clone_to_dynamic(p.routes),
-		effects    = slice.clone_to_dynamic(p.effects),
-		automation = slice.clone_to_dynamic(p.automation),
-		lanes      = make(map[string]^Lane),
-		lookup     = lookup,
-		audio      = make(map[string]model.Audio_Clip, len(p.audio_clips)),
+		tempo          = p.tempo_milli,
+		meter          = model.resolved_meter(p.meter),
+		tracks         = slice.clone_to_dynamic(p.tracks),
+		patterns       = slice.clone_to_dynamic(p.patterns),
+		clips          = slice.clone_to_dynamic(p.clips),
+		samples        = slice.clone_to_dynamic(p.samples),
+		routes         = slice.clone_to_dynamic(p.routes),
+		effects        = slice.clone_to_dynamic(p.effects),
+		automation     = slice.clone_to_dynamic(p.automation),
+		plugin_presets = slice.clone_to_dynamic(p.plugin_presets),
+		lanes          = make(map[string]^Lane),
+		lookup         = lookup,
+		audio          = make(map[string]model.Audio_Clip, len(p.audio_clips)),
 	}
 	for a in p.audio_clips {d.audio[a.id] = a}
 	for pat in p.patterns {
@@ -330,6 +349,7 @@ apply :: proc(s: ^State, b: Batch, lookup := Recording_Lookup{}) -> string {
 		regions,
 		d.meter,
 		d.automation[:],
+		d.plugin_presets[:],
 	}
 	if err := model.validate(&p); err != "" {return err}
 	if !b.dry_run {
@@ -373,6 +393,7 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		i := model.index(d.tracks[:], c.id)
 		if i < 0 {return "unknown track"}
 		ordered_remove(&d.tracks, i)
+		for &p in d.plugin_presets {if p.track == c.id {p.track = ""}}
 	case Mixer_Set:
 		i := model.index(d.tracks[:], c.track)
 		if i < 0 {return "unknown track"}
@@ -573,6 +594,29 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		if i < 0 {return "unknown clip"}
 		delete_key(&d.audio, c.id)
 		ordered_remove(&d.clips, i)
+	case Preset_Import:
+		i := model.index(d.plugin_presets[:], c.preset.id)
+		if c.replace {
+			if i < 0 {return "unknown preset"}
+			d.plugin_presets[i] = c.preset
+		} else {
+			if i >= 0 {return "duplicate preset ID"}
+			if len(d.plugin_presets) >=
+			   model.MAX_PLUGIN_PRESETS {return "too many plug-in presets"}
+			append(&d.plugin_presets, c.preset)
+		}
+	case Preset_Assign:
+		i := model.index(d.plugin_presets[:], c.id)
+		if i < 0 {return "unknown preset"}
+		d.plugin_presets[i].track = c.track
+	case Preset_Rename:
+		i := model.index(d.plugin_presets[:], c.id)
+		if i < 0 {return "unknown preset"}
+		d.plugin_presets[i].name = c.name
+	case Preset_Remove:
+		i := model.index(d.plugin_presets[:], c.id)
+		if i < 0 {return "unknown preset"}
+		ordered_remove(&d.plugin_presets, i)
 	case Import:
 		append(&d.samples, model.Sample{id = c.id, name = c.name})
 	}

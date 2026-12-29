@@ -114,11 +114,11 @@ def exercise(root, cli, run):
     local = ("--project", PROJECT)
     cli("new", PROJECT)
     blank = json.loads(manifest.read_bytes())
-    assert blank["schema"] == 11 and blank["project"]["meter"] == COMMON
+    assert blank["schema"] == 12 and blank["project"]["meter"] == COMMON
     # A pre-meter project gains defaults on read and upgrades only after a successful edit.
     blank["schema"] = 9
     del blank["project"]["meter"]
-    del blank["project"]["automation"]
+    del blank["project"]["automation"], blank["project"]["plugin_presets"]
     legacy = json.dumps(blank).encode()
     manifest.write_bytes(legacy)
     assert cli(*local, "inspect")["meter"] == COMMON and manifest.read_bytes() == legacy
@@ -130,8 +130,8 @@ def exercise(root, cli, run):
     )
     assert imported["revision"] == 1 and imported["frames"] == BAR
     upgraded = json.loads(manifest.read_bytes())
-    assert upgraded["schema"] == 11 and upgraded["project"]["meter"] == COMMON
-    assert upgraded["project"]["automation"] == []
+    assert upgraded["schema"] == 12 and upgraded["project"]["meter"] == COMMON
+    assert upgraded["project"]["automation"] == upgraded["project"]["plugin_presets"] == []
     (root / "pulse.wav").unlink()
 
     # Hard-pan the two paths to see any uncompensated lookahead on either
@@ -162,7 +162,7 @@ def exercise(root, cli, run):
     assert not stale["ok"] and stale["error"]["code"] == "conflict", stale
     saved = manifest.read_bytes()
     disk = json.loads(saved)
-    assert disk["schema"] == 11 and disk["revision"] == 2 and disk["project"]["meter"] == SEVEN
+    assert disk["schema"] == 12 and disk["revision"] == 2 and disk["project"]["meter"] == SEVEN
     assert [item["project"]["meter"] for item in disk["undo"]] == [COMMON, COMMON]
     assert view == cli(*local, "inspect") and view["meter"] == SEVEN
     assert (view["ppq"], view["beat_ticks"], view["bar_ticks"]) == (960, 480, 3360)

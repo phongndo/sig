@@ -37,17 +37,18 @@ detach :: proc(previous: ^Validated) -> Disk_State {
 @(private)
 detach_project :: proc(p: ^model.Project) -> model.Project {
 	result := model.Project {
-		name        = strings.clone(p.name),
-		tempo_milli = p.tempo_milli,
-		meter       = p.meter,
-		tracks      = slice.clone(p.tracks),
-		patterns    = slice.clone(p.patterns),
-		clips       = slice.clone(p.clips),
-		samples     = slice.clone(p.samples),
-		routes      = slice.clone(p.routes),
-		effects     = slice.clone(p.effects),
-		audio_clips = slice.clone(p.audio_clips),
-		automation  = slice.clone(p.automation),
+		name           = strings.clone(p.name),
+		tempo_milli    = p.tempo_milli,
+		meter          = p.meter,
+		tracks         = slice.clone(p.tracks),
+		patterns       = slice.clone(p.patterns),
+		clips          = slice.clone(p.clips),
+		samples        = slice.clone(p.samples),
+		routes         = slice.clone(p.routes),
+		effects        = slice.clone(p.effects),
+		audio_clips    = slice.clone(p.audio_clips),
+		automation     = slice.clone(p.automation),
+		plugin_presets = slice.clone(p.plugin_presets),
 	}
 	for &t in result.tracks {t.id, t.name = strings.clone(t.id), strings.clone(t.name)}
 	for &s in result.samples {s.id, s.name = strings.clone(s.id), strings.clone(s.name)}
@@ -59,6 +60,12 @@ detach_project :: proc(p: ^model.Project) -> model.Project {
 		fx.kind, fx.asset = strings.clone(fx.kind), strings.clone(fx.asset)
 		fx.parameters = slice.clone(fx.parameters)
 		for &param in fx.parameters {param.name = strings.clone(param.name)}
+	}
+	for &preset in result.plugin_presets {
+		preset.id, preset.name = strings.clone(preset.id), strings.clone(preset.name)
+		preset.track, preset.format = strings.clone(preset.track), strings.clone(preset.format)
+		preset.class_id = strings.clone(preset.class_id)
+		preset.sha256 = strings.clone(preset.sha256)
 	}
 	for &lane in result.automation {
 		lane.track, lane.parameter = strings.clone(lane.track), strings.clone(lane.parameter)

@@ -1,4 +1,4 @@
-# Project format 11
+# Project format 12
 
 A portable project is a directory ending in `.sigproj`. Copy it as a unit.
 `project.json` is UTF-8 JSON with a stable field order on save and no
@@ -6,7 +6,7 @@ platform data. A blank bundle has this logical content.
 
 ```json
 {
-  "schema": 11,
+  "schema": 12,
   "revision": 0,
   "project": {
     "name": "Session",
@@ -19,7 +19,8 @@ platform data. A blank bundle has this logical content.
     "effects": [],
     "audio_clips": [],
     "meter": {"numerator": 4, "denominator": 4},
-    "automation": []
+    "automation": [],
+    "plugin_presets": []
   },
   "undo": [],
   "redo": [],
@@ -32,7 +33,7 @@ All fields are required exactly once, with literal ASCII keys. Unknown
 fields, nulls, quoted numeric values and unsupported schemas are rejected.
 The reader checks the manifest shape against the declared value types
 before decoding, then checks invariants on the current and historical
-documents. Schemas 1 through 10 remain readable. Every snapshot must use
+documents. Schemas 1 through 11 remain readable. Every snapshot must use
 the declared schema, including entries in undo and redo. Loading supplies
 these defaults for fields absent from older schemas.
 
@@ -48,9 +49,32 @@ these defaults for fields absent from older schemas.
 | 9 | Project `audio_clips` | Empty array, no source ranges or fades |
 | 10 | Project `meter` with integer `numerator` and `denominator` | 4/4 in every snapshot |
 | 11 | Project `automation` | Empty array, static fader and pan |
+| 12 | Project `plugin_presets` | Empty array, no saved plug-in sounds |
 
-Only a successful write upgrades the manifest to schema 11. Keep a copy
+Only a successful write upgrades the manifest to schema 12. Keep a copy
 before editing if you need to reopen a project with an older binary.
+
+## Saved plug-in sounds
+
+A preset is an inert record with its own `id` and `name`. Several sounds
+can share a class and a track. An empty `track` means unassigned. Removing
+a track unassigns its presets. `format` is `clap` or `vst3`. `class_id`
+is the exact printable CLAP identifier up to 1,024 UTF-8 bytes or the
+32 uppercase hexadecimal digits used by the VST3 adapter.
+
+The other fields are the byte count `bytes` and lowercase hex `sha256`
+of a complete Sig state envelope. The only file implied by a record is
+`assets/<sha256>.sigstate`. Each snapshot permits 128 records, each up to
+8,395,808 bytes, and 128 MiB of unique state data. Replacing or removing
+a sound retains the old asset for history. Both full and setup-only
+templates validate and copy one file per referenced digest.
+
+Inspection reports absent or wrong-size files in `missing_presets`.
+Recall, export and template copy also verify content and exact class.
+A digest detects accidental edits. It cannot establish trust in a project.
+Opaque state may include sample paths, personal settings or other private
+data. Check before sharing. Plug-in binaries and external libraries are
+never bundled. See [using presets](plugins.md#project-presets).
 
 ## Automation
 

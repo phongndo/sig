@@ -42,6 +42,15 @@ r_collect_project_ptrs :: proc(out: ^[dynamic]rawptr, p: ^model.Project) {
 		r_add_str(out, c.track)
 		r_add_str(out, c.pattern)
 	}
+	r_add_slice(out, p.plugin_presets)
+	for &preset in p.plugin_presets {
+		r_add_str(out, preset.id)
+		r_add_str(out, preset.name)
+		r_add_str(out, preset.track)
+		r_add_str(out, preset.format)
+		r_add_str(out, preset.class_id)
+		r_add_str(out, preset.sha256)
+	}
 	r_add_slice(out, p.automation)
 	for &lane in p.automation {
 		r_add_str(out, lane.track)
@@ -199,6 +208,10 @@ r_seed_rich_project :: proc(t: ^testing.T, root: string, note_count: int) {
 		&cmds,
 		session.Track_Create{"drums", "Drums1"},
 		session.Track_Create{"bass", "Bass_1"},
+		session.Preset_Import {
+			{"p", "Lead", "bass", "clap", "org.Synth", strings.repeat("a", 64), 96},
+			false,
+		},
 		session.Mixer_Mute{"bass", true},
 		session.Mixer_Solo{"drums", true},
 		session.Automation_Set{"drums", "gain_db", {{0, -5, "linear"}, {960, -3, "step"}}, nil},

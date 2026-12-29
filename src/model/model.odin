@@ -1,17 +1,18 @@
 package model
 
 Project :: struct {
-	name:        string,
-	tempo_milli: int,
-	tracks:      []Track,
-	patterns:    []Pattern,
-	clips:       []Clip,
-	samples:     []Sample,
-	routes:      []Route,
-	effects:     []Effect,
-	audio_clips: []Audio_Clip,
-	meter:       Meter,
-	automation:  []Automation_Lane,
+	name:           string,
+	tempo_milli:    int,
+	tracks:         []Track,
+	patterns:       []Pattern,
+	clips:          []Clip,
+	samples:        []Sample,
+	routes:         []Route,
+	effects:        []Effect,
+	audio_clips:    []Audio_Clip,
+	meter:          Meter,
+	automation:     []Automation_Lane,
+	plugin_presets: []Plugin_Preset,
 }
 
 Track :: struct {

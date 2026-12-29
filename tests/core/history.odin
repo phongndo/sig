@@ -29,7 +29,14 @@ h_proj :: proc(pats: ..model.Pattern) -> model.Project {
 	tr := make([]model.Track, 1); tr[0] = {"t", "T", 0, 0, false, false, 0}
 	sm := make([]model.Sample, 1); sm[0] = {"kick", "Kick", 32, 512}
 	ps := make([]model.Pattern, len(pats)); copy(ps, pats)
-	return {"Test", 120000, tr, ps, nil, sm, nil, nil, nil, {4, 4}, nil}
+	return {
+		name = "Test",
+		tempo_milli = 120000,
+		tracks = tr,
+		patterns = ps,
+		samples = sm,
+		meter = {4, 4},
+	}
 }
 
 @(private = "file")
@@ -204,17 +211,10 @@ history_codec_invalid_and_amplification :: proc(t: ^testing.T) {
 	)
 	raw_over := h_proj(h_pat("p", make([]model.Note, model.MAX_NOTES + 1)))
 	pat_over := model.Project {
-		"T",
-		120000,
-		nil,
-		make([]model.Pattern, model.MAX_ITEMS + 1),
-		nil,
-		nil,
-		nil,
-		nil,
-		nil,
-		{4, 4},
-		nil,
+		name        = "T",
+		tempo_milli = 120000,
+		patterns    = make([]model.Pattern, model.MAX_ITEMS + 1),
+		meter       = {4, 4},
 	}
 	miss_mid := h_snaps(h_snap(ep, {"p", 10, 0}), h_snap(h_proj()))
 	s_over := h_snaps(h_snap(h_proj(h_pat("p", one)), {"p", model.MAX_NOTES, 0}))

@@ -12,10 +12,11 @@ import "core:io"
 MAX_ENCODE_BYTES :: 16 << 20
 MAX_ENCODE_CONTAINERS :: 140_000
 
-#assert(session.SCHEMA == 11)
+#assert(session.SCHEMA == 12)
 #assert(intrinsics.type_struct_field_count(Disk_State) == 7)
 #assert(intrinsics.type_struct_field_count(Disk_Snapshot) == 4)
-#assert(intrinsics.type_struct_field_count(model.Project) == 11)
+#assert(intrinsics.type_struct_field_count(model.Project) == 12)
+#assert(intrinsics.type_struct_field_count(model.Plugin_Preset) == 7)
 #assert(intrinsics.type_struct_field_count(model.Automation_Lane) == 4)
 #assert(intrinsics.type_struct_field_count(model.Automation_Point) == 3)
 #assert(offset_of(model.Automation_Lane, track) < offset_of(model.Automation_Lane, parameter))
@@ -76,8 +77,26 @@ add_clamped :: proc(acc: ^int, delta: int) {
 
 @(private = "file")
 preflight_project :: proc(p: ^model.Project, containers, min_bytes, est: ^int) -> bool {
-	// Every head and snapshot has a project object, eight arrays and a meter object.
-	if !add_cap(containers, 10, MAX_ENCODE_CONTAINERS) {return false}
+	// Every head and snapshot has a project object, nine arrays and a meter object.
+	if !add_cap(containers, 11, MAX_ENCODE_CONTAINERS) {return false}
+	if len(p.plugin_presets) > model.MAX_PLUGIN_PRESETS {return false}
+	if !add_cap(containers, len(p.plugin_presets), MAX_ENCODE_CONTAINERS) {return false}
+	for &preset in p.plugin_presets {
+		chars := 0
+		fields := [?]string {
+			preset.id,
+			preset.name,
+			preset.track,
+			preset.format,
+			preset.class_id,
+			preset.sha256,
+		}
+		for text in fields {
+			if !add_cap(min_bytes, len(text), MAX_ENCODE_BYTES) {return false}
+			chars += len(text)
+		}
+		add_clamped(est, 96 + chars)
+	}
 	// Each lane owns a points array. History stores the full lane.
 	if !automation_fits(p.automation) {return false}
 	if !add_cap(containers, 2 * len(p.automation), MAX_ENCODE_CONTAINERS) {return false}
@@ -359,6 +378,8 @@ write_project :: proc(e: ^Encoder, p: ^model.Project) {
 	write_json(e, p.meter)
 	write_raw(e, `,"automation":`)
 	write_automation(e, p.automation)
+	write_raw(e, `,"plugin_presets":`)
+	write_json(e, p.plugin_presets)
 	write_byte(e, '}')
 }
 

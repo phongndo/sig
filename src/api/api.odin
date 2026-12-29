@@ -239,6 +239,7 @@ call_object :: proc(
 			"fields",
 			"pattern",
 			"track",
+			"parameter",
 			"sample",
 			"search",
 			"start_tick",
@@ -358,8 +359,17 @@ call_object :: proc(
 			version, max_commands: int,
 			commands:              Schemas,
 			effects:               Effect_Schema,
+			automation:            Automation_Schema,
 			queries:               map[string]Query_Schema,
-		}{true, 1, session.MAX_COMMANDS, schemas(), effect_schema(), query_schema()})
+		} {
+			true,
+			1,
+			session.MAX_COMMANDS,
+			schemas(),
+			effect_schema(),
+			automation_schema(),
+			query_schema(),
+		})
 	case "capabilities":
 		methods := [dynamic]string {
 			"inspect",
@@ -682,6 +692,7 @@ Overview :: struct {
 	meter:                   model.Meter,
 	bar_ticks, beat_ticks:   int,
 	tracks:                  []model.Track,
+	automation:              []Lane_Info,
 	patterns:                []Pattern_Info,
 	samples:                 []model.Sample,
 	clips:                   []model.Clip,
@@ -723,6 +734,7 @@ inspect :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([
 		bar_ticks   = model.bar_ticks(p.meter),
 		beat_ticks  = model.beat_ticks(p.meter),
 		tracks      = p.tracks,
+		automation  = lane_info(p),
 		samples     = p.samples,
 		patterns    = make([]Pattern_Info, len(p.patterns)),
 		clips       = p.clips[min(offset, n):min(offset + limit, n)],

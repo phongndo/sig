@@ -78,7 +78,11 @@ See [the document contract](project-format.md) for ranges and units.
 | effect.bypass | id, value (boolean) |
 | effect.remove | id |
 | parameter.set | effect, name, value (number) |
+| automation.set | track, parameter, points, optional bypassed (boolean) |
+| automation.bypass | track, parameter, value (boolean) |
+| automation.remove | track, parameter |
 | project.tempo | tempo_milli |
+| project.meter | numerator, denominator |
 
 `duration` is an integer tick count. Zero plays the sample once. Positive
 values gate the sound, within the pattern. Omitting it inserts a one-shot
@@ -131,6 +135,51 @@ These [read-only comparisons](history.md) show exact musical changes,
 including note edits, clip moves, recording fades and mix settings.
 Use `--expected-revision N` to pin a read. For a diff, use `--offset N`
 and `--limit N` to page through changes. The default is 32, up to 128.
+
+## Automate a fader
+
+Run these from a project with a `kit` track. The first command fades the
+kit from −36 to −6 dB across two quarter notes, holds that level, then
+jumps to −9 dB at tick 3840. Bypass lets you hear the static fader again.
+
+```sh
+sig automation set kit gain_db 0:-36 1920:-6:step 3840:-9
+sig automation set kit pan 0:-0.5 3840:0.5
+sig query automation --track kit --parameter gain_db --fields tick,value,shape
+sig automation bypass kit gain_db on
+sig automation bypass kit gain_db off
+sig automation remove kit pan
+```
+
+The CLI shorthand uses `TICK:VALUE[:linear|step]` and defaults to linear.
+Ticks are absolute. Each track can have one gain lane (−120..12 dB) and
+one pan lane (−1 left through 1 right). The `shape` of the earlier point
+governs each segment. See [mix timing and playback](audio-automation.md).
+
+`automation.set` replaces one complete lane. An omitted `bypassed` keeps
+the existing flag or starts a new lane enabled. Supply 1–2,048 points
+in strictly increasing order. The project holds 4,096 points, and one
+batch may submit up to 8,192 including repeated replacements. Remove
+lanes when deleting their track. These operations share one undo entry
+when submitted in a single batch.
+
+```json
+{
+  "version": 1,
+  "commands": [
+    {
+      "op": "automation.set",
+      "track": "kit",
+      "parameter": "gain_db",
+      "points": [
+        {"tick": 0, "value": -36, "shape": "linear"},
+        {"tick": 1920, "value": -6, "shape": "step"},
+        {"tick": 3840, "value": -9, "shape": "linear"}
+      ]
+    }
+  ]
+}
+```
 
 ## Route a track to multiple outputs
 
@@ -310,7 +359,7 @@ with no clips can still have an audible return.
 ## Inspect and render
 
 - `sig inspect` reports a compact summary, track and sample details, pattern
-  counts, a clip page and any missing sample IDs. `--pattern ID` selects a
+  counts, automation lane summaries, a clip page and missing sample IDs. `--pattern ID` selects a
   note page. Both use `--offset 0 --limit 64` by default, with a maximum of
   512. Each JSON page includes `offset`, `limit`, `returned` and `has_more`.
   The overview's `duration_ticks` covers the entire arrangement including

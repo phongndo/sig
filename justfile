@@ -36,7 +36,7 @@ studio: build editor
 test: build
     for suite in core timing audio analysis midi midiin monitor ipc workspace preferences luavm blocks config compressor convolution limiter plugins library routing vst3host; do odin test tests/$suite -out:build/$suite-tests || exit 1; done
     if [ "$(uname -s)" = Darwin ]; then odin test tests/audiounit -out:build/au-tests -define:ODIN_TEST_THREADS=1; fi
-    for suite in cli history loudness templates reference waveform mcp/test studio interchange arrange audition guide mixer_cli outputs plugin_list query routing stems transport_cli transport_mcp library_cli effect_cli keys_cli preferences_cli settings_cli config_cli au; do python3 tests/$suite.py build/sig || exit 1; done
+    for suite in cli history automation loudness templates reference waveform mcp/test studio interchange arrange audition guide mixer_cli outputs plugin_list query routing stems transport_cli transport_mcp library_cli effect_cli keys_cli preferences_cli settings_cli config_cli au; do python3 tests/$suite.py build/sig || exit 1; done
 
 check: test editor
     python3 -B tests/watch.py

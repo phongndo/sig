@@ -59,6 +59,7 @@ def main():
         "capabilities",
         "track",
         "mixer",
+        "automation",
         "pattern",
         "sample",
         "note",

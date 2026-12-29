@@ -18,6 +18,7 @@ Query_Kind :: enum {
 	Samples,
 	Routes,
 	Effects,
+	Automation,
 }
 
 @(private = "file")
@@ -50,6 +51,9 @@ Query_Field :: enum {
 	Asset,
 	Bypassed,
 	Parameters,
+	Parameter,
+	Value,
+	Shape,
 	Track_Name,
 	Pattern_Name,
 	Audio,
@@ -84,6 +88,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 		"fields",
 		"pattern",
 		"track",
+		"parameter",
 		"sample",
 		"search",
 		"start_tick",
@@ -95,19 +100,12 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 		return failure("invalid", why, r)
 	}
 
-	kind_str, has_kind := obj["kind"].(string)
-	if !has_kind {
-		return failure(
-			"invalid",
-			"expected kind: tracks, patterns, clips, notes, samples, routes or effects",
-			r,
-		)
-	}
+	kind_str, _ := obj["kind"].(string)
 	kind, kind_ok := query_parse_kind(kind_str)
 	if !kind_ok {
 		return failure(
 			"invalid",
-			"expected kind: tracks, patterns, clips, notes, samples, routes or effects",
+			"expected kind: tracks, patterns, clips, notes, samples, routes, effects or automation",
 			r,
 		)
 	}
@@ -120,6 +118,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 	// Strict filter combination checks.
 	pattern_id, has_pattern := obj["pattern"].(string)
 	track_id, has_track := obj["track"].(string)
+	parameter, has_parameter := obj["parameter"].(string)
 	sample_id, has_sample := obj["sample"].(string)
 	search, has_search := obj["search"].(string)
 	has_start := "start_tick" in obj
@@ -130,18 +129,25 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 	if has_pattern && kind != .Clips && kind != .Notes {
 		return failure("invalid", "pattern filter is only supported for clips and notes", r)
 	}
-	if has_track && kind != .Clips && kind != .Routes && kind != .Effects {
+	if has_track && kind != .Clips && kind != .Routes && kind != .Effects && kind != .Automation {
 		return failure(
 			"invalid",
-			"track filter is only supported for clips, routes and effects",
+			"track filter is only supported for clips, routes, effects and automation",
 			r,
 		)
+	}
+	if has_parameter && (kind != .Automation || !model.valid_automation_parameter(parameter)) {
+		return failure("invalid", "parameter filter requires automation and gain_db or pan", r)
 	}
 	if has_sample && kind != .Notes {
 		return failure("invalid", "sample filter is only supported for notes", r)
 	}
-	if (has_start || has_end) && kind != .Clips && kind != .Notes {
-		return failure("invalid", "tick range filters are only supported for clips and notes", r)
+	if (has_start || has_end) && kind != .Clips && kind != .Notes && kind != .Automation {
+		return failure(
+			"invalid",
+			"tick range filters are only supported for clips, notes and automation",
+			r,
+		)
 	}
 	if has_start && (start_tick < 0 || start_tick > model.MAX_TICK) {
 		return failure("invalid", "start_tick outside timeline", r)
@@ -195,7 +201,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 				row := make(json.Object, len(field_ids))
 				for f, i in field_ids {
 					key := field_names[i]
-					switch f {
+					#partial switch f {
 					case .Id:
 						row[key] = t.id
 					case .Name:
@@ -212,29 +218,6 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 						row[key] = t.solo
 					case .Clips:
 						row[key] = i64(clip_counts[t.id])
-					case .Length,
-					     .Notes,
-					     .Track,
-					     .Pattern,
-					     .Sample,
-					     .Tick,
-					     .End_Tick,
-					     .Key,
-					     .Velocity,
-					     .Duration,
-					     .Loop_Start,
-					     .Loop_End,
-					     .Source,
-					     .Destination,
-					     .Send,
-					     .Index,
-					     .Kind,
-					     .Asset,
-					     .Bypassed,
-					     .Parameters,
-					     .Track_Name,
-					     .Pattern_Name,
-					     .Audio:
 					}
 				}
 				append(&items, row)
@@ -258,7 +241,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 				row := make(json.Object, len(field_ids))
 				for f, i in field_ids {
 					key := field_names[i]
-					switch f {
+					#partial switch f {
 					case .Id:
 						row[key] = pat.id
 					case .Name:
@@ -269,32 +252,6 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 						row[key] = i64(len(pat.notes))
 					case .Clips:
 						row[key] = i64(clip_counts[pat.id])
-					case .Gain_Db,
-					     .Output_Gain_Db,
-					     .Pan,
-					     .Muted,
-					     .Solo,
-					     .Track,
-					     .Pattern,
-					     .Sample,
-					     .Tick,
-					     .End_Tick,
-					     .Key,
-					     .Velocity,
-					     .Duration,
-					     .Loop_Start,
-					     .Loop_End,
-					     .Source,
-					     .Destination,
-					     .Send,
-					     .Index,
-					     .Kind,
-					     .Asset,
-					     .Bypassed,
-					     .Parameters,
-					     .Track_Name,
-					     .Pattern_Name,
-					     .Audio:
 					}
 				}
 				append(&items, row)
@@ -320,7 +277,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 				row := make(json.Object, len(field_ids))
 				for f, i in field_ids {
 					key := field_names[i]
-					switch f {
+					#partial switch f {
 					case .Id:
 						row[key] = s.id
 					case .Name:
@@ -331,32 +288,6 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 						row[key] = i64(s.loop_end)
 					case .Notes:
 						row[key] = i64(note_counts[s.id])
-					case .Gain_Db,
-					     .Output_Gain_Db,
-					     .Pan,
-					     .Muted,
-					     .Solo,
-					     .Length,
-					     .Clips,
-					     .Track,
-					     .Pattern,
-					     .Sample,
-					     .Tick,
-					     .End_Tick,
-					     .Key,
-					     .Velocity,
-					     .Duration,
-					     .Source,
-					     .Destination,
-					     .Send,
-					     .Index,
-					     .Kind,
-					     .Asset,
-					     .Bypassed,
-					     .Parameters,
-					     .Track_Name,
-					     .Pattern_Name,
-					     .Audio:
 					}
 				}
 				append(&items, row)
@@ -392,7 +323,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 				row := make(json.Object, len(field_ids))
 				for f, i in field_ids {
 					key := field_names[i]
-					switch f {
+					#partial switch f {
 					case .Id:
 						row[key] = c.id
 					case .Track:
@@ -413,27 +344,6 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 						row[key] = i64(clip_end)
 					case .Muted:
 						row[key] = c.muted
-					case .Name,
-					     .Gain_Db,
-					     .Output_Gain_Db,
-					     .Pan,
-					     .Solo,
-					     .Notes,
-					     .Clips,
-					     .Sample,
-					     .Key,
-					     .Velocity,
-					     .Duration,
-					     .Loop_Start,
-					     .Loop_End,
-					     .Source,
-					     .Destination,
-					     .Send,
-					     .Index,
-					     .Kind,
-					     .Asset,
-					     .Bypassed,
-					     .Parameters:
 					}
 				}
 				append(&items, row)
@@ -455,7 +365,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 					row := make(json.Object, len(field_ids))
 					for f, i in field_ids {
 						key := field_names[i]
-						switch f {
+						#partial switch f {
 						case .Pattern:
 							row[key] = pat.id
 						case .Id:
@@ -472,29 +382,6 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 							row[key] = i64(n.velocity)
 						case .Duration:
 							row[key] = i64(n.duration)
-						case .Name,
-						     .Gain_Db,
-						     .Output_Gain_Db,
-						     .Pan,
-						     .Muted,
-						     .Solo,
-						     .Length,
-						     .Notes,
-						     .Clips,
-						     .Track,
-						     .Loop_Start,
-						     .Loop_End,
-						     .Source,
-						     .Destination,
-						     .Send,
-						     .Index,
-						     .Kind,
-						     .Asset,
-						     .Bypassed,
-						     .Parameters,
-						     .Track_Name,
-						     .Pattern_Name,
-						     .Audio:
 						}
 					}
 					append(&items, row)
@@ -541,6 +428,47 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 			total += 1
 		}
 
+	case .Automation:
+		for lane in p.automation {
+			if has_track && lane.track != track_id {continue}
+			if has_parameter && lane.parameter != parameter {continue}
+			name := p.tracks[model.index(p.tracks, lane.track)].name
+			if has_search &&
+			   !query_contains_fold(name, search) &&
+			   !query_contains_fold(lane.track, search) &&
+			   !query_contains_fold(lane.parameter, search) {continue}
+			for point, index in lane.points {
+				if has_start && point.tick < start_tick {continue}
+				if has_end && point.tick >= end_tick {break}
+				if total >= offset && len(items) < limit {
+					row := make(json.Object, len(field_ids))
+					for f, i in field_ids {
+						key := field_names[i]
+						#partial switch f {
+						case .Track:
+							row[key] = lane.track
+						case .Track_Name:
+							row[key] = name
+						case .Parameter:
+							row[key] = lane.parameter
+						case .Bypassed:
+							row[key] = lane.bypassed
+						case .Index:
+							row[key] = i64(index)
+						case .Tick:
+							row[key] = i64(point.tick)
+						case .Value:
+							row[key] = point.value
+						case .Shape:
+							row[key] = point.shape
+						}
+					}
+					append(&items, row)
+				}
+				total += 1
+			}
+		}
+
 	case .Routes:
 		for rt in p.routes {
 			if has_track && rt.source != track_id {continue}
@@ -553,7 +481,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 				row := make(json.Object, len(field_ids))
 				for f, i in field_ids {
 					key := field_names[i]
-					switch f {
+					#partial switch f {
 					case .Source:
 						row[key] = rt.source
 					case .Destination:
@@ -562,33 +490,6 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 						row[key] = rt.send
 					case .Gain_Db:
 						row[key] = rt.gain_db
-					case .Output_Gain_Db,
-					     .Id,
-					     .Name,
-					     .Pan,
-					     .Muted,
-					     .Solo,
-					     .Length,
-					     .Notes,
-					     .Clips,
-					     .Track,
-					     .Pattern,
-					     .Sample,
-					     .Tick,
-					     .End_Tick,
-					     .Key,
-					     .Velocity,
-					     .Duration,
-					     .Loop_Start,
-					     .Loop_End,
-					     .Index,
-					     .Kind,
-					     .Asset,
-					     .Bypassed,
-					     .Parameters,
-					     .Track_Name,
-					     .Pattern_Name,
-					     .Audio:
 					}
 				}
 				append(&items, row)
@@ -615,13 +516,14 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 
 @(private = "file")
 QUERY_NAMES := [Query_Kind]string {
-	.Tracks   = "tracks",
-	.Patterns = "patterns",
-	.Clips    = "clips",
-	.Notes    = "notes",
-	.Samples  = "samples",
-	.Routes   = "routes",
-	.Effects  = "effects",
+	.Tracks     = "tracks",
+	.Patterns   = "patterns",
+	.Clips      = "clips",
+	.Notes      = "notes",
+	.Samples    = "samples",
+	.Routes     = "routes",
+	.Effects    = "effects",
+	.Automation = "automation",
 }
 
 @(private = "file")
@@ -724,6 +626,16 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		{"asset", .Asset},
 		{"parameters", .Parameters},
 	}
+	@(static) automation_specs := [?]Query_Field_Spec {
+		{"track", .Track},
+		{"parameter", .Parameter},
+		{"tick", .Tick},
+		{"value", .Value},
+		{"shape", .Shape},
+		{"bypassed", .Bypassed},
+		{"index", .Index},
+		{"track_name", .Track_Name},
+	}
 	@(static) route_specs := [?]Query_Field_Spec {
 		{"source", .Source},
 		{"destination", .Destination},
@@ -743,6 +655,8 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		return note_specs[:], 7
 	case .Effects:
 		return effect_specs[:], len(effect_specs)
+	case .Automation:
+		return automation_specs[:], 6
 	case .Routes:
 		return route_specs[:], 4
 	}

@@ -9,11 +9,11 @@ import "core:encoding/json"
 
 @(private)
 History_Entry :: struct {
-	steps:                                                                 int,
-	origin, request_id, name:                                              string,
-	tempo_milli:                                                           int,
-	meter:                                                                 model.Meter,
-	tracks, samples, patterns, clips, notes, routes, effects, audio_clips: int,
+	steps:                                                                                   int,
+	origin, request_id, name:                                                                string,
+	tempo_milli:                                                                             int,
+	meter:                                                                                   model.Meter,
+	tracks, samples, patterns, clips, notes, routes, effects, audio_clips, automation_lanes: int,
 }
 
 @(private)
@@ -39,6 +39,7 @@ describe_snapshot :: proc(
 		len(p.routes),
 		len(p.effects),
 		len(p.audio_clips),
+		len(p.automation),
 	}
 }
 

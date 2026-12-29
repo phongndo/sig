@@ -115,9 +115,11 @@ that rebuilds on source changes.
 
 ## Scope
 
-Version 0.4.0 is a preview. It supports one
+The development build supports [gain and pan automation](docs/commands.md#automate-a-fader)
+and one
 [time signature](docs/desktop.md#time-signature) per project and writes
-[format 10](docs/project-format.md). Keep copies for older builds. Audio
+[format 11](docs/project-format.md). Keep a copy for the 0.4 preview,
+which reads up to format 10. Audio
 takes have a [ten-minute limit and memory budget](docs/recording-capacity.md).
 Input timing still depends on device latency. Live third-party effects and
 automatic plug-in recall remain open work. See the [verification matrix](docs/development.md#verification-matrix)

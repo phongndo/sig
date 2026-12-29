@@ -35,12 +35,12 @@ sig --project "First take.sigproj" template save "Band setup" --setup-only
 sig template new "Band setup" "New song"
 ```
 
-This version keeps the sounds, mixer, routing, effects and tempo. It
-replaces the arrangement with a blank two-bar clip at the start of each
+This version keeps the sounds, mixer, routing, effects, tempo and meter.
+It clears gain and pan automation and replaces the arrangement with a blank two-bar clip at the start of each
 track that had a clip or has no incoming routes. Empty returns and buses
 stay empty. An entirely trackless setup gets one playable track.
 
-## Automation
+## Scripting
 
 Pass `--expected-revision N` when saving from a specific project revision.
 A stale revision or busy writer exits with code 3. Existing templates

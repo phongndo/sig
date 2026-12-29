@@ -112,6 +112,7 @@ template_list :: proc(config: string) -> ([]string, string) {
 // clips are dedicated returns. Leave those empty for bus processing.
 @(private = "file")
 template_setup :: proc(p: ^model.Project) {
+	p.automation = nil
 	if len(p.tracks) == 0 {
 		p.tracks = make([]model.Track, 1)
 		p.tracks[0] = {

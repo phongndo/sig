@@ -102,6 +102,32 @@ async def exercise(root):
         committed = await call("render", output="saved.wav", expected_revision=2)
         assert (project / committed["output"]).read_bytes() == wav.read_bytes()
 
+        # Validate the nested envelope values in the official SDK too.
+        track = overview["tracks"][0]["id"]
+        curve = dict(
+            op="automation.set",
+            track=track,
+            parameter="pan",
+            points=[
+                dict(tick=0, value=-1, shape="linear"),
+                dict(tick=960, value=0.5, shape="step"),
+            ],
+        )
+        edits = dict(version=1, expected_revision=2, commands=[curve])
+        draft = await call("diff", edits=edits)
+        assert [row["kind"] for row in draft["items"]] == [
+            "automation",
+            "automation_point",
+            "automation_point",
+        ]
+        await call("apply", **edits)
+        automated = await call("inspect")
+        assert automated["automation"][0]["points"] == 2
+        points = await call(
+            "query", kind="automation", track=track, parameter="pan", fields="tick,value,shape"
+        )
+        assert points["items"] == curve["points"]
+
     # A new process must negotiate again and see only its own grants.
     plain = StdioServerParameters(command=SIG, args=["mcp", "--project", str(project)])
     async with Client(plain, mode="legacy", read_timeout_seconds=10) as client:
@@ -109,7 +135,8 @@ async def exercise(root):
         names = {t.name for t in (await client.list_tools()).tools}
         assert names == tools.keys() - {"sig_new", "sig_import", "sig_audio_import"}
         info = (await client.call_tool("sig_inspect")).structured_content
-        assert info["revision"] == 2 and info["audio_clips"][0]["fade_in"] == 100
+        assert info["revision"] == 3 and info["automation"] == automated["automation"]
+        assert info["audio_clips"][0]["fade_in"] == 100
 
 
 if __name__ == "__main__":

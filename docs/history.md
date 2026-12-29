@@ -23,7 +23,7 @@ The API method `history_list` and MCP tool `sig_history_list` return
 `revision`, `current`, `undo` and `redo`. The two stacks are nearest first.
 Each entry includes `steps`, the stored `origin` and `request_id`, project
 name, tempo in milli-BPM, meter and counts of tracks, samples, patterns,
-clips, notes, routes, effects and audio clips. The current entry has zero
+clips, notes, routes, effects, audio clips and automation lanes. The current entry has zero
 steps. The two stacks together retain up to 16 snapshots.
 
 Only the current state has a revision number. Undo and redo each advance
@@ -92,6 +92,10 @@ Other kinds use their project IDs, with these details.
 - A `route` uses `source>destination` as its ID. Its value includes gain
   and whether it is a send. An `effect` includes all stored parameter
   overrides and its bypass state.
+- An `automation` item describes the lane and bypass flag. Each
+  `automation_point` uses `track/parameter@tick` as its ID. Moving a
+  point in time removes its old key and adds its new one. Value and
+  shape changes in place appear as updates.
 - A `pattern` lists its ID, name and length. Every `note` is a separate
   item keyed by pattern and note ID, even when an entire pattern is
   created or removed. Note ticks are relative to that pattern.
@@ -100,8 +104,8 @@ Other kinds use their project IDs, with these details.
   in frames. A `sample` describes the asset by ID, name and loop points.
   Audio files and rendered samples are outside the comparison.
 
-Rows follow project, track, sample, route, effect, pattern, clip, audio
-clip and note order. Each collection lists removals in source order, then
+Rows follow project, track, sample, route, effect, automation lane, point,
+pattern, clip, audio clip and note order. Each collection lists removals in source order, then
 changes in destination order. Notes are grouped by pattern, with removed
 patterns first. Indices are zero-based within each collection or note lane.
 A move reports a change in relative order among otherwise unchanged rows.

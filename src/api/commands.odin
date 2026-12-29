@@ -1,5 +1,6 @@
 package api
 
+import "../model"
 import "../session"
 import "core:encoding/json"
 import "core:fmt"
@@ -53,6 +54,9 @@ registry :: proc() -> []Registration {
 			{"mixer.output_gain", session.Mixer_Output_Gain{}},
 			{"mixer.send", session.Mixer_Send{}},
 			{"mixer.remove_send", session.Mixer_Remove_Send{}},
+			{"automation.set", session.Automation_Set{}},
+			{"automation.remove", session.Automation_Remove{}},
+			{"automation.bypass", session.Automation_Bypass{}},
 			{"effect.insert", session.Effect_Insert{}},
 			{"effect.remove", session.Effect_Remove{}},
 			{"effect.bypass", session.Effect_Bypass{}},
@@ -71,6 +75,8 @@ schemas :: proc() -> Schemas {
 			switch f.type.id {
 			case string:
 				fields[f.name] = "string"
+			case []model.Automation_Point:
+				fields[f.name] = "automation_point[]"
 			case []string:
 				fields[f.name] = "string[]"
 			case Maybe(string):
@@ -114,6 +120,11 @@ decode :: proc(obj: json.Object, entries: []Registration) -> (session.Command, s
 			switch target.id {
 			case string:
 				(^string)(target.data)^, valid = value.(string)
+			case []model.Automation_Point:
+				points, why := decode_points(value)
+				if why != "" {return nil, why}
+				(^[]model.Automation_Point)(target.data)^ = points
+				valid = true
 			case []string:
 				arr, ok := value.(json.Array)
 				if ok && len(arr) >= 1 && len(arr) <= session.MAX_TRANSFORM_IDS {
@@ -177,8 +188,16 @@ batch :: proc(obj: json.Object, origin: string, force_dry: bool) -> (session.Bat
 	dry, _ := obj["dry_run"].(bool)
 	b.dry_run = force_dry || dry
 	entries := registry()
+	submitted := 0
 	for value, i in values {
 		o, _ := value.(json.Object)
+		if op, _ := o["op"].(string); op == "automation.set" {
+			points, _ := o["points"].(json.Array)
+			submitted += len(points)
+			if submitted > session.MAX_AUTOMATION_BATCH_POINTS {
+				return {}, fmt.aprintf("commands[%d]: at most %d automation points per transaction", i, session.MAX_AUTOMATION_BATCH_POINTS)
+			}
+		}
 		cmd, err := decode(o, entries)
 		if err != "" {return {}, fmt.aprintf("commands[%d]: %s", i, err)}
 		b.commands[i] = cmd

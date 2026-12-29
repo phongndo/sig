@@ -20,7 +20,8 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   studio NAME|PATH [--style S]   Create a playable session (afterglow or hyperhouse)
   inspect [--pattern ID]         Show tracks, samples, clips or a page of notes
           [--offset N] [--limit N]                     (default 64, max 512)
-  query tracks|patterns|clips|notes|samples|routes|effects [--fields LIST] [--search TEXT]
+  query tracks|patterns|clips|notes|samples|routes|effects|automation
+        [--fields LIST] [--search TEXT] [--parameter gain_db|pan]
         [--pattern ID] [--track ID] [--sample ID] [--start-tick N] [--end-tick N]
         [--offset N] [--limit N]
   plugin list [DIRECTORY]        List AU, VST3 and CLAP plugin descriptors
@@ -42,6 +43,8 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
         output TRACK DEST|@master | send TRACK DEST [--gain DB] | remove-send TRACK DEST
         bus TRACK --id ID [--name NAME]
         outputs TRACK DEST[:DB],...   Replace main + parallel outputs with individual levels
+  automation set TRACK gain_db|pan TICK:VALUE[:linear|step] ...
+             bypass TRACK PARAMETER on|off | remove TRACK PARAMETER
   effect list [TRACK|@master] | insert OWNER KIND --id ID [--asset IR] [--set K=V,...]
          set ID --set K=V,... | bypass ID on|off | move ID INDEX | remove ID
   library list [--search TEXT] [--offset N] [--limit N]
@@ -201,6 +204,7 @@ run :: proc(args: []string) -> int {
 		     "solo-lanes",
 		     "mute-lanes",
 		     "track",
+		     "parameter",
 		     "pattern",
 		     "sample",
 		     "offset",
@@ -431,6 +435,8 @@ run :: proc(args: []string) -> int {
 		return workspace_command(pos[1:], machine)
 	case "library":
 		return library_command(pos[1:], options, root, machine)
+	case "automation":
+		return automation_command(pos[1:], options, root, machine)
 	case "effect":
 		return effect_command(pos[1:], options, root, machine)
 	case "plugin":
@@ -939,6 +945,17 @@ show_project :: proc(obj: json.Object, data: []byte) {
 			t.name,
 			"   MUTE" if t.muted else "",
 			"   SOLO" if t.solo else "",
+		)
+	}
+	for lane in overview.automation {
+		fmt.printf(
+			"  curve    %-18s %-7s  %d points  ticks %d..%d%s\n",
+			lane.track,
+			lane.parameter,
+			lane.points,
+			lane.first_tick,
+			lane.last_tick,
+			"   BYPASS" if lane.bypassed else "",
 		)
 	}
 	for pat in overview.patterns {

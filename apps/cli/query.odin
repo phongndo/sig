@@ -8,7 +8,7 @@ import "core:unicode/utf8"
 // Validate positional CLI form `sig query <kind>` and place kind into options.
 prepare_query :: proc(pos: []string, options: ^json.Object) -> string {
 	if len(pos) != 2 {
-		return "use sig query tracks|patterns|clips|notes|samples|routes|effects"
+		return "use sig query tracks|patterns|clips|notes|samples|routes|effects|automation"
 	}
 	if "kind" in options^ {
 		return "specify query kind positionally, not with --kind"
@@ -82,6 +82,8 @@ show_query :: proc(obj: json.Object) {
 @(private = "file")
 query_title :: proc(kind: string) -> string {
 	switch kind {
+	case "automation":
+		return "Automation points"
 	case "effects":
 		return "Effects"
 	case "routes":
@@ -104,6 +106,7 @@ query_title :: proc(kind: string) -> string {
 query_is_numeric_field :: proc(name: string) -> bool {
 	switch name {
 	case "index",
+	     "value",
 	     "gain_db",
 	     "pan",
 	     "length",

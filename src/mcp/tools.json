@@ -1,18 +1,22 @@
 [
   {
     "name": "sig_query",
-    "description": "Filter and page entities. Discover columns via sig_schema. Use clips for the arrangement and notes for a pattern. Clip ranges test overlap in arrangement ticks. Note ranges test onset in pattern ticks. The end is exclusive.",
+    "description": "Filter and page entities. Discover columns via sig_schema. Use clips for the arrangement and notes for a pattern. Clip ranges test overlap in arrangement ticks. Note ranges test onset in pattern ticks. Automation ranges test individual points in arrangement ticks. The end is exclusive.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "kind": {"type": "string", "enum": ["tracks", "patterns", "clips", "notes", "samples", "routes", "effects"]},
+        "kind": {"type": "string", "enum": ["tracks", "patterns", "clips", "notes", "samples", "routes", "effects", "automation"]},
         "fields": {
           "type": "string",
           "minLength": 1,
           "description": "Comma-separated column names without spaces. For clips try id,track_name,pattern_name,tick,end_tick,audio. Audio contains source frame bounds and fades for edited recordings, otherwise null."
         },
         "pattern": {"type": "string", "description": "Filter clips or notes by pattern ID."},
-        "track": {"type": "string", "description": "Filter clips, routes or effects by track ID. For master effects use @master."},
+        "track": {
+          "type": "string",
+          "description": "Filter clips, routes, effects or automation by track ID. For master effects use @master."
+        },
+        "parameter": {"type": "string", "enum": ["gain_db", "pan"], "description": "Filter automation by parameter."},
         "sample": {"type": "string", "description": "Filter notes by sample ID."},
         "search": {"type": "string", "minLength": 1, "maxLength": 128},
         "start_tick": {"type": "integer", "minimum": 0, "maximum": 1000000000},
@@ -35,7 +39,7 @@
         "has_more": {"type": "boolean"},
         "total": {"type": "integer", "minimum": 0},
         "error": {"type": "object"},
-        "kind": {"type": "string", "enum": ["tracks", "patterns", "clips", "notes", "samples", "routes", "effects"]},
+        "kind": {"type": "string", "enum": ["tracks", "patterns", "clips", "notes", "samples", "routes", "effects", "automation"]},
         "fields": {"type": "array", "items": {"type": "string"}},
         "items": {"type": "array", "items": {"type": "object"}}
       },
@@ -48,7 +52,7 @@
   },
   {
     "name": "sig_inspect",
-    "description": "Read project revision, tempo_milli (BPM × 1000), ppq, meter, bar_ticks, beat_ticks, duration_ticks, tracks, patterns, samples and missing assets. Pages cover clips, or notes within a supplied pattern. Check has_more and guard against revision changes while paging.",
+    "description": "Read project revision, tempo_milli (BPM × 1000), ppq, meter, bar_ticks, beat_ticks, duration_ticks, tracks, patterns, samples, automation lane summaries and missing assets. Pages cover clips, or notes within a supplied pattern. Check has_more and guard against revision changes while paging.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -89,6 +93,21 @@
         "samples": {"type": "array", "items": {"type": "object"}},
         "clips": {"type": "array", "items": {"type": "object"}},
         "audio_clips": {"type": "array", "items": {"type": "object"}},
+        "automation": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "track": {"type": "string"},
+              "parameter": {"type": "string", "enum": ["gain_db", "pan"]},
+              "bypassed": {"type": "boolean"},
+              "points": {"type": "integer", "minimum": 1},
+              "first_tick": {"type": "integer", "minimum": 0},
+              "last_tick": {"type": "integer", "minimum": 0}
+            },
+            "required": ["track", "parameter", "bypassed", "points", "first_tick", "last_tick"]
+          }
+        },
         "missing": {"type": "array", "items": {"type": "string"}},
         "clip_count": {"type": "integer", "minimum": 0},
         "pattern": {"type": "string"},
@@ -112,13 +131,13 @@
   },
   {
     "name": "sig_schema",
-    "description": "Discover sig_query fields and defaults by kind, sig_apply operations and field types, effect parameters, units, ranges, defaults, impulses and chain rules.",
+    "description": "Discover sig_query fields and defaults by kind, sig_apply operations and field types, automation point shapes and limits, effect parameters, units, ranges, defaults, impulses and chain rules.",
     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
     "annotations": {"readOnlyHint": true, "openWorldHint": false}
   },
   {
     "name": "sig_apply",
-    "description": "Validate and commit one atomic edit batch. Use dry_run to preview and expected_revision to guard against concurrent edits. Discover command fields with sig_schema.",
+    "description": "Validate and commit one atomic edit batch. Use dry_run to preview and expected_revision to guard against concurrent edits. Discover command fields with sig_schema. automation.set replaces a whole lane of absolute tick/value/shape points.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -168,7 +187,7 @@
   },
   {
     "name": "sig_diff",
-    "description": "Compare the current project to exactly one target without saving. Pass undo or redo steps from sig_history_list, or edits in sig_apply format. Summary counts cover all changes. Page through items with offset + returned and the same expected_revision. Notes use pattern-relative ticks.",
+    "description": "Compare the current project to exactly one target without saving. Pass undo or redo steps from sig_history_list, or edits in sig_apply format. Summary counts cover all changes. Page through items with offset + returned and the same expected_revision. Notes use pattern-relative ticks. Automation points use arrangement ticks and track/parameter@tick keys.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -216,7 +235,19 @@
             "properties": {
               "kind": {
                 "type": "string",
-                "enum": ["project", "track", "sample", "route", "effect", "pattern", "clip", "audio_clip", "note"]
+                "enum": [
+                  "project",
+                  "track",
+                  "sample",
+                  "route",
+                  "effect",
+                  "automation",
+                  "automation_point",
+                  "pattern",
+                  "clip",
+                  "audio_clip",
+                  "note"
+                ]
               },
               "change": {"type": "string", "enum": ["added", "removed", "updated", "moved"]},
               "id": {"type": "string"},

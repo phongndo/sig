@@ -31,6 +31,7 @@ def exercise(root):
     p = ("--project", source)
     cli(*p, "mixer", "bus", "kit", "--id", "drums")
     cli(*p, "mixer", "send", "bass", "drums", "--gain", "-9")
+    cli(*p, "automation", "set", "drums", "pan", "0:-1", "960:1")
     edit = cli(
         *p,
         "effect",
@@ -95,6 +96,7 @@ def exercise(root):
     assert cli("--project", "Again.sigproj", "inspect")["revision"] == 0
     cli("template", "new", "My setup", "Blank")
     blank = json.loads((root / "Blank.sigproj" / "project.json").read_bytes())["project"]
+    assert len(expected["automation"]) == 1 and blank["automation"] == []
     for key in ("tracks", "samples", "effects", "routes", "tempo_milli"):
         assert blank[key] == expected[key]
     assert all(clip["track"] != "drums" and clip["tick"] == 0 for clip in blank["clips"])

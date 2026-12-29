@@ -18,7 +18,7 @@ import "core:os"
 import "core:strings"
 import "core:time"
 
-VERSION :: "0.3.0"
+VERSION :: "0.3.1"
 
 Validated :: store.Validated
 

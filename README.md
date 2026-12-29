@@ -108,7 +108,7 @@ that rebuilds on source changes.
 
 ## Scope
 
-Version 0.3.0 is a preview. Projects use one tempo and 4/4 meter. Audio
+Version 0.3.1 is a preview. Projects use one tempo and 4/4 meter. Audio
 takes have a [ten-minute limit and memory budget](docs/recording-capacity.md).
 Input timing still depends on device latency. Live third-party effects and
 automatic plug-in recall remain open work. See the [verification matrix](docs/development.md#verification-matrix)

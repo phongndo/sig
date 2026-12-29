@@ -755,6 +755,14 @@ end Sig resets any remaining non-neutral controllers after the old
 releases and before the next placement's attacks. The receiving
 instrument sets the pitch bend range.
 
+With `--expression`, All Sound Off (CC120) ends current notes. If the
+pedal is down, Sig writes a lift and restores the exact CC64 value before
+the next attack. Both events count toward the import limit. All Notes
+Off (CC123) honors the pedal. Reset All Controllers (CC121) lifts it.
+When CC120 follows an attack on the same 960 PPQ tick with the pedal down,
+use the default import. Expressive import rejects this order because a
+gate rounded up to one tick could sustain a note that CC120 silenced.
+
 - Each controller-bearing file track and channel must contain notes.
   Sig checks the whole source before filtering. It rejects controllers
   interleaved between simultaneous attacks or between simultaneous releases

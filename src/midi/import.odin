@@ -422,6 +422,7 @@ decode :: proc(data: []byte, expression := false) -> (Song, string) {
 					data1,
 					data2,
 					temp,
+					imp_gate_order(&channels[ch], msg, data1, data2),
 				); why != "" {return {}, why}
 			}
 			switch msg {
@@ -735,6 +736,18 @@ imp_drain :: proc(
 		max_end = max(max_end, end)
 	}
 	return max_end, ""
+}
+
+// Only actual gate changes constrain controller phases. In particular,
+// redundant Note Offs or All Notes Off after CC120 close no more keys.
+@(private = "file")
+imp_gate_order :: proc(ch: ^Imp_Channel, msg, a, b: u8) -> int {
+	if msg == 0x90 && b != 0 {return 3}
+	if msg == 0x80 || msg == 0x90 {return 1 if ch.held[a].first != 0 else 0}
+	if msg == 0xB0 && (a == 120 || a == 123) {
+		for q in ch.held {if q.first != 0 {return 1}}
+	}
+	return 0
 }
 
 @(private = "file")

@@ -26,12 +26,12 @@ imp_expression :: proc(
 	tick: int,
 	msg, a, b: u8,
 	temp: mem.Allocator,
+	order := 0,
 ) -> string {
 	if s.tick != tick {
 		s.tick, s.phase, s.last_written = tick, 0, 0
 	}
-	if msg == 0x90 || msg == 0x80 || (msg == 0xB0 && (a == 120 || a == 123)) {
-		order := 3 if msg == 0x90 && b != 0 else 1
+	if order != 0 {
 		if s.last_written > order {
 			return "expression interleaved within simultaneous note attacks or releases"
 		}
@@ -49,11 +49,22 @@ imp_expression :: proc(
 			index = 1
 		case 64:
 			index = 0
-		case 120, 121:
-			// All Sound Off closes the gate queues. Reset All Controllers
-			// also restores the other three supported streams to neutral.
+		case 120:
+			// All Sound Off cuts held and pedaled notes but leaves the
+			// controller state intact. Lift and restore after the old offs,
+			// before any new strike, preserving the exact CC64 value.
+			pedal := s.values[0]
+			if pedal < 64 {return ""}
+			// A gate rounded up to one tick would release only after the
+			// restore, sustaining the very note CC120 just silenced.
+			if s.phase == 4 {
+				return "All Sound Off follows an attack on the same tick with sustain down"
+			}
+			if why := imp_controller(s, count, 0, 0, temp); why != "" {return why}
+			return imp_controller(s, count, 0, pedal, temp)
+		case 121:
 			for offset, i in s.values {
-				if offset == 0 || (a == 120 && i != 0) {continue}
+				if offset == 0 {continue}
 				if why := imp_controller(
 					s,
 					count,

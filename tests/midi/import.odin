@@ -1001,3 +1001,118 @@ expression_import_ties_and_limits :: proc(t: ^testing.T) {
 	_, err := midi.decode(imp_build_smf(0, 960, {buf[:]}), true)
 	testing.expect(t, err != "")
 }
+
+@(test)
+expression_all_sound_off :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+	// Hold one note via CC123 and keep the other physically down. CC120
+	// must end both, without resetting the pedal or modulation. The new
+	// strike on the same tick should sustain until CC121 resets both.
+	tr := make([dynamic]byte)
+	imp_put_cc(&tr, 0, 15, 64, 91)
+	imp_put_cc(&tr, 0, 15, 1, 127)
+	imp_put_note_on(&tr, 0, 15, 60, 100)
+	imp_put_cc(&tr, 2, 15, 123, 0)
+	imp_put_note_on(&tr, 2, 15, 62, 100)
+	imp_put_cc(&tr, 1, 15, 120, 0)
+	// Redundant offs after a panic no longer have physical gates.
+	imp_put_note_off(&tr, 0, 15, 62, 0)
+	imp_put_note_on(&tr, 0, 15, 60, 0)
+	imp_put_cc(&tr, 0, 15, 123, 0)
+	imp_put_note_on(&tr, 0, 15, 60, 100)
+	imp_put_note_off(&tr, 2, 15, 60, 0)
+	imp_put_cc(&tr, 2, 15, 121, 0)
+	imp_put_eot(&tr, 3)
+	file := imp_build_smf(0, 960, {tr[:]})
+	baked, err := midi.decode(file)
+	if !testing.expect_value(t, err, "") {return}
+	raw, why := midi.decode(file, true)
+	if !testing.expect_value(t, why, "") {return}
+	part := raw.tracks[0]
+	if !testing.expect_value(t, len(part.notes), 3) ||
+	   !testing.expect_value(t, len(part.expression), 6) {return}
+	testing.expect_value(
+		t,
+		part.expression[2],
+		model.Expression_Event{"e2", "sustain", "attack", 5, 0},
+	)
+	testing.expect_value(
+		t,
+		part.expression[3],
+		model.Expression_Event{"e3", "sustain", "attack", 5, 91},
+	)
+	testing.expect_value(
+		t,
+		part.expression[5],
+		model.Expression_Event{"e5", "mod", "before", 9, 0},
+	)
+	p := base_project()
+	p.tracks[0].midi_channel = 16
+	pat := &p.patterns[0]
+	pat.length, pat.expression = raw.end_tick, part.expression
+	pat.notes = make([]model.Note, 3)
+	physical, held := [3]int{2, 1, 2}, [3]int{5, 1, 4}
+	ids := [3]string{"a", "b", "c"}
+	for n, i in part.notes {
+		testing.expect_value(t, n.duration, physical[i])
+		testing.expect_value(t, baked.tracks[0].notes[i].duration, held[i])
+		pat.notes[i] = {ids[i], "s1", n.tick, n.key, n.velocity, n.duration}
+	}
+	p.clips = {{"gap", "t1", "p1", 27, false}, {"next", "t1", "p1", 12, false}, p.clips[0]}
+	wire, overlaps, error := midi.encode(&p, 240)
+	if !testing.expect(t, error == "" && overlaps == 0) {return}
+	again, issue := midi.decode(wire)
+	if !testing.expect_value(t, issue, "") {return}
+	notes := again.tracks[0].notes
+	if !testing.expect_value(t, len(notes), 9) {return}
+	starts := [3]int{0, 12, 27}
+	for n, i in notes {
+		expected := baked.tracks[0].notes[i % 3]
+		expected.tick += starts[i / 3]
+		testing.expect_value(t, n, expected)
+	}
+}
+
+@(test)
+expression_panic_rounding_and_budget :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+	// At high PPQ this gate becomes one Sig tick. Restoring a down
+	// pedal at tick zero would catch its release a tick after CC120.
+	for pedal in ([2]byte{63, 64}) {
+		tr := make([dynamic]byte)
+		imp_put_cc(&tr, 0, 0, 64, pedal)
+		imp_put_note_on(&tr, 0, 0, 60, 127)
+		imp_put_cc(&tr, 1, 0, 120, 0)
+		imp_put_eot(&tr, 32767)
+		file := imp_build_smf(0, 32767, {tr[:]})
+		song, why := midi.decode(file)
+		if !testing.expect_value(t, why, "") {return}
+		testing.expect_value(t, song.tracks[0].notes[0].duration, 1)
+		result, err := midi.decode(file, true)
+		if pedal == 64 {
+			testing.expect(t, strings.contains(err, "All Sound Off"))
+		} else if testing.expect_value(t, err, "") {
+			testing.expect_value(t, len(result.tracks[0].expression), 1)
+		}
+	}
+	// Reserve room for a pedal down, lift, restore, and track-end lift.
+	tr := make([dynamic]byte)
+	imp_put_note_on(&tr, 0, 0, 60, 127)
+	for _ in 0 ..< model.MAX_EXPRESSION_EVENTS - 4 {imp_put_cc(&tr, 0, 0, 1, 0)}
+	imp_put_cc(&tr, 1, 0, 64, 64)
+	imp_put_cc(&tr, 1, 0, 120, 0)
+	at := len(tr)
+	imp_put_eot(&tr, 3)
+	song, why := midi.decode(imp_build_smf(0, 960, {tr[:]}), true)
+	if !testing.expect_value(t, why, "") {return}
+	testing.expect_value(t, len(song.tracks[0].expression), model.MAX_EXPRESSION_EVENTS)
+	resize(&tr, at)
+	imp_put_cc(&tr, 1, 0, 1, 0)
+	imp_put_eot(&tr, 2)
+	_, err := midi.decode(imp_build_smf(0, 960, {tr[:]}), true)
+	testing.expect(t, strings.contains(err, "4096"))
+}

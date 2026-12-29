@@ -23,8 +23,13 @@ You can record with the transport stopped, even in an empty arrangement.
 The metronome follows the recording start on the grid. A manual recording
 offset shifts the saved take and leaves the pulse alone. If playback is
 running it follows playback, then continues at the last tempo when a
-one-shot arrangement ends during the take. Recording starts without a
-count-in. Input and output devices can have different buffering delays.
+one-shot arrangement ends during the take.
+
+Choose a [recording count-in](inputs.md#count-in) to hear one or two bars
+before a stopped take. The count uses the Click level at the time you arm
+recording, even with Click off. Your original setting takes effect on the
+first recorded frame. A pickup between downbeats keeps the accent on the
+project's beat one.
 
 The metronome feeds the monitor output after the master effects. It stays
 out of track inserts, recorded audio data and rendered mixes. When using

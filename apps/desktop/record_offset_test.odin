@@ -10,7 +10,7 @@ import "core:testing"
 import s "vendor:sdl3"
 
 @(private)
-check_record_offset :: proc(t: ^testing.T, tick, extra, offset: int) {
+check_record_offset :: proc(t: ^testing.T, tick, extra, offset: int, count_in := 0) {
 	dir, err := os.mkdir_temp("", "sig-record-offset-*", context.allocator)
 	if !testing.expect(t, err == nil) {return}
 	defer delete(dir)
@@ -31,6 +31,8 @@ check_record_offset :: proc(t: ^testing.T, tick, extra, offset: int) {
 	end := start + constant_frames
 	before := e.current.revision
 	e.settings.current.recording_offset_frames = offset
+	e.settings.current.recording_count_in_bars = count_in
+	e.device = count_in > 0
 	if !testing.expect(t, record_synthetic(&e, tick, extra)) {return}
 	original := strings.clone(e.recorder.input.job.path)
 	defer delete(original)
@@ -81,6 +83,8 @@ check_record_offset :: proc(t: ^testing.T, tick, extra, offset: int) {
 record_device_offset :: proc(t: ^testing.T) {
 	// Uneven tick boundaries and an input packet that begins between ticks.
 	for offset in ([5]int{0, 1, -1, -240, 48000}) {check_record_offset(t, 97, 17, offset)}
+	// Two bars of input discarded, a non-tick placement, and hardware offset together.
+	check_record_offset(t, 107, 11, -213, 2)
 	// Exactly on zero, trimmed, one frame remaining, entirely before zero.
 	for offset in ([5]int{-17, -18, -8117, -8118, -48000}) {check_record_offset(t, 0, 17, offset)}
 	// Last playable frame and a one-frame overrun.

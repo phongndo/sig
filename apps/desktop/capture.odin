@@ -27,13 +27,14 @@ Capture_View :: struct {
 CAPTURE_RING :: 1 << 17 // 2.73 s of stereo PCM, 512 KiB
 CAPTURE_LIMIT :: RATE * 600
 
-// Borrow only two atomic words from playback. Both outlive capture_close.
+// Only borrow atomic storage in Playback. It outlives capture_close.
 Capture_Clock :: struct {
 	frame:  ^int,
 	anchor: ^u64,
 	before: u64,
 	tempo:  int,
 	meter:  model.Meter,
+	lead:   Count_Request,
 }
 
 @(private)
@@ -45,6 +46,7 @@ Capture_Job :: struct {
 	stop, ready, done:        bool,
 	interrupted, overrun:     bool,
 	produced, consumed, peak: int,
+	skipped:                  int,
 	// Capture thread only. The UI reads the published integer peak.
 	envelope:                 f32,
 	hold:                     int,
@@ -87,7 +89,10 @@ capture_launch :: proc(
 }
 
 capture_stop :: proc(c: ^Capture) {
-	if c.job != nil {sync.atomic_store(&c.job.stop, true)}
+	if c.job != nil {
+		count_cancel(c.job.clock.lead)
+		sync.atomic_store(&c.job.stop, true)
+	}
 }
 
 capture_poll :: proc(c: ^Capture) -> (v: Capture_View) {
@@ -133,17 +138,43 @@ capture_data :: proc "c" (d: ^ma.device, output, input: rawptr, frames: u32) {
 		return
 	}
 	start := sync.atomic_load(&j.produced)
-	if clock := j.clock; start == 0 && clock.frame != nil {
-		// Sample the published output cursor before any UI polling or loop wrap.
-		j.start_frame = sync.atomic_load(clock.frame)
+	clock := j.clock
+	lead := clock.lead
+	skipped := sync.atomic_load(&j.skipped)
+	if start == 0 && skipped == 0 && clock.frame != nil {
+		// Latch the parked cursor for a count-in, or the live cursor on
+		// the first input packet when punching into playback.
+		j.start_frame = lead.frame if lead.count != nil else sync.atomic_load(clock.frame)
 		tick := model.tick_at_frame(j.start_frame, clock.tempo, RATE)
 		click_arm(clock.anchor, clock.before, tick, clock.tempo, clock.meter)
+		if lead.count != nil && !count_activate(lead) {
+			sync.atomic_store(&j.stop, true)
+			return
+		}
 	}
+	skip := 0
+	if lead.count != nil {
+		state := sync.atomic_load(&lead.count.state)
+		if state.generation != lead.waiting.generation ||
+		   state.phase == .Cancelled ||
+		   state.phase == .Failed {
+			sync.atomic_store(&j.stop, true)
+			return
+		}
+		// Count frames, not callback packets. A device block may contain
+		// the last beat of the count and the beginning of the take.
+		skip = min(int(frames), int(lead.waiting.left) - skipped)
+		if skip > 0 {
+			sync.atomic_store(&j.skipped, skipped + skip)
+			if skip == int(frames) {return}
+		}
+	}
+	available := int(frames) - skip
 	space := CAPTURE_RING - (start - sync.atomic_load(&j.consumed))
-	n := min(int(frames), space, CAPTURE_LIMIT - start)
+	n := min(available, space, CAPTURE_LIMIT - start)
 	level, hold := j.envelope, j.hold
-	src := ([^]i16)(input)
 	stride := int(d.capture.channels)
+	src := ([^]i16)(input)[skip * stride:]
 	width := capture_width(j.choice.channel)
 	first := int(j.choice.channel == .Mono_2)
 	for i in 0 ..< n {
@@ -173,7 +204,7 @@ capture_data :: proc "c" (d: ^ma.device, output, input: rawptr, frames: u32) {
 	sync.atomic_store(&j.produced, start + n)
 	if start + n == CAPTURE_LIMIT {
 		sync.atomic_store(&j.stop, true)
-	} else if n < int(frames) {
+	} else if n < available {
 		sync.atomic_store(&j.overrun, true)
 		sync.atomic_store(&j.stop, true)
 	}
@@ -248,7 +279,26 @@ capture_device :: proc(j: ^Capture_Job, writer: ^files.Writer) -> string {
 	}
 	sync.atomic_store(&j.ready, true)
 	last := time.tick_now()
+	last_output := last
+	previous_skipped, previous_left := 0, int(j.clock.lead.waiting.left)
 	for !sync.atomic_load(&j.stop) {
+		if lead := j.clock.lead; lead.count != nil {
+			s := sync.atomic_load(&lead.count.state)
+			if s.phase == .Failed || s.phase == .Cancelled {
+				sync.atomic_store(&j.stop, true)
+				break
+			}
+			if n := sync.atomic_load(&j.skipped); n != previous_skipped {
+				last, previous_skipped = time.tick_now(), n
+			}
+			if int(s.left) != previous_left {
+				last_output, previous_left = time.tick_now(), int(s.left)
+			} else if s.phase == .Counting && time.tick_since(last_output) > 5 * time.Second {
+				count_cancel(lead, .Failed)
+				sync.atomic_store(&j.stop, true)
+				break
+			}
+		}
 		if sync.atomic_load(&j.produced) != sync.atomic_load(&j.consumed) {
 			if !capture_drain(j, writer) {
 				sync.atomic_store(&j.stop, true)
@@ -292,6 +342,16 @@ capture_save :: proc(
 	header := audio.header(RATE, capture_width(j.choice.channel), 0)
 	if !files.write(&writer, header[:]) {return "Cannot start writing the take"}
 	if msg := feed(j, &writer); msg != "" {return msg}
+	if lead := j.clock.lead; lead.count != nil {
+		// Never publish an empty take or a partial start after cancellation.
+		s := sync.atomic_load(&lead.count.state)
+		if s.phase == .Cancelled {return ""}
+		if s.phase != .Started {
+			count_cancel(lead, .Failed)
+			if sync.atomic_load(&j.interrupted) {return "Input interrupted during count-in"}
+			return "Count-in stopped. Check the transport and audio output."
+		}
+	}
 	// The producer has joined. Drain the final callback before fixing RIFF sizes.
 	if !capture_drain(j, &writer) {return "Cannot finish writing the take"}
 	frames := sync.atomic_load(&j.consumed)

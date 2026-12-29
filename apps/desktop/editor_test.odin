@@ -230,6 +230,7 @@ software_canvas :: proc(t: ^testing.T) {
 			samples[999],
 		)
 	}
+	verify_count_footer(t, &c)
 	verify_palette_scroll(t, &c, &e)
 	verify_settings(t, &c, &e)
 	verify_icons(t, &c)

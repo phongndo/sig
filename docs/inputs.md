@@ -10,12 +10,12 @@
    the take, even on an empty ruler. Press **Cmd/Ctrl+R** or click
    **Record**. Press again or use **Stop** to finish.
 
-Start playback first to play along, or leave the transport stopped for
-a free take. Use the [metronome](click.md) to keep time. Sig records the
+With count-in off (the default), start playback first to play along,
+or leave the transport stopped for a free take. Use the [metronome](click.md) to keep time. Sig records the
 chosen input directly. For live monitoring, use your interface's headphone
 output and direct monitor control.
 
-The first input block reads the output playhead in 48 kHz frames. Sig
+For immediate recording, the first input block reads the output playhead in 48 kHz frames. Sig
 keeps that position even between musical ticks. The take stays linear if
 the backing loops.
 
@@ -27,8 +27,29 @@ the backing loops.
 
 Sig uses the first channels in the order reported by the audio driver. Other
 channels are ignored. Input choices apply to subsequent takes in this editor
-session. **Reset section** restores System default, stereo and zero offset.
+session. **Reset section** restores System default, stereo, no count-in and zero offset.
 **Cancel** discards pending changes. The device and channel reset on quit.
+
+## Count-in
+
+Set **Count-in** to **1 bar** or **2 bars** in Recording and press **Apply**.
+With playback stopped, park on the first note of the take and press
+**Record**. An active loop starts at its left edge if the playhead is
+outside it. The footer shows the current bar and beat. **Stop** or a second
+press of **Record** during the count cancels without adding a file or edit.
+Recording while already playing always starts immediately.
+
+The first input packet starts the countdown. Sig counts frames on both
+48 kHz streams, using the project's tempo and time signature. The driver
+can deliver the downbeat in the middle of a packet. Sig splits that packet,
+drops the lead from the saved WAV and starts any backing at the parked
+position. An empty arrangement still gets the count. The count requires
+a connected audio output. Changing the transport during the count can
+cancel the start. A late backing graph also cancels the start.
+
+Separate device clocks, driver buffers and acoustics can shift the
+recorded performance. Check a loopback take before relying on placement
+and set the recording offset if needed.
 
 ## Correcting recording latency
 

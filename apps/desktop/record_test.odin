@@ -21,6 +21,13 @@ record_feed :: proc(j: ^Capture_Job, w: ^files.Writer) -> string {
 	input: [8101][2]i16
 	input[0] = {16384, -8192}
 	input[8100] = {2048, 2048}
+	// Deliver a deliberately non-silent lead so a one-frame slip fails
+	// the exact file length and impulse comparison in record_device_offset.
+	if lead := j.clock.lead; lead.count != nil {
+		for n := int(lead.waiting.left); n > 0; n -= len(input) {
+			capture_data(&d, nil, &input[0], u32(min(n, len(input))))
+		}
+	}
 	capture_data(&d, nil, &input[0], 65)
 	if !capture_drain(j, w) {return "Test recording write failed"}
 	capture_data(&d, nil, &input[65], 8101 - 65)
@@ -35,11 +42,13 @@ record_feed :: proc(j: ^Capture_Job, w: ^files.Writer) -> string {
 
 @(private)
 record_synthetic :: proc(e: ^Editor, tick: int, extra := 0) -> bool {
-	sync.atomic_store(&e.rt.frame, model.frame(tick, e.current.project.tempo_milli, RATE) + extra)
+	transport_seek(&e.rt, model.frame(tick, e.current.project.tempo_milli, RATE) + extra)
+	clock, problem := record_prepare(e)
+	if problem != "" {return false}
 	why := capture_launch(&e.recorder.input, e.root, proc(j: ^Capture_Job) {
 			j.problem = capture_save(j, record_feed)
 			sync.atomic_store(&j.done, true)
-		}, clock = record_clock(e))
+		}, clock = clock)
 	if why != "" {return false}
 	record_retain(e)
 	start := time.tick_now()
@@ -47,6 +56,13 @@ record_synthetic :: proc(e: ^Editor, tick: int, extra := 0) -> bool {
 		if time.tick_since(start) > 4 * time.Second || !record_busy(e) {return false}
 		record_poll(e, 1)
 		time.sleep(time.Millisecond)
+	}
+	if clock.lead.count != nil {
+		out: [127][2]f32
+		for n := int(clock.lead.waiting.left); n > 0; n -= len(out) {
+			device_output(&e.rt, out[:])
+		}
+		if sync.atomic_load(&clock.lead.count.state).phase != .Started {return false}
 	}
 	return true
 }
@@ -72,7 +88,7 @@ record_latch_and_meter :: proc(t: ^testing.T) {
 	anchor: u64
 	j := new(Capture_Job)
 	defer free(j)
-	j.clock = {&frame, &anchor, 0, 120_000, {4, 4}}
+	j.clock = {&frame, &anchor, 0, 120_000, {4, 4}, {}}
 	d := ma.device {
 		pUserData = j,
 	}
@@ -96,7 +112,7 @@ record_latch_and_meter :: proc(t: ^testing.T) {
 	rt := new(Playback)
 	defer free(rt)
 	j^ = {
-		clock = {&frame, &rt.click.anchor, 0, 120_000, {4, 4}},
+		clock = {&frame, &rt.click.anchor, 0, 120_000, {4, 4}, {}},
 	}
 	click_record_stop(rt)
 	capture_data(&d, nil, &pcm[0], 128)

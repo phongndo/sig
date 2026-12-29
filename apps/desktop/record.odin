@@ -56,6 +56,7 @@ record_retain :: proc(e: ^Editor) {
 record_release :: proc(e: ^Editor) {
 	r := &e.recorder
 	click_record_stop(&e.rt)
+	count_reset(&e.rt)
 	if r.base != nil {sync.atomic_sub(&r.base.borrows, 1)}
 	r^ = {}
 }
@@ -79,11 +80,36 @@ record_clock :: proc(e: ^Editor) -> Capture_Clock {
 	}
 }
 
+@(private)
+record_prepare :: proc(e: ^Editor) -> (clock: Capture_Clock, why: string) {
+	clock = record_clock(e)
+	bars := e.settings.current.recording_count_in_bars
+	if bars == 0 || transport_running(&e.rt) {return}
+	if !e.device {return {}, "Connect an output or turn off count-in in Recording"}
+	frame := transport_position(&e.rt)
+	w := playback_window(&e.rt, e.current, sync.atomic_load(&e.rt.once))
+	if w.end > w.start && (frame < w.start || frame >= w.end) {
+		frame = w.start
+		transport_seek(&e.rt, frame)
+	}
+	plan := e.current.plan
+	backing := plan != nil && frame < plan.length
+	clock.lead = count_begin(&e.rt, bars, frame, clock.tempo, clock.meter, backing)
+	if clock.lead.count == nil {return {}, "Cannot start the count-in at this position"}
+	return
+}
+
 record_toggle :: proc(e: ^Editor) {
 	if record_busy(e) {record_stop(e); return}
 	if !record_enabled(e) {return}
-	if why := capture_begin(&e.recorder.input, e.root, e.settings.capture.choice, record_clock(e));
-	   why != "" {notice(e, why, true); return}
+	clock, why := record_prepare(e)
+	if why != "" {notice(e, why, true); return}
+	if problem := capture_begin(&e.recorder.input, e.root, e.settings.capture.choice, clock);
+	   problem != "" {
+		count_reset(&e.rt)
+		notice(e, problem, true)
+		return
+	}
 	record_retain(e)
 }
 
@@ -256,6 +282,7 @@ record_poll :: proc(e: ^Editor, now: u64, closing := false) -> bool {
 	if r.job != nil {return placement_finish(e, closing)}
 	if r.input.job == nil {return false}
 	v := capture_poll(&r.input)
+	if !e.device && v.active {count_cancel(r.input.job.clock.lead, .Failed)}
 	if v.done {
 		click_record_stop(&e.rt)
 		tempo := r.base.project.tempo_milli
@@ -269,7 +296,8 @@ record_poll :: proc(e: ^Editor, now: u64, closing := false) -> bool {
 			}
 		}
 		if problem != "" || v.path == "" {
-			placement_notice(e, problem, v.path)
+			if problem ==
+			   "" {notice(e, "Count-in cancelled")} else {placement_notice(e, problem, v.path)}
 			capture_close(&r.input)
 			record_release(e)
 		} else {
@@ -310,10 +338,42 @@ record_footer :: proc(c: ^Canvas, e: ^Editor) {
 		label(c, {36, y, 350, FOOT}, "Adding audio track…", c.theme.fg, .Caption)
 		return
 	}
+	if s := sync.atomic_load(&e.rt.click.count.state); s.phase == .Counting {
+		clock := r.input.job.clock
+		pulses := clock.meter.numerator
+		ticks := model.bar_ticks(clock.meter)
+		total := model.frame(int(s.bars) * ticks, clock.tempo, RATE)
+		since := total - int(s.left)
+		pos := model.tick_at_frame(since, clock.tempo, RATE)
+		phase := sync.atomic_load(&e.rt.click.count.pickup)
+		beat :=
+			model.tick_at_frame(since + phase, clock.tempo, RATE) %
+			ticks /
+			model.beat_ticks(clock.meter)
+		ink := c.theme.accent
+		icon(c, {6, y, 24, FOOT}, .Clock, ink)
+		label(c, {33, y, 98, FOOT}, "Count-in", ink, .Bold)
+		figures(
+			c,
+			{132, y, 38, FOOT},
+			fmt.tprintf("%d/%d", pos / ticks + 1, int(s.bars)),
+			c.theme.dim,
+			.Body,
+		)
+		figures(c, {182, y, 38, FOOT}, fmt.tprintf("%02d", beat + 1), c.theme.fg, .Body)
+		for i in 0 ..< pulses {
+			x := 130 * i / pulses
+			w := 130 * (i + 1) / pulses - x - 2
+			fill(c, {236 + x, y + FOOT / 2 - 2, w, 5}, ink if i == beat else c.theme.keyline)
+		}
+		label(c, {384, y, 223, FOOT}, "Stop to cancel", c.theme.dim, .Caption)
+		return
+	}
 	v := r.view
 	color := c.theme.warn if v.ready else c.theme.accent
 	icon(c, {6, y, 24, FOOT}, .Record, color)
 	state := "Recording" if v.ready else "Saving take" if v.finishing else "Opening input"
+	if sync.atomic_load(&e.rt.click.count.state).phase == .Cancelled {state = "Cancelling"}
 	label(c, {33, y, 98, FOOT}, state, color, .Bold)
 	ms := v.frames * 1000 / RATE
 	figures(

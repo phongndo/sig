@@ -39,10 +39,14 @@ Device :: struct {
 	name, backend: string,
 }
 
+// Keep the raw millisecond bits. PortMidi's signed clock can wrap, and
+// its origin is unrelated to either the transport or the audio clock.
+Sink :: proc "contextless" (data: rawptr, msg: u32, stamp_ms := u32(0))
+
 Input :: struct {
 	stream:  pm.Stream,
 	driver:  ^Driver,
-	sink:    proc "contextless" (data: rawptr, msg: u32),
+	sink:    Sink,
 	data:    rawptr,
 	worker:  ^thread.Thread,
 	active:  bool,
@@ -271,13 +275,7 @@ devices :: proc() -> ([]Device, string) {
 // Open one MIDI input device and spawn its polling worker thread.
 // Only one active Input is allowed at a time. The caller must keep `input`
 // at a stable address until close(input) returns.
-open :: proc(
-	input: ^Input,
-	id: int,
-	sink: proc "contextless" (data: rawptr, msg: u32),
-	data: rawptr,
-	expected: ^Device = nil,
-) -> string {
+open :: proc(input: ^Input, id: int, sink: Sink, data: rawptr, expected: ^Device = nil) -> string {
 	if input == nil {
 		return "nil MIDI input"
 	}
@@ -403,7 +401,7 @@ disconnect_with_error :: proc(input: ^Input, code: int) {
 		n = copy(input.err_buf[:], "MIDI input error")
 	}
 	sync.atomic_store_explicit(&input.err_len, min(n, len(input.err_buf)), .Release)
-	input.sink(input.data, PANIC_MSG)
+	input.sink(input.data, PANIC_MSG, 0)
 }
 
 @(private = "file")
@@ -444,7 +442,7 @@ worker_proc :: proc(t: ^thread.Thread) {
 			}
 			for i in 0 ..< n {
 				if msg, ok := filter_message(u32(batch[i].message)); ok {
-					input.sink(input.data, msg)
+					input.sink(input.data, msg, u32(batch[i].timestamp))
 				}
 			}
 			if n < len(batch) {

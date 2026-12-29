@@ -691,3 +691,166 @@ controller_rebind_no_reload_clear_and_zero_alloc :: proc(t: ^testing.T) {
 	testing.expect_value(t, track.total_allocation_count, 0)
 	testing.expect_value(t, track.total_free_count, 0)
 }
+
+@(test)
+controller_burst_timing :: proc(t: ^testing.T) {
+	root, ok := make_controller_bundle(t)
+	if !ok {return}
+	defer {os.remove_all(root); delete(root)}
+
+	// A repeated key, a sustained release, timestamp and ring counter wrap.
+	msgs := [?]u32 {
+		midi_note_on(0, 60, 70),
+		midi_cc(0, 64, 127),
+		midi_note_on(0, 65, 100),
+		midi_note_off(0, 60),
+		midi_cc(0, 121, 0),
+		midi_note_on(0, 65, 110),
+		midi_note_off(0, 65),
+	}
+	ms := [?]int{0, 2, 3, 5, 6, 7, 10}
+	expected := [?]int{0, 144, 288, 336, 336, 480}
+	reference: [512][2]f32
+	log: [8]audio.Performance
+	sizes := [?]int{0, 512, 128, 48, 1}
+	for size in sizes {
+		c := new(audio.Controller)
+		defer free(c)
+		defer audio.destroy_controller(c)
+		if !testing.expect_value(
+			t,
+			audio.bind_controller(c, root, "tone", 48000, 128, 1024),
+			"",
+		) {return}
+		c.event_read, c.event_write = max(u32) - 3, max(u32) - 3
+		out: [512][2]f32
+		if size == 0 {
+			// Untimed oracle. Feed each message at a fresh block boundary.
+			for msg, i in msgs {
+				at := 48 * ms[i]
+				end := 48 * ms[i + 1] if i + 1 < len(msgs) else len(out)
+				audio.controller_push(c, msg)
+				audio.controller_mix(c, out[at:end], 1000 + at, true, 120000)
+			}
+			reference = out
+		} else {
+			context.allocator, context.temp_allocator =
+				mem.panic_allocator(), mem.panic_allocator()
+			for msg, i in msgs {audio.controller_push_at(c, msg, 0, max(u32) - 2 + u32(ms[i]))}
+			for at := 0; at < len(out); at += size {
+				audio.controller_mix(c, out[at:min(len(out), at + size)], 1000 + at, true, 120000)
+			}
+		}
+		events: [8]audio.Performance
+		testing.expect_value(t, drain_perf(c, events[:]), len(expected))
+		if size == 0 {log = events}
+		testing.expect(t, reference == out && events == log)
+		for n, i in expected {
+			testing.expect_value(t, events[i].frame, 1000 + n)
+			testing.expect_value(t, events[i].clock, n)
+		}
+	}
+}
+
+@(test)
+controller_burst_order_and_transport :: proc(t: ^testing.T) {
+	root, ok := make_controller_bundle(t)
+	if !ok {return}
+	defer {os.remove_all(root); delete(root)}
+	c: audio.Controller
+	defer audio.destroy_controller(&c)
+	if !testing.expect_value(
+		t,
+		audio.bind_controller(&c, root, "tone", 48000, 128, 1024),
+		"",
+	) {return}
+	out: [512][2]f32
+	events: [8]audio.Performance
+	epoch := audio.controller_route(&c)
+	// The first block ends exactly at a due note. New keys and bad
+	// timestamps must not displace the held message or restart its delay.
+	audio.controller_push_at(&c, midi_note_on(1, 60, 100), epoch, 100)
+	audio.controller_push_at(&c, midi_note_on(1, 61, 100), epoch, 103)
+	audio.controller_push_at(&c, midi_note_on(1, 62, 100), epoch, 107)
+	audio.controller_mix(&c, out[:144], 950, true, 120000, {500, 1000})
+	testing.expect_value(t, drain_perf(&c, events[:]), 1)
+	testing.expect(t, events[0].key == 60 && events[0].frame == 950)
+	stamps := [?]u32{102, 99, 111, 0xfffffff0, 110}
+	for stamp, i in stamps {audio.controller_push_at(&c, midi_note_on(1, 63 + i, 100), epoch, stamp)}
+	audio.controller_mix(&c, out[:], 594, true, 125000, {500, 1000})
+	testing.expect_value(t, drain_perf(&c, events[:]), 7)
+	expected := [?]int{144, 336, 336, 336, 336, 336, 480}
+	for n, i in expected {
+		ev := events[i]
+		testing.expect(t, ev.key == 61 + i && ev.playing && ev.tempo_milli == 125000)
+		testing.expect(t, ev.clock == n && ev.frame == 450 + n)
+	}
+	// New singleton starts immediately even when its stamp is nearby.
+	audio.controller_push_at(&c, midi_note_on(1, 68, 100), epoch, 112)
+	audio.controller_mix(&c, out[:64], 911, false)
+	testing.expect_value(t, drain_perf(&c, events[:]), 1)
+	testing.expect(t, events[0].clock == 656 && events[0].frame == 911 && !events[0].playing)
+	// A one-shot stops partway through this next burst.
+	audio.controller_push_at(&c, midi_note_on(1, 69, 100), epoch, 200)
+	audio.controller_push_at(&c, midi_note_on(1, 70, 100), epoch, 202)
+	audio.controller_mix(&c, out[:], 950, true, 120000, {}, 1000)
+	testing.expect_value(t, drain_perf(&c, events[:]), 2)
+	testing.expect(t, events[0].playing && !events[1].playing && events[1].clock == 816)
+}
+
+@(test)
+controller_cancel_deferred :: proc(t: ^testing.T) {
+	root, ok := make_controller_bundle(t)
+	if !ok {return}
+	defer {os.remove_all(root); delete(root)}
+	Cancel :: enum {
+		Panic,
+		Disconnect,
+		Overflow,
+		Handoff,
+		Rebind,
+	}
+	for mode in Cancel {
+		c: audio.Controller
+		defer audio.destroy_controller(&c)
+		if !testing.expect_value(
+			t,
+			audio.bind_controller(&c, root, "tone", 48000, 128, 1024),
+			"",
+		) {return}
+		out: [512][2]f32
+		events: [6]audio.Performance
+		audio.controller_push_at(&c, midi_note_on(1, 60, 100), 0, 100)
+		audio.controller_push_at(&c, midi_note_on(1, 61, 100), 0, 110)
+		audio.controller_mix(&c, out[:32], 0, false)
+		testing.expect_value(t, drain_perf(&c, events[:]), 1)
+		switch mode {
+		case .Panic:
+			audio.controller_panic(&c)
+		case .Disconnect:
+			audio.controller_push_at(&c, 0, 0, 109)
+		case .Overflow:
+			for _ in 0 ..< audio.CONTROLLER_EVENT_CAP {
+				audio.controller_push(&c, midi_note_on(0, 61, 100))
+			}
+		case .Handoff:
+			audio.controller_handoff(&c)
+		case .Rebind:
+			testing.expect_value(t, audio.bind_controller(&c, root, "kick", 48000, 0, 0), "")
+		}
+		fresh := mode == .Handoff || mode == .Rebind
+		if fresh {
+			audio.controller_push_at(&c, midi_note_on(0, 62, 100), audio.controller_route(&c), 109)
+		}
+		audio.controller_mix(&c, out[:], 0, false)
+		testing.expect_value(t, drain_perf(&c, events[:]), 2 if fresh else 1)
+		testing.expect(
+			t,
+			events[0].clock == 32 &&
+			events[0].velocity == 0 &&
+			events[0].dropped == (mode == .Overflow),
+		)
+		if fresh {testing.expect(t, events[1].key == 62 && events[1].clock == 32)}
+		testing.expect(t, c.event_read == c.event_write)
+	}
+}

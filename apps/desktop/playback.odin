@@ -614,6 +614,8 @@ play_block :: proc "contextless" (rt: ^Playback, out: [][2]f32, change: Transpor
 		entry_frame,
 		rendered,
 		active.plan.tempo_milli if has_plan else 0,
+		click_window,
+		limit,
 	)
 	monitor_audio := armed || was_armed
 	peak: [2]f32

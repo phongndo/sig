@@ -156,8 +156,16 @@ keyboard mode.
 Note velocity, note-off timing and sustain pedal releases enter the
 256-note take buffer. Choose one, two or four bars and **Keep take** to
 commit them to a new track. Notes follow the transport during playback.
-With playback stopped, timing follows elapsed audio frames. Incoming events
-start at processing block boundaries. Driver latency is uncompensated.
+With playback stopped, timing follows elapsed audio frames.
+
+The sampler plays the first event of a burst at the next processing
+boundary. For events waiting together, it preserves timestamp differences
+of up to 10 ms from the first event, even across short audio blocks.
+Keep take uses the times the sampler actually played. A driver that
+reports identical timestamps can still make notes sound together. Device
+latency is uncompensated. [Live plug-ins](plugins.md#play-an-instrument-live)
+use block timing and stay outside the sampler take.
+
 The sampler supports 32 live MIDI voices. Starting a live plug-in releases
 existing sampler notes and sustain at a block boundary. Events carry a
 route generation so a late key-down from the previous sampler route cannot

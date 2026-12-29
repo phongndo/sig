@@ -149,12 +149,13 @@ mock_reset :: proc() {
 }
 
 @(private = "file")
-mock_push :: proc(raw: u32) {
+mock_push :: proc(raw: u32, stamp_ms := pm.Timestamp(0)) {
 	sync.mutex_lock(&g_mock.mu)
 	defer sync.mutex_unlock(&g_mock.mu)
 	if g_mock.q_tail < len(g_mock.queue) {
 		g_mock.queue[g_mock.q_tail] = pm.Event {
-			message = pm.Message(raw),
+			message   = pm.Message(raw),
+			timestamp = stamp_ms,
 		}
 		g_mock.q_tail += 1
 	}
@@ -338,16 +339,16 @@ g_mock_driver := midiin.Driver {
 
 @(private = "file")
 Sink_Log :: struct {
-	msgs:  [64]u32,
-	count: int, // atomic
+	msgs, stamps: [64]u32,
+	count:        int, // atomic
 }
 
 @(private = "file")
-record_sink :: proc "contextless" (data: rawptr, msg: u32) {
+record_sink :: proc "contextless" (data: rawptr, msg, stamp_ms: u32) {
 	log := (^Sink_Log)(data)
 	idx := sync.atomic_load_explicit(&log.count, .Relaxed)
 	if idx < len(log.msgs) {
-		log.msgs[idx] = msg
+		log.msgs[idx], log.stamps[idx] = msg, stamp_ms
 		sync.atomic_store_explicit(&log.count, idx + 1, .Release)
 	}
 }
@@ -439,9 +440,9 @@ midiin_lifecycle_thread_ownership_and_cleanup :: proc(t: ^testing.T) {
 	m_cc123 := pack(0xB2, 123, 0)
 	m_note_off := pack(0x80, 60, 0)
 
-	mock_push(m_note_on)
-	mock_push(m_cc1)
-	mock_push(m_cc64)
+	mock_push(m_note_on, -2)
+	mock_push(m_cc1, -1)
+	mock_push(m_cc64, 1)
 	mock_push(m_pitch)
 	mock_push(m_cc120)
 	mock_push(m_cc121)
@@ -468,6 +469,8 @@ midiin_lifecycle_thread_ownership_and_cleanup :: proc(t: ^testing.T) {
 	testing.expect_value(t, log.msgs[3], m_cc121)
 	testing.expect_value(t, log.msgs[4], m_cc123)
 	testing.expect_value(t, log.msgs[5], m_note_off)
+	testing.expect_value(t, log.stamps[0], max(u32) - 1)
+	testing.expect_value(t, log.stamps[1], 1)
 
 	// Clean close joins worker before closing stream and terminating PortMidi.
 	midiin.close(&input)

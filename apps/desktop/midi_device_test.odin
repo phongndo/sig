@@ -162,4 +162,66 @@ midi_device_loopback :: proc(t: ^testing.T) {
 	midi_reset(&e)
 	testing.expect(t, !e.midi.input.active && !e.midi.menu)
 	audio_output_loss_clears_midi(t)
+	midi_timed_keep(t, driver)
+}
+
+// Reuse the loopback test's exclusive mock driver after joining its worker.
+@(private = "file")
+midi_timed_keep :: proc(t: ^testing.T, driver: ^midiin.Driver) {
+	driver.read = proc(stream: pm.Stream, buf: []pm.Event) -> int {
+		if sync.atomic_exchange(&(^Test_Midi_Stream)(stream).message, 0) == 0 {return 0}
+		// Only the read is mocked. Sustain both notes until reset at +10 ms.
+		events := [?]pm.Event {
+			{0x503c90, 1000},
+			{0x7f40b0, 1001},
+			{0x604190, 1003},
+			{0x003c80, 1004},
+			{0x004180, 1006},
+			{0x0079b0, 1010},
+		}
+		return copy(buf, events[:])
+	}
+	for mode in 0 ..< 2 {
+		dir, err := os.mkdir_temp("", "sig-midi-take-*", context.allocator)
+		if !testing.expect(t, err == nil) {return}
+		defer delete(dir)
+		defer os.remove_all(dir)
+		e := new(Editor)
+		defer free(e)
+		if !init_held_editor(t, e, dir, 128, 1024) {return}
+		defer close_editor(e)
+		midi_init(e)
+		defer midi_close(e)
+		midi_scan(e)
+		e.midi.menu = true
+		midi_select(e, 0)
+		if !testing.expect(t, e.midi.input.active) {return}
+		out: [128][2]f32
+		if mode == 1 {transport_play(&e.rt)}
+		for _ in 0 ..< 18 {process(&e.rt, out[:])}
+		process(&e.rt, out[:96]) // 2,400 frames, 96 ticks when playing.
+		port := (^Test_Midi_Stream)(e.midi.input.stream)
+		sync.atomic_store(&port.message, 1)
+		deadline := time.tick_now()
+		for sync.atomic_load(&e.rt.controller.event_write) != 6 {
+			if time.tick_since(deadline) > time.Second {
+				testing.expect(t, false, "missing timestamped messages")
+				return
+			}
+			time.sleep(time.Millisecond)
+		}
+		// Delay all UI consumption until Keep take itself.
+		for _ in 0 ..< 12 {process(&e.rt, out[:])}
+		testing.expect_value(t, e.take.count, 0)
+		keep_take(e)
+		if !testing.expect(
+			t,
+			!e.error && e.grid.pattern != nil && len(e.grid.pattern.notes) == 2,
+		) {return}
+		a, b := e.grid.pattern.notes[0], e.grid.pattern.notes[1]
+		testing.expect(t, a.key == 60 && a.tick == 96 * mode && a.velocity == 80)
+		testing.expect(t, b.key == 65 && b.tick == 96 * mode + 5 && b.velocity == 96)
+		testing.expect_value(t, a.duration, 19)
+		testing.expect_value(t, b.duration, 14)
+	}
 }

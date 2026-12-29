@@ -66,7 +66,7 @@ Controller :: struct {
 
 	// MIDI hardware thread -> Audio SPSC event ring (power-of-two capacity).
 	events:        [CONTROLLER_EVENT_CAP]struct {
-		msg, epoch: u32,
+		msg, epoch, stamp_ms: u32,
 	},
 	event_write:   u32,
 	event_read:    u32,
@@ -80,6 +80,7 @@ Controller :: struct {
 	// Audio-thread-only playback state.
 	active:        ^Controller_Bank,
 	active_epoch:  u32,
+	burst:         Controller_Burst,
 	voices:        [CONTROLLER_VOICES]Controller_Voice,
 	active_voices: int,
 	sustain:       [16]bool,
@@ -187,7 +188,7 @@ controller_handoff :: proc(p: ^Controller) {
 	if p != nil {sync.atomic_add(&p.route_epoch, 1)}
 }
 
-controller_push_at :: proc "contextless" (p: ^Controller, msg, epoch: u32) {
+controller_push_at :: proc "contextless" (p: ^Controller, msg, epoch: u32, stamp_ms := u32(0)) {
 	if p == nil {return}
 	w := sync.atomic_load(&p.event_write)
 	r := sync.atomic_load(&p.event_read)
@@ -195,7 +196,7 @@ controller_push_at :: proc "contextless" (p: ^Controller, msg, epoch: u32) {
 		sync.atomic_store(&p.overflow, u64(epoch) + 1)
 		return
 	}
-	p.events[w & (CONTROLLER_EVENT_CAP - 1)] = {msg, epoch}
+	p.events[w & (CONTROLLER_EVENT_CAP - 1)] = {msg, epoch, stamp_ms}
 	sync.atomic_store(&p.event_write, w + 1)
 }
 
@@ -225,8 +226,22 @@ next_performance :: proc "contextless" (p: ^Controller) -> (Performance, bool) {
 	return ev, true
 }
 
-// Audio-thread block mixer. Drains pending sample bindings, panic requests, and
-// MIDI events at the block boundary, then additively mixes sounding voices into out.
+@(private = "file")
+Controller_Burst :: struct {
+	active:        bool,
+	end, stamp_ms: u32,
+	clock:         int,
+}
+
+@(private = "file")
+Controller_Position :: struct {
+	frame, limit: int,
+	playing:      bool,
+	window:       Region,
+}
+
+// The first message in each fresh burst is immediate. Preserve only
+// short relative intervals. Never synchronize the callback to a device clock.
 // Returns true when at least one voice mixed into out.
 controller_mix :: proc "contextless" (
 	p: ^Controller,
@@ -234,15 +249,28 @@ controller_mix :: proc "contextless" (
 	frame: int,
 	playing: bool,
 	tempo_milli := 0,
+	window := Region{},
+	limit := 0,
 ) -> bool {
 	if p == nil {return false}
 	clock := sync.atomic_load(&p.clock)
 	p.tempo_milli = tempo_milli
+	pos := Controller_Position{frame, limit, playing, window}
+	start, running := controller_position(pos, 0)
+	at := 0
+	heard := false
 
 	// 1. Apply pending sample binding (release prior sample's voices smoothly).
 	if sync.atomic_load(&p.pending) != nil {
 		if next := sync.atomic_exchange(&p.pending, nil); next != nil {
-			controller_release_all_voices(p, frame, clock, playing, true)
+			// A deferred note belongs to the old sample. Discard only its
+			// frozen suffix. Leave subsequent arrivals for the new binding.
+			if p.burst.active {
+				sync.atomic_store(&p.event_read, p.burst.end)
+				p.burst = {}
+				p.sustain = {}
+			}
+			controller_release_all_voices(p, start, clock, running, true)
 			if p.active != nil {
 				sync.atomic_sub(&p.active.borrows, 1)
 				p.active = nil
@@ -266,44 +294,117 @@ controller_mix :: proc "contextless" (
 	overflowed := overflow == u64(epoch) + 1
 	if overflowed || panicked {
 		sync.atomic_store(&p.event_read, w)
-		controller_panic_all(p, frame, clock, playing, overflowed)
+		controller_panic_all(p, start, clock, running, overflowed)
 	} else {
-		if changed {controller_panic_all(p, frame, clock, playing, overflow != 0)}
+		if changed {controller_panic_all(p, start, clock, running, overflow != 0)}
 		// Bounded drain of at most CONTROLLER_EVENT_CAP messages.
 		r := sync.atomic_load(&p.event_read)
 		avail := w - r
 		if avail > CONTROLLER_EVENT_CAP {
 			sync.atomic_store(&p.event_read, w)
-			controller_panic_all(p, frame, clock, playing, true)
+			controller_panic_all(p, start, clock, running, true)
 		} else if avail > 0 {
-			for i := u32(0); i < avail; i += 1 {
-				ev := p.events[(r + i) & (CONTROLLER_EVENT_CAP - 1)]
-				if ev.epoch == epoch {controller_handle_msg(p, ev.msg, frame, clock, playing)}
-			}
-			sync.atomic_store(&p.event_read, r + avail)
+			at, heard = controller_events(p, out, pos, clock, r, w, epoch)
 		}
 	}
 
-	// 3. Mix sounding voices additively into out.
-	heard := false
-	if len(out) > 0 && p.active_voices > 0 {
-		for &v in p.voices {
-			if !v.active {continue}
-			heard = true
-			start_offset := v.voice.offset
-			if !play_voice(&v.voice, out) {
-				if !v.capture_released {
-					played := max(0, v.voice.offset - start_offset)
-					end_frame := frame + played if playing else frame
-					controller_emit_release(p, &v, end_frame, clock + played, playing)
-				}
-				controller_retire_voice(p, &v)
-			}
-		}
-	}
-
+	if controller_span(p, out[at:], pos, clock, at) {heard = true}
 	sync.atomic_store(&p.clock, clock + len(out))
 	return heard
+}
+
+// Keep the original anchor until the deferred suffix is consumed.
+// Later arrivals cannot jump the queue or start a second delay behind it.
+@(private = "file")
+controller_events :: proc "contextless" (
+	p: ^Controller,
+	out: [][2]f32,
+	pos: Controller_Position,
+	clock: int,
+	read, write, epoch: u32,
+) -> (
+	at: int,
+	heard: bool,
+) {
+	r := read
+	// A disconnect cannot wait behind a deferred note. Only a panic
+	// for this route supersedes older messages in the snapshot.
+	for j := write; j != read; {
+		j -= 1
+		ev := p.events[j & (CONTROLLER_EVENT_CAP - 1)]
+		if ev.msg == 0 && ev.epoch == epoch {
+			p.burst = {}
+			r = j
+			break
+		}
+	}
+	for r != write {
+		ev := p.events[r & (CONTROLLER_EVENT_CAP - 1)]
+		if ev.epoch == epoch {
+			if !p.burst.active {p.burst = {true, write, ev.stamp_ms, clock}}
+			// Unsigned subtraction preserves normal timestamp wrap.
+			// Backwards or implausible stamps run at the last offset.
+			delta := ev.stamp_ms - p.burst.stamp_ms
+			if delta > 0 && delta <= 10 && p.active != nil {
+				due := p.burst.clock + (int(delta) * p.active.rate + 500) / 1000 - clock
+				if due > 0 && due >= len(out) {
+					p.burst.end = write
+					break
+				}
+				if due > at {
+					if controller_span(p, out[at:due], pos, clock, at) {heard = true}
+					at = due
+				}
+			}
+			frame, playing := controller_position(pos, at)
+			controller_handle_msg(p, ev.msg, frame, clock + at, playing)
+		}
+		r += 1
+	}
+	if r == write {p.burst = {}}
+	sync.atomic_store(&p.event_read, r)
+	return
+}
+
+// Match the audible frame, including a loop wrap or a one-shot ending
+// between two messages. The elapsed capture clock always advances.
+@(private = "file")
+controller_position :: proc "contextless" (pos: Controller_Position, at: int) -> (int, bool) {
+	if !pos.playing {return pos.frame, false}
+	f := pos.frame
+	w := pos.window
+	if w.end > w.start {
+		if f < w.start || f >= w.end {f = w.start}
+		f += at
+		if f >= w.end {f = w.start + (f - w.start) % (w.end - w.start)}
+		return f, true
+	}
+	f += at
+	if pos.limit > 0 && f >= pos.limit {return 0, false}
+	return f, true
+}
+
+@(private = "file")
+controller_span :: proc "contextless" (
+	p: ^Controller,
+	out: [][2]f32,
+	pos: Controller_Position,
+	clock, at: int,
+) -> bool {
+	if len(out) == 0 || p.active_voices == 0 {return false}
+	for &v in p.voices {
+		if !v.active {continue}
+		start := v.voice.offset
+		if !play_voice(&v.voice, out) {
+			if !v.capture_released {
+				end := at + max(0, v.voice.offset - start)
+				frame, playing := controller_position(pos, end)
+				controller_emit_release(p, &v, frame, clock + end, playing)
+			}
+			controller_retire_voice(p, &v)
+		}
+	}
+	return true
 }
 
 @(private = "file")
@@ -386,6 +487,7 @@ controller_panic_all :: proc "contextless" (
 	dropped := false,
 ) {
 	p.sustain = {}
+	p.burst = {}
 	controller_release_all_voices(p, frame, clock, playing, false)
 	ev := Performance {
 		key      = -1,

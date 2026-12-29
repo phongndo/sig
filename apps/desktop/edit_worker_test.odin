@@ -100,6 +100,108 @@ editor_rapid_gestures_and_close :: proc(t: ^testing.T) {
 }
 
 @(test)
+editor_keep_while_playing :: proc(t: ^testing.T) {
+	dir, err := os.mkdir_temp("", "sig-keep-*", context.allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer delete(dir)
+	defer os.remove_all(dir)
+	e := edit_fixture(dir)
+	defer free(e)
+	defer close_editor(e)
+	p := e.current.project
+	id, tempo, clips := p.samples[0].id, p.tempo_milli, len(p.clips)
+	transport_play(&e.rt)
+	out: [480][2]f32
+	for _ in 0 ..< 10 {process(&e.rt, out[:])}
+	if !testing.expect(t, e.rt.frame == 4800) {return}
+	end := tempo * model.PPQ / (10 * 60_000)
+	log := &e.take
+	remember_held(log, s.K_Z, id, 60, 37, tempo, true, 0, 85)
+	keep_take(e)
+	if !testing.expect(t, edit_busy(e) && log.notes[0].gated) {return}
+	// Scroll away before polling the completed save. Do not steal focus.
+	timeline_to(e, model.BAR * 3)
+	view := timeline_window(e)
+	testing.expect(t, e.writes.feedback.timeline != e.nav.timeline)
+	process(&e.rt, out[:])
+	remember_held(log, s.K_X, id, 62, end + 13, tempo, true, 1, 106)
+	if !testing.expect(t, wait_edits(e) && !e.error && e.current.revision == 3) {return}
+	testing.expect_value(t, timeline_window(e), view)
+	testing.expect(t, e.grid.clip_index < clips && transport_running(&e.rt))
+	process(&e.rt, out[:])
+	testing.expect_value(t, e.rt.frame, 5760)
+	lanes := e.current.project.patterns
+	notes := lanes[len(lanes) - 1].notes
+	if !testing.expect(t, len(notes) == 1 && notes[0].key == 60) {return}
+	testing.expect(t, notes[0].velocity == 85 && notes[0].duration == end - 37)
+	testing.expect_value(t, log.count, 1)
+	testing.expect(t, !release_held_hit(log, s.K_Z, end + 40, tempo, true, 2))
+	testing.expect(t, release_held_hit(log, s.K_X, end + 40, tempo, true, 2))
+	keep_take(e)
+	if !testing.expect(t, wait_edits(e) && !e.error && e.current.revision == 4) {return}
+	if !testing.expect(t, log.count == 0 && len(e.grid.pattern.notes) == 1) {return}
+	last := e.grid.pattern.notes[0]
+	testing.expect(
+		t,
+		last.key == 62 && last.tick == end + 13 && last.duration == 27 && last.velocity == 106,
+	)
+	dispatch(e, {op = .Undo})
+	testing.expect(
+		t,
+		wait_edits(e) && e.current.revision == 5 && len(e.current.project.clips) == clips + 1,
+	)
+}
+
+@(test)
+editor_keep_conflict :: proc(t: ^testing.T) {
+	dir, err := os.mkdir_temp("", "sig-keep-conflict-*", context.allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer delete(dir)
+	defer os.remove_all(dir)
+	e := edit_fixture(dir)
+	defer free(e)
+	defer close_editor(e)
+	p := e.current.project
+	tempo := p.tempo_milli
+	log := &e.take
+	remember_held(log, s.K_Z, p.samples[0].id, 60, 77, tempo, true, 0, 85)
+	// The CLI edits the project before our commit. The key remains held
+	// and its eventual release must still write the full duration.
+	if !testing.expect(
+		t,
+		request(
+			e,
+			"apply",
+			`{"version":1,"expected_revision":2,"commands":[{"op":"project.meter","numerator":3,"denominator":4}]}`,
+		),
+	) {return}
+	keep_take(e)
+	if !testing.expect(
+		t,
+		wait_edits(e) && e.error && log.count == 1 && log.notes[0].gated,
+	) {return}
+	testing.expect(t, release_held_hit(log, s.K_Z, 159, tempo, true, 1))
+	if !testing.expect(t, refresh(e, true) && e.current.revision == 3) {return}
+	keep_take(e)
+	if !testing.expect(t, edit_busy(e) && wait_worker(e)) {return}
+	// This time our write succeeded. A subsequent CLI edit must only
+	// prevent stale publication, never duplicate the committed take.
+	if !testing.expect(
+		t,
+		request(
+			e,
+			"apply",
+			`{"version":1,"expected_revision":4,"commands":[{"op":"project.meter","numerator":4,"denominator":4}]}`,
+		),
+	) {return}
+	if !testing.expect(t, wait_edits(e) && e.error && log.count == 0) {return}
+	if !testing.expect(t, refresh(e, true) && e.current.revision == 5) {return}
+	lanes := e.current.project.patterns
+	notes := lanes[len(lanes) - 1].notes
+	testing.expect(t, len(notes) == 1 && notes[0].duration == 82)
+}
+
+@(test)
 editor_rejects_conflicting_writers :: proc(t: ^testing.T) {
 	dir, err := os.mkdir_temp("", "sig-conflict-*", context.allocator)
 	if !testing.expect(t, err == nil) {return}

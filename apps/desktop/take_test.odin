@@ -94,3 +94,45 @@ take_window :: proc(t: ^testing.T) {
 	_, _, err := take_batch(&log, &model.Project{tempo_milli = 120000}, 1, 2)
 	testing.expect(t, err != "")
 }
+
+@(test)
+take_acknowledgement :: proc(t: ^testing.T) {
+	log := new(Take)
+	defer free(log)
+	// A loop wrap, a stop and a tempo change all start a fresh capture.
+	// Same timestamp and note count must never match a stale save.
+	remember(log, "s", 60, 240, 120000, true, 1)
+	for i in 0 ..< 3 {
+		through := log.next_seq
+		tempo := 120000 if i < 2 else 100000
+		remember_held(log, s.K_X, "s", 62, 0, tempo, i == 0, 1)
+		take_saved(log, through)
+		testing.expect(t, log.count == 1 && log.notes[0].gated)
+		testing.expect(t, release_held_hit(log, s.K_X, 100, tempo, i == 0, 200_000_001))
+	}
+	// The save can finish after the old prefix fell out of the ring.
+	through := log.next_seq
+	for i in 0 ..< len(log.notes) + 10 {remember(log, "s", 63, i, 120000, true, 0)}
+	take_saved(log, through)
+	testing.expect(t, log.count == len(log.notes) && log.notes[log.head].tick == 10)
+	through = log.next_seq
+	remember_held(log, s.K_Z, "s", 60, 300, 120000, true, 0)
+	take_saved(log, through)
+	testing.expect(t, log.count == 1 && release_held_hit(log, s.K_Z, 372, 120000, true, 0))
+	testing.expect_value(
+		t,
+		log.notes[(log.head + len(log.notes) - 1) % len(log.notes)].duration,
+		72,
+	)
+
+	// Stopped notes begin at the first retained note even if they arrived
+	// before the previous save completed.
+	remember(log, "s", 60, 0, 120000, false, 0)
+	through = log.next_seq
+	remember(log, "s", 61, 0, 120000, false, 1_000_000_000)
+	remember_held(log, s.K_X, "s", 62, 0, 120000, false, 1_500_000_000)
+	take_saved(log, through)
+	testing.expect(t, log.count == 2 && log.notes[1].tick == 0 && log.last == model.PPQ)
+	testing.expect(t, release_held_hit(log, s.K_X, 0, 120000, false, 2_000_000_000))
+	testing.expect_value(t, log.notes[2].duration, model.PPQ)
+}

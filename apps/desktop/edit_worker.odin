@@ -66,6 +66,7 @@ Edit_Feedback :: struct {
 	timeline, piano: Time_Window,
 	keys, tracks:    f64,
 	view:            View,
+	take_through:    u64,
 	restore_audio:   bool,
 }
 
@@ -226,6 +227,9 @@ edit_poll :: proc(e: ^Editor, closing := false) -> bool {
 	thread.destroy(j.worker)
 	ok := !j.report.error
 	if ok {
+		// The commit is durable even if navigation suppresses UI feedback
+		// or another writer advances the project before we publish it.
+		if w.feedback.take_through != 0 {take_saved(&e.take, w.feedback.take_through)}
 		// External clients can replace the manifest while compilation runs.
 		info, why := os.lstat(e.manifest, context.temp_allocator)
 		if why != nil ||

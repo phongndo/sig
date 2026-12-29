@@ -209,6 +209,10 @@ when stopped. Device and event latency are uncompensated.
 Only successful instrument triggers while Keys is enabled enter the local
 256-note memory. No microphone, other applications or general typing are
 recorded. Keep take ends its window on the bar containing the last hit.
+You can keep playing or scroll away while the new track saves. On success,
+only the submitted portion of the take buffer clears. New notes and
+their pending releases stay available for the next take. If saving
+fails, the take stays in memory, subject to the same 256-note limit.
 A new note after a change of playback mode, tempo or backward playhead
 movement starts a new phrase. Keep before wrapping the loop. Switching
 projects and quitting discard the uncommitted buffer.

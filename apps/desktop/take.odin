@@ -19,15 +19,14 @@ Take :: struct {
 Hit :: struct {
 	sample:                              [64]byte,
 	size, key, tick, duration, velocity: int,
-	seq:                                 u64,
+	seq, started_ns:                     u64,
 	gated:                               bool,
 }
 Held_Hit :: struct {
-	active:     bool,
-	code:       s.Keycode,
-	index:      int,
-	seq:        u64,
-	started_ns: u64,
+	active: bool,
+	code:   s.Keycode,
+	index:  int,
+	seq:    u64,
 }
 
 @(private = "file")
@@ -52,10 +51,13 @@ remember_hit :: proc(
 	seq: u64,
 ) {
 	if t.count == 0 || tempo != t.tempo || playing != t.running || (playing && tick < t.last) {
+		// A pending save may still refer to the previous performance.
+		// Hit IDs must survive loop wraps and transport changes.
 		t^ = {
-			started = now,
-			tempo   = tempo,
-			running = playing,
+			next_seq = t.next_seq,
+			started  = now,
+			tempo    = tempo,
+			running  = playing,
 		}
 	}
 	at := tick
@@ -63,8 +65,9 @@ remember_hit :: proc(
 		elapsed := elapsed_ticks(t.started, now, tempo)
 		if elapsed > model.MAX_TICK {
 			t^ = {
-				started = now,
-				tempo   = tempo,
+				next_seq = t.next_seq,
+				started  = now,
+				tempo    = tempo,
 			}
 			elapsed = 0
 		}
@@ -77,7 +80,7 @@ remember_hit :: proc(
 	h^ = {}
 	h.size = copy(h.sample[:], sample)
 	h.key, h.tick = key, at
-	h.seq = seq
+	h.seq, h.started_ns = seq, now
 	h.gated = gated
 	h.velocity = velocity
 	t.last = at
@@ -110,12 +113,12 @@ finalize_held_hit :: proc(
 		if end_tick > h.tick {dur = end_tick - h.tick}
 	} else if tempo == t.tempo && tick >= h.tick {
 		dur = tick - h.tick
-		if dur == 0 && now > entry.started_ns {
-			dur = elapsed_ticks(entry.started_ns, now, t.tempo)
+		if dur == 0 && now > h.started_ns {
+			dur = elapsed_ticks(h.started_ns, now, t.tempo)
 		}
 	} else {
 		// Transport wrapped, stopped (rewound to 0), or tempo changed while held.
-		dur = elapsed_ticks(entry.started_ns, now, t.tempo)
+		dur = elapsed_ticks(h.started_ns, now, t.tempo)
 	}
 	max_dur := model.MAX_TICK - h.tick
 	if max_dur < 1 {
@@ -153,11 +156,10 @@ remember_held :: proc(
 		finalize_held_hit(t, &t.held[target], tick, tempo, playing, now)
 	}
 	t.held[target] = {
-		active     = true,
-		code       = code,
-		index      = index,
-		seq        = seq,
-		started_ns = now,
+		active = true,
+		code   = code,
+		index  = index,
+		seq    = seq,
 	}
 }
 
@@ -331,34 +333,65 @@ take_batch :: proc(t: ^Take, p: ^model.Project, revision, bars: int) -> (string,
 
 keep_take :: proc(e: ^Editor) {
 	if e.midi.input.active {drain_midi(e)}
-	if e.current != nil && e.current.project != nil {
-		p := e.current.project
-		now := s.GetTicksNS()
-		frame := sync.atomic_load(&e.rt.frame)
-		tick := int(i128(frame) * i128(p.tempo_milli) * model.PPQ / (RATE * 60000))
-		playing := transport_running(&e.rt)
-		release_all_held_hits(&e.take, tick, p.tempo_milli, playing, now)
-	}
+	// Close gates only in the submitted copy. A failed save must leave
+	// live notes paired with their releases, including the sustain pedal.
+	draft := new(Take, context.temp_allocator)
+	draft^ = e.take
+	p := e.current.project
+	now := s.GetTicksNS()
+	frame := sync.atomic_load(&e.rt.frame)
+	tick := int(i128(frame) * i128(p.tempo_milli) * model.PPQ / (RATE * 60000))
+	playing := transport_running(&e.rt)
+	release_all_held_hits(draft, tick, p.tempo_milli, playing, now)
 	rev := e.current.revision
-	commands, count, err := take_batch(&e.take, e.current.project, rev, 1 << uint(e.take_size))
+	commands, count, err := take_batch(draft, e.current.project, rev, 1 << uint(e.take_size))
 	if err != "" {notice(e, err, true); return}
-	edit_after(e, commands, Kept_Take{count, e.take.next_seq, e.take.started}, take_done)
+	through := draft.next_seq
+	if !edit(e, commands) {return}
+	if edit_busy(e) {
+		e.writes.feedback.take_through = through
+	} else {
+		take_saved(&e.take, through)
+	}
+	on_edited(e, count, take_done)
+}
+
+// Discard only the saved prefix. Keep the ring indices of any newer
+// MIDI/keyboard gates so a later release still reaches the right note.
+@(private)
+take_saved :: proc(t: ^Take, through: u64) {
+	if through > t.next_seq {return}
+	for &held in t.held {
+		if held.active && held.seq <= through {held = {}}
+	}
+	newer := t.next_seq - through
+	if newer >= u64(t.count) {return}
+	t.count = int(newer)
+	if t.count == 0 {
+		t^ = {
+			next_seq = t.next_seq,
+		}
+		return
+	}
+	// A stopped performance starts at its first remaining hit, just as
+	// if the write completed immediately. Playing notes use song ticks.
+	if !t.running {
+		first := t.head - t.count + len(t.notes)
+		t.started = t.notes[first % len(t.notes)].started_ns
+		for i in 0 ..< t.count {
+			h := &t.notes[(first + i) % len(t.notes)]
+			h.tick = elapsed_ticks(t.started, h.started_ns, t.tempo)
+			t.last = h.tick
+		}
+	}
 }
 
 @(private)
-Kept_Take :: struct {
-	count:        int,
-	seq, started: u64,
-}
-
-@(private)
-take_done :: proc(e: ^Editor, result: Kept_Take) {
-	count := result.count
+take_done :: proc(e: ^Editor, count: int) {
 	select_clip(e, len(e.current.project.clips) - 1)
 	reveal_track(e, len(e.current.project.tracks) - 1)
 	timeline_to(e, e.grid.clip.tick / bar_ticks(e) * bar_ticks(e))
 	e.view = .Roll
-	if e.take.next_seq == result.seq && e.take.started == result.started {e.take = {}}
 	notice(e, fmt.tprintf("Kept %d notes in a separate track   ·   Undo to remove", count))
 }
 

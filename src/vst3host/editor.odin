@@ -148,6 +148,14 @@ attach_editor :: proc(
 	e.owner, e.resize = owner, resize
 	e.loop = inst.host.loop
 	inst.handler.editor = e
+	when !#config(SIG_WINDOW_FIXTURE, false) {
+		// Give heavy synths/samplers (Serum 2, Kontakt 8) a valid sample rate and block size
+		// before constructing their native view so audio-rate UI widgets initialize cleanly.
+		if p := inst.processor; p != nil && p.v != nil && p.v.setup != nil {
+			setup := Setup{REALTIME, 0, 1024, 48000.0}
+			_ = p.v.setup(p, &setup)
+		}
+	}
 	create := (proc "c" (self: ^Controller, name: cstring) -> ^View)(t.v.create_view)
 	e.view = create(t, "editor")
 	v := e.view

@@ -124,6 +124,7 @@ edit :: proc(p: ^m.Page, format, path, id, output, input: string) -> (bool, stri
 	)
 	if why != "" {return false, why}
 	defer host.close(e.instance)
+	defer host.deactivate_live_editor(&e)
 	if sync.atomic_load(&p.stop) {return false, ""}
 	// Plug-ins can resize or close their editor while attaching.
 	// Service those requests before the first visible frame.
@@ -135,9 +136,28 @@ edit :: proc(p: ^m.Page, format, path, id, output, input: string) -> (bool, stri
 		window,
 		fmt.ctprintf("%s · Close window to keep changes in Sig", e.instance.info.name),
 	)
+	live_audio := false
+	keys: m.Keys
+	notes: [m.MAX_NOTES]m.Note
+	events: [m.MAX_LIVE_EVENTS]host.Event
+	silence := new([2][m.BLOCK]f32)
+	samples := new([2][m.BLOCK]f32)
+	live_in: [2][]f32
+	if e.instance.info.has_audio_input {live_in = {silence[0][:], silence[1][:]}}
+	live_out := [2][]f32{samples[0][:], samples[1][:]}
+	live_frame := 0
+	live_head: u32
+	live_primed := false
+	live_lead := u32(clamp(p.lead, m.BLOCK, m.CAPACITY - m.BLOCK))
+	live_tempo := f64(p.tempo_milli if p.tempo_milli >= 20_000 else 120_000) / 1000.0
 	when !FIXTURE {
 		if !s.ShowWindow(window) {return false, "cannot show plug-in window"}
 		_ = s.RaiseWindow(window)
+		if e.instance.info.has_note_input && p.lead >= m.BLOCK {
+			if host.activate_live_editor(&e, m.RATE, m.BLOCK) == "" {
+				live_audio = true
+			}
+		}
 	} else {
 		// Both synthetic editors request this size while attaching.
 		w, h: i32
@@ -159,6 +179,7 @@ edit :: proc(p: ^m.Page, format, path, id, output, input: string) -> (bool, stri
 				when FIXTURE {
 					return false, ""
 				} else {
+					host.deactivate_live_editor(&e)
 					if err := host.save_editor(&e, output); err != "" {return false, err}
 					return true, ""
 				}
@@ -172,11 +193,92 @@ edit :: proc(p: ^m.Page, format, path, id, output, input: string) -> (bool, stri
 			u64(time.tick_since(started) / time.Millisecond),
 		)
 		if closed || problem != "" {return false, problem}
+		when !FIXTURE {
+			if live_audio {
+				blocks := 0
+				for blocks < 8 {
+					depth := live_head - sync.atomic_load(&p.read)
+					if depth > m.CAPACITY {
+						live_audio = false
+						host.deactivate_live_editor(&e)
+						break
+					}
+					if depth >= live_lead {
+						if !live_primed {
+							sync.atomic_store(&p.phase, .Playing)
+							live_primed = true
+						}
+						break
+					}
+					count := m.notes(&keys, p, &notes)
+					gestures := m.gestures(&keys)
+					packet := editor_live_events(notes[:count], gestures, &events)
+					if host.process_editor_audio(
+						   &e,
+						   live_in,
+						   live_out,
+						   packet,
+						   live_frame,
+						   live_tempo,
+					   ) !=
+					   "" {
+						live_audio = false
+						host.deactivate_live_editor(&e)
+						break
+					}
+					at := live_head & (m.CAPACITY - 1)
+					for &dest, idx in p.samples[at:at + m.BLOCK] {
+						dest = {samples[0][idx], samples[1][idx]}
+					}
+					live_head += m.BLOCK
+					live_frame += m.BLOCK
+					sync.atomic_store(&p.write, live_head)
+					blocks += 1
+				}
+				if live_audio &&
+				   !live_primed &&
+				   live_head - sync.atomic_load(&p.read) >= live_lead {
+					sync.atomic_store(&p.phase, .Playing)
+					live_primed = true
+				}
+			}
+		}
 		if sync.atomic_load(&p.stop) {
 			if !p.capture {return false, ""}
+			host.deactivate_live_editor(&e)
 			if err := host.save_editor(&e, output); err != "" {return false, err}
 			return true, ""
 		}
-		time.sleep(8 * time.Millisecond)
+		time.sleep(1 * time.Millisecond if live_audio else 8 * time.Millisecond)
 	}
+}
+
+@(private)
+editor_live_events :: proc(
+	notes: []m.Note,
+	gestures: []m.Gesture,
+	events: ^[m.MAX_LIVE_EVENTS]host.Event,
+) -> []host.Event {
+	i, j := 0, 0
+	for i < len(notes) || j < len(gestures) {
+		if j < len(gestures) && gestures[j].before == i {
+			g := gestures[j]
+			events[i + j] = {
+				offset = g.offset,
+				midi   = g.msg,
+			}
+			j += 1
+		} else {
+			n := notes[i]
+			events[i + j] = {
+				offset   = n.offset,
+				note_id  = n.id,
+				key      = n.pitch,
+				velocity = n.velocity,
+				channel  = n.channel & 15,
+			}
+			i += 1
+		}
+	}
+	return events[:i + j]
 }

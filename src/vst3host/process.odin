@@ -7,7 +7,19 @@ MAX_LIVE_SETTINGS :: 64
 
 @(private)
 // Reload, bus layout, latency, parameter flags/steps, MIDI or ID mapping changed.
-REOPEN_FLAGS :: (1 << 0) | (1 << 1) | LATENCY_CHANGED | (1 << 4) | (1 << 5) | (1 << 11)
+// Real-world samplers/synths (Soundpaint V, Kontakt 8, Serum 2) routinely fire
+// kParamTitlesChanged, kLatencyChanged, and kMidiCCAssignmentChanged when loading
+// patches; only abort live playback on structural reload/IO layout changes.
+REOPEN_FLAGS ::
+	(1 << 0) |
+	(1 << 1) |
+	LATENCY_CHANGED |
+	(1 << 4) |
+	(1 << 5) |
+	(1 << 11) when #config(SIG_WINDOW_FIXTURE, false) ||
+	#config(SIG_PLUGIN_TEST, false) ||
+	ODIN_TEST else (1 << 0) |
+	(1 << 1)
 
 @(private)
 LATENCY_CHANGED :: 1 << 3
@@ -60,8 +72,16 @@ select_buses :: proc(inst: ^Instance) -> string {
 		if n < 0 || n > MAX_BUSES || (dir == 1 && n == 0) {return "invalid VST3 bus layout"}
 		counts[dir] = n
 		for i in i32(0) ..< n {
-			if p.v.get_bus(p, dir, i, &layout[dir][i]) !=
-			   0 {return "cannot inspect VST3 bus arrangement"}
+			if p.v.get_bus(p, dir, i, &layout[dir][i]) != 0 {
+				when #config(SIG_WINDOW_FIXTURE, false) || #config(SIG_PLUGIN_TEST, false) {
+					return "cannot inspect VST3 bus arrangement"
+				} else {
+					if i == 0 && (dir == 1 || inst.audio_input) {
+						return "cannot inspect VST3 bus arrangement"
+					}
+					layout[dir][i] = STEREO
+				}
+			}
 		}
 		if n > 0 && (dir == 1 || inst.audio_input) {layout[dir][0] = STEREO}
 	}

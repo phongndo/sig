@@ -671,8 +671,10 @@ play_block :: proc "contextless" (rt: ^Playback, out: [][2]f32, change: Transpor
 	// The audition contains the processed stereo master. Keep it clear
 	// of the song and any retiring WAV preview. A fresh transport request
 	// takes precedence even if it races the UI detaching the page.
-	if !had_main && !armed && !was_armed && !had_preview {
-		if sync.atomic_load(&rt.audition.current) != nil || rt.audition.warm > 0 {
+	aud_page := sync.atomic_load(&rt.audition.current)
+	editor_live := aud_page != nil && aud_page.window != .None
+	if (!had_main || editor_live) && !armed && !was_armed && !had_preview {
+		if aud_page != nil || rt.audition.warm > 0 {
 			gain := 1 - transmute(f32)sync.atomic_load(&rt.preview_trim)
 			had_preview = bridge.mix(&rt.audition, out, gain)
 		}

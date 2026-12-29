@@ -182,6 +182,8 @@ open :: proc(
 	inst.host.obj = {&host_table, IID_HOST, 1}
 	if editor {start_loop(&inst.host)}
 	inst.handler.obj = {&handler_table, IID_HANDLER, 1}
+	inst.handler.handler2.obj = {&handler2_table, IID_HANDLER2, 1}
+	inst.handler.handler2.parent = &inst.handler
 	get := (proc "c" () -> ^Factory)(module.symbol(&inst.lib, "GetPluginFactory"))
 	if get == nil || !enter(inst) {return nil, "missing or failed VST3 entry point"}
 	inst.factory = get()

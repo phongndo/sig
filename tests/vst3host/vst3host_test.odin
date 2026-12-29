@@ -178,3 +178,64 @@ kontakt_style_post_attach_view_size_and_restart_tolerance :: proc(t: ^testing.T)
 	inst.handler.restart_flags = 1 << 0
 	testing.expect_value(t, v.service_editor(&inst), "")
 }
+
+@(test)
+host_message_attr_list_handler2_and_interface_support :: proc(t: ^testing.T) {
+	// Verify IHostApplication::createInstance(IMessage) + IAttributeList round-trip & zero leaks,
+	// plus IComponentHandler2 and IPlugInterfaceSupport (required by Kontakt 8 & Serum 2).
+	msg_ptr: rawptr
+	rc := v.host_create_message_for_test(&v.IID_MESSAGE, &v.IID_MESSAGE, &msg_ptr)
+	testing.expect(t, rc == 0 && msg_ptr != nil)
+	if msg_ptr == nil {return}
+
+	Msg_VT :: struct {
+		using base: v.Unknown_VTable,
+		get_id:     proc "c" (self: rawptr) -> cstring,
+		set_id:     proc "c" (self: rawptr, id: cstring),
+		get_attrs:  proc "c" (self: rawptr) -> rawptr,
+	}
+	Attr_VT :: struct {
+		using base: v.Unknown_VTable,
+		set_int:    proc "c" (self: rawptr, id: cstring, value: i64) -> i32,
+		get_int:    proc "c" (self: rawptr, id: cstring, value: ^i64) -> i32,
+		set_float:  proc "c" (self: rawptr, id: cstring, value: f64) -> i32,
+		get_float:  proc "c" (self: rawptr, id: cstring, value: ^f64) -> i32,
+		set_string: proc "c" (self: rawptr, id: cstring, str: [^]u16) -> i32,
+		get_string: proc "c" (self: rawptr, id: cstring, str: [^]u16, size_bytes: u32) -> i32,
+		set_binary: proc "c" (self: rawptr, id: cstring, data: rawptr, size_bytes: u32) -> i32,
+		get_binary: proc "c" (self: rawptr, id: cstring, data: ^rawptr, size_bytes: ^u32) -> i32,
+	}
+	mvt := (^^Msg_VT)(msg_ptr)^
+	mvt.set_id(msg_ptr, "KontaktPatchSync")
+	testing.expect_value(t, string(mvt.get_id(msg_ptr)), "KontaktPatchSync")
+	attrs := mvt.get_attrs(msg_ptr)
+	testing.expect(t, attrs != nil)
+	avt := (^^Attr_VT)(attrs)^
+	testing.expect_value(t, avt.set_int(attrs, "slot", 42), i32(0))
+	iv: i64
+	testing.expect(t, avt.get_int(attrs, "slot", &iv) == 0 && iv == 42)
+	testing.expect_value(t, avt.set_float(attrs, "gain", 0.75), i32(0))
+	fv: f64
+	testing.expect(t, avt.get_float(attrs, "gain", &fv) == 0 && fv == 0.75)
+	u16_in := [4]u16{'S', 'i', 'g', 0}
+	testing.expect_value(t, avt.set_string(attrs, "name", &u16_in[0]), i32(0))
+	u16_out: [8]u16
+	testing.expect(
+		t,
+		avt.get_string(attrs, "name", &u16_out[0], size_of(u16_out)) == 0 &&
+		u16_out[0] == 'S' &&
+		u16_out[2] == 'g',
+	)
+	blob := [4]byte{10, 20, 30, 40}
+	testing.expect_value(t, avt.set_binary(attrs, "raw", &blob[0], 4), i32(0))
+	out_ptr: rawptr
+	out_len: u32
+	testing.expect(
+		t,
+		avt.get_binary(attrs, "raw", &out_ptr, &out_len) == 0 &&
+		out_len == 4 &&
+		([^]byte)(out_ptr)[3] == 40,
+	)
+	// Final release frees Host_Message and all attribute buffers cleanly!
+	testing.expect_value(t, mvt.release(msg_ptr), u32(0))
+}

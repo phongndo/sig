@@ -28,6 +28,14 @@ plugin_open_window :: proc(e: ^Editor) {
 	}
 	job := plugin_configure(b, .Window)
 	if job == nil {return}
+	when !#config(SIG_PLUGIN_TEST, false) {
+		job.monitor_port = &e.rt.monitor
+		if e.device {job.audition_port = &e.rt.audition}
+		job.monitor_lead = clamp(monitor_burst(&e.outputs) + m.BLOCK, m.BLOCK, m.CAPACITY / 2)
+		if e.current != nil && e.current.project != nil {
+			job.monitor_tempo = e.current.project.tempo_milli
+		}
+	}
 	b.window_status = .Opening
 	plugin_launch(e, job)
 }
@@ -41,9 +49,20 @@ plugin_window_run :: proc(job: ^Plugin_Job, input: string) -> string {
 		executable = #config(SIG_TEST_WINDOW_CHILD, "")
 	}
 	if !os.is_absolute_path(executable) {return "Invalid Sig editor path"}
-	region, ok := m.create(m.BLOCK, 120_000, job.window_controls)
+	lead := max(m.BLOCK, job.monitor_lead)
+	tempo :=
+		job.monitor_tempo if job.monitor_tempo >= 20_000 && job.monitor_tempo <= 400_000 else 120_000
+	region, ok := m.create(lead, tempo, job.window_controls)
 	if !ok {return "Cannot prepare plug-in editor"}
-	defer m.close(&region)
+	defer {
+		if job.monitor_port != nil {m.connect(job.monitor_port, nil)}
+		if job.audition_port != nil {m.connect(job.audition_port, nil)}
+		for (job.monitor_port != nil && !m.quiescent(job.monitor_port)) ||
+		    (job.audition_port != nil && !m.quiescent(job.audition_port)) {
+			time.sleep(1 * time.Millisecond)
+		}
+		m.close(&region)
+	}
 	staged := fmt.aprintf("%s/edited.sigstate", job.dir)
 	args := [8]string {
 		executable,
@@ -73,12 +92,17 @@ plugin_window_run :: proc(job: ^Plugin_Job, input: string) -> string {
 @(private)
 plugin_window_wait :: proc(job: ^Plugin_Job, region: ^m.Mapping, child: os.Process) -> string {
 	p := region.page
-	editing, saving, cancelling := false, false, false
+	editing, saving, cancelling, live_connected := false, false, false, false
 	since := time.tick_now()
 	progress: u32
 	for {
 		state, err := os.process_wait(child, 0)
 		if err == nil {
+			if live_connected {
+				if job.monitor_port != nil {m.connect(job.monitor_port, nil)}
+				if job.audition_port != nil {m.connect(job.audition_port, nil)}
+				live_connected = false
+			}
 			if sync.atomic_load(&job.cancel) {return "Cancelled"}
 			phase := sync.atomic_load(&p.phase)
 			if phase == .Failed {
@@ -122,6 +146,14 @@ plugin_window_wait :: proc(job: ^Plugin_Job, region: ^m.Mapping, child: os.Proce
 			if mode == .Shown && !editing && sync.atomic_load(&p.progress) >= 3 {
 				editing, since = true, time.tick_now()
 				sync.atomic_store(&job.window_status, .Editing)
+			}
+			// Route hardware MIDI controller & live audio straight to/from the open native GUI!
+			when !#config(SIG_PLUGIN_TEST, false) {
+				if !live_connected && sync.atomic_load(&p.phase) == .Playing {
+					if job.monitor_port != nil {m.connect(job.monitor_port, p)}
+					if job.audition_port != nil {m.connect(job.audition_port, p)}
+					live_connected = true
+				}
 			}
 			if next := sync.atomic_load(&p.progress);
 			   next != progress {progress, since = next, time.tick_now()}

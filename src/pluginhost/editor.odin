@@ -68,7 +68,7 @@ service_editor :: proc(e: ^Editor, now_ms: u64) -> (closed: bool, problem: strin
 }
 
 // Enable live audio processing on an open plug-in editor so musicians hear
-// every parameter tweak in real time while the native plug-in GUI is open.
+// every parameter tweak and MIDI note in real time while the native GUI is open.
 activate_live_editor :: proc(e: ^Editor, rate, max_frames: int) -> string {
 	if e == nil || e.instance == nil {return "missing plug-in editor"}
 	if e.live_on {return ""}
@@ -81,8 +81,23 @@ activate_live_editor :: proc(e: ^Editor, rate, max_frames: int) -> string {
 	return ""
 }
 
-// Pull any recent GUI parameter changes from the open editor and process one
-// real-time stereo block so edits are heard immediately while the window stays open.
+// Cleanly stop real-time audio processing before saving or closing the editor.
+deactivate_live_editor :: proc(e: ^Editor) {
+	if e == nil || e.instance == nil || !e.live_on {return}
+	inst := e.instance
+	if p := inst.vst_instance; p != nil {
+		_ = vst.deactivate(p)
+	} else if p := inst.clap_instance; p != nil {
+		_ = clap.stop_processing(p)
+		_ = clap.deactivate(p)
+	}
+	e.live_on = false
+	inst.live = false
+	inst.rate, inst.max_frames = 0, 0
+}
+
+// Pull recent GUI parameter changes and process one real-time stereo block so
+// hardware MIDI controller notes and UI edits are heard while the window stays open.
 process_editor_audio :: proc(
 	e: ^Editor,
 	input, output: [2][]f32,
@@ -94,20 +109,27 @@ process_editor_audio :: proc(
 	   e.instance == nil ||
 	   !e.live_on {return "plug-in editor live audio is not active"}
 	inst := e.instance
-	edits: [dynamic]Setting
-	defer delete(edits)
+	edits: [MAX_LIVE_SETTINGS]Setting
+	n := 0
 	if p := inst.vst_instance; p != nil && p.handler.editor != nil {
 		if why := vst.service_editor(p); why != "" {return why}
-		for s in vst.editor_values(p) {append(&edits, s)}
+		for s in vst.editor_values(p) {
+			if n >= len(edits) {break}
+			if param, ok := inst.controls[s.id]; ok && param.value != s.value {
+				edits[n] = s
+				n += 1
+			}
+		}
 	} else if p := inst.clap_instance; p != nil {
 		for param in inst.info.parameters {
-			if !param.writable {continue}
+			if !param.writable || n >= len(edits) {continue}
 			if val, err := clap.param_value(p, param.id); err == .None && val != param.value {
-				append(&edits, Setting{param.id, val})
+				edits[n] = Setting{param.id, val}
+				n += 1
 			}
 		}
 	}
-	if !process_live(inst, input, output, events, edits[:], frame, tempo) {
+	if !process_live(inst, input, output, events, edits[:n], frame, tempo) {
 		return live_error_message(inst.live_error)
 	}
 	return ""

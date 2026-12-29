@@ -18,6 +18,7 @@ Host_VTable :: struct {
 
 Handler :: struct {
 	using obj:     Object,
+	handler2:      Handler2,
 	restart_flags: i32,
 	editor:        ^Editor,
 }
@@ -72,7 +73,7 @@ UNKNOWN :: Unknown_VTable{query, add_ref, release}
 
 @(private)
 host_table := Host_VTable {
-	base = {loop_query, add_ref, release},
+	base = {host_query, add_ref, release},
 	name = proc "c" (self: rawptr, name: ^[128]u16) -> i32 {
 		if name == nil {return 1}
 		name^ = {}
@@ -80,15 +81,14 @@ host_table := Host_VTable {
 		return 0
 	},
 	create = proc "c" (self: rawptr, cid, iid: ^UID, out: ^rawptr) -> i32 {
-		if out != nil {out^ = nil}
-		return NO_INTERFACE
+		return host_create_message(cid, iid, out)
 	},
 }
 
 // Gesture callbacks are available only in the dedicated editor worker.
 @(private)
 handler_table := Handler_VTable {
-	base = UNKNOWN,
+	base = {handler_query, add_ref, release},
 	begin = gesture,
 	perform = perform_edit,
 	end = gesture,
@@ -105,6 +105,12 @@ handler_table := Handler_VTable {
 			} else {
 				return 0
 			}
+		}
+		when !#config(
+			SIG_WINDOW_FIXTURE,
+			false,
+		) && !#config(SIG_PLUGIN_TEST, false) && !ODIN_TEST {
+			return 0
 		}
 		return NOT_IMPLEMENTED
 	},

@@ -87,3 +87,44 @@ per 128-frame packet with recording disabled, 124 ns with a held note, and
 Worker publication measured 7 ns on an empty block and 275 ns at maximum
 event density. Each sample averaged a full 8,192-frame ring. These timings
 exclude plug-in processing, mixing downstream, file I/O and device scheduling.
+
+## Instrument callback
+
+Run the desktop test alone in the pinned development shell.
+
+```sh
+mkdir -p build
+odin test apps/desktop -out:build/take-bench -o:speed -thread-count:4 -vet \
+  -define:SIG_TAKE_BENCH=true -define:ODIN_TEST_THREADS=1 \
+  -define:ODIN_TEST_NAMES=main.instrument_callback -keep-executable
+for run in 2 3 4 5; do build/take-bench; done
+```
+
+The test times `device_output` on a running, empty eight-bar loop with
+a live strip, send, return, meters and spectrum tap. A seeded stereo
+fixture starts 13 frames into a 128-frame worker packet. Each case warms
+up for 128 calls, then reports p50, p95, p99 and maximum over 2,048 calls.
+It checks exact monitor samples, single consumption, pre-fader PCM16 and
+note gates. The timed call runs with panic allocators for both regular
+and temporary allocations.
+
+On Apple M4 Max (Odin dev-2026-12, 48 kHz), these were the **64-frame**
+results in nanoseconds. Each percentile is the median of five runs.
+Max is the largest individual measurement across all runs.
+
+| Callback | p50 | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: |
+| Monitor only | 375 | 667 | 750 | 1,375 |
+| WAV only | 459 | 750 | 834 | 6,625 |
+| WAV and one held note | 500 | 792 | 875 | 6,333 |
+| WAV and 256 events per worker block | 750 | 1,083 | 1,125 | 9,417 |
+| Same-source plan handoff | 625 | 875 | 1,000 | 7,375 |
+
+The handoff case models the switch after recording stops. It alternates
+two identical plans on one input page every callback. At 128, 379, 1,024 and 1,057 frames,
+dense recording p99 was 2.08, 5.04, 13.38 and 14.08 µs respectively.
+The last size crosses the internal 1,024-frame tile boundary.
+
+These measurements exclude plan setup, worker and plug-in processing,
+device scheduling, disk writes and MIDI encoding. They describe a
+prefilled ring and a small mixer. They do not predict device reliability.

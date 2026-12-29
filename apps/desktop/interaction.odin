@@ -139,7 +139,7 @@ help :: proc(a: Action) -> string {
 	case .ImportMidi:
 		return "Add tracks using the selected sound   ·   Keep project tempo"
 	case .ExportMidi:
-		return "Write the full score, including muted tracks, to the project’s renders folder"
+		return "Export notes to renders   ·   Include muted parts and skip audio clips"
 	case .Export:
 		return "Export stereo WAV to the project’s renders folder"
 	case .Variation:

@@ -175,6 +175,11 @@ record_to_arrangement :: proc(t: ^testing.T) {
 		t,
 		e.current.revision == n + 1 && e.current.plan != nil && len(p.audio_clips) == 1,
 	) {return}
+	testing.expect(t, !command_item(&e, .FileExportMidi).enabled)
+	dispatch(&e, {op = .ExportMidi})
+	testing.expect(t, e.error && e.job.worker == nil)
+	testing.expect_value(t, string(e.hint[:e.hint_size]), "No MIDI notes to export")
+	e.report = {}
 	testing.expect(t, p.audio_clips[0].end_frame == 8101 && e.grid.clip.tick == start)
 	testing.expect(t, recording_lane(&e) && sync.atomic_load(&e.rt.once))
 	testing.expect(t, os.exists(original))

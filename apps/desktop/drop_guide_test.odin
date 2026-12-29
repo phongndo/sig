@@ -1,8 +1,11 @@
 package main
 
+import "../../src/midi"
 import "../../src/model"
 import "core:fmt"
+import vm "core:mem/virtual"
 import "core:os"
+import "core:strings"
 import "core:testing"
 
 @(test)
@@ -152,6 +155,30 @@ drop_layer_import :: proc(t: ^testing.T) {
 		!e.grid.track.muted &&
 		e.view == .Roll,
 	)
+	// A muted transcript over a take exports its played notes, never the
+	// C4 note used internally to trigger the audio clip.
+	import_audio(e, wav, 0, mix_id("room"))
+	if !testing.expect(t, wait_placement(e) && !e.error) {return}
+	testing.expect(t, command_item(e, .FileExportMidi).enabled)
+	dispatch(e, {op = .ExportMidi})
+	finish_export(e, true)
+	{
+		arena: vm.Arena
+		defer vm.arena_destroy(&arena)
+		context.allocator = vm.arena_allocator(&arena)
+		hint := string(e.hint[:e.hint_size])
+		suffix := "   ·   Skipped 1 audio clip"
+		if !testing.expect(t, !e.error && strings.has_suffix(hint, suffix), hint) {return}
+		rel := strings.trim_suffix(strings.trim_prefix(hint, "Exported   "), suffix)
+		data, read_err := os.read_entire_file(fmt.tprintf("%s/%s", e.root, rel), context.allocator)
+		if !testing.expect(t, read_err == nil) {return}
+		score, why := midi.decode(data)
+		if !testing.expect(t, why == "" && len(score.tracks) == 1, why) {return}
+		notes := score.tracks[0].notes
+		if !testing.expect_value(t, len(notes), 1) {return}
+		testing.expect_value(t, notes[0], midi.Note{960, 60, 90, 960})
+	}
+	dispatch(e, {op = .Undo})
 	dispatch(e, {op = .Undo})
 	testing.expect(t, len(e.current.project.tracks) == 2 && len(e.current.project.clips) == 1)
 

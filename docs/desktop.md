@@ -35,7 +35,7 @@ missing or invalid WAV blocks creation. See the [design evidence](decisions/002-
 | Cmd/Ctrl N, O, I, E | New, open, import WAV, export stereo WAV |
 | Shift Cmd/Ctrl N, S | [Start from a template or save one](templates.md) |
 | Shift Cmd/Ctrl O | [Create a project from a recording](reference.md) |
-| Shift Cmd/Ctrl I, E | Import MIDI using the selected sound, export the full MIDI score |
+| Shift Cmd/Ctrl I, E | Import MIDI using the selected sound, export notes to `renders/` including muted parts. The export reports any skipped audio clips. |
 | Drop .mid or .midi | Place new tracks at the drop time in Arrangement, or at the song start elsewhere. Keep project tempo and meter. |
 | Option or Alt while dropping MIDI on the timeline | Import muted clips on new tracks and open the piano roll. Press M to unmute the selected clip. |
 | Drop a WAV, MP3 or FLAC on the timeline | Add an [audio track](linear.md) at the drop position |

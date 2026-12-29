@@ -210,12 +210,13 @@ invoke :: proc(
 // One bounded export. The worker has its own arena and never reads a UI
 // snapshot. The immutable project path is valid until the worker is joined.
 Export_Job :: struct {
-	worker:   ^thread.Thread,
-	root:     string,
-	revision: int,
-	midi:     bool,
-	cut:      Section,
-	result:   Report,
+	worker:     ^thread.Thread,
+	root:       string,
+	revision:   int,
+	midi:       bool,
+	skip_audio: int,
+	cut:        Section,
+	result:     Report,
 }
 
 export_project :: proc(job: ^Export_Job) {
@@ -227,7 +228,8 @@ export_project :: proc(job: ^Export_Job) {
 		args = encode(struct {
 			output:            string,
 			expected_revision: int,
-		}{name, job.revision})
+			notes_only:        bool,
+		}{name, job.revision, job.skip_audio > 0})
 	} else if job.cut.last > 0 {
 		method = "render"
 		name = fmt.tprintf("area-r%d-%d.wav", job.revision, stamp)
@@ -244,7 +246,12 @@ export_project :: proc(job: ^Export_Job) {
 		}{name, RATE, job.revision})
 	}
 	if send(job.root, &job.result, method, args) {
-		notice(&job.result, fmt.tprintf("Exported   renders/%s", name))
+		suffix := ""
+		if job.skip_audio > 0 {
+			plural := "s" if job.skip_audio != 1 else ""
+			suffix = fmt.tprintf("   ·   Skipped %d audio clip%s", job.skip_audio, plural)
+		}
+		notice(&job.result, fmt.tprintf("Exported   renders/%s%s", name, suffix))
 	}
 }
 
@@ -559,11 +566,16 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		e.menu = false
 		if e.job.worker != nil {return}
 		if a.op == .ExportArea && selection(&e.rt).last == 0 {return}
+		if a.op == .ExportMidi && len(p.clips) <= len(p.audio_clips) {
+			notice(e, "No MIDI notes to export", true)
+			return
+		}
 		e.job = Export_Job {
 			root     = e.root,
 			revision = s.revision,
 			midi     = a.op == .ExportMidi,
 		}
+		if e.job.midi {e.job.skip_audio = len(p.audio_clips)}
 		if a.op == .ExportArea {e.job.cut = selection(&e.rt)}
 		e.job.worker = thread.create_and_start_with_poly_data(&e.job, export_project)
 		if e.job.worker == nil {notice(e, "Cannot start export worker", true)}

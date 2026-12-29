@@ -120,7 +120,7 @@ command_item :: proc(
 		item.action = {
 			op = .ExportMidi,
 		}
-		item.enabled = render
+		item.enabled = render && len(p.clips) > len(p.audio_clips)
 	case .FileReload:
 		item.action = {
 			op = .Reload,

@@ -169,8 +169,10 @@ keeps its own source range, even when the pattern is shared. Duplicates
 copy the range and fades. Removing a clip removes its range. The underlying
 note must continue to reference the same sample at its original pitch and
 position. Linked velocity edits still affect all occurrences. Use
-`clip.trim` for audio lengths. Instrument scores, freezing and MIDI export
-cannot represent these recording edits.
+`clip.trim` for audio lengths. Instrument scores and freezing cannot represent
+these recording edits. **Export MIDI** skips recording clips and reports how
+many it left out. Choose `sig midi export --notes-only --output score.mid`
+to do the same from the terminal. Muted notes remain in the score.
 
 Schema 9 adds `project.audio_clips` to each snapshot. This sparse array
 is sorted by clip `id`. Each entry records the `sample`, source `rate`

@@ -382,7 +382,7 @@ command_item :: proc(
 		item.action = {
 			op = .Swap,
 		}
-		item.enabled = clip && len(p.samples) > 1 && e.device
+		item.enabled = can_swap(e)
 	case .KeysTyping:
 		item.action = {
 			op = .Typing,

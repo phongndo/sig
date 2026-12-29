@@ -34,7 +34,7 @@ compare_sound_non_destructive :: proc(t: ^testing.T) {
 	testing.expect(t, e.swap.active && e.swap.count > 0 && e.swap.uses > 1)
 	testing.expect(t, selection(&e.rt) == Section{0, e.grid.pattern.length})
 	key_event(&e, {key = s.K_DOWN})
-	testing.expect(t, e.swap.hearing_b && e.current == old)
+	testing.expect(t, e.swap.selected_b && e.current == old)
 	testing.expect(t, e.rt.preview_pending == nil)
 	buf: [257][2]f32
 	process(&e.rt, buf[:])

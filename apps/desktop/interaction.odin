@@ -27,7 +27,7 @@ help :: proc(a: Action) -> string {
 	case .Colors:
 		return "Edit the color scheme    ·    Cmd / Ctrl ,"
 	case .Swap:
-		return "S   ·   Compare sounds in this pattern as it loops"
+		return "S   ·   Change sounds in this pattern   ·   Muted clips stay silent"
 	case .Quantize:
 		return(
 			"Snap this sound in this bar to sixteenths   ·   Cmd / Ctrl Shift U for half strength" \

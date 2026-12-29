@@ -206,7 +206,7 @@ header :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		label(
 			c,
 			{c.w - 165, y, 112, h},
-			"Comparing B" if e.swap.hearing_b else "Original A",
+			"Assign sound" if e.swap.silent else ("Comparing B" if e.swap.selected_b else "Original A"),
 			c.theme.accent,
 			.Bold,
 			true,

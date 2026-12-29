@@ -13,7 +13,7 @@ import s "vendor:sdl3"
 // through the same typed command as Keep. Neither touches the history until
 // the guarded transaction succeeds.
 Compare :: struct {
-	active, hearing_b:                      bool,
+	active, selected_b, silent:             bool,
 	variant:                                ^Snapshot,
 	source, target, count, uses, old_frame: int,
 	old_loop:                               u64,
@@ -28,25 +28,40 @@ swap_action :: proc(op: Operation) -> bool {
 	return false
 }
 
+can_swap :: proc(e: ^Editor) -> bool {
+	g, p := &e.grid, e.current.project
+	if g.clip == nil || g.pattern == nil || g.track == nil || len(p.samples) < 2 {return false}
+	_, recording := model.audio_clip(p, g.clip.id)
+	return !recording
+}
+
 begin_swap :: proc(e: ^Editor) {
 	if edit_busy(e) {edit_refuse(e, "Wait for the edit before comparing sounds"); return}
 	if record_busy(e) || e.swap.active || e.drag.action.op != .None || e.rename.active {return}
 	g := &e.grid
 	p := e.current.project
-	if !e.device {notice(e, "Connect an audio output to compare sounds", true); return}
 	if len(p.samples) < 2 {notice(e, "Import another sample to compare sounds", true); return}
-	if e.current.plan == nil || g.pattern == nil || g.clip == nil || g.track == nil {
-		notice(e, "Choose a playable clip first", true); return
+	if !can_swap(e) {
+		notice(e, "Choose a pattern clip to change sounds", true); return
 	}
-	if g.clip.muted || g.track.muted {
-		notice(e, "Unmute this part to hear it", true); return
-	}
-	if !listen_audible(e, g.track.id, p.samples[g.row].id) {
+	silent := g.clip.muted || g.track.muted || !e.device || e.current.plan == nil
+	if !silent && !listen_audible(e, g.track.id, p.samples[g.row].id) {
 		notice(e, "This lane is outside the monitored mix", true)
 		return
 	}
-	count, uses := 0, 0
+	source, count, uses := g.row, 0, 0
 	for n in g.pattern.notes {if n.sample == p.samples[g.row].id {count += 1}}
+	// Importing a new sound focuses its empty row. For a silent part
+	// with exactly one used sound, offer that new sound as B.
+	if count == 0 && silent && len(g.pattern.notes) > 0 {
+		id := g.pattern.notes[0].sample
+		for n in g.pattern.notes {if n.sample == id {count += 1}}
+		if count == len(g.pattern.notes) {
+			source = model.index(p.samples, id)
+		} else {
+			count = 0
+		}
+	}
 	for c in p.clips {if c.pattern == g.pattern.id {uses += 1}}
 	if count == 0 {notice(e, "Select a sound with notes in this pattern", true); return}
 	end_typing(e)
@@ -54,8 +69,10 @@ begin_swap :: proc(e: ^Editor) {
 	e.menu, e.roll.menu = false, .Closed
 	e.swap = {
 		active      = true,
-		source      = g.row,
+		silent      = silent,
+		source      = source,
 		target      = g.row,
+		selected_b  = source != g.row,
 		count       = count,
 		uses        = uses,
 		old_frame   = sync.atomic_load(&e.rt.frame),
@@ -63,6 +80,9 @@ begin_swap :: proc(e: ^Editor) {
 		old_once    = sync.atomic_load(&e.rt.once),
 		was_playing = transport_running(&e.rt),
 	}
+	// A muted transcript may refer to a whole backing track. Never
+	// start its transport or unmute it just to choose a different sound.
+	if silent {notice(e, ""); return}
 	first, last := g.clip.tick, g.clip.tick + model.clip_length(p, g.clip^, g.pattern.length)
 	sync.atomic_store(&e.rt.loop_ticks, u64(first) << 32 | u64(last))
 	sync.atomic_store(&e.rt.once, false)
@@ -85,8 +105,14 @@ swap_command :: proc(e: ^Editor, index: int) -> json.Object {
 compare_sound :: proc(e: ^Editor, index: int) {
 	state := &e.swap
 	if !state.active || index < 0 || index >= len(e.current.project.samples) {return}
+	if state.silent {
+		if index != state.source {state.target = index}
+		state.selected_b = index != state.source
+		notice(e, "")
+		return
+	}
 	if index == state.source {
-		if state.hearing_b {publish(&e.rt, e.current); state.hearing_b = false}
+		if state.selected_b {publish(&e.rt, e.current); state.selected_b = false}
 	} else {
 		if index != state.target {
 			slot := vacant(&e.slots, e.current, state.variant)
@@ -112,9 +138,9 @@ compare_sound :: proc(e: ^Editor, index: int) {
 			slot.project = nil
 			slot.revision = e.current.revision
 			slot.mix_row = 0
-			state.variant, state.target, state.hearing_b = slot, index, false
+			state.variant, state.target, state.selected_b = slot, index, false
 		}
-		if !state.hearing_b {publish(&e.rt, state.variant); state.hearing_b = true}
+		if !state.selected_b {publish(&e.rt, state.variant); state.selected_b = true}
 	}
 	notice(e, "")
 }
@@ -123,7 +149,8 @@ end_swap :: proc(e: ^Editor, restore: bool) {
 	state := e.swap
 	if !state.active {return}
 	e.swap = {}
-	if restore && state.hearing_b {publish(&e.rt, e.current)}
+	if state.silent {notice(e, ""); return}
+	if restore && state.selected_b {publish(&e.rt, e.current)}
 	sync.atomic_store(&e.rt.loop_ticks, state.old_loop)
 	sync.atomic_store(&e.rt.once, state.old_once)
 	if !state.was_playing {
@@ -135,12 +162,15 @@ end_swap :: proc(e: ^Editor, restore: bool) {
 
 keep_swap :: proc(e: ^Editor) {
 	state := e.swap
-	if !state.active || state.variant == nil || !state.hearing_b {return}
+	if !state.active || !state.selected_b {return}
 	raw, err := json.unparse(swap_command(e, state.target), {}, context.temp_allocator)
 	if err != nil {notice(e, "Cannot encode sound change", true); return}
 	end_swap(e, false)
-	if !edit(e, raw) {publish(&e.rt, e.current); return}
-	if edit_busy(e) {e.writes.feedback.restore_audio = true}
+	if !edit(e, raw) {
+		if !state.silent {publish(&e.rt, e.current)}
+		return
+	}
+	if !state.silent && edit_busy(e) {e.writes.feedback.restore_audio = true}
 	on_edited(e, Swap_Result{state.target, state.count}, finish_swap)
 }
 
@@ -169,7 +199,7 @@ swap_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	state := e.swap
 	switch event.key {
 	case s.K_DOWN, s.K_UP:
-		i := state.target if state.hearing_b else state.source
+		i := state.target if state.selected_b else state.source
 		n := len(e.current.project.samples)
 		i = (i + (1 if event.key == s.K_DOWN else n - 1)) % n
 		compare_sound(e, i)
@@ -209,8 +239,8 @@ compare_controls :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		row := st.source if i == 0 else st.target
 		b := Box{4, top + i * height, w - 8, height - 2}
 		line := min(b.h, 26)
-		empty := i == 1 && st.variant == nil
-		active := (i == 1) == st.hearing_b
+		empty := i == 1 && st.target == st.source
+		active := (i == 1) == st.selected_b
 		col := sample_color(c, row)
 		fill(
 			c,
@@ -247,7 +277,7 @@ compare_controls :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 	}
 	for i in 0 ..< 2 {
 		b := Box{4 + (w - 4) / 2 * i, h - 31, (w - 12) / 2, 27}
-		on := i == 0 || st.hearing_b
+		on := i == 0 || st.selected_b
 		bg: u32 = c.theme.hover if over(c, b) && on else c.theme.focus
 		if i == 1 && on {bg = c.theme.fg if over(c, b) else c.theme.accent}
 		fill(c, b, bg)
@@ -267,7 +297,7 @@ compare_controls :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 
 sounding_name :: proc(e: ^Editor, row: int) -> string {
 	p := e.current.project
-	if e.swap.hearing_b && row == e.swap.source {
+	if e.swap.selected_b && row == e.swap.source {
 		return fmt.tprintf("B · %s", sample_name(p.samples[e.swap.target].name))
 	}
 	return sample_name(p.samples[row].name)
@@ -276,16 +306,22 @@ sounding_name :: proc(e: ^Editor, row: int) -> string {
 swap_banner :: proc(c: ^Canvas, e: ^Editor, x, y: int) {
 	st := &e.swap
 	p := e.current.project
-	i := st.target if st.hearing_b else st.source
+	i := st.target if st.selected_b else st.source
 	color := sample_color(c, i)
-	icon(c, {x, y, 24, 32}, .Loop, c.theme.accent)
-	label(c, {x + 30, y, 125, 32}, "In context", c.theme.accent, .Bold)
+	icon(c, {x, y, 24, 32}, .Swap if st.silent else .Loop, c.theme.accent)
+	label(
+		c,
+		{x + 30, y, 125, 32},
+		"Assign sound" if st.silent else "In context",
+		c.theme.accent,
+		.Bold,
+	)
 	label(c, {x + 136, y, 184, 32}, sample_name(p.samples[i].name), color, .Bold)
-	if !st.hearing_b {
+	if !st.selected_b {
 		label(
 			c,
 			{x + 330, y, c.w - x - 344, 32},
-			"Pick a sample to compare",
+			"Select a replacement" if st.silent else "Pick a sample to compare",
 			c.theme.dim,
 			.Caption,
 		)

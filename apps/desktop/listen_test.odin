@@ -42,7 +42,7 @@ listen_stable_lanes_swap_and_reset :: proc(t: ^testing.T) {
 	// A comparison follows the proposed sample lane, then restores A.
 	begin_swap(e)
 	compare_sound(e, snare)
-	if !testing.expect(t, e.swap.hearing_b && e.swap.variant.plan.voices > 0) {return}
+	if !testing.expect(t, e.swap.selected_b && e.swap.variant.plan.voices > 0) {return}
 	end_swap(e, true)
 	testing.expect(t, listen_audible(e, "kit", "kick") && !listen_audible(e, "kit", "snare"))
 	dispatch(e, listen_button(.Mute, kick))

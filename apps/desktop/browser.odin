@@ -460,7 +460,7 @@ draw_sounds :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		row := Box{0, y, d.w, SOUND_HEIGHT}
 		hot := over(c, row)
 		selected := e.grid.row == i
-		if e.swap.active {selected = i == (e.swap.target if e.swap.hearing_b else e.swap.source)}
+		if e.swap.active {selected = i == (e.swap.target if e.swap.selected_b else e.swap.source)}
 		color := sample_color(c, i)
 		if i % 2 == 0 {fill(c, row, c.theme.panel)}
 		if hot {fill(c, row, c.theme.focus)}
@@ -516,7 +516,7 @@ draw_sounds :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 			{8 + half, y, half, 24},
 			.Check,
 			"Keep B",
-			e.swap.hearing_b,
+			e.swap.selected_b,
 			true,
 		) {a^ = {
 				op = .UseSound,
@@ -527,7 +527,7 @@ draw_sounds :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 	if sound_button(c, {4, y, width, 24}, .Plus, "Import", true) {a^ = {
 			op = .Import,
 		}}
-	if sound_button(c, {7 + width, y, width, 24}, .Swap, "Swap", n >= 2) {a^ = {
+	if sound_button(c, {7 + width, y, width, 24}, .Swap, "Swap", can_swap(e)) {a^ = {
 			op = .Swap,
 		}}
 	if sound_button(c, {10 + 2 * width, y, c.w - 14 - 2 * width, 24}, .Export, "Save", n > 0) {

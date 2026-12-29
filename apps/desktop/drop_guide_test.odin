@@ -7,6 +7,7 @@ import vm "core:mem/virtual"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import s "vendor:sdl3"
 
 @(test)
 drop_layer_projection :: proc(t: ^testing.T) {
@@ -135,11 +136,7 @@ drop_layer_import :: proc(t: ^testing.T) {
 	)
 	dispatch(e, {op = .Undo})
 	mid := fmt.tprintf("%s/One.MIDI", dir)
-	note := string(
-		"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60" +
-		"MTrk\x00\x00\x00\x0c\x00\x90\x3c\x5a\x60\x80\x3c\x00\x00\xff\x2f\x00",
-	)
-	if !testing.expect(t, os.write_entire_file(mid, note) == nil) {return}
+	if !write_single_note(t, mid) {return}
 	e.nav.timeline = view
 	if !testing.expect(
 		t,
@@ -193,4 +190,62 @@ drop_layer_import :: proc(t: ^testing.T) {
 		t,
 		len(e.current.project.tracks) == 1 && len(e.current.project.audio_clips) == 0,
 	)
+}
+
+@(private = "file")
+write_single_note :: proc(t: ^testing.T, path: string) -> bool {
+	note :=
+		"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60" +
+		"MTrk\x00\x00\x00\x0c\x00\x90\x3c\x5a\x60\x80\x3c\x00\x00\xff\x2f\x00"
+	return testing.expect(t, os.write_entire_file(path, note) == nil)
+}
+
+@(test)
+assign_muted_transcript :: proc(t: ^testing.T) {
+	root, err := os.mkdir_temp("", "sig-assign-*", context.allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer {os.remove_all(root); delete(root)}
+	e := new(Editor)
+	defer free(e)
+	if !init_held_editor(t, e, root) {return}
+	defer close_editor(e)
+	mid := fmt.tprintf("%s/one.mid", root)
+	if !write_single_note(t, mid) {return}
+	import_audio(e, fmt.tprintf("%s/tone.wav", root), 0)
+	if !testing.expect(t, wait_placement(e) && !e.error) {return}
+	testing.expect(t, !command_item(e, .SoundsCompare).enabled)
+	if !testing.expect_value(t, e.grid.row, 1) {return}
+	import_score(e, mid)
+	if !testing.expect(t, !e.error && e.grid.clip.muted, string(e.hint[:e.hint_size])) {return}
+	testing.expect(t, strings.contains(string(e.hint[:e.hint_size]), "recording"))
+	testing.expect(t, command_item(e, .SoundsCompare).enabled)
+	base := e.current.revision
+	for accept in ([2]bool{false, true}) {
+		e.device = !accept // also exercise offline assignment
+		key_event(e, {key = s.K_S})
+		if !testing.expect(t, e.swap.active && e.swap.silent) {return}
+		key_event(e, {key = s.K_UP})
+		testing.expect(t, e.swap.selected_b && e.swap.target == 0 && e.swap.variant == nil)
+		key_event(e, {key = s.K_A})
+		testing.expect(t, !e.swap.selected_b)
+		key_event(e, {key = s.K_B})
+		testing.expect(t, e.swap.selected_b && !transport_running(&e.rt))
+		key_event(e, {key = s.K_RETURN if accept else s.K_ESCAPE})
+		testing.expect(t, !e.swap.active && e.grid.clip.muted && !transport_running(&e.rt))
+		testing.expect(t, e.current.revision == base + int(accept))
+		row := 0 if accept else 1
+		testing.expect_value(t, e.grid.pattern.notes[0].sample, e.current.project.samples[row].id)
+	}
+	dispatch(e, {op = .Undo})
+	testing.expect_value(t, e.grid.pattern.notes[0].sample, e.current.project.samples[1].id)
+	testing.expect(t, e.grid.clip.muted)
+	// Loading a replacement focuses its own empty row. The unambiguous
+	// muted source can be reassigned without first finding it again.
+	drop(e, fmt.tprintf("%s/tone.wav", root))
+	if !testing.expect_value(t, e.grid.row, 2) {return}
+	begin_swap(e)
+	testing.expect(t, e.swap.silent && e.swap.source == 1 && e.swap.selected_b)
+	keep_swap(e)
+	testing.expect_value(t, e.grid.pattern.notes[0].sample, e.current.project.samples[2].id)
+	testing.expect(t, e.grid.clip.muted && !transport_running(&e.rt))
 }

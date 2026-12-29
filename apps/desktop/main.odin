@@ -102,7 +102,7 @@ run :: proc(
 			e.device = true // drive the callback below without opening a device
 			begin_swap(&e)
 			compare_sound(&e, model.index(e.current.project.samples, alternative))
-			if !e.swap.hearing_b {
+			if !e.swap.selected_b || e.swap.silent {
 				fmt.eprintln("Choose a playable pattern and a different sample ID")
 				return 2
 			}

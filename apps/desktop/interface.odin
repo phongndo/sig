@@ -478,6 +478,7 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	if e.current.problem != "" && !e.error {hint = e.current.problem; col = c.theme.warn}
 	if e.swap.active && !e.error {
 		hint = "↑ ↓   Try sound     ·     A / B   Compare     ·     Enter   Keep B     ·     Esc   Cancel"
+		if e.swap.silent {hint = "↑ ↓   Choose sound     ·     Enter   Keep B     ·     Esc   Cancel     ·     No preview"}
 		col = c.theme.accent
 	}
 	if e.drag.action.op != .None {

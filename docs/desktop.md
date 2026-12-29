@@ -170,14 +170,27 @@ media on disk to rebuild the cached peaks.
 
 ### Compare sounds in context
 
-Select the lane to change and click Swap or press S. The selected clip
-loops against the other tracks. Choose a sample in the sidebar or use
+Select a pattern lane and click Swap or press S. An audible clip loops
+against the other tracks. Choose a sample in the sidebar or use
 Up and Down. A returns to the original. B replays the candidate in its
 place. Enter or Keep B commits one undoable edit. Escape exits without
 writing. An external revision closes the comparison and protects the
 other edit. Use Unlink first if the change should affect only this clip.
 Keeping a sound already used on another lane combines their notes. The
 sample browser and A/B controls remain available during comparison.
+
+When a clip or track is muted, or no output is available, Swap assigns
+sounds silently. Pick a replacement with the same keys. The transport,
+loop and mute settings stay as you left them. Changes affect all linked
+occurrences of the pattern.
+
+**Importing a MIDI part over a recording.** Choose a sampler sound first.
+If the selected sound is used by a linear audio clip, Sig imports the new
+MIDI clips muted to prevent each note from retriggering a recording. Use
+S to change that sound, Enter to apply, then M to unmute the selected clip.
+Import a second sound first if the project contains only the recording.
+With one sound in the muted pattern, Swap offers that fresh import as B.
+CLI and MCP imports use the explicitly supplied sample and mute flag.
 
 ### Piano roll
 

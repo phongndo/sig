@@ -292,17 +292,28 @@ sample_added :: proc(e: ^Editor, id: Mixer_Id) {
 	e.first_sound = e.grid.row
 }
 
+@(private)
+recording_sound :: proc(p: ^model.Project, sample: string) -> bool {
+	for region in p.audio_clips {if region.sample == sample {return true}}
+	return false
+}
+
 import_score :: proc(e: ^Editor, path: string, tick := 0, muted := false) {
 	if len(e.grid.rows) ==
 	   0 {notice(e, "Import a WAV first and select its sound for the MIDI notes", true); return}
 	p := e.current.project
 	if edit_busy(e) {defer_file(e, path, .Midi, tick, muted = muted); return}
 	first, track := len(p.clips), len(p.tracks)
+	sample := p.samples[e.grid.row].id
+	// Selecting the just-recorded take also selects its backing sample.
+	// Preserve that explicit binding, but do not retrigger the whole
+	// recording on every note as soon as the import finishes.
+	quiet := muted || recording_sound(p, sample)
 	args := encode(struct {
 		path, sample:            string,
 		tick, expected_revision: int,
 		muted:                   bool,
-	}{path, p.samples[e.grid.row].id, tick, e.current.revision, muted})
+	}{path, sample, tick, e.current.revision, quiet})
 	if submit_edit(e, "midi_import", args) {
 		on_edited(e, [2]int{first, track}, score_added)
 	}
@@ -318,6 +329,19 @@ score_added :: proc(e: ^Editor, start: [2]int) {
 	n := len(e.current.project.tracks) - track
 	suffix := "s" if n != 1 else ""
 	if e.grid.clip != nil && e.grid.clip.muted {
+		p := e.current.project
+		if recording_sound(p, p.samples[e.grid.row].id) {
+			action :=
+				"Choose a sound with Swap" if can_swap(e) else "Import a sound, then use Swap"
+			notice(
+				e,
+				fmt.tprintf(
+					"MIDI muted   ·   Each note triggers the recording   ·   %s",
+					action,
+				),
+			)
+			return
+		}
 		mute := command_item(e, .ClipMute)
 		hint :=
 			fmt.tprintf("%s to unmute selected clip", mute.shortcut) if mute.shortcut != "" else mute.title

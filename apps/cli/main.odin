@@ -20,6 +20,8 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   studio NAME|PATH [--style S]   Create a playable session (afterglow or hyperhouse)
   inspect [--pattern ID]         Show tracks, samples, clips or a page of notes
           [--offset N] [--limit N]                     (default 64, max 512)
+  watch [--after N] [--after-id HEX] [--limit N] [--timeout-ms MS]
+                                 Report the current or next committed revisions
   query tracks|patterns|clips|notes|samples|routes|effects|automation|presets
         [--fields LIST] [--search TEXT] [--parameter gain_db|pan]
         [--pattern ID] [--track ID] [--sample ID] [--start-tick N] [--end-tick N]
@@ -123,7 +125,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
 Run inside a .sigproj or specify --project. Edits save immediately.
 Use IDs of 1..64 lowercase letters, digits, hyphens or underscores.
 Time starts at tick zero. Each quarter note is 960 ticks. See inspect for the meter.
-Exit 0 success, 1 project/audio failure, 2 invalid input, 3 busy or stale.
+Exit 0 success, 1 project/audio failure, 2 invalid input, 3 busy or stale, 4 watch timeout.
 `
 
 main :: proc() {
@@ -186,6 +188,9 @@ run :: proc(args: []string) -> int {
 		     "linked":
 			options[key] = true
 		case "project",
+		     "after",
+		     "after-id",
+		     "timeout-ms",
 		     "bpm",
 		     "expect",
 		     "library-dir",
@@ -247,6 +252,8 @@ run :: proc(args: []string) -> int {
 				if root != "" {return usage(machine, "multiple projects")}
 				root = v
 			case "offset",
+			     "after",
+			     "timeout-ms",
 			     "limit",
 			     "rate",
 			     "tick",
@@ -276,6 +283,9 @@ run :: proc(args: []string) -> int {
 	if len(pos) == 0 {append(&pos, "help")}
 	cmd := pos[0]
 	n := len(pos)
+	if cmd != "watch" && ("after" in options || "after-id" in options || "timeout-ms" in options) {
+		return usage(machine, "--after, --after-id and --timeout-ms require watch")
+	}
 	if "in-mix" in options && (cmd != "clap" && cmd != "vst3" || "track" not_in options) {
 		return usage(machine, "--in-mix requires a CLAP or VST3 bounce with --track")
 	}
@@ -330,6 +340,10 @@ run :: proc(args: []string) -> int {
 			"project.json",
 		) {return usage(machine, "supply --project DIR.sigproj or run inside a project")}
 		root = "."
+	}
+	if cmd == "watch" {
+		if n != 1 {return usage(machine, "unexpected arguments after watch")}
+		return watch_command(root, options, machine)
 	}
 	sub := ""
 	if n >= 2 {sub = pos[1]}

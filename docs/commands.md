@@ -11,6 +11,46 @@ use the local CLI. These commands take filesystem paths or operate on a
 personal library outside the musical command batch. [Transport, effects
 and the sample library](control.md) have separate examples for CLI and MCP.
 
+## Watch committed changes
+
+Run `sig watch` inside a project for a compact summary of its current saved
+revision. Add `--json` for one JSON object per line. To wait for a newer
+save, pass the last revision you processed. A save already committed
+before the command starts counts immediately.
+
+```sh
+sig watch --json
+sig watch --after 12 --timeout-ms 5000 --json
+sig watch --limit 4 --timeout-ms 60000
+```
+
+Without `--after`, the first event is `head` and counts toward the limit.
+The last example prints the current head and waits for three changes.
+`--limit` accepts 1 to 256 events and defaults to 1. The total wait is
+30,000 ms by default. Set `--timeout-ms` to 0 for one poll or up to 600,000
+for ten minutes. Reading the manifest and writing output can add time.
+Drain stdout as the command runs.
+
+Each success has `ok:true`, `event` (`head` or `change`), `revision`,
+`event_id`, `skipped`, `origin`, `request_id`, `name`, `tempo_milli`, `meter`,
+counts for `tracks`, `patterns`, `clips` and `samples`, and `undo_depth` and
+`redo_depth`. The event ID is the lowercase SHA-256 of the saved manifest.
+Pass it with `--after-id HEX --after N` to detect replacement at revision N.
+A lower revision or different bytes at the same observed revision stop
+the feed with a conflict. A newer head cannot prove its ancestry.
+
+Polling every 100 ms can combine saves into one event. For example, a
+change from revision 12 to 15 reports `skipped:2`. Undo and redo also
+advance the revision. After an import or MIDI take, use the event revision
+with `sig query clips --expected-revision N` or a revision-pinned MCP read.
+Refresh on conflict. The feed reads only the manifest, takes no writer
+lock and excludes live notes, transport changes and unsaved gestures.
+
+If the wait ends before the event limit, `watch` exits 4. JSON mode
+appends one error line with `error.code` set to `timeout` and the last
+observed revision. Earlier events remain valid. Human mode writes the
+diagnostic to stderr. A missing or invalid manifest ends the read immediately.
+
 ## Live metronome
 
 Use `sig transport click` to read the [metronome](click.md) for the
@@ -427,11 +467,12 @@ with no clips can still have an audible return.
 - `sig undo` and `sig redo` work across restarts. Inspect the returned
   revision before issuing a dependent request.
 
-With `--json` stdout contains one JSON object, including on error.
+With `--json` stdout contains one JSON object, including on error,
+except for [watch](#watch-committed-changes), which uses JSON Lines.
 Errors have `ok:false`, `error.code`, `error.message`, `revision` (−1 if
 unavailable) and `request_id` when known. Exit codes are 0 for success,
 1 for project, render or filesystem failure, 2 for usage or invalid input,
-and 3 for contention or conflict. Retry a busy writer with bounded backoff.
+3 for contention or conflict, and 4 for a watch timeout. Retry a busy writer with bounded backoff.
 Reinspect before retrying a conflict.
 
 ### Render a section by bar

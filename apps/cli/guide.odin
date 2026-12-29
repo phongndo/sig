@@ -30,6 +30,7 @@ reference	Start		Start a new project from a local WAV, MP3 or FLAC	sig reference
 template	Start		Save reusable project setups or full arrangements	sig template list | save NAME [--setup-only] | new NAME DEST	--setup-only  Keep routing, effects and sounds with empty slots;--expected-revision N  Require the saved project revision	sig --project Studio.sigproj template save Keys --setup-only;sig template new Keys Sketch	New projects have independent assets and history.
 sketch	Start		Start a new project reusing samples and mixer	sig --project SOURCE sketch DESTINATION		sig --project Afterglow.sigproj sketch Idea	Copies assets and track mix without old patterns or clips.
 fixture	Start		Generate a deterministic built-in PCM16 WAV fixture	sig fixture FILE.wav [--kind KIND]	--kind KIND  pulse (default), kick, snare, hat, clap, shaker, sub, keys or pluck	sig fixture kick.wav --kind kick	Useful for offline tests or seeding a new project.
+watch	Inspect		Read the current revision or await newer saves as JSON Lines or text	sig watch [--after N] [--after-id HEX] [--limit N] [--timeout-ms MS]	--after N  Wait for a revision newer than N;--after-id HEX  Check the event ID while still at N;--limit N  Number of events (1..256, default 1);--timeout-ms MS  Total wait (0..600000, default 30000)	sig watch --json;sig watch --after 8 --timeout-ms 5000 --json	Saves may coalesce. Check skipped. Timeout emits an error and exits 4.
 inspect	Inspect		Show project overview or one pattern's note page	sig inspect [--pattern ID] [--offset N] [--limit N]	--pattern ID  Page notes of one pattern;--offset N  Start offset (default 0);--limit N  Page size 1..512 (default 64);--expected-revision N  Require this project revision	sig --project Afterglow.sigproj inspect --json;sig inspect --pattern main --limit 16	Use sig query for filtering, projection and cross-pattern searches.
 query	Inspect		Filter, project and page tracks, patterns, clips, notes, samples, routes, effects, presets or automation points	sig query tracks|patterns|clips|notes|samples|routes|effects|automation|presets [FILTERS]	--fields LIST  Comma-separated fields (e.g. id,tick,velocity);--search TEXT  Case-insensitive ID/name substring;--pattern ID  Scope clips or notes to one pattern;--track ID  Scope clips, routes, effects or automation to one track (or @master for effects);--parameter PARAM  Filter automation by gain_db or pan;--sample ID  Scope notes to one sample;--start-tick N  Half-open lower tick bound (note onset, clip overlap or automation point);--end-tick N  Half-open upper tick bound;--offset N  Pagination offset (default 0);--limit N  Page size 1..512 (default 64);--expected-revision N  Require this project revision	sig query notes --pattern main --sample snare --fields id,tick,velocity;sig query clips --track kit --fields id,track_name,tick,end_tick,audio --expected-revision 1 --json	Leaves project.json and history untouched.
 history	Inspect		List retained undo and redo snapshots, nearest first	sig history [--expected-revision N]	--expected-revision N  Require this project revision	sig history --json	Distances are relative to the current head. Use sig diff undo or sig diff redo to inspect changes.
@@ -146,7 +147,7 @@ guide_split_semi :: proc(s: string) -> []string {
 @(private = "file")
 guide_takes_value :: proc(key: string) -> bool {
 	return strings.contains(
-		",project,bpm,expect,import-dir,midi-dir,library-dir,expected-revision,gain,pan,set,as,asset,notes,score,plugin-id,state,preset,one-shot-ticks,kind,style,fields,search,name,id,output,edits,tap,listen-bus,solo-lanes,mute-lanes,track,pattern,sample,offset,limit,rate,tick,length,from,to,start-tick,start-frame,end-tick,copies,bars,key,duration,velocity,",
+		",project,after,after-id,timeout-ms,bpm,expect,import-dir,midi-dir,library-dir,expected-revision,gain,pan,set,as,asset,notes,score,plugin-id,state,preset,one-shot-ticks,kind,style,fields,search,name,id,output,edits,tap,listen-bus,solo-lanes,mute-lanes,track,pattern,sample,offset,limit,rate,tick,length,from,to,start-tick,start-frame,end-tick,copies,bars,key,duration,velocity,",
 		fmt.tprintf(",%s,", key),
 	)
 }
@@ -220,7 +221,7 @@ guide_show_overview :: proc(topics: []Guide_Topic, machine: bool) {
 		fmt.printf("  %-13s %s\n", t.name, t.summary)
 	}
 	fmt.println("\nHelp: sig help COMMAND | sig COMMAND --help | sig schema --json")
-	fmt.println("Exit: 0 ok, 1 project/audio, 2 invalid input, 3 busy/conflict.")
+	fmt.println("Exit: 0 ok, 1 project/audio, 2 invalid input, 3 busy/conflict, 4 watch timeout.")
 }
 
 @(private = "file")

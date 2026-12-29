@@ -26,7 +26,15 @@ Wheel_Gesture :: struct {
 // the key must still hover normally, even in the same frame.
 wheel_keyboard :: proc(c: ^Canvas, p: ^Palette) {
 	c.wheel = {}
-	if p.active {p.last_mx, p.last_my = c.mx, c.my}
+	if !p.active {return}
+	p.last_mx, p.last_my = c.mx, c.my
+	// Even a modifier can start a shortcut chord. Freeze the displayed
+	// command before an unpainted fling or detent changes its target.
+	v := &p.viewport
+	if p.browsing && !v.dragging {
+		scroll_direct(v, v.painted, (p.count - p.visible) * PALETTE_ROW_H)
+		v.precise_until = 0
+	}
 }
 
 wheel_begin :: proc(

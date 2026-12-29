@@ -238,3 +238,116 @@ palette_flick_cadence :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// A shortcut starts with the modifier, often a frame or more before
+// Return. A queued packet must not move a different command under it.
+@(test)
+palette_modifier_grip :: proc(t: ^testing.T) {
+	e := new(Editor)
+	defer free(e)
+	e.current = &e.slots[0]
+	e.current.project = &model.Project{}
+	p := &e.palette
+	items := command_items(e)
+	for phased in ([2]bool{true, false}) {
+		c := Canvas {
+			w     = 1060,
+			h     = 680,
+			scale = 2,
+		}
+		key_event(e, {key = s.K_K, mod = TEST_PRIMARY})
+		defer close_commands(e)
+		palette_draw(&c, p, items, nil)
+		list := palette_layout(&c, len(items)).list
+		ev := s.MouseWheelEvent {
+			mouse_x   = f32(list.x + 12),
+			mouse_y   = f32(list.y + 8),
+			integer_y = SCROLL_BEGAN,
+			y         = -2.25,
+		}
+		navigation_wheel(&c, e, ev, {}, .Contact)
+		palette_draw(&c, p, items, nil)
+		if !testing.expect(t, p.selected == 1 && p.viewport.painted == 22.5) {return}
+		if phased {
+			ev.y = -3
+			navigation_wheel(&c, e, ev, {}, .Momentum)
+		} else {
+			ev.y = -1
+			navigation_wheel(&c, e, ev, {})
+			testing.expect(t, p.viewport.goal != p.viewport.offset)
+		}
+		wheel_keyboard(&c, p)
+		mod: s.Keycode = s.K_LGUI when ODIN_OS == .Darwin else s.K_LCTRL
+		key_event(e, {key = mod, mod = TEST_PRIMARY})
+		navigation_wheel(&c, e, ev, {}, .Momentum)
+		scroll_advance(&p.viewport, p.viewport.started + 200)
+		palette_draw(&c, p, items, nil)
+		testing.expect_value(t, p.viewport.offset, 22.5)
+		testing.expect_value(t, p.selected, 1)
+		wheel_keyboard(&c, p)
+		key_event(e, {key = s.K_RETURN, mod = TEST_PRIMARY})
+		testing.expect(t, p.binding)
+		testing.expect_value(t, p.target, 1)
+	}
+}
+
+@(test)
+palette_retina_keyboard :: proc(t: ^testing.T) {
+	c := Canvas {
+		w     = 1060,
+		h     = 680,
+		scale = 2,
+	}
+	items: [40]Palette_Item
+	for &it in items {it.enabled = true}
+	p: Palette
+	palette_open(&p)
+	palette_draw(&c, &p, items[:], nil)
+	c.wheel.phase = .Contact
+	palette_wheel(&c, &p, -5.65, 1)
+	palette_draw(&c, &p, items[:], nil)
+	if !testing.expect(t, p.selected == -1 && p.viewport.painted == 56.5) {return}
+	wheel_keyboard(&c, &p)
+	palette_move(&p, items[:], 1)
+	palette_draw(&c, &p, items[:], nil)
+	testing.expect_value(t, p.selected, 3)
+	testing.expect_value(t, p.viewport.painted, 56.5)
+
+	// A stationary pointer yields to the keyboard until the list really
+	// moves. One physical pixel of direct motion returns hover control.
+	list := palette_layout(&c, len(items)).list
+	c.mx, c.my = list.x + 10, list.y + 3 * PALETTE_ROW_H
+	palette_draw(&c, &p, items[:], nil)
+	palette_move(&p, items[:], 1)
+	palette_draw(&c, &p, items[:], nil)
+	testing.expect_value(t, p.selected, 6)
+	c.wheel.phase = .Contact
+	palette_wheel(&c, &p, 0.05, 2)
+	for _ in 0 ..< 8 {
+		palette_draw(&c, &p, items[:], nil)
+		testing.expect_value(t, p.selected, 5)
+		testing.expect_value(t, p.viewport.painted, 56.0)
+		testing.expect_value(t, p.viewport.goal, p.viewport.offset)
+	}
+}
+
+@(test)
+list_retina_keyboard :: proc(t: ^testing.T) {
+	for scale in ([3]f32{1.25, 2, 3}) {
+		v := List_Scroll {
+			has_paint   = true,
+			paint_scale = scale,
+			painted     = 2 * 28 + 1 / f64(scale),
+		}
+		r := List_Rows {
+			view = {h = 10 * 28},
+			step = 28,
+			count = 50,
+			v = &v,
+		}
+		testing.expect_value(t, rows_key_target(r, 0, 1), 3)
+		testing.expect_value(t, rows_key_target(r, 40, -1), 11)
+		// Even one physical pixel of an existing selection is visible.
+		testing.expect_value(t, rows_key_target(r, 12, 1), 13)
+	}
+}

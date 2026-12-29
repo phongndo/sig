@@ -61,10 +61,14 @@ rows_reveal :: proc(r: List_Rows, target: int) {
 // the last painted page. A visible fragment still counts as a selection.
 rows_key_target :: proc(r: List_Rows, row, delta: int) -> int {
 	if r.v == nil || !r.v.has_paint || delta == 0 {return row + delta}
-	y, _ := scroll_pixels(r.v.painted, r.v.paint_scale)
+	y, px := scroll_pixels(r.v.painted, r.v.paint_scale)
 	bottom := y + r.view.h
-	if row < 0 && y == 0 || row * r.step < bottom && (row + 1) * r.step > y {return row + delta}
-	if delta > 0 {return (y + r.step - 1) / r.step + delta - 1}
+	// A single physical pixel can clip the first row and expose the
+	// next one at the bottom, even before a whole point has moved.
+	tail := int(px != 0)
+	if row < 0 && y + tail == 0 ||
+	   row * r.step < bottom + tail && (row + 1) * r.step > y {return row + delta}
+	if delta > 0 {return (y + tail + r.step - 1) / r.step + delta - 1}
 	return bottom / r.step + delta
 }
 

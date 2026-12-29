@@ -37,6 +37,7 @@ Palette :: struct {
 	count_pending:  bool,
 	visible, count: int,
 	drawn_y:        int,
+	drawn_px:       int,
 	last_mx:        int,
 	last_my:        int,
 	mouse_primed:   bool,
@@ -97,7 +98,7 @@ palette_backspace :: proc(p: ^Palette) {
 
 @(private)
 palette_reset_list :: proc(p: ^Palette) {
-	p.selected, p.scroll, p.drawn_y = 0, 0, 0
+	p.selected, p.scroll, p.drawn_y, p.drawn_px = 0, 0, 0, 0
 	p.browsing, p.viewport, p.count = false, {}, 0
 	p.count_pending = true
 }
@@ -126,7 +127,7 @@ palette_move :: proc(p: ^Palette, items: []Palette_Item, delta: int) {
 	if p.browsing && p.selected < 0 {
 		// Start on a full row of the last painted page. Revealing a
 		// clipped top row would scroll backwards on Down.
-		start := (p.drawn_y + PALETTE_ROW_H - 1) / PALETTE_ROW_H
+		start := (p.drawn_y + int(p.drawn_px != 0) + PALETTE_ROW_H - 1) / PALETTE_ROW_H
 		if dir < 0 {start = p.scroll + visible - 1}
 		palette_jump(p, items, matches[:count], start, dir, visible)
 		return
@@ -200,8 +201,8 @@ palette_draw :: proc(c: ^Canvas, p: ^Palette, items: []Palette_Item, a: ^Action)
 	y, extra_px := scroll_pixels(p.viewport.offset, c.scale)
 	partial := y % PALETTE_ROW_H
 	clipped := partial != 0 || extra_px != 0
-	changed := y != p.drawn_y
-	p.drawn_y, p.scroll = y, y / PALETTE_ROW_H
+	changed := y != p.drawn_y || extra_px != p.drawn_px
+	p.drawn_y, p.drawn_px, p.scroll = y, extra_px, y / PALETTE_ROW_H
 	has_enabled := sync_selection(p, items, matches[:count], lay.visible, reveal = false)
 	p.count_pending = false
 	pointer := p.mouse_primed && (c.mx != p.last_mx || c.my != p.last_my)
@@ -443,7 +444,8 @@ sync_selection :: proc(
 	if p.browsing {
 		if p.selected < p.scroll ||
 		   p.selected >= count ||
-		   p.selected * PALETTE_ROW_H >= p.drawn_y + visible * PALETTE_ROW_H ||
+		   p.selected * PALETTE_ROW_H >=
+			   p.drawn_y + int(p.drawn_px != 0) + visible * PALETTE_ROW_H ||
 		   !items[matches[p.selected].index].enabled {
 			p.selected = -1
 			return false

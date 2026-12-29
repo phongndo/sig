@@ -7,6 +7,7 @@ root = Path.cwd()
 allowed = {
     "src/model": set(),
     "src/monitor": set(),
+    "src/pluginwindow": {"src/pluginhost", "src/monitor"},
     "src/analysis": set(),
     "src/dsp": set(),
     "src/files": set(),
@@ -18,8 +19,14 @@ allowed = {
     "src/plugins": {"src/preferences", "src/config"},
     "src/pluginstate": set(),
     "src/pluginhost/module": set(),
-    "src/claphost": {"src/files", "src/pluginhost/module"},
-    "src/vst3host": {"src/files", "src/pluginhost/module", "src/pluginstate"},
+    "src/pluginhost/eventloop": set(),
+    "src/claphost": {"src/pluginhost/eventloop", "src/files", "src/pluginhost/module"},
+    "src/vst3host": {
+        "src/pluginhost/eventloop",
+        "src/files",
+        "src/pluginhost/module",
+        "src/pluginstate",
+    },
     "src/pluginhost": {
         "src/pluginstate",
         "src/audio",
@@ -69,6 +76,7 @@ allowed = {
         "src/workspace",
     },
     "apps/desktop": {
+        "src/pluginwindow",
         "src/pluginstate",
         "src/monitor",
         "src/config",
@@ -90,6 +98,7 @@ vendor = {
     "src/luavm": {"vendor:lua/5.4"},
     "src/recording": {"vendor:miniaudio"},
     "src/midiin": {"vendor:portmidi"},
+    "src/pluginwindow": {"vendor:sdl3"},
     "apps/desktop": {"vendor:miniaudio", "vendor:sdl3", "vendor:sdl3/ttf"},
 }
 imports = re.compile(r'^\s*import\s+(?:\w+\s+)?"([^"]+)"', re.MULTILINE)
@@ -109,6 +118,8 @@ for tree in ("src", "apps"):
                     assert name in vendor.get(package, ()), (path, name)
                 continue
             dependency = (path.parent / name).resolve().relative_to(root)
+            if dependency.as_posix() == "src/pluginwindow":
+                assert path.as_posix() == "apps/desktop/plugin_window_child.odin", path
             assert dependency.as_posix() in allowed[package], (path, name)
         if package == "apps/desktop" and not testing:
             assert not re.search(r"\b0x[0-9a-fA-F]{6}\b", source), f"use a theme color in {path}"

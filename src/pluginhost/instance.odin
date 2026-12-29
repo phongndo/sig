@@ -62,7 +62,7 @@ Instance :: struct {
 open_native :: proc(
 	format, path, id: string,
 	state: ^Snapshot,
-	live: bool,
+	live, editor: bool,
 ) -> (
 	^Instance,
 	string,
@@ -73,7 +73,7 @@ open_native :: proc(
 	ok := false
 	defer if !ok {close(inst)}
 	if format == "vst3" {
-		p, why := vst.open(path, id, &state.blobs if state.native else nil, live)
+		p, why := vst.open(path, id, &state.blobs if state.native else nil, live, editor)
 		if why != "" {return nil, why}
 		inst.vst_instance = p
 		params := make([]Parameter, len(p.parameters))
@@ -107,6 +107,7 @@ open_native :: proc(
 	}
 	if format != "clap" {return nil, "unsupported native plug-in format"}
 	mod, err := clap.open(path)
+	if err == .Duplicate_Descriptor {return nil, "duplicate CLAP class ID"}
 	if err != .None {return nil, fmt.aprintf("cannot load CLAP module (%v)", err)}
 	inst.clap_module = mod
 	info := &inst.info
@@ -118,13 +119,16 @@ open_native :: proc(
 		}
 	}
 	if info.id == "" {return nil, "unknown plug-in ID"}
-	p, init_err := clap.create(&inst.clap_module, info.id)
+	gui: ^clap.Editor
+	if editor {gui = new(clap.Editor)}
+	p, init_err := clap.create(&inst.clap_module, info.id, editor = gui)
+	if init_err == .Unexpected_Descriptor {return nil, "CLAP factory returned the wrong class"}
 	if init_err != .None {return nil, fmt.aprintf("cannot create CLAP instance (%v)", init_err)}
 	inst.clap_instance = p
 	if state.native {
 		if why := clap.restore_native(p, state.blobs.component); why != "" {return nil, why}
 	}
-	if live {clap.begin_discovery(p)}
+	if live || editor {clap.begin_discovery(p)}
 	info.has_audio_input = p.ports.audio_in_count != 0
 	info.has_note_input = clap.accepts_notes(p)
 	n, count_err := clap.param_count(p)
@@ -160,7 +164,11 @@ open_native :: proc(
 
 close :: proc(inst: ^Instance) {
 	if inst == nil {return}
-	if inst.vst_instance != nil {vst.close(inst.vst_instance)}
+	if inst.vst_instance != nil {
+		vst.detach_editor(inst.vst_instance)
+		vst.close(inst.vst_instance)
+	}
+	if inst.clap_instance != nil {clap.detach_editor(inst.clap_instance)}
 	if inst.clap_instance != nil {_ = clap.teardown(inst.clap_instance)}
 	if inst.clap_module.loaded {_ = clap.close(&inst.clap_module)}
 	inst^ = {}

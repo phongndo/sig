@@ -3,7 +3,9 @@
 package claphost_fixture
 
 import claphost "../../../src/claphost"
-import _ "../../pluginhost"
+import fixture "../../pluginhost"
+import "base:runtime"
+import "core:strings"
 
 @(private = "file")
 Plugin_Kind :: enum {
@@ -16,26 +18,30 @@ Plugin_Kind :: enum {
 
 @(private = "file")
 Fixture_Slot :: struct {
-	in_use:            bool,
-	kind:              Plugin_Kind,
-	midi_only:         bool,
-	initialized:       bool,
-	active:            bool,
-	processing:        bool,
-	offline:           bool,
-	delay:             [1025][2]f32,
-	delay_index:       int,
-	sample_rate:       f64,
-	min_frames:        u32,
-	max_frames:        u32,
-	param_value:       f64,
-	held:              [256]f64,
-	callback_pending:  bool,
-	soft, refuse_save: bool,
-	note_velocity:     f64,
-	main_thread_calls: u32,
-	host:              ^claphost.Host,
-	plugin:            claphost.Plugin,
+	in_use:              bool,
+	kind:                Plugin_Kind,
+	midi_only:           bool,
+	initialized:         bool,
+	active:              bool,
+	processing:          bool,
+	offline:             bool,
+	delay:               [1025][2]f32,
+	delay_index:         int,
+	sample_rate:         f64,
+	min_frames:          u32,
+	max_frames:          u32,
+	param_value:         f64,
+	seed:                f64,
+	pipe:                fixture.Pipe,
+	fd_ready:            bool,
+	window_open, update: bool,
+	held:                [256]f64,
+	callback_pending:    bool,
+	soft, refuse_save:   bool,
+	note_velocity:       f64,
+	main_thread_calls:   u32,
+	host:                ^claphost.Host,
+	plugin:              claphost.Plugin,
 }
 
 @(private = "file")
@@ -43,6 +49,7 @@ MAX_SLOTS :: 16
 
 @(private = "file")
 g_init_count: i32 = 0
+duplicate_class, wrong_class: bool
 
 @(private = "file")
 g_slots: [MAX_SLOTS]Fixture_Slot
@@ -147,6 +154,9 @@ g_note_ports_ext := claphost.Plugin_Note_Ports {
 @(private = "file")
 entry_init :: proc "c" (plugin_path: cstring) -> bool {
 	if plugin_path == nil {return false}
+	context = runtime.default_context()
+	duplicate_class = strings.has_suffix(string(plugin_path), "Ambiguous.clap")
+	wrong_class = strings.has_suffix(string(plugin_path), "Wrong.clap")
 	g_init_count += 1
 	return true
 }
@@ -180,6 +190,7 @@ factory_get_plugin_descriptor :: proc "c" (
 ) -> ^claphost.Plugin_Descriptor {
 	_ = factory
 	if index >= u32(len(g_descriptors)) {return nil}
+	if duplicate_class && index == 2 {return &g_descriptors[1]}
 	return &g_descriptors[index]
 }
 
@@ -232,6 +243,7 @@ factory_create_plugin :: proc "c" (
 	}
 	if slot == nil {return nil}
 
+	if wrong_class {desc_idx = 0}
 	slot^ = Fixture_Slot {
 		in_use = true,
 		kind = kind,
@@ -359,6 +371,9 @@ plugin_get_extension :: proc "c" (plugin: ^claphost.Plugin, id: cstring) -> rawp
 	s := slot_from_plugin(plugin)
 	if s == nil || id == nil {return nil}
 	name := string(id)
+	if name == "clap.gui" && s.param_value != 0.125 {return &fixture_gui}
+	if name == "clap.posix-fd-support" {return &descriptor}
+	if name == "clap.timer-support" {return &window_timer}
 	if s.kind == .Separate_Effect {
 		if name == "clap.render" {return &g_render}
 		if name == "clap.latency" {return &g_latency}
@@ -376,6 +391,11 @@ plugin_on_main_thread :: proc "c" (plugin: ^claphost.Plugin) {
 	s := slot_from_plugin(plugin)
 	if s == nil {return}
 	s.main_thread_calls += 1
+	if s.window_open {
+		s.update = true
+		hp := (^claphost.Host_Params)(s.host.get_extension(s.host, claphost.EXT_PARAMS))
+		hp.request_flush(s.host)
+	}
 	s.callback_pending = false
 	if s.processing {
 		// Presentation refreshes must not stop an active instrument.
@@ -691,6 +711,11 @@ params_flush :: proc "c" (
 	s := slot_from_plugin(plugin)
 	if s == nil || in_events == nil || in_events.size == nil || in_events.get == nil {return}
 	n := in_events.size(in_events)
+	if s.update {
+		s.update = false
+		s.param_value = fixture.window_value(s.seed, s.soft)
+		s.soft = true
+	}
 	for i in u32(0) ..< n {
 		apply_event(s, in_events.get(in_events, i), out_events, true)
 	}
@@ -763,6 +788,7 @@ state_table := claphost.Plugin_State {
 	save = proc "c" (plugin: ^claphost.Plugin, stream: ^claphost.State_Output) -> bool {
 		s := slot_from_plugin(plugin)
 		tag := [4]byte{'C', 'L', 'P', '1'}
+		if s.window_open {fixture.window_save(s.seed)}
 		if s.refuse_save {return false}
 		if s.soft {tag[3] = '2'}
 		level := s.param_value
@@ -786,5 +812,130 @@ state_table := claphost.Plugin_State {
 		s.soft = tag[3] == '2'
 		s.param_value = extra[0]
 		return s.param_value >= 0 && s.param_value <= 2
+	},
+}
+
+// Independent ABI declarations for the synthetic embedded view.
+Fixture_Window :: struct {
+	api:    cstring,
+	handle: rawptr,
+}
+Fixture_Host :: struct {
+	hints:      rawptr,
+	resize:     proc "c" (host: ^claphost.Host, w, h: u32) -> bool,
+	show, hide: rawptr,
+	closed:     proc "c" (host: ^claphost.Host, destroyed: bool),
+}
+Fixture_Timers :: struct {
+	register: proc "c" (host: ^claphost.Host, period: u32, id: ^u32) -> bool,
+	stop:     proc "c" (host: ^claphost.Host, id: u32) -> bool,
+}
+Fixture_Timer :: struct {
+	tick: proc "c" (p: ^claphost.Plugin, id: u32),
+}
+Fixture_GUI :: struct {
+	supports:                            proc "c" (
+		p: ^claphost.Plugin,
+		api: cstring,
+		floating: bool,
+	) -> bool,
+	preferred:                           rawptr,
+	create:                              proc "c" (
+		p: ^claphost.Plugin,
+		api: cstring,
+		floating: bool,
+	) -> bool,
+	destroy:                             proc "c" (p: ^claphost.Plugin),
+	scale:                               rawptr,
+	size:                                proc "c" (p: ^claphost.Plugin, w, h: ^u32) -> bool,
+	can_resize,
+	hints,
+	adjust,
+	set_size: rawptr,
+	parent:                              proc "c" (
+		p: ^claphost.Plugin,
+		window: ^Fixture_Window,
+	) -> bool,
+	transient,
+	title:                    rawptr,
+	show,
+	hide:                          proc "c" (p: ^claphost.Plugin) -> bool,
+}
+
+window_timer := Fixture_Timer {
+	tick = proc "c" (p: ^claphost.Plugin, id: u32) {
+		s := slot_from_plugin(p)
+		timers := (^Fixture_Timers)(s.host.get_extension(s.host, "clap.timer-support"))
+		if s.fd_ready && timers.stop(s.host, id) {s.host.request_callback(s.host)}
+	},
+}
+fixture_gui := Fixture_GUI {
+	supports = proc "c" (p: ^claphost.Plugin, api: cstring, floating: bool) -> bool {
+		name := "cocoa" when ODIN_OS == .Darwin else "win32" when ODIN_OS == .Windows else "x11"
+		return !floating && string(api) == name
+	},
+	create = proc "c" (p: ^claphost.Plugin, api: cstring, floating: bool) -> bool {
+		s := slot_from_plugin(p)
+		s.seed = s.param_value
+		return !s.active && s.initialized && !floating
+	},
+	destroy = proc "c" (p: ^claphost.Plugin) {fixture.window_close(slot_from_plugin(p).seed)},
+	size = proc "c" (p: ^claphost.Plugin, w, h: ^u32) -> bool {
+		w^, h^ = 480, (0 if slot_from_plugin(p).seed == 0.25 else 240)
+		return true
+	},
+	parent = proc "c" (p: ^claphost.Plugin, window: ^Fixture_Window) -> bool {
+		s := slot_from_plugin(p)
+		h := (^Fixture_Host)(s.host.get_extension(s.host, "clap.gui"))
+		return(
+			window != nil &&
+			window.handle != nil &&
+			window.api != nil &&
+			h != nil &&
+			!h.resize(s.host, 0, 400) &&
+			h.resize(s.host, 512, 256) \
+		)
+	},
+	show = proc "c" (p: ^claphost.Plugin) -> bool {
+		s := slot_from_plugin(p)
+		s.window_open = true
+		when ODIN_OS != .Windows {
+			h := (^FD_Host)(s.host.get_extension(s.host, "clap.posix-fd-support"))
+			s.pipe = fixture.open_pipe()
+			fd := s.pipe.fd
+			if h == nil ||
+			   !s.pipe.active ||
+			   !h.register(s.host, fd, 2) ||
+			   h.register(s.host, fd, 1) ||
+			   !h.modify(s.host, fd, 1) {return false}
+		} else {s.fd_ready = true}
+		s.refuse_save = s.seed == 0.375
+		if s.seed == 0.0625 {
+			h := (^Fixture_Host)(s.host.get_extension(s.host, "clap.gui"))
+			h.closed(s.host, true)
+		}
+		timers := (^Fixture_Timers)(s.host.get_extension(s.host, "clap.timer-support"))
+		id: u32
+		return timers != nil && timers.register(s.host, 1, &id)
+	},
+	hide = proc "c" (
+		p: ^claphost.Plugin,
+	) -> bool {slot_from_plugin(p).window_open = false; return true},
+}
+
+FD_Host :: struct {
+	register, modify: proc "c" (host: ^claphost.Host, fd: i32, flags: u32) -> bool,
+	unregister:       proc "c" (host: ^claphost.Host, fd: i32) -> bool,
+}
+FD_Support :: struct {
+	notify: proc "c" (p: ^claphost.Plugin, fd: i32, flags: u32),
+}
+descriptor := FD_Support {
+	notify = proc "c" (p: ^claphost.Plugin, fd: i32, flags: u32) {
+		s := slot_from_plugin(p)
+		h := (^FD_Host)(s.host.get_extension(s.host, "clap.posix-fd-support"))
+		if h.unregister(s.host, fd) &&
+		   flags == 1 &&
+		   fixture.consume_pipe(&s.pipe, fd) {s.fd_ready = true}
 	},
 }

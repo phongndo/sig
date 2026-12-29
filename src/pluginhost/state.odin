@@ -21,6 +21,7 @@ open :: proc(
 	id := "",
 	state_path := "",
 	live := false,
+	editor := false,
 ) -> (
 	^Instance,
 	string,
@@ -34,7 +35,8 @@ open :: proc(
 		if why != "" {return nil, why}
 		class = state.id
 	}
-	inst, err := open_native(format, path, class, &state, live)
+	if live && editor {return nil, "editor cannot share a live instance"}
+	inst, err := open_native(format, path, class, &state, live, editor)
 	if err != "" {return nil, err}
 	if state_path != "" {
 		if why := validate_settings(&inst.info, state.controls);

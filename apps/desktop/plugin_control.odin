@@ -15,6 +15,8 @@ Plugin_Cmd :: enum {
 	Open,
 	Class,
 	LoadState,
+	OpenEditor,
+	UseEdits,
 	SaveState,
 	Param,
 	Slider,
@@ -253,12 +255,17 @@ plugin_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool) {
 	if cmd == .Close {plugin_close(e); return}
 	if b.job != nil {
 		if cmd == .Cancel {sync.atomic_store(&b.job.cancel, true)}
+		if !right && cmd == .UseEdits && b.job.task == .Window && b.window_status == .Editing {
+			sync.atomic_store(&b.job.window_apply, true)
+		}
 		return
 	}
 	if cmd != .Live && !plugin_number_done(b) {return}
 	if right && cmd != .Slider && cmd != .Number && cmd != .Param {return}
 	switch cmd {
-	case .Close, .Cancel:
+	case .Close, .Cancel, .UseEdits:
+	case .OpenEditor:
+		plugin_open_window(e)
 	case .Live:
 		plugin_live_toggle(e)
 	case .Octave:

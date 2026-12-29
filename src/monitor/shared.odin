@@ -1,5 +1,6 @@
 // One private, ephemeral, pointer-free mapping per explicitly armed instrument.
-// The CLI owns the native module. No module calls enter the editor.
+// A dedicated window worker reuses the private transport while inactive.
+// Native modules only load in child processes.
 package monitor
 
 import "core:crypto"
@@ -15,7 +16,7 @@ EVENTS :: 128
 
 // Version + layout size reject a stale CLI from another build.
 @(private)
-SIGNATURE :: u64(0x5349474d_00000002)
+SIGNATURE :: u64(0x5349474d_00000003)
 @(private)
 PREFIX :: "sig-p-"
 
@@ -37,7 +38,18 @@ Phase :: enum u32 {
 	Captured,
 }
 
+// The application must acknowledge a separate window worker before the
+// child initializes video or opens a module. Live streams leave this None.
+Window_Mode :: enum u32 {
+	None,
+	Requested,
+	Attached,
+	Authorized,
+	Shown,
+}
+
 Page :: struct {
+	window:                      Window_Mode,
 	signature:                   u64,
 	size:                        int,
 	lead, tempo_milli:           int,

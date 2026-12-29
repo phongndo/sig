@@ -177,6 +177,17 @@ def state_roundtrip(root, kind, path, info, source):
     assert report["state_kind"] == "native" and report["state_controls"] == 1
     assert report["component_bytes"] == (8 if kind == "vst3" else 12)
     assert report["controller_bytes"] == (4 if kind == "vst3" else 0)
+    if kind == "clap":
+        # Keep malformed modules out of the separate desktop test's catalog.
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, message in [
+                ("Ambiguous", "duplicate CLAP class ID"),
+                ("Wrong", "CLAP factory returned the wrong class"),
+            ]:
+                malformed = Path(tmp).resolve() / f"{name}.clap"
+                (shutil.copytree if path.is_dir() else shutil.copy2)(path, malformed)
+                error = run("clap", "inspect", malformed, "--state", first, code=1)
+                assert error["error"]["message"] == message, error
     before = first.read_bytes()
     assert str(path).encode() not in before
     run(*save, "--state", first, "--output", second, "--set", "10=0.75")
@@ -451,6 +462,18 @@ def desktop(root, clap, vst):
         # The hidden editor test runs outside the installation folder.
         for dll in ("SDL3.dll", "SDL3_ttf.dll"):
             shutil.copy2(sig.parent / dll, root)
+    child = root / f"window-child{exe}"
+    subprocess.run(
+        [
+            "odin",
+            "build",
+            "apps/desktop",
+            "-define:SIG_WINDOW_FIXTURE=true",
+            f"-out:{child}",
+        ],
+        check=True,
+        timeout=120,
+    )
     env = dict(
         os.environ,
         SIG_CLI=str(sig),
@@ -473,6 +496,7 @@ def desktop(root, clap, vst):
             "apps/desktop",
             *flags,
             "-define:SIG_PLUGIN_TEST=true",
+            f"-define:SIG_TEST_WINDOW_CHILD={child}",
             "-define:ODIN_TEST_NAMES=main.plugin_desktop",
             f"-out:{root}/desktop-tests{exe}",
         ],

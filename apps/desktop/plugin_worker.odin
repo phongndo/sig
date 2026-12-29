@@ -6,6 +6,7 @@ package main
 import "../../src/audio"
 import "../../src/files"
 import "../../src/model"
+import m "../../src/monitor"
 import "../../src/plugins"
 import "../../src/pluginstate"
 import "core:encoding/json"
@@ -24,6 +25,7 @@ PLUGIN_STATE_LIMIT :: pluginstate.MAX_STATE_BYTES
 Plugin_Task :: enum {
 	Scan,
 	Inspect,
+	Window,
 	Save,
 	Preview,
 	Add,
@@ -61,6 +63,9 @@ Plugin_Reply :: struct {
 Plugin_Job :: struct {
 	arena:                                vm.Arena,
 	task:                                 Plugin_Task,
+	window_status:                        Window_Status,
+	window_apply:                         bool,
+	window_controls:                      []m.Control,
 	cancel:                               bool,
 	cli, dir, path, format, id, settings: string,
 	root, source_id, filename, output:    string,
@@ -146,14 +151,15 @@ plugin_validate :: proc(job: ^Plugin_Job) -> string {
 	   (job.id != "" && r.id != job.id) {
 		return "Unexpected plug-in identity"
 	}
-	if (job.task == .Save || (job.task == .Inspect && len(job.state) > 0)) &&
+	if (job.task == .Save ||
+		   ((job.task == .Inspect || job.task == .Window) && len(job.state) > 0)) &&
 	   r.state_kind != "native" &&
 	   r.state_kind != "parameters" {return "Unexpected state response"}
 	if job.task == .Save {
 		if r.output != job.output {return "Unexpected state destination"}
 		return ""
 	}
-	if job.task != .Inspect {
+	if job.task != .Inspect && job.task != .Window {
 		if r.output != job.output || r.rendered_frames < 1 {return "Invalid bounce result"}
 		if job.clip != "" &&
 		   (r.clip != job.clip ||
@@ -212,8 +218,8 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 	}
 	response := fmt.aprintf("%s/response.json", dir)
 	args: [dynamic]string
-	command :=
-		"inspect" if job.task == .Inspect else "save-state" if job.task == .Save else "bounce"
+	inspect := job.task == .Inspect || job.task == .Window
+	command := "inspect" if inspect else "save-state" if job.task == .Save else "bounce"
 	append(&args, job.cli, job.format, command, job.path, "--json")
 	if job.id != "" {append(&args, "--plugin-id", job.id)}
 	if job.task == .Inspect && job.state_path != "" {
@@ -222,15 +228,21 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 		if len(data) == 0 {return "Empty plug-in state"}
 		job.state = data
 	}
+	input := ""
 	if len(job.state) > 0 {
-		input := fmt.aprintf("%s/input.sigstate", dir)
+		input = fmt.aprintf("%s/input.sigstate", dir)
 		if why := files.publish(input, job.state); why != "" {return why}
-		append(&args, "--state", input)
 	}
+	if job.task == .Window {
+		if why := plugin_window_run(job, input); why != "" {return why}
+		input = fmt.aprintf("%s/verify.sigstate", dir)
+		if why := files.publish(input, job.state); why != "" {return why}
+	}
+	if input != "" {append(&args, "--state", input)}
 	timeout := 30 * time.Second
 	if job.task == .Save {
 		job.output = fmt.aprintf("%s/output.sigstate", dir)
-	} else if job.task != .Inspect {
+	} else if !inspect {
 		timeout = 120 * time.Second
 		if len(job.score) > 0 {
 			path := fmt.aprintf("%s/score.json", dir)
@@ -247,15 +259,15 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 				audio.MAX_FILE_BYTES,
 			)
 			if why != "" {return why}
-			input := fmt.aprintf("%s/input.wav", dir)
-			if problem := files.publish(input, raw); problem != "" {return problem}
-			append(&args, input)
+			audio_input := fmt.aprintf("%s/input.wav", dir)
+			if problem := files.publish(audio_input, raw); problem != "" {return problem}
+			append(&args, audio_input)
 		} else {
 			append(&args, "--notes", fmt.aprintf("%d:100:0:%d", job.key, job.duration))
 		}
 		job.output = fmt.aprintf("%s/%s", dir, job.filename)
 	}
-	if job.task != .Inspect {
+	if !inspect {
 		append(&args, "--output", job.output)
 		if job.settings != "" {append(&args, "--set", job.settings)}
 	}
@@ -282,7 +294,7 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 	if job.task == .Save {
 		return plugin_publish_state(job, job.output)
 	}
-	if job.task == .Inspect {
+	if inspect {
 		_ = os.remove_all(job.dir)
 		job.dir = ""
 		return ""

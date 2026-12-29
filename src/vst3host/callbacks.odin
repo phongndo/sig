@@ -19,6 +19,7 @@ Host_VTable :: struct {
 Handler :: struct {
 	using obj:     Object,
 	restart_flags: i32,
+	editor:        ^Editor,
 }
 
 Handler_VTable :: struct {
@@ -69,7 +70,7 @@ UNKNOWN :: Unknown_VTable{query, add_ref, release}
 
 @(private)
 host_table := Host_VTable {
-	base = UNKNOWN,
+	base = {loop_query, add_ref, release},
 	name = proc "c" (self: rawptr, name: ^[128]u16) -> i32 {
 		if name == nil {return 1}
 		name^ = {}
@@ -82,17 +83,23 @@ host_table := Host_VTable {
 	},
 }
 
-// No controller UI is open and dynamic reconfiguration is unsupported.
+// Gesture callbacks are available only in the dedicated editor worker.
 @(private)
 handler_table := Handler_VTable {
 	base = UNKNOWN,
-	begin = proc "c" (self: rawptr, id: u32) -> i32 {return NOT_IMPLEMENTED},
-	perform = proc "c" (self: rawptr, id: u32, value: f64) -> i32 {return NOT_IMPLEMENTED},
-	end = proc "c" (self: rawptr, id: u32) -> i32 {return NOT_IMPLEMENTED},
+	begin = gesture,
+	perform = perform_edit,
+	end = gesture,
 	restart = proc "c" (self: rawptr, flags: i32) -> i32 {
 		// A changed bus layout, parameter definition or component requires
 		// a fresh instance. Never reconfigure inside a plug-in callback.
 		intrinsics.atomic_or(&(^Handler)(self).restart_flags, flags)
+		if editor := (^Handler)(self).editor; editor != nil {
+			// kParamValuesChanged refreshes all values. Clear pre-preset
+			// gestures here so edits later in this same event still win.
+			if flags & (1 << 2) != 0 {editor.count = 0}
+			if flags & ~i32((1 << 2) | (1 << 3)) == 0 {return 0}
+		}
 		return NOT_IMPLEMENTED
 	},
 }

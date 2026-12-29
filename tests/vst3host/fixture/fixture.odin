@@ -1,9 +1,9 @@
 // Native test module. No external SDK or user-installed plug-ins required.
 // The gain class uses a separate controller, the instrument a shared one.
-package main
+package vst3host_fixture
 
 import v "../../../src/vst3host"
-import _ "../../pluginhost"
+import fixture "../../pluginhost"
 
 gain_id := v.uid(0xBA430101, 0x74724D0E, 0xA6ED3271, 0x9D412F71)
 tone_id := v.uid(0xBA430102, 0x74724D0E, 0xA6ED3271, 0x9D412F71)
@@ -21,6 +21,9 @@ rate: f64
 frame: i64
 restore_stage: int
 controller_synced: bool
+handler: rawptr
+seed: f64
+view_open: bool
 factory := v.Factory{&factory_table}
 component := v.Component{&component_table}
 controller := v.Controller{&controller_table}
@@ -52,6 +55,10 @@ GetPluginFactory :: proc "c" () -> ^v.Factory {
 query :: proc "c" (self: rawptr, iid: ^v.UID, out: ^rawptr) -> i32 {
 	out^ = nil
 	if iid^ == v.IID_UNKNOWN {out^ = self; return 0}
+	if self == &view && iid^ == v.uid(0x65ED9690, 0x8AC44525, 0x8AADEF7A, 0x72EA703F) {
+		out^ = &scale_object
+		return 0
+	}
 	if self == &component {
 		if iid^ == v.IID_PROCESSOR {out^ = &processor; return 0}
 		if tone && iid^ == v.IID_CONTROLLER {out^ = &controller; return 0}
@@ -125,6 +132,7 @@ initialize :: proc "c" (self, host: rawptr) -> i32 {
 		frame = 0
 		restore_stage = 0
 		controller_synced = tone
+		seed = f64(gain)
 	} else {
 		if !initialized || tone || editing {return 1}
 		editing = true
@@ -202,12 +210,13 @@ controller_table := v.Controller_VTable {
 	},
 	// The processor must receive the queue. Setting the controller alone
 	// deliberately does not affect sound.
-	set = proc "c" (
-		self: ^v.Controller,
-		id: u32,
-		value: f64,
-	) -> i32 {return 0 if id == param_id() else 1},
-	set_handler = proc "c" (self: ^v.Controller, handler: rawptr) -> i32 {return 0},
+	set = proc "c" (self: ^v.Controller, id: u32, value: f64) -> i32 {
+		if id != param_id() {return 1}
+		seed = value
+		return 0
+	},
+	set_handler = proc "c" (self: ^v.Controller, h: rawptr) -> i32 {handler = h; return 0},
+	create_view = rawptr(create_view),
 }
 
 processor_table := v.Processor_VTable {
@@ -360,6 +369,10 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 // Verify IBStream at the ABI boundary including reference counting,
 // random-access writes and a separate, rewound stream for the controller.
 save_component :: proc "c" (self: ^v.Component, stream: ^v.Stream) -> i32 {
+	if view_open {
+		if run_loop != nil && (!fd_done || !timer_done) {return 1}
+		fixture.window_save(seed)
+	}
 	if !initialized || active || processing || refuse_save {return 1}
 	table := (^v.Stream_VTable)(stream.table)
 	out: rawptr

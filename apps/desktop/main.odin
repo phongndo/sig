@@ -428,6 +428,7 @@ default_project :: proc(home: string) -> string {
 main :: proc() {
 	usage :: "Usage   sig-editor [PROJECT.sigproj [--config FILE.lua] [--snapshot FILE.png [steps|roll|compose|mixer|loudness [CLIP_ID [TICK [SWAP_SAMPLE_ID]]]]]]\n        sig-editor PROJECT.sigproj --probe 64|128|256"
 	args := os.args
+	if len(args) > 1 && args[1] == "--plugin-window" {os.exit(plugin_window_child(args[2:]))}
 	preview := ""
 	if len(args) >= 4 && args[len(args) - 2] == "--config" {
 		preview = args[len(args) - 1]

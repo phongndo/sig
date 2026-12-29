@@ -402,7 +402,7 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		for name, i in ([4]string{"Sample", "Note", "Lane", "Pattern"}) {
 			mode := Plugin_Input(i)
 			if mode == .Sample && !b.page.reply.has_audio_input {continue}
-			rect := Box{xx, y + 7, 87, 28}
+			rect := Box{xx, y + 7, 79, 28}
 			allowed := plugin_input_available(b, mode)
 			hot := allowed && over(c, rect)
 			selected := mode == b.input
@@ -436,6 +436,12 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 			.Caption,
 		)
 	}
+	if ready &&
+	   !live.active &&
+	   b.job == nil &&
+	   action_button(c, {x + 688, y + 7, 126, 28}, .Expand, "Open editor") {
+		a^ = plugin_action(.OpenEditor)
+	}
 	plugin_list_draw(c, b, a, panel)
 	if ready {
 		plugin_param_draw(c, b, a, panel, live.active)
@@ -448,12 +454,30 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		if b.job.task == .Scan {msg = "Finding plug-ins…"}
 		if b.job.task == .Inspect {msg = "Opening plug-in…"}
 		if b.job.task == .Save {msg = "Saving state…"}
+		cancel := "Cancel"
+		if b.job.task == .Window {
+			fill(c, {x + 1, y + 483, 858, 62}, c.theme.strip)
+			switch b.window_status {
+			case .Opening:
+				msg = "Opening plug-in editor…"
+			case .Saving:
+				msg = "Capturing editor changes…"
+			case .Restoring:
+				msg = "Checking edited sound…"
+			case .Editing:
+				msg = "Edit in the plug-in window  ·  Closing it discards changes"
+				cancel = "Discard"
+				if action_button(c, {x + 589, y + 499, 133, 32}, .Check, "Use edits", true) {
+					a^ = plugin_action(.UseEdits)
+				}
+			}
+		}
 		label(c, {x + 17, y + 496, 548, 36}, msg, c.theme.fg, .Bold)
 		if action_button(
 			c,
 			{x + 730, y + 499, 112, 32},
 			.Stop,
-			"Cancel",
+			cancel,
 		) {a^ = plugin_action(.Cancel)}
 	} else if ready && b.page.reply.has_note_input {
 		plugin_live_draw(c, e, a, panel, live)

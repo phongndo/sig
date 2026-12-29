@@ -5,6 +5,7 @@ package main
 import "../../src/api"
 import lib "../../src/library"
 import "../../src/model"
+import m "../../src/monitor"
 import "../../src/plugins"
 import "core:fmt"
 import "core:math"
@@ -34,6 +35,7 @@ Plugin_Input :: enum {
 }
 
 Plugin_Browser :: struct {
+	window_status:              Window_Status,
 	active, dragging, controls: bool,
 	dialog:                     Dialog_Kind,
 	choosing:                   bool,
@@ -250,6 +252,7 @@ plugin_configure :: proc(b: ^Plugin_Browser, task: Plugin_Task) -> ^Plugin_Job {
 	job.id = strings.clone(r.id, alloc)
 	job.state = b.page.state
 	settings := strings.builder_make(alloc)
+	if task == .Window {job.window_controls = make([]m.Control, m.MAX_PARAMS, alloc)}
 	count := 0
 	for p, i in r.parameters {
 		if !p.writable || b.values[i] == p.value {continue}
@@ -258,10 +261,16 @@ plugin_configure :: proc(b: ^Plugin_Browser, task: Plugin_Task) -> ^Plugin_Job {
 			plugin_release(job)
 			return nil
 		}
+		if task == .Window {
+			job.window_controls[count] = {p.id, b.values[i]}
+			count += 1
+			continue
+		}
 		if count != 0 {strings.write_byte(&settings, ',')}
 		strings.write_string(&settings, fmt.tprintf("%d=%.17g", p.id, b.values[i]))
 		count += 1
 	}
+	if task == .Window {job.window_controls = job.window_controls[:count]}
 	job.settings = strings.to_string(settings)
 	return job
 }
@@ -432,13 +441,24 @@ plugin_commit :: proc(e: ^Editor, job: ^Plugin_Job) -> bool {
 
 plugin_poll :: proc(e: ^Editor) -> bool {
 	b := &e.plugin
-	if b.worker == nil || !thread.is_done(b.worker) {return false}
+	if b.worker == nil {return false}
+	if !thread.is_done(b.worker) {
+		if b.job.task == .Window {
+			next := sync.atomic_load(&b.job.window_status)
+			if next != b.window_status {b.window_status = next; return true}
+		}
+		return false
+	}
 	thread.join(b.worker)
 	thread.destroy(b.worker)
 	job := b.job
 	b.job, b.worker = nil, nil
 	if job.err != "" || (sync.atomic_load(&job.cancel) && job.task != .Save) {
-		if !sync.atomic_load(&job.cancel) {notice(&b.status, job.err, true)}
+		if !sync.atomic_load(
+			&job.cancel,
+		) {notice(&b.status, job.err, true)} else if job.task == .Window {
+			notice(&b.status, "Editor closed · Previous sound kept")
+		}
 		plugin_release(job)
 		return true
 	}
@@ -454,7 +474,14 @@ plugin_poll :: proc(e: ^Editor) -> bool {
 			matches = make([]int, len(job.catalog.items), vm.arena_allocator(&job.arena)),
 		}
 		plugin_filter(b, false)
-	case .Inspect:
+	case .Inspect, .Window:
+		if job.task == .Window {
+			job.state_path = "Edited sound · unsaved"
+			notice(
+				&b.status,
+				"Edited sound ready · Save state to keep it" if job.reply.state_kind == "native" else "Writable parameters only · Save state to keep them",
+			)
+		}
 		plugin_unstage(b)
 		plugin_release(b.page)
 		b.page = job

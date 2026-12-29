@@ -150,6 +150,7 @@ plugin_desktop :: proc(t: ^testing.T) {
 		testing.expect_value(t, b.values[0], b.page.reply.parameters[0].default_value)
 		plugin_set(b, 0, 0.5)
 		if !plugin_test_state(t, &e, &c, dir, format) {return}
+		if !plugin_test_window(t, &e, &c, dir, format) {return}
 		if path := os.get_env("SIG_PLUGIN_SNAPSHOT", context.temp_allocator);
 		   path != "" && format == "vst3" {
 			draw(&c, &e)
@@ -442,6 +443,7 @@ plugin_test_live :: proc(t: ^testing.T, e: ^Editor, c: ^Canvas, dir, format: str
 	plugin_text(e, "el")
 	if !testing.expect(t, !monitor_view(e).active && rename_text(&b.params.query) == "level") ||
 	   !plugin_wait(t, e) {return false}
+	if !plugin_window_live(t, e, c, level) {return false}
 	return plugin_test_live_recall(t, e, dir, format, level)
 }
 

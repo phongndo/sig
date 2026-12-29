@@ -1,7 +1,8 @@
-// Minimal, model-free headless CLAP 1.2 host.
+// Model-free CLAP 1.2 host. GUI callbacks require an explicit editor instance.
 // Explicit file or macOS bundle loading only; never scans directories or loads unknown user plugins.
 package claphost
 
+import "../pluginhost/eventloop"
 import "../pluginhost/module"
 import "base:intrinsics"
 import "core:math"
@@ -30,6 +31,8 @@ Error :: enum {
 	Entry_Init_Failed,
 	Missing_Factory,
 	Invalid_Descriptor,
+	Duplicate_Descriptor,
+	Unexpected_Descriptor,
 	Plugin_Not_Found,
 	Create_Failed,
 	Invalid_Plugin_Table,
@@ -189,6 +192,7 @@ Event_List_State :: struct {
 }
 
 Instance :: struct {
+	editor:            ^Editor,
 	mod:               ^Module,
 	allocator:         mem.Allocator,
 	clap_host:         Host,
@@ -285,6 +289,11 @@ open :: proc(path: string, allocator := context.allocator) -> (mod: Module, err:
 		}
 		descs[i] = d
 		filled += 1
+		// A .sigstate identifies exactly one class. Reject an ambiguous
+		// factory before creating any instance, including the default.
+		for earlier in descs[:i] {
+			if earlier.id == d.id {return {}, .Duplicate_Descriptor}
+		}
 	}
 
 	mod = Module {
@@ -333,6 +342,7 @@ create :: proc(
 	plugin_id: string,
 	host_info: Host_Info = DEFAULT_HOST_INFO,
 	allocator := context.allocator,
+	editor: ^Editor = nil,
 ) -> (
 	^Instance,
 	Error,
@@ -362,6 +372,7 @@ create :: proc(
 
 	inst := new(Instance, allocator)
 	if inst == nil {return nil, .Create_Failed}
+	inst.editor = editor
 	ok_return := false
 	defer if !ok_return {
 		free_instance_host_strings(inst)
@@ -401,6 +412,11 @@ create :: proc(
 		return nil, .Invalid_Plugin_Table
 	}
 
+	returned_id, valid_id := bounded_cstr(plugin.desc.id, true)
+	if !valid_id || returned_id != plugin_id {
+		plugin.destroy(plugin)
+		return nil, .Unexpected_Descriptor
+	}
 	if !plugin.init(plugin) {
 		// Per CLAP plugin.h: if init() returns false, host must destroy the instance.
 		plugin.destroy(plugin)
@@ -863,6 +879,13 @@ host_note_ports_ext := Host_Note_Ports {
 host_get_extension :: proc "c" (host: ^Host, extension_id: cstring) -> rawptr {
 	if host == nil || extension_id == nil {return nil}
 	id := string(extension_id)
+	if host.host_data != nil && editor_of(host) != nil {
+		if id == "clap.gui" {return &gui_host}
+		when eventloop.SUPPORTED {
+			if id == "clap.posix-fd-support" {return &fd_host}
+		}
+		if id == "clap.timer-support" {return &timer_host}
+	}
 	if id == EXT_PARAMS {return &host_params_ext}
 	if id == EXT_AUDIO_PORTS {return &host_audio_ports_ext}
 	if id == EXT_NOTE_PORTS {return &host_note_ports_ext}

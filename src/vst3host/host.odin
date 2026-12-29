@@ -35,7 +35,7 @@ Instance :: struct {
 	controller:                                                       ^Controller,
 	component_link, controller_link:                                  ^Connection,
 	linked_component, linked_controller:                              bool,
-	host:                                                             Object,
+	host:                                                             Loop_Owner,
 	handler:                                                          Handler,
 	mode:                                                             i32,
 	queue_storage:                                                    []Queue,
@@ -165,6 +165,7 @@ open :: proc(
 	id := "",
 	state: ^Native_State = nil,
 	live := false,
+	editor := false,
 ) -> (
 	^Instance,
 	string,
@@ -175,7 +176,8 @@ open :: proc(
 	lib, err := module.open(path, ".vst3")
 	if err != .None {return nil, "cannot load VST3 module"}
 	inst.lib = lib
-	inst.host = {&host_table, IID_HOST, 1}
+	inst.host.obj = {&host_table, IID_HOST, 1}
+	if editor {start_loop(&inst.host)}
 	inst.handler.obj = {&handler_table, IID_HANDLER, 1}
 	get := (proc "c" () -> ^Factory)(module.symbol(&inst.lib, "GetPluginFactory"))
 	if get == nil || !enter(inst) {return nil, "missing or failed VST3 entry point"}
@@ -359,6 +361,7 @@ close :: proc(inst: ^Instance) {
 	if inst.linked_component {_ = a.v.disconnect(a, b)}
 	release_interface(b)
 	release_interface(a)
+	close_loop(inst.host.loop)
 	if inst.handler_installed {_ = t.v.set_handler(t, nil)}
 	if inst.controller_initialized {_ = t.v.terminate(t)}
 	release_interface(t)

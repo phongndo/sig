@@ -9,6 +9,7 @@ permissions. Browsing, filtering, highlighting a file and opening a project
 never start that code. Opening a class, loading state, previewing, rendering
 and saving with monitoring off each start a fresh instance in the CLI
 process. **Play live** keeps one separate instance running until disarmed.
+**Open editor** starts a dedicated window process only when you click it.
 A separate process can contain a crash
 but gives the plug-in no security restrictions. The local CLI can hang or
 crash if a plug-in misbehaves. These commands are unavailable through MCP.
@@ -28,6 +29,28 @@ crash if a plug-in misbehaves. These commands are unavailable through MCP.
    Preview requires an output device. **Add sample** renders again and
    imports the result as a separate, selected sound. Undo removes it from
    the project. The original media, patterns and clips stay unchanged.
+
+### Use the plug-in’s own window
+
+1. Inspect the trusted class with **Open plug-in**. Stop live playback of
+   the instrument if needed. Load a trusted Sig state or adjust controls first.
+2. Click **Open editor** beside the close button. Sig opens a separate
+   window with the plug-in’s own interface. Edit the sound there. The
+   instrument stays silent while you edit.
+3. Return to Sig **with the window still open** and click **Use edits**.
+   Sig captures the state, closes the worker and checks that the same
+   class can restore the result in a fresh instance. Preview the sound,
+   play live or render it. **Save state** writes it to a new `.sigstate`
+   file. Switching classes or closing Plug-ins discards unsaved changes.
+
+Closing the plug-in window, choosing **Discard** or pressing Esc in Sig
+keeps the previous sound. A failed capture, timeout or worker crash also
+leaves your existing controls intact. A responsive editor can stay open
+as long as needed. Sig stops a worker that stalls for 30 seconds.
+
+Some plug-ins expose no compatible editor. You can still use the published
+parameters. Without native state support, only writable parameters survive.
+Keep the original plug-in and any private samples or libraries it requires.
 
 ### Play an instrument live
 
@@ -306,9 +329,25 @@ has changed, export a fresh score before trying again.
 - The native hosts process offline in blocks of up to 1,024 frames with
   planar float32 stereo. A fresh instance starts from the plug-in's initial
   state unless you explicitly restore a Sig snapshot. Sig sends control
-  values before processing or at sample zero. Native editor windows,
-  third-party preset files, parameter automation, live inserts and sidechain
-  routing are unsupported.
+  values before processing or at sample zero. Third-party preset file
+  import, plug-in parameter automation, live inserts and sidechain routing
+  are unsupported.
+- **Open editor** uses the [SDL native window properties](https://wiki.libsdl.org/SDL3/SDL_GetWindowProperties)
+  for a macOS NSView, Windows HWND or X11 parent on Linux. Linux needs
+  X11 or XWayland. Floating-only and native Wayland views are unsupported.
+  The plug-in controls the size, up to 8,192 units per dimension. The
+  worker runs an inactive instance and never processes a block. Plug-ins
+  that need active audio to update their window may behave differently.
+- The worker implements embedded [CLAP GUI](https://github.com/free-audio/clap/blob/main/include/clap/ext/gui.h)
+  and [parameter flush](https://github.com/free-audio/clap/blob/main/include/clap/ext/params.h),
+  plus VST3 [IPlugView and IPlugFrame](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/master/gui/iplugview.h),
+  [display scaling](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/master/gui/iplugviewcontentscalesupport.h)
+  and [controller gestures](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/master/vst/ivsteditcontroller.h).
+  Explicit overrides and changed parameters share the 512-control limit.
+  A structural restart, ambiguous CLAP ID or mismatched class aborts the
+  operation. The window loop supports up to 64 [CLAP timers](https://github.com/free-audio/clap/blob/main/include/clap/ext/timer-support.h)
+  and on Linux up to 64 [CLAP file descriptors](https://github.com/free-audio/clap/blob/main/include/clap/ext/posix-fd-support.h)
+  or VST3 IRunLoop handlers and 64 timers. See [interface licenses](../THIRD_PARTY.md).
 - CLAP uses one stereo output and zero or one stereo input. Sig prefers
   native CLAP notes on the first note input and falls back to MIDI 1.0
   note-on and note-off messages when supported. VST3 uses the first stereo
@@ -335,6 +374,11 @@ has changed, export a fresh score before trying again.
   stale edits, portable reload and undo. The clip test checks every sample
   against the expected note gates at 106 BPM and 32 kHz.
   The desktop test passes selected paths directly to the dialog handler.
+  Its isolated editor fixtures use dummy video and, on macOS, a detached
+  NSView. They exercise resize, timers, local pipe callbacks, discard,
+  native save failure, timeout, teardown failure, repeat editing and
+  handoff to the live worker. They do not verify visible window behavior,
+  plug-in drawing or compatibility with installed third-party editors.
   `odin test tests/vst3host` checks layout, class ID byte order and stream bounds.
 - A separate local C++ probe used Steinberg's
   [3.8.1 interfaces at 4f547e8](https://github.com/steinbergmedia/vst3_pluginterfaces/tree/4f547e8e102b47de4a8b8aaf343c73b700786372).

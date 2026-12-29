@@ -263,10 +263,9 @@ and its matching level. After a full window of digital silence the
 callback skips further copies until sound resumes. Use offline analysis
 for signal measurements.
 
-- The UI builds immutable plans in ten arena slots. Live instrument setup
+- The UI builds immutable plans in twelve arena slots. Live instrument setup
   and recording placement may each borrow a base and a destination.
-  A sequentially
-  consistent atomic exchange publishes one pending pointer. Superseding
+  A sequentially consistent atomic exchange publishes one pending pointer. Superseding
   an unconsumed plan retires it on the producer. Every commit persists.
 - When presenting a plan, the UI copies stereo peaks into a cache shared
   by linked clips. The finest level stores a minimum and maximum per
@@ -284,6 +283,13 @@ for signal measurements.
   tempo and blends the previous signal over at most 128 frames. The loop
   boundary cuts tails. A separate four-slot mailbox handles sample preview.
   Retrigger replaces the previous preview.
+- Above 264 frames of lookahead at 48 kHz, a worker prepares mixer history
+  before playback starts, seeks or changes plan or loop. The callback
+  retains the latest publication and grants the worker one separate
+  snapshot borrow. It keeps the old graph running or stays paused until
+  the matching cursor is ready. Only the callback consumes live input.
+  [Mixer measurements](audio-effects.md#desktop-handoff) cover both
+  callback time and the delay before the requested sound is available.
 - Old and new plans can overlap during a fade and a third may be pending.
   The UI pins the original and a variant for instant A/B switching, leaving
   at least one slot free. Each pending or active reference holds one atomic

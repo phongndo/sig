@@ -125,6 +125,7 @@ present :: proc(e: ^Editor, slot: ^Snapshot, force: bool) {
 
 close_editor :: proc(e: ^Editor) {
 	// Must follow device_uninit, which joins the consumer.
+	stop_primer(&e.rt)
 	record_close(e)
 	capture_picker_close(&e.settings.capture)
 	starter_close(e)

@@ -72,8 +72,10 @@ For embedded use, provide an arena via `context.allocator`. Keep all input
 strings and snapshot storage alive as long as a session references them.
 Build a plan in a separate arena and keep it through the last reader's
 final block. The CLI exits after one request. MCP resets request memory
-each frame. The editor uses ten slots. It retains the saved mix and an
-audition through a crossfade. The instrument monitor and take placement
+each frame. The editor uses twelve slots. It retains the saved mix and an
+audition through a crossfade. Two reservations let a pending publication
+and a [mixer preparation worker](audio-effects.md#parallel-path-compensation)
+hold older plans until both readers retire. The instrument monitor and take placement
 workers can each pin an input and a result until joined. Proposals pass
 through the same session validator as persistent commits.
 

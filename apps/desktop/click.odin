@@ -14,6 +14,7 @@ Click_View :: struct {
 }
 
 Click :: struct {
+	count:                 Count_In,
 	// UI publishes one gain + level word and one take anchor. Zeroed
 	// playback starts silent. No table or plan is shared across threads.
 	settings, anchor:      u64,
@@ -125,6 +126,12 @@ click_span :: proc "contextless" (
 	}
 }
 
+@(private)
+click_anchor_grid :: proc "contextless" (anchor: u64) -> (beat, bar: int) {
+	meter := model.Meter{int((anchor >> 49) & 15) + 1, 2 << ((anchor >> 53) & 3)}
+	return model.beat_ticks(meter), model.bar_ticks(meter)
+}
+
 // Match the audible cursor, after latency compensation and crossfade.
 // The output-only pulse never enters an insert, bounce or capture buffer.
 @(private)
@@ -138,6 +145,10 @@ mix_click :: proc "contextless" (
 	anchor := sync.atomic_load(&c.anchor)
 	tempo := int((anchor >> 30) & 0x7ffff)
 	recording := tempo != 0
+	if recording {
+		phase := sync.atomic_load(&c.count.state).phase
+		if phase != .Off && phase != .Started {return false}
+	}
 	if plan == nil && !recording {return false}
 	gain := transmute(f32)u32(sync.atomic_load(&c.settings))
 	if gain == 0 && !recording {return false}
@@ -149,8 +160,7 @@ mix_click :: proc "contextless" (
 	} else if anchor != c.seen {
 		c.frame = model.frame(int(anchor & 0x3fffffff), tempo, RATE)
 		c.tempo, c.rate = tempo, RATE
-		meter := model.Meter{int((anchor >> 49) & 15) + 1, 2 << ((anchor >> 53) & 3)}
-		c.beat_ticks, c.bar_ticks = model.beat_ticks(meter), model.bar_ticks(meter)
+		c.beat_ticks, c.bar_ticks = click_anchor_grid(anchor)
 	}
 	c.seen = anchor
 	if window.end > window.start {

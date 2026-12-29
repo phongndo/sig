@@ -41,7 +41,7 @@ Editor :: struct {
 	inode:                                       u128,
 	// Two additional reservations cover the punch-in source and placement
 	// worker while a live instrument retires and playback crossfades.
-	slots:                                       [10]Snapshot,
+	slots:                                       [12]Snapshot,
 	swap:                                        Compare,
 	sound_rows:                                  int,
 	current:                                     ^Snapshot,

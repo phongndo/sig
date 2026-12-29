@@ -49,7 +49,7 @@ probe_audio :: proc "c" (device: ^ma.device, output, input: rawptr, frames: u32)
 	p := (^Probe)(device.pUserData)
 	for &sample in ([^][2]f32)(output)[:frames] {sample = {}}
 	for at := 0; at < int(frames); at += len(p.scratch) {
-		process(p.rt, p.scratch[:min(len(p.scratch), int(frames) - at)])
+		device_output(p.rt, p.scratch[:min(len(p.scratch), int(frames) - at)])
 	}
 	p.total += 1
 	if p.count < len(p.times) {
@@ -177,11 +177,9 @@ probe :: proc(root: string, period: int) -> int {
 	p := new(Probe)
 	defer free(p)
 	p.rt = &e.rt
-	cfg := ma.device_config_init(.playback)
-	cfg.playback.format = .f32
-	cfg.playback.channels = 2
-	cfg.sampleRate = RATE
-	cfg.periodSizeInFrames = u32(period)
+	if !start_primer(&e.rt) {fmt.eprintln("Could not start the playback worker"); return 1}
+	defer stop_primer(&e.rt)
+	cfg := output_config(period)
 	cfg.dataCallback = probe_audio
 	cfg.pUserData = p
 	device: ma.device

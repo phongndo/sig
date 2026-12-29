@@ -235,12 +235,64 @@ and 256 frames, every measured block fit. At 192 kHz every first block
 and seek exceeded its budget. Steady playback fit in all four cases.
 
 These are DSP timings without crossfades, device scheduling or UI work.
-For this extreme chain at 48 kHz, allow a larger device period or shorten
-the serial lookahead. No physical device was used.
+They measure the synchronous renderer. No physical device was used.
 
 ```sh
 mkdir -p build
 odin test tests/audio -o:speed -vet -out:build/compensation-tests \
   -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=audio_tests.parallel_maximum \
+  -define:SIG_COMPENSATION_BENCH=true
+```
+
+### Desktop handoff
+
+The 48 kHz editor processes up to 264 frames of lookahead directly.
+That covers a single 5 ms true-peak limiter. Longer paths use one
+worker and two cursor arenas, each capped at 24 MiB and allocated on
+demand. The stress cursor used 4,938,536 bytes per arena. With 14
+serial limiters and two full 10-second stereo convolvers it used
+20,602,056 bytes. The worker shares the immutable plan and its decoded
+audio. It sleeps while paused outside count-in, and for shorter paths.
+
+The worker seeks, primes the song and returns the cursor together with
+the live mixer ramp. It consumes no instrument input. Playback starts
+or seeks on the first matching block. During playback an edit targets
+a sample boundary at least 512 frames ahead. The callback can split the
+block there, mapping the old position through loop wraps and tempo
+changes. A late result leaves the previous graph playing. The replacement
+gets a longer lead, up to 250 ms for normal device periods. Changes to
+the plan, transport, loop or preview balance invalidate stale results.
+Count-in requires a prepared cursor by the downbeat. A missed downbeat
+cancels the take.
+
+The following test calls the editor's device output function with
+spectrum capture enabled. It uses the same synthetic 128-row graph and
+toolchain as the DSP test above. It times 128 starts, 128 seeks with
+crossfades and 1,000 continuous blocks per size. A separate synchronous
+run measures the same seeks without the worker. Values are median / p99
+in microseconds.
+
+| Frames | Synchronous seek | First playback | Seek crossfade | Continuous |
+| --- | ---: | ---: | ---: | ---: |
+| 64 | 1,379 / 1,501 | 43 / 60 | 94 / 119 | 44 / 49 |
+| 256 | 1,557 / 1,664 | 168 / 212 | 245 / 309 | 172 / 191 |
+
+At 64 frames, 125 of 128 synchronous seeks exceeded the 1,333 µs budget.
+The one-limiter control peaked at 79 µs. All worker-assisted blocks fit
+at both sizes, including those rendered while a seek was pending. The
+maximum measured callback times were 125 µs and 309 µs respectively.
+
+The test sleeps for the remainder of each period while awaiting the
+worker. The time from request through completion of the first block
+containing the requested impulse includes these sleeps and scheduling
+jitter. At 64 frames the median / p99 was 3.05 / 3.40 ms for starts
+and 3.09 / 3.43 ms for seeks. At 256 frames the figures were 6.83 /
+6.88 ms and 6.82 / 6.91 ms. This does not measure device or acoustic
+latency. No physical output or recording device is opened.
+
+```sh
+mkdir -p build
+odin test apps/desktop -o:speed -vet -out:build/primer-tests \
+  -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.primed_benchmark \
   -define:SIG_COMPENSATION_BENCH=true
 ```

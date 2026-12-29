@@ -155,7 +155,7 @@ output_notice :: proc "c" (event: ^ma.device_notification) {
 @(private)
 output_data :: proc "c" (device: ^ma.device, output, input: rawptr, frames: u32) {
 	stream := (^Output_Stream)(device.pUserData)
-	process(stream.rt, ([^][2]f32)(output)[:frames])
+	device_output(stream.rt, ([^][2]f32)(output)[:frames])
 }
 
 @(private)
@@ -182,9 +182,15 @@ output_start :: proc(e: ^Editor, index, frames: int) -> ma.result {
 		current.size += 1
 	}
 	midi_before_output_start(e)
+	if !start_primer(&e.rt) {
+		ma.device_uninit(dev)
+		free(stream)
+		return .OUT_OF_MEMORY
+	}
 	result = ma.device_start(dev)
 	if result != .SUCCESS {
 		ma.device_uninit(dev)
+		stop_primer(&e.rt)
 		free(stream)
 		return result
 	}
@@ -203,6 +209,7 @@ output_stop :: proc(e: ^Editor) {
 	d := &e.outputs
 	if d.stream != nil {
 		ma.device_uninit(&d.stream.device)
+		stop_primer(&e.rt)
 		free(d.stream)
 		d.stream = nil
 	}
@@ -300,6 +307,10 @@ output_switch :: proc(
 audio_poll :: proc(e: ^Editor) -> bool {
 	d := &e.outputs
 	if d.stream == nil {return false}
+	if p := e.rt.primer; p != nil && sync.atomic_exchange(&p.failed, false) {
+		notice(e, "Playback paused · could not prepare mixer history", true)
+		return true
+	}
 	if sync.atomic_load(&d.stream.stopped) {
 		output_lost(e)
 		return true

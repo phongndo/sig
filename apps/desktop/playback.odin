@@ -19,19 +19,12 @@ FADE :: 128
 //   bit 61      : HAS_SEEK  (1 = pending seek target in FRAME)
 //   bits 45..60 : EPOCH     (16-bit monotonic producer counter; prevents EOF ABA)
 //   bits 0..44  : FRAME     (45-bit clamped seek target, >23 years at 48 kHz)
-@(private = "file")
 CTRL_PLAY :: u64(1) << 63
-@(private = "file")
 CTRL_KEEP_POS :: u64(1) << 62
-@(private = "file")
 CTRL_HAS_SEEK :: u64(1) << 61
-@(private = "file")
 CTRL_EPOCH_SHIFT :: u64(45)
-@(private = "file")
 CTRL_EPOCH_MASK :: u64(0xFFFF) << CTRL_EPOCH_SHIFT
-@(private = "file")
 CTRL_FRAME_MASK :: (u64(1) << CTRL_EPOCH_SHIFT) - 1
-@(private = "file")
 CTRL_MAX_FRAME :: int(CTRL_FRAME_MASK)
 
 // Workers can borrow a pair of slots for background compilation. Publication and active playback
@@ -70,6 +63,7 @@ Preview :: struct {
 }
 
 Playback :: struct {
+	primer:                                            ^Primer,
 	click:                                             Click,
 	monitor:                                           bridge.Port,
 	controller:                                        ^audio.Controller,
@@ -99,6 +93,7 @@ Playback :: struct {
 	cursor:                                            audio.Cursor,
 	window:                                            audio.Region,
 	playing:                                           bool,
+	single:                                            bool,
 	preview_active:                                    ^Preview,
 	preview_cursor:                                    audio.Cursor,
 	preview_playing:                                   bool,
@@ -108,6 +103,8 @@ Playback :: struct {
 // One more can be pending. The editor can also retain A and B independently
 // for instant switching. The instrument supervisor may reserve a source
 // and a destination while compiling or retiring an armed plan.
+// Recording can retain another pair. Priming may hold one queued
+// publication and another snapshot for work in flight.
 vacant :: proc(
 	slots: ^[$N]Snapshot,
 	keep_a: ^Snapshot = nil,
@@ -132,6 +129,7 @@ publish :: proc(rt: ^Playback, slot: ^Snapshot) {
 		// We won the exchange. The consumer never saw this snapshot.
 		sync.atomic_sub(&stale.borrows, 1)
 	}
+	primer_enable(rt, slot)
 }
 
 @(private = "file")
@@ -189,7 +187,10 @@ transport_play :: proc(rt: ^Playback) {
 	for {
 		old := sync.atomic_load(&rt.control)
 		next := ctrl_bump_epoch((old & ~CTRL_KEEP_POS) | CTRL_PLAY)
-		if _, ok := sync.atomic_compare_exchange_strong(&rt.control, old, next); ok {return}
+		if _, ok := sync.atomic_compare_exchange_strong(&rt.control, old, next); ok {
+			primer_wake(rt)
+			return
+		}
 	}
 }
 
@@ -306,35 +307,88 @@ process_armed :: proc "contextless" (rt: ^Playback, out: [][2]f32, play, loop: b
 	if len(out) > len(scratch) {rt.levels.peaks = peaks}
 }
 
+Transport_Block :: struct {
+	next:       ^Snapshot,
+	ctrl:       u64,
+	window:     audio.Region,
+	once, hold: bool,
+	prime:      ^Primer,
+}
+
+@(private)
+playback_window :: proc "contextless" (
+	rt: ^Playback,
+	slot: ^Snapshot,
+	once: bool,
+) -> audio.Region {
+	if !once && slot != nil && slot.plan != nil {
+		ticks := selection(rt)
+		if ticks.last > 0 {
+			window, _ := audio.region(slot.plan, ticks.first, ticks.last)
+			return window
+		}
+	}
+	return {}
+}
+
+// Preserve musical position across constant-tempo edits.
+@(private)
+transfer_frame :: proc "contextless" (
+	old: ^Snapshot,
+	plan: ^audio.Plan,
+	frame: int,
+	loop: bool,
+) -> int {
+	limit := plan.length if loop else plan.frames
+	if limit <= 0 {return 0}
+	target := frame
+	if old != nil && old.plan != nil && old.plan.tempo_milli > 0 && plan.tempo_milli > 0 {
+		tempo := plan.tempo_milli
+		target = int((i128(frame) * i128(old.plan.tempo_milli) + i128(tempo) / 2) / i128(tempo))
+	}
+	return target % limit if loop else clamp(target, 0, limit)
+}
+
 process :: proc "contextless" (rt: ^Playback, out: [][2]f32) {
+	next := sync.atomic_exchange(&rt.pending, nil)
+	p := rt.primer
+	if p != nil {
+		if next != nil {
+			if p.queued != nil {sync.atomic_sub(&p.queued.borrows, 1)}
+			p.queued = next
+		} else {next = p.queued}
+	}
+	slot := next if next != nil else rt.active
+	once := sync.atomic_load(&rt.once)
+	change := Transport_Block {
+		next   = next,
+		ctrl   = sync.atomic_load(&rt.control),
+		window = playback_window(rt, slot, once),
+		once   = once,
+	}
+	if p != nil && (p.key.slot != nil || needs_worker(slot)) {
+		primed_block(rt, out, change)
+	} else {
+		if p != nil {p.queued = nil}
+		play_block(rt, out, change)
+	}
+}
+
+@(private)
+play_block :: proc "contextless" (rt: ^Playback, out: [][2]f32, change: Transport_Block) {
 	old := rt.active
 	previous := rt.cursor
 	old_window := rt.window
-	once := sync.atomic_load(&rt.once)
+	old_loop := !rt.single
+	once := change.once
 	loop := !once
-
-	next := sync.atomic_exchange(&rt.pending, nil)
+	rt.single = once
+	next := change.next
 	if next != nil && old != next {
 		rt.active = next
 		rt.cursor = next.seed
-		if (rt.playing || previous.frame > 0) && next.plan != nil {
-			limit := next.plan.length if loop else next.plan.frames
-			if limit > 0 {
-				// Preserve musical position across constant-tempo edits.
-				frame := previous.frame
-				if old != nil &&
-				   old.plan != nil &&
-				   old.plan.tempo_milli > 0 &&
-				   next.plan.tempo_milli > 0 {
-					tempo := next.plan.tempo_milli
-					frame = int(
-						(i128(previous.frame) * i128(old.plan.tempo_milli) + i128(tempo) / 2) /
-						i128(tempo),
-					)
-				}
-				target := frame % limit if loop else clamp(frame, 0, limit)
-				audio.seek(next.plan, &rt.cursor, target)
-			}
+		if (rt.playing || previous.frame > 0) && next.plan != nil && change.prime == nil {
+			audio.seek(next.plan, &rt.cursor, transfer_frame(old, next.plan, previous.frame, loop))
 		}
 	}
 
@@ -342,16 +396,12 @@ process :: proc "contextless" (rt: ^Playback, out: [][2]f32) {
 	has_plan := active != nil && active.plan != nil
 	armed := has_plan && audio.live_track(active.plan) >= 0
 	was_armed := old != nil && audio.live_track(old.plan) >= 0
-	rt.window = {}
-	if loop && has_plan {
-		ticks := selection(rt)
-		if ticks.last > 0 {rt.window, _ = audio.region(active.plan, ticks.first, ticks.last)}
-	}
+	rt.window = change.window
 	limit := 0
 	if has_plan {
 		limit = active.plan.length if loop else active.plan.frames
 	}
-	ctrl := sync.atomic_load(&rt.control)
+	ctrl := change.ctrl
 	want_play := (ctrl & CTRL_PLAY) != 0 && has_plan && limit > 0
 	want_seek := (ctrl & CTRL_HAS_SEEK) != 0
 	want_keep := (ctrl & CTRL_KEEP_POS) != 0
@@ -361,7 +411,8 @@ process :: proc "contextless" (rt: ^Playback, out: [][2]f32) {
 	// Consume pending seek/pause flags with at most one CAS. If a concurrent
 	// producer command supersedes ctrl, leave it intact for the next block:
 	// stay silent when stopped, or continue/fade without double-seeking.
-	eof_expected, consumed := transport_consume(rt, ctrl, clear_mask)
+	eof_expected, consumed := ctrl & ~clear_mask, true
+	if change.prime == nil {eof_expected, consumed = transport_consume(rt, ctrl, clear_mask)}
 
 	play := want_play
 	if !consumed && !rt.playing {play = false}
@@ -371,7 +422,10 @@ process :: proc "contextless" (rt: ^Playback, out: [][2]f32) {
 	}
 
 	did_seek := false
-	if has_plan && limit > 0 {
+	if change.prime != nil {
+		rt.cursor = change.prime.cursor
+		did_seek = want_seek
+	} else if has_plan && limit > 0 {
 		if consumed && want_seek {
 			audio.seek(active.plan, &rt.cursor, clamp(int(ctrl & CTRL_FRAME_MASK), 0, limit))
 			did_seek = true
@@ -387,7 +441,8 @@ process :: proc "contextless" (rt: ^Playback, out: [][2]f32) {
 	// The old side of a crossfade must include the mix the user actually
 	// heard. Rendering it with the old baked gain would jump on mouse-up.
 	fading :=
-		(rt.playing && (old != active || !play || did_seek || old_window != rt.window)) ||
+		(rt.playing &&
+			(old != active || !play || did_seek || old_window != rt.window || old_loop != loop)) ||
 		(was_armed && (old != active || did_seek))
 	mix_tail: [FADE][2]f32
 	nfade := min(FADE, len(out))
@@ -403,21 +458,22 @@ process :: proc "contextless" (rt: ^Playback, out: [][2]f32) {
 				&previous,
 				mix_tail[:nfade],
 				tail_input[:nfade],
-				live_window(old.plan, old_window, loop),
+				live_window(old.plan, old_window, old_loop),
 				rt.playing,
 				&rt.levels,
 			)
 		} else if old_window.end > 0 {
 			audio.process_region(old.plan, &previous, mix_tail[:nfade], old_window, &rt.levels)
 		} else {
-			audio.process_metered(old.plan, &previous, mix_tail[:nfade], loop, &rt.levels)
+			audio.process_metered(old.plan, &previous, mix_tail[:nfade], old_loop, &rt.levels)
 		}
 		rt.levels.mix = saved
 		// A copied cursor shares the effects state. After fading the previous
 		// position on the same plan, prime the new position on next use.
-		if old == active {audio.mark_reset(&rt.cursor)}
+		if old == active && change.prime == nil {audio.mark_reset(&rt.cursor)}
 	}
 	if old != active {audio.reset_mix(&rt.levels)}
+	if change.prime != nil {rt.levels.mix = change.prime.levels.mix}
 	entry_frame := rt.cursor.frame
 	if play || armed {
 		track := int(sync.atomic_load(&active.mix_row)) - 1
@@ -458,7 +514,7 @@ process :: proc "contextless" (rt: ^Playback, out: [][2]f32) {
 	if once && play && rt.cursor.frame >= active.plan.frames {
 		if !armed {rt.cursor = active.seed}
 		play = false
-		transport_complete_once(rt, eof_expected)
+		if !change.hold {transport_complete_once(rt, eof_expected)}
 	}
 	rt.playing = play
 	if rendered ||
@@ -560,7 +616,7 @@ process :: proc "contextless" (rt: ^Playback, out: [][2]f32) {
 }
 
 on_audio :: proc "c" (device: ^ma.device, output, input: rawptr, frames: u32) {
-	process((^Playback)(device.pUserData), ([^][2]f32)(output)[:frames])
+	device_output((^Playback)(device.pUserData), ([^][2]f32)(output)[:frames])
 }
 
 @(private)

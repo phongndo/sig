@@ -56,6 +56,7 @@ Settings_Cmd :: enum {
 	Velocity,
 	Guides,
 	Follow,
+	WheelGlide,
 	Snap,
 	Launch,
 	Folder,
@@ -266,6 +267,7 @@ settings_defaults :: proc(e: ^Editor) {
 		st.draft.new_velocity = d.new_velocity
 		st.draft.follow_playhead = d.follow_playhead
 		st.draft.clip_snap = d.clip_snap
+		st.draft.wheel_glide = d.wheel_glide
 	case .Appearance:
 		st.theme = pref.theme_default()
 	case .Workspace:
@@ -396,6 +398,10 @@ settings_action :: proc(e: ^Editor, a: Action) {
 		d.show_guides = !d.show_guides
 	case .Follow:
 		d.follow_playhead = !d.follow_playhead
+	case .WheelGlide:
+		if a.delta >= 0 && a.delta < len(pref.Wheel_Glide) {
+			d.wheel_glide = pref.Wheel_Glide(a.delta)
+		}
 	case .Snap:
 		settings_change(e, "clip_snap", SNAP_NAMES[a.delta])
 	case .Launch:

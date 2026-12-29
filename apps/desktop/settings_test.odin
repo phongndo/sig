@@ -35,8 +35,9 @@ settings_editor_scope :: proc(t: ^testing.T) {
 	testing.expect(t, default_velocity(&e) == 108 && !e.hide_guides)
 	ch: [len(pref.SETTING_KEYS)]pref.Setting_Change
 	testing.expect_value(t, len(settings_diff(st, &ch)), 3)
+	settings_action(&e, settings_option(.WheelGlide, 2))
 	settings_action(&e, settings_option(.Reset))
-	testing.expect(t, !settings_dirty(&e))
+	testing.expect(t, !settings_dirty(&e) && st.draft.wheel_glide == .Normal)
 	settings_action(&e, settings_option(.Velocity, 37))
 	settings_action(&e, settings_option(.Snap, 2))
 	settings_action(&e, settings_option(.Guides))
@@ -154,6 +155,13 @@ verify_settings :: proc(t: ^testing.T, c: ^Canvas, e: ^Editor) {
 	c.mx, c.my = 10, 10
 	testing.expect(t, draw(c, e).op == .None)
 	settings_action(e, settings_option(.Page, int(Settings_Page.Editing)))
+	for mode in pref.Wheel_Glide {
+		c.mx, c.my = b.x + 250 + (2 * int(mode) + 1) * (b.w - 250) / 6, b.y + 4 * EDITING_ROW + 14
+		a := draw(c, e)
+		testing.expect_value(t, a, settings_option(.WheelGlide, int(mode)))
+		panel_press(c, e, a, false, false, {})
+		testing.expect(t, e.settings.draft.wheel_glide == mode && e.settings.current == cfg)
+	}
 	slider := settings_slider(c, .Velocity)
 	c.mx, c.my = slider.x, slider.y + 12
 	panel_press(c, e, draw(c, e), false, false, {})
@@ -295,6 +303,13 @@ settings_keyboard_profile :: proc(t: ^testing.T) {
 	key_event(&e, {key = s.K_SPACE})
 	key_event(&e, {key = s.K_SPACE, repeat = true})
 	testing.expect(t, !st.draft.show_guides && !e.hide_guides && !os.exists(st.path))
+	key_event(&e, {key = s.K_F, mod = TEST_PRIMARY})
+	settings_text(&e, "mouse wheel")
+	key_event(&e, {key = s.K_RETURN})
+	testing.expect(t, st.focus.cmd == .WheelGlide)
+	key_event(&e, {key = s.K_END})
+	testing.expect(t, st.draft.wheel_glide == .Off && st.current.wheel_glide == .Normal)
+	key_event(&e, {key = s.K_LEFT})
 	key_event(&e, {key = s.K_RETURN, mod = TEST_PRIMARY})
 	if !testing.expect(
 		t,
@@ -303,6 +318,7 @@ settings_keyboard_profile :: proc(t: ^testing.T) {
 	) {return}
 	seen, why := pref.load_settings_at(dir)
 	testing.expect(t, why == "" && seen == st.current && seen.new_velocity == 117)
+	testing.expect_value(t, seen.wheel_glide, .Short)
 	testing.expect(
 		t,
 		seen.preview_gain_db == -16 && seen.buffer_frames == 256 && e.current == &current,

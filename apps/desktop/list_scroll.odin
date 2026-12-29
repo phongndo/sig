@@ -1,5 +1,6 @@
 package main
 
+import pref "../../src/preferences"
 import "core:math"
 
 // Positions are in logical points. Keep fractions until rasterization, so a
@@ -78,6 +79,7 @@ scroll_wheel :: proc(
 	device: u32 = 0,
 	fractional_rows := ODIN_OS != .Darwin,
 	fine_burst := false,
+	glide := pref.Wheel_Glide.Normal,
 ) {
 	if dy == 0 || s.dragging || math.is_nan(dy) || math.is_inf(dy) {return}
 	// SDL exposes precise and detent events through the same field. Preserve
@@ -115,6 +117,13 @@ scroll_wheel :: proc(
 	speed := scroll_sample(s, now)
 	base := s.offset if reverse else s.goal
 	goal := clamp(base - dy * f64(row), 0, f64(max(0, limit)))
+	// Apply a preference change on the next notch. Keep any outstanding
+	// travel in the same direction, even when already aiming for the edge.
+	if glide == .Off {
+		s.device = device
+		scroll_direct(s, goal, limit)
+		return
+	}
 	// Further outward detents at an edge keep the original landing time.
 	if goal == s.goal {return}
 	s.unpainted_wheel = s.goal == s.offset || s.unpainted_wheel && same_device
@@ -122,6 +131,7 @@ scroll_wheel :: proc(
 	s.origin, s.started, s.goal = s.offset, now, goal
 	span := s.goal - s.origin
 	s.duration = 106 + min(58.0, 16.0 * abs(span) / f64(max(1, row)))
+	if glide == .Short {s.duration *= 0.5}
 	s.tangent = span * 1.9
 	if speed * span > 0 {
 		s.tangent = span * clamp(speed * s.duration / span, 0.0, 3.0)

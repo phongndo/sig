@@ -23,7 +23,14 @@ SETTINGS_FIELDS := [Settings_Page][6]Settings_Field {
 		{.CaptureOffset, 0},
 		{.Reset, 0},
 	},
-	.Editing    = {{.Snap, 0}, {.Velocity, 0}, {.Guides, 0}, {.Follow, 0}, {.Reset, 0}, {}},
+	.Editing    = {
+		{.Snap, 0},
+		{.Velocity, 0},
+		{.Guides, 0},
+		{.Follow, 0},
+		{.WheelGlide, 0},
+		{.Reset, 0},
+	},
 	.Shortcuts  = {},
 	.Appearance = {{.Theme, 0}, {.Custom, 0}, {.Reset, 0}, {}, {}, {}},
 	.Workspace  = {{.Layout, 0}, {.Manage, 0}, {.Reset, 0}, {}, {}, {}},
@@ -65,7 +72,9 @@ settings_terms :: proc(field: Settings_Field) -> string {
 	case .Guides:
 		return "piano roll guides ghost notes"
 	case .Follow:
-		return "arrangement playhead follow scroll playback"
+		return "arrangement playhead follow playback"
+	case .WheelGlide:
+		return "mouse wheel glide wheel_glide scrolling momentum speed motion palette trackpad"
 	case .Theme:
 		return "presets dark light studio graphite fjord violet paper"
 	case .Custom:
@@ -176,6 +185,8 @@ settings_choice :: proc(e: ^Editor, cmd: Settings_Cmd) -> (int, int) {
 		return int(d.show_guides), 2
 	case .Follow:
 		return int(d.follow_playhead), 2
+	case .WheelGlide:
+		return int(d.wheel_glide), len(pref.Wheel_Glide)
 	}
 	return 0, 0
 }

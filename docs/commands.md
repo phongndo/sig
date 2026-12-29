@@ -966,6 +966,7 @@ sig settings show --json
 sig settings set audio_output "Studio interface" buffer_frames 128
 sig settings set sample_library "/Volumes/SSD/Sounds" plugin_folder "/Volumes/SSD/Plug-ins"
 sig settings set preview_gain_db -12 follow_playhead true
+sig settings set wheel_glide short
 sig settings reset audio_output buffer_frames
 ```
 
@@ -989,6 +990,7 @@ the editor for the actual connected device.
 | `show_guides` | true | true or false |
 | `new_velocity` | 108 | Integer from 1 to 127 |
 | `clip_snap` | beat | bar, beat, step or off |
+| `wheel_glide` | normal | normal, short or off. Changes how quickly each mouse wheel step settles. |
 | `on_launch` | resume | [Last project, sketchpad or demo](desktop.md#launch-and-recent-projects) via `resume`, `sketchpad` or `example` |
 | `sample_library` | Music/Sig/Samples in the home folder | Absolute directory path |
 | `plugin_folder` | Standard plug-in folders only | Additional absolute directory path |

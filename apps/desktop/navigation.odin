@@ -325,6 +325,7 @@ list_wheel :: proc(c: ^Canvas, v: ^List_Scroll, dy: f64, step, limit: int, now: 
 		g.phase != .Wheel,
 		g.device,
 		fine_burst = wheel_fine(g, now),
+		glide = g.glide,
 	)
 	return true
 }
@@ -352,6 +353,7 @@ navigation_wheel :: proc(
 	if !wheel_begin(c, event, phase, flags, now) {return}
 	accepted = true
 	g := &c.wheel
+	g.glide = e.settings.current.wheel_glide
 	mod := flags
 	mx, my := c.mx, c.my
 	defer {c.mx, c.my = mx, my}

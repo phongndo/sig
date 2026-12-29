@@ -129,6 +129,7 @@ return sig.config({
 ```
 
 Use Lua integers, booleans and strings for [settings](commands.md#user-settings).
+Choose `wheel_glide = "short"` for quicker mouse wheel stops or `"off"` for immediate steps.
 A quoted number fails an integer check. For example,
 `settings = { recording_count_in_bars = 1 }` gives you one bar of clicks
 when you start recording from a stop. Use `2` for two bars or `0` to

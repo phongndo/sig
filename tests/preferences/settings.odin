@@ -22,6 +22,11 @@ settings_validation :: proc(t: ^testing.T) {
 	)
 	testing.expect_value(t, pref.get(&s, "midi_input"), "🎹")
 	testing.expect_value(t, pref.get(&s, "clip_snap"), "off")
+	testing.expect_value(t, s.wheel_glide, .Normal)
+	for input in ([3]string{`{"version":1,"wheel_glide":false}`, `{"version":1,"wheel_glide":""}`, `{"version":1,"wheel_glide":"fast"}`}) {
+		value, bad := pref.settings_decode(transmute([]byte)input)
+		testing.expect(t, bad != "" && value == def)
+	}
 	for input in ([]string{`{}`, `[]`, `null`, `{"version":2}`, `{"version":1,"version":1}`, `{"version":1,"unknown":false}`, `{"version":1,"buffer_frames":48}`, `{"version":1,"audio_output":"line\nfeed"}`, `{"version":1,"new_velocity":0}`, `{"version":1,"new_velocity":128}`, `{"version":1,"preview_gain_db":-61}`, `{"version":1,"preview_gain_db":1}`, `{"version":1,"new_velocity":87.5}`, `{"version":1,"show_guides":"true"}`, `{"version":1,"follow_playhead":1}`, `{"version":1,"midi_input":"a\u0000b"}`, `{"version":1,"audio_output":0}`, `{"version":1,"clip_snap":"note"}`, `{"version":1,"clip_snap":""}`, `{"version":1,"sample_library":"relative"}`, `{"version":1,"plugin_folder":"/a/../b"}`}) {
 		value, bad := pref.settings_decode(transmute([]byte)input)
 		testing.expectf(t, bad != "" && value == def, "accepted invalid settings %s", input)

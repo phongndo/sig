@@ -212,9 +212,11 @@ settings_feedback :: proc(c: ^Canvas, st: ^Settings_State, b: Box) {
 	label(c, {b.x, b.y + b.h / 2, b.w, b.h / 2}, strings.trim_space(msg[at:]), ink, .Small)
 }
 
+EDITING_ROW :: 90
+
 settings_slider :: proc(c: ^Canvas, cmd: Settings_Cmd) -> Box {
 	b := settings_area(c)
-	return {b.x + 250, b.y + (353 if cmd == .Preview else 95), b.w - 328, 30}
+	return {b.x + 250, b.y + (353 if cmd == .Preview else EDITING_ROW), b.w - 328, 30}
 }
 
 settings_slider_value :: proc(c: ^Canvas, cmd: Settings_Cmd) -> int {
@@ -583,12 +585,12 @@ settings_editing :: proc(c: ^Canvas, e: ^Editor, b: Box, a: ^Action) {
 		c.theme.dim,
 		.Small,
 	)
-	for i in 1 ..< 4 {fill(c, {x, y + i * 95 - 18, w, 1}, c.theme.rule)}
-	label(c, {x, y + 95, 225, 30}, "New note velocity", c.theme.fg, .Bold)
+	for i in 1 ..< 5 {fill(c, {x, y + i * EDITING_ROW - 18, w, 1}, c.theme.rule)}
+	label(c, {x, y + EDITING_ROW, 225, 30}, "New note velocity", c.theme.fg, .Bold)
 	draw_settings_slider(c, e, a, .Velocity, d.new_velocity)
 	label(
 		c,
-		{x, y + 129, w, 23},
+		{x, y + EDITING_ROW + 34, w, 23},
 		"For notes drawn in the sequencer and piano roll. MIDI performances retain their dynamics.",
 		c.theme.dim,
 		.Small,
@@ -596,7 +598,7 @@ settings_editing :: proc(c: ^Canvas, e: ^Editor, b: Box, a: ^Action) {
 	settings_switch(
 		c,
 		e,
-		{x, y + 190, w, 62},
+		{x, y + 2 * EDITING_ROW, w, 62},
 		a,
 		.Guides,
 		"Piano roll guides",
@@ -606,12 +608,30 @@ settings_editing :: proc(c: ^Canvas, e: ^Editor, b: Box, a: ^Action) {
 	settings_switch(
 		c,
 		e,
-		{x, y + 285, w, 62},
+		{x, y + 3 * EDITING_ROW, w, 62},
 		a,
 		.Follow,
 		"Follow playhead",
 		"Move to the next page when playback reaches the edge of the arrangement.",
 		d.follow_playhead,
+	)
+	y += 4 * EDITING_ROW
+	label(c, {x, y, 244, 29}, "Mouse wheel glide", c.theme.fg, .Bold)
+	settings_segments(
+		c,
+		e,
+		{x + 250, y, w - 250, 29},
+		a,
+		.WheelGlide,
+		[]string{"Normal", "Short", "Off"},
+		int(d.wheel_glide),
+	)
+	label(
+		c,
+		{x, y + 33, w, 24},
+		"Short settles faster between tracks. Off moves instantly. Trackpad momentum stays the same.",
+		c.theme.dim,
+		.Small,
 	)
 }
 

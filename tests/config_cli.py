@@ -54,6 +54,10 @@ def exercise(root):
     assert schema["settings"]["show_guides"] and schema["limits"]["custom_panels"] == 8
     assert schema["settings"]["recording_count_in_bars"] == 0
     assert schema["constraints"]["recording_count_in_bars"] == [0, 1, 2]
+    assert schema["settings"]["wheel_glide"] == "normal"
+    assert schema["constraints"]["wheel_glide"] == ["normal", "short", "off"]
+    glide = 'return sig.config {settings={wheel_glide="short"}}'
+    assert config("check", "-", source=glide)["settings"]["wheel_glide"] == "short"
     assert schema["settings"]["on_launch"] == "resume"
     assert schema["constraints"]["on_launch"] == ["resume", "sketchpad", "example"]
     launch = 'return sig.config {settings={on_launch="sketchpad"}}'
@@ -90,6 +94,8 @@ def exercise(root):
         'return sig.config {settings={recording_count_in_bars="2"}}',
         "return sig.config {settings={recording_count_in_bars=3}}",
         "return sig.config {settings={recording_count_in_bars=true}}",
+        "return sig.config {settings={wheel_glide=false}}",
+        'return sig.config {settings={wheel_glide="smooth"}}',
         'return sig.config {keys={["notes.legato"]="Mod+N"}}',
         'return sig.config {panels={test=sig.ui.panel("X",sig.ui.control("master"))}}',
         'return sig.config {workspaces={x=sig.layout.tabs({"mixer","mixer"})}}',
@@ -119,7 +125,7 @@ def exercise(root):
     assert config("show")["settings"]["recording_count_in_bars"] == 0
     zero = config("export")["source"]
     assert config("check", "-", source=zero)["settings"]["recording_count_in_bars"] == 0
-    cli("settings", "set", "recording_count_in_bars", "2")
+    cli("settings", "set", "recording_count_in_bars", "2", "wheel_glide", "off")
     cli("settings", "set", "audio_output", device, "new_velocity", "70")
     cli("theme", "set", "accent", "#c49aff")
     cli("theme", "set", "track8", "#ffbbee")
@@ -134,6 +140,7 @@ def exercise(root):
     assert effective["workspace"] == "editor"
     assert effective["settings"]["audio_output"] == device
     assert effective["settings"]["recording_count_in_bars"] == 2
+    assert effective["settings"]["wheel_glide"] == "off"
     assert effective["theme"]["accent"].lower() == "#c49aff"
     assert effective["keys"]["file.new"] == "" and effective["keys"]["notes.legato"] == "F6"
     snapshot = config("export")

@@ -142,6 +142,13 @@ sounds. Each panel shows partial rows as they cross the edge. A mouse wheel notc
 one row. Press to stop on the row you see. Keyboard navigation reveals the
 whole target row. Resizing the panel preserves the fraction in view.
 
+Choose **Settings → Editing → Mouse wheel glide** to adjust how quickly
+a wheel step settles in the command palette, lists, mixer and editor rows.
+**Normal** is the default. **Short** halves the glide time for a single
+notch. **Off** moves immediately. All three travel the same distance.
+Changing the setting takes effect on the next wheel step. Trackpad
+momentum and fine scrolling keep their own timing.
+
 The command palette follows precise trackpad motion. On macOS, Sig enables
 [native momentum](https://wiki.libsdl.org/SDL3/SDL_HINT_MAC_SCROLL_MOMENTUM)
 before video startup. Your gesture and its momentum stay in the original
@@ -158,14 +165,14 @@ packet cannot move a different clip under that press.
 If you switch to the keyboard, an earlier pointer
 event cannot override an arrow key or a new search in the same frame.
 Precise scrolling over BPM leaves the
-tempo alone. Drag the BPM number to change it. In a list, each mouse wheel
-detent moves one row and carries forward the velocity from the previous
-detent. Repeated turns against an edge finish at the original landing time.
+tempo alone. Drag the BPM number to change it. With glide enabled,
+successive mouse wheel steps carry forward the previous velocity.
+Repeated turns against an edge finish at the original landing time.
 On systems without gesture phases, a fractional delta on either axis
 marks a fine scroll, even when the other axis moves by a whole unit.
 Whole steps from the same device within 180 ms continue that gesture.
 Windows and Linux can also report a whole vertical step first, with no
-hint of precision. Sig starts a wheel glide. If a fraction follows in
+hint of precision. By default, Sig starts a wheel glide. If a fraction follows in
 the same direction before the glide moves a pixel, both steps count.
 Once the glide is visible, a fraction or reversal takes over from the
 displayed position. This drops the rest of that first step to avoid a

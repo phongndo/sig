@@ -51,6 +51,7 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
         preview_gain_db=-6,
         new_velocity=108,
         clip_snap="beat",
+        wheel_glide="normal",
         on_launch="resume",
         show_guides=True,
         follow_playhead=False,
@@ -69,12 +70,22 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
         run("settings", "set", "recording_count_in_bars", str(bars))
         assert run("settings", "show")["effective"]["recording_count_in_bars"] == bars
         assert json.loads(path.read_bytes()).get("recording_count_in_bars", 0) == bars
-    # Older v1 readers reject unknown fields, even when set to zero.
+    for mode in ("short", "off"):
+        run("settings", "set", "wheel_glide", mode)
+        assert run("settings", "show")["effective"]["wheel_glide"] == mode
+    assert run("settings", "reset", "wheel_glide")["settings"] == default
+    # Older v1 readers reject unknown fields, even at their defaults.
     stored = json.loads(path.read_bytes())
     assert "recording_count_in_bars" not in stored and "recording_offset_frames" not in stored
-    assert "on_launch" not in stored
+    assert "on_launch" not in stored and "wheel_glide" not in stored
     assert (
-        dict(stored, recording_count_in_bars=0, recording_offset_frames=0, on_launch="resume")
+        dict(
+            stored,
+            recording_count_in_bars=0,
+            recording_offset_frames=0,
+            on_launch="resume",
+            wheel_glide="normal",
+        )
         == default
     )
 
@@ -105,6 +116,8 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
         "-96",
         "new_velocity",
         "127",
+        "wheel_glide",
+        "short",
     )
     saved = run("settings", "show")
     assert saved["sources"] == dict(sample_library="user", plugin_folder="user")
@@ -122,6 +135,7 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
         recording_count_in_bars=2,
         recording_offset_frames=-96,
         new_velocity=127,
+        wheel_glide="short",
     )
     assert json.loads(path.read_bytes()) == saved["settings"]
     original = path.read_bytes()
@@ -137,6 +151,7 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
         ("set", "recording_offset_frames", "+-1"),
         ("set", "audio_output", "Wrong", "buffer_frames", "96"),
         ("set", "clip_snap", "step", "clip_snap", "off"),
+        ("set", "clip_snap", "step", "wheel_glide", "fast"),
         ("set", "sample_library", "../relative"),
         ("set", "show_guides", "1"),
         ("reset", "unknown"),

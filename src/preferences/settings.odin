@@ -13,6 +13,19 @@ import "core:unicode/utf8"
 
 Setting_Text :: [512]byte
 Setting_Path :: [4096]byte
+
+Wheel_Glide :: enum u8 {
+	Normal,
+	Short,
+	Off,
+}
+@(private, rodata)
+WHEEL_GLIDES := [Wheel_Glide]string {
+	.Normal = "normal",
+	.Short  = "short",
+	.Off    = "off",
+}
+
 // One second in either direction at the desktop capture rate.
 MAX_RECORDING_OFFSET :: 48_000
 Settings :: struct {
@@ -23,6 +36,7 @@ Settings :: struct {
 	follow_playhead, show_guides:   bool,
 	new_velocity:                   int,
 	clip_snap:                      [4]byte,
+	wheel_glide:                    Wheel_Glide,
 	on_launch:                      [9]byte,
 	sample_library, plugin_folder:  Setting_Path,
 }
@@ -41,6 +55,7 @@ SETTING_KEYS :: [?]string {
 	"show_guides",
 	"new_velocity",
 	"clip_snap",
+	"wheel_glide",
 	"on_launch",
 	"sample_library",
 	"plugin_folder",
@@ -94,6 +109,8 @@ get :: proc(s: ^Settings, key: string) -> string {
 		return fmt.tprintf("%d", s.new_velocity)
 	case "follow_playhead":
 		return "true" if s.follow_playhead else "false"
+	case "wheel_glide":
+		return WHEEL_GLIDES[s.wheel_glide]
 	case "show_guides":
 		return "true" if s.show_guides else "false"
 	}
@@ -104,6 +121,12 @@ get :: proc(s: ^Settings, key: string) -> string {
 
 @(private)
 setting_text :: proc(s: ^Settings, key, value: string) -> string {
+	if key == "wheel_glide" {
+		for name, mode in WHEEL_GLIDES {
+			if value == name {s.wheel_glide = mode; return ""}
+		}
+		return "wheel_glide must be normal, short or off"
+	}
 	buf := text_field(s, key)
 	if len(buf) == 0 {return "unknown setting"}
 	if len(value) > len(buf) ||
@@ -356,9 +379,10 @@ patch_settings_at :: proc(
 	}
 	if err = change_settings(&s, changes); err != "" {return s, err}
 	// Version 1 fills missing fields from defaults. Older readers reject
-	// unknown keys, so keep the profile portable when recording is at
-	// defaults. CLI output and Lua exports still include explicit zeros.
+	// unknown keys, so omit newer fields at their defaults. CLI output
+	// and Lua exports still include all settings.
 	obj := settings_object(&s)
+	if s.wheel_glide == .Normal {delete_key(&obj, "wheel_glide")}
 	if get(&s, "on_launch") == "resume" {delete_key(&obj, "on_launch")}
 	if s.recording_count_in_bars == 0 {delete_key(&obj, "recording_count_in_bars")}
 	if s.recording_offset_frames == 0 {delete_key(&obj, "recording_offset_frames")}

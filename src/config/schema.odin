@@ -82,6 +82,7 @@ schema :: proc() -> json.Object {
 			"new_velocity" = json.Array{i64(1), i64(127)},
 			"on_launch" = json.Array{"resume", "sketchpad", "example"},
 			"clip_snap" = json.Array{"bar", "beat", "step", "off"},
+			"wheel_glide" = json.Array{"normal", "short", "off"},
 			"sample_library" = "absolute directory or empty",
 			"plugin_folder" = "absolute directory or empty",
 			"audio_output" = "device name or empty",

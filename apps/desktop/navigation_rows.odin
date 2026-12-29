@@ -146,6 +146,7 @@ wheel_rows :: proc(
 		device,
 		fractional_rows = true,
 		fine_burst = fine_burst,
+		glide = e.settings.current.wheel_glide,
 	)
 	if panel == .Arrangement {e.first_track = row_goal(axis)} else {
 		e.base = 128 - e.visible_keys - row_goal(axis)

@@ -1,5 +1,6 @@
 package main
 
+import pref "../../src/preferences"
 import "core:math"
 import s "vendor:sdl3"
 
@@ -14,6 +15,7 @@ SCROLL_CANCELLED :: 3
 // An intervening key, click or blur clears the owner in the event loop.
 Wheel_Gesture :: struct {
 	phase:    Wheel_Phase,
+	glide:    pref.Wheel_Glide,
 	device:   u32,
 	owner:    uintptr, // identity only, never dereferenced across events
 	previous: uintptr, // last discrete surface in an unphased burst

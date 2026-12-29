@@ -12,7 +12,8 @@ a device. Protect the real-time path and measure release builds.
   [project format](project-format.md) has finite resource limits.
 - [Desktop](desktop.md) resumes a recent song or opens a blank Sketchpad.
   [Set or tap a tempo](desktop.md#tempo-map), drag changes on the ruler
-  or exchange a MIDI conductor track. Click, count-in, waveform editing,
+  or exchange a MIDI conductor track. Set [mixed signatures and pickups](desktop.md#time-signature).
+  Click, count-in, waveform editing,
   capture, automation and renders use the same [clock](tempo.md).
   Play electric keys on a typing keyboard or MIDI controller, draw the
   first note, or import one MIDI part into its own track. Edit the pedal,
@@ -72,9 +73,9 @@ Professional device reliability needs sustained tests on real systems.
    [10,000-note publication test](performance.md#ui-occupancy-during-a-save).
    Keep draft rollback, undo and audio results exact.
 4. **Linear audio and composition.** Validate physical overdub placement
-   with count-in. Add changes of meter within a song. Preserve musical
-   positions for notes and source frames for recordings, including splits
-   across tempo changes, save, reload and undo. Test automation and
+   with count-in. Test long projects with multiple short pickups, tempo
+   changes, comp edits, save, reload and undo. Extend the pattern grid to
+   optionally follow each arrangement downbeat across multiple signatures. Test automation and
    different workflows with musicians.
 5. **Live processors.** Extend reversible source prints to streaming
    inserts. Preserve the original on missing modules or worker failure.

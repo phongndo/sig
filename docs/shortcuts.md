@@ -11,6 +11,11 @@ Press **Command-Shift-M** or **Ctrl-Shift-M** to
 (`analysis.mix`). Bind **Measure loop loudness** (`analysis.loop`)
 separately for comparisons of selected passages.
 
+Right-click the [time signature](desktop.md#time-signature) next to BPM
+to add a change at the playhead. Type `7/8` and press Enter. In this
+editor, **[** and **]** visit existing signatures, **P** targets the
+playhead and **Cmd/Ctrl+Backspace** removes a change.
+
 Press **A** to show or hide [automation](automation-editor.md)
 (`view.automation`). With a point selected, use the arrow keys to nudge it
 by a tick, 0.1 dB or 1% pan. Hold Shift for a larger step. Option or Alt

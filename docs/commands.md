@@ -188,6 +188,8 @@ See [the document contract](project-format.md) for ranges and units.
 | tempo.set | tick, tempo_milli |
 | tempo.remove | tick |
 | project.meter | numerator, denominator |
+| meter.set | tick, numerator, denominator |
+| meter.remove | tick |
 
 `duration` is an integer tick count. Zero plays the sample once. Positive
 values gate the sound, within the pattern. Omitting it inserts a one-shot
@@ -498,7 +500,7 @@ The displayed frame shows the exact 48 kHz render boundary. See the
 Recordings retain source frames. Musical clips follow the beat grid.
 Changing a clock can make a saved instrument or effect print stale.
 
-To change the meter for the entire song and use bar positions, run
+To change the opening time signature and use bar positions, run
 
 ```sh
 sig tempo 120.125
@@ -511,13 +513,33 @@ sig render --from 1 --to 2 --output bar.wav
 
 The tempo counts quarter notes per minute in every meter. A signature
 changes the ruler, click and bar-based commands. Existing notes, pattern
-lengths and recordings stay in place. Use `meter`, `bar_ticks` and
-`beat_ticks` from inspection to locate events. Position `1:7:479`
-is the last tick of bar one in 7/8. The end of a render range is exclusive.
+lengths and recordings stay in place. Inspection reports the opening `meter`,
+`bar_ticks`, `beat_ticks`, and a count of later `meter_changes`. Position
+`1:7:479` is the last tick of a full 7/8 bar. A render excludes its end.
 
-In a transaction, each command sees the signature set by earlier commands.
+To switch to 3/4 after two bars of 7/8 and hear the next bar, use
+
+```sh
+sig meter 3/4 --tick 6720
+sig meter list
+sig query meters --fields bar,tick,numerator,denominator,frame_48k --json
+sig render --from 3 --to 4 --output change.wav
+sig meter remove --tick 6720
+```
+
+Use `project.meter` at the start and `meter.set` or `meter.remove`
+for ticks 1–999,999,999. A change starts a bar at exactly that tick,
+even for a repeated signature. To mark a pickup, place a change on its
+first full downbeat. A position outside the shortened bar is invalid.
+Each map holds 4,096 later changes. `meter list` aliases `query meters`.
+It includes the opening at zero, the one-based bar number of every
+change, and nominal bar and beat lengths. Ranges filter by change tick.
+
+Within a transaction `pattern.create` counts whole bars in the opening
+signature at that step, independently of where a clip will play. Use
+`pattern.resize` in the same batch for an exact duration in ticks.
 The following batch creates a 5,760-tick part. During an audition, bar
-ranges use the proposed signature and the saved project stays unchanged.
+ranges use the proposed map and the saved project stays unchanged.
 
 ```json
 {"version":1,"commands":[

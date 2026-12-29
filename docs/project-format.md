@@ -1,4 +1,4 @@
-# Project format 17
+# Project format 18
 
 A portable project is a directory ending in `.sigproj`. Copy it as a unit.
 `project.json` is UTF-8 JSON with a stable field order on save and no
@@ -6,7 +6,7 @@ platform data. A blank bundle has this logical content.
 
 ```json
 {
-  "schema": 17,
+  "schema": 18,
   "revision": 0,
   "project": {
     "name": "Session",
@@ -32,13 +32,13 @@ platform data. A blank bundle has this logical content.
 ```
 
 Sample `kind`, MIDI sound `preset`, track `midi_channel` and pattern
-`expression` are optional. Project `prints` is omitted when empty.
+`expression` are optional. The writer omits empty `prints`, `tempo_points` and `meter_points`.
 Other fields are required exactly once.
 Use literal ASCII keys. Unknown
 fields, nulls, quoted numeric values and unsupported schemas are rejected.
 The reader checks the manifest shape against the declared value types
 before decoding, then checks invariants on the current and historical
-documents. Schemas 1 through 15 remain readable. Every snapshot must use
+documents. Schemas 1 through 17 remain readable. Every snapshot must use
 the declared schema, including entries in undo and redo. Loading supplies
 these defaults for fields absent from older schemas.
 
@@ -60,8 +60,9 @@ these defaults for fields absent from older schemas.
 | 15 | Project `freezes` and [negative audio anchors](linear.md) for exact repeats | Empty array, anchors inside the recording |
 | 16 | Project `blends` for crossfades and optional `prints` for channel effects | Empty arrays |
 | 17 | Optional `tempo_points` with a tick and milli-BPM for each change | Empty array |
+| 18 | Optional `meter_points` with `tick`, `numerator` and `denominator` | Empty array |
 
-Only a successful write upgrades the manifest to schema 17. Keep a copy
+Only a successful write upgrades the manifest to schema 18. Keep a copy
 before editing if you need to reopen a project with an older binary.
 
 The [tempo map](tempo.md) holds at most 4,096 changes per snapshot, each
@@ -70,6 +71,13 @@ with a positive `tick` below 1,000,000,000 and `tempo_milli` in
 applies from tick zero. A derived time index exists only in memory.
 The writer omits an empty map. A declared map needs schema 17 even
 when it is empty or only appears in undo history.
+
+A signature map uses the same tick bounds, order and 4,096-change limit.
+Its opening signature is the project `meter`. A declared `meter_points`
+array requires schema 18 even on a historical snapshot. The writer never
+persists derived bar numbers. They depend on every preceding signature
+and are rebuilt during validation. [MIDI maps](midi-tempo.md) follow
+the same downbeats.
 
 The writer emits an integer `midi_channel` on every track. Zero means
 unassigned and exports as channel 1. Values 1–16 select the MIDI channel
@@ -278,11 +286,18 @@ override name can occur once per effect. See [native inserts](audio-effects.md).
 
 ### Time
 
-One signature applies to the project. Use 1–16 beats per bar, a denominator
+Use 1–16 beats per bar, a denominator
 of 2, 4, 8 or 16, and a maximum bar length of 64 sixteenths. The default
 is 4/4. A 7/8 bar has 3,360 ticks and seven 480-tick beats. A signature
 change moves the bar lines and click accents. Existing tick positions,
 pattern lengths, recording offsets and sample data stay fixed.
+
+Tick zero starts bar 1. Each later time signature starts the next bar
+at its exact tick, shortening the preceding bar if needed. Repeating a
+signature can mark a pickup. For example, 4/4 followed by 4/4 at tick
+240 gives a one-sixteenth first bar and bar 2 at tick 240. Positions
+past the pickup such as `1:2` are invalid. Existing events never move
+when bar numbers change.
 
 A quarter note is always 960 ticks. Bars and beats start at one, ticks and
 frames at zero. A sixteenth is 240 ticks and each eighth-note triplet is
@@ -293,16 +308,19 @@ conversion uses 128-bit products.
 ```text
 beat_ticks = 3840 / denominator
 bar_ticks = numerator * beat_ticks
-tick = (bar - 1) * bar_ticks + (beat - 1) * beat_ticks + subdivision_ticks
+next_segment_bar = segment_bar + ceil((next_tick - segment_tick) / bar_ticks)
+bar_start = segment_tick + (bar - segment_bar) * bar_ticks
+tick = bar_start + (beat - 1) * beat_ticks + subdivision_ticks
 seconds = sum(segment_ticks * 60000 / (segment_tempo_milli * 960))
 frame = floor(seconds * rate + 1/2)
 ```
 
 Integrate from tick zero to the absolute tick including clip start. Round
-once, ties toward the later frame. `model.frame` and `model.position`
-return −1 on invalid inputs. Rendering uses integer frames and half-open
-spans. Subdivisions that cannot be expressed in whole ticks, changes of meter
-within a song, swing and continuous tempo ramps are future work. See [audio](audio.md) for loop tails.
+once, ties toward the later frame. Use `model.grid_tick` for a bar,
+beat and tick within a meter map. It returns −1 on invalid inputs,
+including the missing part of a shortened bar. Rendering uses integer frames and half-open
+spans. Subdivisions that cannot be expressed in whole ticks, swing and
+continuous tempo ramps are future work. See [audio](audio.md) for loop tails.
 
 ## Storage, limits and recovery
 

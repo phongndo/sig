@@ -66,7 +66,7 @@ missing or invalid WAV blocks creation. See the [design evidence](decisions/002-
 | Shift Cmd/Ctrl N, S | [Start from a template or save one](templates.md) |
 | Shift Cmd/Ctrl O | [Create a project from a recording](reference.md) |
 | Shift Cmd/Ctrl I, E | Import MIDI using the selected sound, export notes to `renders/` including muted parts. The export reports any skipped audio clips. |
-| Drop .mid or .midi | Place new tracks at the drop time in Arrangement, or at the song start elsewhere. On an untouched blank song, a file placed at tick zero sets tempo and meter. Other imports keep the song clock. |
+| Drop .mid or .midi | Place new tracks at the drop time in Arrangement, or at the song start elsewhere. On an untouched blank song, a file placed at tick zero sets both tempo and signature maps. Other imports keep the song clock. |
 | Option or Alt while dropping MIDI on the timeline | Import muted clips on new tracks and open the piano roll. Press M to unmute the selected clip. |
 | Drop a WAV, MP3 or FLAC on the timeline | Add an [audio track](linear.md) at the drop position |
 | Option (Mac) or Alt (Windows/Linux) while dropping audio | Layer a new clip on the highlighted track, keeping its fader, sends and effects. Hold Shift as well to snap. |
@@ -147,11 +147,32 @@ before exporting. [Clock and precision](tempo.md) · [MIDI files](midi-tempo.md)
 
 ### Time signature
 
-Click the signature beside BPM or search for **Change time signature**
-in the command palette. Click a preset to apply it. For a custom meter,
-type `11/8` and press Enter. Tab or Left and Right switch fields. Up and
-Down step through legal values. Escape cancels. Each change takes one
-undo step and leaves the original note and recording positions intact.
+The signature beside BPM follows playback. Click it or search for
+**Change time signature** to edit the active signature. Choose a preset
+to commit immediately or type `11/8` and press Enter. Tab or Left and
+Right switch fields. Up and Down step through legal values. Escape
+cancels. The editor stays on the captured tick while playback advances.
+
+| Action | Gesture |
+| --- | --- |
+| Start a bar at the exact playhead | Right-click the signature, or use **At playhead** (**P**) in the editor |
+| Start a bar on the clip grid | Alt/Option + right-click the middle of the ruler |
+| Visit changes without seeking | **[** and **]** or the arrows by the position |
+| Move a change | Drag its flag on the upper edge of the ruler. Hold Alt/Option to bypass snap |
+| Delete a change | Click the flag, then **Remove** or **Cmd/Ctrl+Backspace** |
+
+The center of the ruler stays available for scrubbing. Tempo pins sit
+on the lower edge, so you can edit both at the same tick. A signature
+always starts a bar, even if you repeat the current signature to mark a
+pickup. Sig shows which bar will shorten. Each edit takes one undo step
+and leaves all notes and recording positions intact. The opening
+signature can be changed but never removed.
+
+The sequencer and roll use the signature at the start of the selected
+clip for all pages. Selecting a linked copy under a different signature
+changes the local grid. Both placements still share exactly the same
+note ticks. On the arrangement, every signature change resets the snap
+grid. You can zoom in to one sixteenth on mixed-meter songs.
 
 Each sequencer pad is a sixteenth. There are 14 in a 7/8 bar. A shorter
 final page marks the pattern end. Piano roll snaps restart at downbeats.

@@ -40,11 +40,16 @@ adds your last phrase as a separate track. Edits save immediately.
 **Export** writes a new stereo WAV under the project's `renders/` directory.
 Search commands with **Cmd/Ctrl+K**. Click **BPM** to [tap a tempo or
 add a tempo change](docs/desktop.md#tempo-map) at the playhead.
+Right-click the signature next to BPM to [begin a new bar](docs/desktop.md#time-signature)
+at the playhead. A change in the middle of a bar creates a pickup.
+For a faster or instant mouse wheel, choose **Settings → Editing →
+[Mouse wheel glide](docs/desktop.md#navigating-by-mouse-or-trackpad)**.
+Precise trackpads keep the system’s own momentum.
 
 - **Play from a blank project** with **Cmd/Ctrl+N**, then **K** or a MIDI
   keyboard. [Electric keys](docs/native-keys.md) are built in. Draw a note
   or click a step to create the first part, or drop in a MIDI file to
-  inherit its starting tempo and meter.
+  inherit its tempo and time signature maps.
 - **Bend a note** in the piano roll. With Keys mode off, press **V**,
   choose [Pitch bend](docs/desktop.md#velocity-and-midi-controllers)
   and draw a point. Electric keys follow the wheel up to two semitones
@@ -150,14 +155,15 @@ that rebuilds on source changes.
 
 ## Scope
 
-The 0.6 preview supports [gain and pan automation](docs/automation-editor.md)
-and one [time signature](docs/desktop.md#time-signature) per project.
-Saving writes [format 12](docs/project-format.md). Keep an original copy
-if you need to return to 0.4, which reads through format 10. Audio takes
-have a [ten-minute limit and memory budget](docs/recording-capacity.md).
-Input timing still depends on device latency. Track effects run for one
-listening pass or render. Persistent third-party inserts and automatic
-plug-in recall remain open work. See the [verification matrix](docs/development.md#verification-matrix)
+This preview supports [gain and pan automation](docs/automation-editor.md),
+tempo changes and mixed time signatures. Saving writes
+[format 18](docs/project-format.md). Keep an original copy if you need
+to return to an older release. Audio takes have a
+[ten-minute limit and memory budget](docs/recording-capacity.md).
+Input timing still depends on device latency. Native track and master effects
+run during playback and rendering. External effects can be auditioned
+and [printed into a project](docs/plugins.md). Persistent third-party inserts
+and automatic plug-in recall remain open work. See the [verification matrix](docs/development.md#verification-matrix)
 for what has run on each platform.
 
 Sig's source is [MIT licensed](LICENSE). See [third-party notices](THIRD_PARTY.md)

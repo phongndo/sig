@@ -11,11 +11,12 @@ the two quarters end at frames 24,000 and 72,000.
 - Tempi range from 20,000 to 400,000 milli-BPM. The optional list holds up
   to 4,096 points in strictly increasing tick order, from 1 to 999,999,999.
   Equal consecutive tempos are allowed. Tick zero belongs to the base tempo.
-- Each point stores only `tick` and `tempo_milli`. A mapped instrument score
-  uses version 3 with its own copy of the whole map. This includes changes
-  before the clip, so its relative notes land on the project's frame grid.
-  Constant-tempo scores still write version 2.
-- Frozen instruments and channel prints include every tempo point in their
+- Each point stores only `tick` and `tempo_milli`. The instrument score
+  uses version 2 for a constant clock and version 3 for tempo changes.
+  With [changes of meter](project-format.md#time), version 4 carries
+  both maps. All changes before a clip are included, so relative notes
+  land on the project's frame grid and plug-ins see the correct bar.
+- Frozen instruments and channel prints include every tempo and meter point in their
   source fingerprints. Even an equal-tempo marker changes the fingerprint.
   Removing all points restores the original constant-tempo calculation.
 

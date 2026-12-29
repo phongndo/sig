@@ -169,7 +169,7 @@ def exercise(root, cli, run):
     caps = cli("capabilities")
     version = tuple(map(int, caps["version"].split(".")))
     schema = 14
-    for since, number in [((0, 10, 0), 15), ((0, 11, 0), 16), ((0, 12, 0), 17)]:
+    for since, number in [((0, 10, 0), 15), ((0, 11, 0), 16), ((0, 12, 0), 17), ((0, 13, 0), 18)]:
         if version >= since:
             schema = number
     assert caps["schema"] == schema
@@ -263,6 +263,23 @@ def exercise(root, cli, run):
     assert cli(*local, "inspect") == dict(view, revision=4)
     assert cli(*local, "query", "routes") == dict(routes, revision=4)
     check_automation_and_presets(root, cli, run, wet)
+    if schema >= 18:
+        # Shorten the opening bar to one eighth. The 3/4 bar starts
+        # seven frames before the third pulse and ends exactly at EOF.
+        cli(*local, "meter", "3/4", "--tick", "480", "--expected-revision", "8")
+        points, audio = exchange(
+            run,
+            ("query", dict(kind="meters", fields="tick,bar,frame_48k")),
+            ("render", {"output": "pickup.wav", "from": "2", "to": "3"}),
+        )
+        assert points == cli(*local, "meter", "list", "--fields", "tick,bar,frame_48k")
+        assert points["items"] == [
+            dict(tick=0, bar=1, frame_48k=0),
+            dict(tick=480, bar=2, frame_48k=480 * TICK),
+        ]
+        assert audio["frames"] == BAR - 480 * TICK
+        check_audio(project / "renders" / "pickup.wav", expected[480 * 4 * TICK :])
+        print("Mixed meter, pickup and sample-accurate MCP render passed")
     print(
         "Release CLI/MCP, settings, migration, 7/8 mix, stems, history, diff, "
         "loudness snapshot, automation and preset recall passed"

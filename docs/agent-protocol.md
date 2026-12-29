@@ -222,6 +222,19 @@ See [phrase edits and limits](commands.md#edit-a-phrase).
 
 ### Read the arrangement
 
+Use `sig_inspect.meter` for the opening time signature and
+`meter_changes` for the count after tick zero. Page `sig_query` with
+`kind: "meters"` for `tick,bar,numerator,denominator,beat_ticks,bar_ticks,frame_48k`.
+Bar numbers are one-based. The lengths describe the nominal signature.
+A change starts a new bar, so use the next marker to cap the last bar
+in the previous segment. A range filters changes by their absolute tick.
+
+Use `project.meter` for the opening. To switch to 7/8 after one full
+4/4 bar, send `{"op":"meter.set","tick":3840,"numerator":7,"denominator":8}`
+in `sig_apply`. Use `{"op":"meter.remove","tick":3840}` to drop the
+change. Auditions resolve `from` and `to` against the proposed map.
+Changing bar numbers never moves a stored musical event.
+
 The initial `tempo_milli` counts quarter notes per minute × 1,000.
 `sig_inspect.tempo_changes` excludes the base tempo. Page `sig_query`
 with `kind: "tempos"` for tick zero and each change. Available columns

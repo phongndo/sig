@@ -123,7 +123,7 @@ print("CLI transactions, file safety and concurrent writers passed")
 
 
 def durations():
-    """Exercise schemas 1–16 in every history position, plus non-destructive gates."""
+    """Exercise schemas 1–17 in every history position, plus non-destructive gates."""
     with tempfile.TemporaryDirectory(prefix="sig durations ") as tmp:
         bundle = Path(tmp) / "Held.sigproj"
         run("new", bundle)
@@ -143,7 +143,7 @@ def durations():
             return run(*target, "inspect", "--pattern", "part")["notes"][0]
 
         now = path.read_bytes()
-        for legacy in range(1, 17):
+        for legacy in range(1, 18):
             disk = json.loads(now)
             disk.pop("schema")
             disk["schema"] = legacy  # header order must not influence shape checks
@@ -224,7 +224,9 @@ def durations():
                 assert snapshot["project"]["plugin_presets"] == []
                 assert snapshot["project"]["freezes"] == []
                 assert snapshot["project"]["blends"] == []
-            if legacy == 16:
+            if legacy == 17:
+                disk["redo"][0]["project"]["meter_points"] = []
+            elif legacy == 16:
                 disk["redo"][0]["project"]["tempo_points"] = []
             elif legacy == 15:
                 disk["redo"][0]["project"]["blends"] = []

@@ -49,7 +49,8 @@ LIMITER_PARAM_INFO := [5]Parameter_Info {
 }
 
 @(private = "file", rodata)
-CONVOLVER_PARAM_INFO := [8]Parameter_Info {
+CONVOLVER_PARAM_INFO := [9]Parameter_Info {
+	{name = "dry", unit = "0..1", minimum = 0.0, maximum = 1.0, initial = 0.75},
 	{name = "fade_in_ms", unit = "ms", minimum = 0.0, maximum = 2000.0, initial = 0.0},
 	{name = "fade_out_ms", unit = "ms", minimum = 0.0, maximum = 5000.0, initial = 0.0},
 	{name = "gain_db", unit = "dB", minimum = -24.0, maximum = 12.0, initial = 0.0},
@@ -158,6 +159,15 @@ effect_valid_custom_dsp_asset :: proc(asset: string) -> bool {
 @(private = "file")
 effect_norm_zero :: proc(v: f64) -> f64 {
 	return 0.0 if v == 0.0 else v
+}
+
+// Return true if fx stores an explicit parameter override for name.
+effect_has_param :: proc(fx: ^Effect, name: string) -> bool {
+	if fx == nil {return false}
+	for p in fx.parameters {
+		if p.name == name {return true}
+	}
+	return false
 }
 
 // Read an effect parameter value, falling back to its schema initial default.

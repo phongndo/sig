@@ -36,10 +36,11 @@ Mixer_Page :: enum {
 }
 
 IR_Wave_Cache :: struct {
-	asset: Mixer_Id,
-	shape: audio.Convolver_Shape,
-	peaks: [128]f32,
-	valid: bool,
+	asset:  Mixer_Id,
+	shape:  audio.Convolver_Shape,
+	peaks:  [128]f32,
+	raw_ms: f64,
+	valid:  bool,
 }
 
 Mixer_State :: struct {
@@ -57,6 +58,14 @@ Mixer_State :: struct {
 	offset, rows, count:            int,
 	field:                          int,
 	ir_wave:                        IR_Wave_Cache,
+	fx_graph_box:                   Box,
+	fx_drag_kind:                   FX_Drag_Kind,
+	fx_drag_fx:                     int,
+	fx_drag_sub:                    int,
+	fx_drag_x, fx_drag_y:           f64,
+	dyn_hist:                       [96]f32,
+	dyn_pos:                        int,
+	dyn_last_tick:                  u64,
 }
 
 @(private)
@@ -98,6 +107,7 @@ Mix_Op :: enum {
 	Remove_Send,
 	Parameter,
 	Send_Level,
+	FX_Graph,
 }
 
 @(private)
@@ -297,7 +307,12 @@ mix_field :: proc(e: ^Editor, a: Action) -> (info: model.Parameter_Info, value: 
 	fx := &p.effects[a.row]
 	specs := model.effect_parameters(fx.kind)
 	if a.col < 0 || a.col >= len(specs) {return {}, 0, false}
-	return specs[a.col], model.effect_value(fx, specs[a.col].name), true
+	spec := specs[a.col]
+	val := model.effect_value(fx, spec.name)
+	if fx.kind == "convolver" && spec.name == "dry" && !model.effect_has_param(fx, "dry") {
+		val = 1.0 - model.effect_value(fx, "wet")
+	}
+	return spec, val, true
 }
 
 @(private)
@@ -343,6 +358,7 @@ mix_write :: proc(e: ^Editor, a: Action, requested: f64) {
 MIX_RESOLUTION :: 1000000
 
 mix_begin :: proc(c: ^Canvas, e: ^Editor, d: ^Drag, right: bool) -> bool {
+	if Mix_Op(d.action.delta) == .FX_Graph {return fx_graph_begin(c, e, d, right)}
 	info, value, ok := mix_field(e, d.action)
 	if !ok {return false}
 	if Mix_Op(d.action.delta) == .Parameter || e.mix.page == .Output {e.mix.field = d.action.col}
@@ -354,6 +370,7 @@ mix_begin :: proc(c: ^Canvas, e: ^Editor, d: ^Drag, right: bool) -> bool {
 }
 
 mix_motion :: proc(c: ^Canvas, e: ^Editor, d: ^Drag) {
+	if Mix_Op(d.action.delta) == .FX_Graph {fx_graph_motion(c, e, d); return}
 	d.value = clamp(
 		d.initial + ((c.mx - d.x) - (c.my - d.y)) * MIX_RESOLUTION / 240,
 		0,
@@ -362,6 +379,7 @@ mix_motion :: proc(c: ^Canvas, e: ^Editor, d: ^Drag) {
 }
 
 mix_finish :: proc(e: ^Editor, d: Drag, cancel: bool) {
+	if Mix_Op(d.action.delta) == .FX_Graph {fx_graph_finish(e, d, cancel); return}
 	if cancel || !d.moved || d.initial == d.value {return}
 	info, _, ok := mix_field(e, d.action)
 	if ok {mix_write(e, d.action, mix_units(info, f64(d.value) / MIX_RESOLUTION))}
@@ -530,7 +548,12 @@ mix_action :: proc(e: ^Editor, a: Action) {
 				}{"plugin_slot.remove", p.plugin_slots[a.row].id}))
 		}
 	case .Slot_Open_GUI:
-		dispatch(e, {op = .Plugin})
+		if a.row >= 0 && a.row < len(p.plugin_slots) {
+			sl := p.plugin_slots[a.row]
+			plugin_open_for_slot(e, sl.module_path, sl.class_id)
+		} else {
+			dispatch(e, {op = .Plugin})
+		}
 	case .Output_Picker:
 		if a.row < 0 || a.row >= len(p.tracks) {return}
 		mix_focus(e, a.row)
@@ -546,13 +569,13 @@ mix_action :: proc(e: ^Editor, a: Action) {
 		if r.send && r.source == ch.id {edit(e, encode(struct {
 					op, track, output: string,
 				}{"mixer.remove_send", r.source, r.destination}))}
-	case .Parameter, .Send_Level, .Output_Level, .Track_Delay, .Macro_Value:
+	case .Parameter, .Send_Level, .Output_Level, .Track_Delay, .Macro_Value, .FX_Graph:
 	}
 }
 
 mixer_help :: proc(a: Action) -> string {
 	#partial switch Mix_Op(a.delta) {
-	case .Parameter, .Send_Level, .Output_Level, .Track_Delay, .Macro_Value:
+	case .Parameter, .Send_Level, .Output_Level, .Track_Delay, .Macro_Value, .FX_Graph:
 		return(
 			"Drag up or right to increase    ·    Release to apply    ·    Right click to reset" \
 		)

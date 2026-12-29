@@ -583,3 +583,46 @@ fl_style_per_note_pan_fine_pitch_and_slide_portamento :: proc(t: ^testing.T) {
 	testing.expect(t, s.project.track_groups[0].collapsed)
 	testing.expect_value(t, model.track_color_hex(&s.project, "lead"), "")
 }
+
+@(test)
+convolver_independent_dry_and_eq_response_curve :: proc(t: ^testing.T) {
+	// 1. Exact EQ magnitude curve matches DSP response (+12 dB high shelf @ 10 kHz, HPF cut @ 30 Hz).
+	eqp := dsp.eq_default_params()
+	eqp.high_pass_hz = 120.0
+	eqp.band4_freq = 4000.0
+	eqp.band4_gain = 12.0
+	freqs := [3]f64{30.0, 500.0, 10000.0}
+	dbs: [3]f64
+	audio.eq_response_curve(eqp, 48000, freqs[:], dbs[:])
+	testing.expectf(t, dbs[0] < -18.0, "expected HPF cut at 30 Hz, got %f dB", dbs[0])
+	testing.expectf(t, abs(dbs[1]) < 1.0, "expected ~0 dB at 500 Hz, got %f dB", dbs[1])
+	testing.expectf(t, dbs[2] > 9.0, "expected +12 dB high shelf at 10 kHz, got %f dB", dbs[2])
+
+	// 2. Independent Convolver dry + wet sliders: dry=1.0 & wet=1.0 keeps full dry impulse + wet tail!
+	ir := make([][2]f32, 256)
+	defer delete(ir)
+	ir[10] = {0.5, 0.5}
+	k, kerr := dsp.convolver_kernel_init(ir, 0)
+	if !testing.expect_value(t, kerr, "") {return}
+	defer dsp.convolver_kernel_destroy(k)
+	st, serr := dsp.convolver_state_init(k)
+	if !testing.expect_value(t, serr, "") {return}
+	defer dsp.convolver_state_destroy(st)
+
+	buf := make([][2]f32, 32)
+	defer delete(buf)
+	buf[0] = {1.0, 1.0}
+	dsp.convolver_process(k, st, buf, {wet = 1.0, gain = 1.0, dry = 1.0, has_dry = true})
+	testing.expectf(
+		t,
+		abs(buf[0].x - 1.0) < 1e-4,
+		"expected full dry=1.0 at frame 0, got %f",
+		buf[0].x,
+	)
+	testing.expectf(
+		t,
+		abs(buf[10].x - 0.5) < 1e-4,
+		"expected full wet=0.5 at frame 10, got %f",
+		buf[10].x,
+	)
+}

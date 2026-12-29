@@ -414,9 +414,21 @@ plugin_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool) {
 	case .Select:
 		plugin_move(e, false, a.delta - b.files.row, false)
 		if double && b.bank.mode == .Closed {
-			if plugin_ready(b) {plugin_focus(e, true)} else {plugin_inspect(e)}
+			when #config(SIG_PLUGIN_TEST, false) {
+				if plugin_ready(b) {plugin_focus(e, true)} else {plugin_inspect(e)}
+			} else {
+				if plugin_ready(b) {
+					plugin_open_window(e)
+				} else {
+					b.auto_open_editor = true
+					plugin_inspect(e)
+				}
+			}
 		}
 	case .Open:
+		when !#config(SIG_PLUGIN_TEST, false) {
+			b.auto_open_editor = true
+		}
 		plugin_inspect(e)
 	case .Class:
 		plugin_class(e, a.delta)

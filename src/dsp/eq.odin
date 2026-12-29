@@ -221,3 +221,28 @@ eq_process :: proc "contextless" (eq: ^EQ, buf: [][2]f32) {
 		sample.y = f32(r * gain)
 	}
 }
+
+// Evaluate exact composite biquad transfer function magnitude in dB at freq_hz.
+// Zero allocations, contextless, matches eq_process coefficients bit-for-bit.
+eq_magnitude_db :: proc "contextless" (eq: ^EQ, freq_hz: f64) -> f64 {
+	if eq == nil || !eq.initialized || eq.rate <= 0 || freq_hz <= 0 {return 0.0}
+	w := 2.0 * math.PI * clamp(freq_hz, 1.0, f64(eq.rate) * 0.499) / f64(eq.rate)
+	c1 := math.cos(w)
+	s1 := math.sin(w)
+	c2 := 2.0 * c1 * c1 - 1.0
+	s2 := 2.0 * s1 * c1
+	mag_sq := eq.output_gain * eq.output_gain
+	for st in eq.stages {
+		if !st.active {continue}
+		num_re := st.b0 + st.b1 * c1 + st.b2 * c2
+		num_im := -st.b1 * s1 - st.b2 * s2
+		den_re := 1.0 + st.a1 * c1 + st.a2 * c2
+		den_im := -st.a1 * s1 - st.a2 * s2
+		den := den_re * den_re + den_im * den_im
+		if den > 1e-24 {
+			mag_sq *= (num_re * num_re + num_im * num_im) / den
+		}
+	}
+	if mag_sq <= 1e-12 {return -120.0}
+	return 10.0 * math.log10(mag_sq)
+}

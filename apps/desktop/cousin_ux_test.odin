@@ -255,3 +255,63 @@ piano_roll_expression_volume_lanes_scale_slide_and_articulation_ui :: proc(t: ^t
 	pat_after := e.grid.pattern
 	testing.expect_value(t, pat_after.notes[0].articulation, "leg")
 }
+
+@(test)
+interactive_fx_visuals_and_convolver_dry_slider :: proc(t: ^testing.T) {
+	dir, why := os.mkdir_temp("", "sig-fx-visuals-*", context.allocator)
+	if !testing.expect(t, why == nil) {return}
+	defer delete(dir)
+	defer os.remove_all(dir)
+	e := new(Editor)
+	defer free(e)
+	if !init_held_editor(t, e, dir) {return}
+	defer close_editor(e)
+
+	e.view = .Mixer
+	e.space.focus = .Mixer
+	dispatch(e, mix_button(.Inspect, 0))
+
+	// Insert Convolver, verify Dry parameter exists & starts at 75% (1 - 25% wet).
+	mix_page(&e.mix, .Add)
+	dispatch(e, mix_button(.Insert, 1))
+	if !testing.expect_value(t, len(e.current.project.effects), 1) {return}
+	dry_info, dry_val, ok := mix_field(
+		e,
+		{op = .MixDrag, delta = int(Mix_Op.Parameter), row = 0, col = 0},
+	)
+	testing.expect(t, ok && dry_info.name == "dry" && abs(dry_val - 0.75) < 1e-6)
+	mix_write(e, {op = .MixDrag, delta = int(Mix_Op.Parameter), row = 0, col = 0}, 0.0)
+	testing.expect_value(t, model.effect_value(&e.current.project.effects[0], "dry"), 0.0)
+
+	// Interactive Convolver fade-out handle drag updates fade_out_ms cleanly!
+	c: Canvas
+	e.mix.fx_graph_box = {0, 0, 200, 100}
+	e.mix.ir_wave.raw_ms = 1000.0
+	d := Drag {
+		action = fx_graph_drag_action(0, 2),
+		moved  = true,
+	}
+	testing.expect(t, mix_begin(&c, e, &d, false))
+	c.mx, c.my = 150, 10
+	mix_motion(&c, e, &d)
+	mix_finish(e, d, false)
+	testing.expect(t, model.effect_value(&e.current.project.effects[0], "fade_out_ms") > 100.0)
+
+	// Insert EQ and drag Band 2 node directly on the log-frequency graph!
+	mix_page(&e.mix, .Add)
+	dispatch(e, mix_button(.Insert, 2))
+	if !testing.expect_value(t, len(e.current.project.effects), 2) {return}
+	e.mix.fx_graph_box = {0, 0, 300, 140}
+	d_eq := Drag {
+		action = fx_graph_drag_action(1, 2),
+		moved  = true,
+	}
+	testing.expect(t, mix_begin(&c, e, &d_eq, false))
+	c.mx, c.my = 150, 35 // ~630 Hz, +9 dB
+	mix_motion(&c, e, &d_eq)
+	mix_finish(e, d_eq, false)
+	testing.expect(t, model.effect_value(&e.current.project.effects[1], "band2_gain") > 4.0)
+	// Right-clicking Band 2 resets its gain to 0 dB!
+	testing.expect(t, !mix_begin(&c, e, &d_eq, true))
+	testing.expect_value(t, model.effect_value(&e.current.project.effects[1], "band2_gain"), 0.0)
+}

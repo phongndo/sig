@@ -323,7 +323,9 @@ run :: proc(
 				if strings.has_suffix(
 					strings.trim_suffix(path, "/"),
 					".sigproj",
-				) {switch_project(&e, path, false)} else if !drop_on_timeline(&e, path, x, y, snap, layer) {
+				) {switch_project(&e, path, false)} else if drop_on_convolver(&e, path) {
+					// Imported directly into the open Convolver IR!
+				} else if !drop_on_timeline(&e, path, x, y, snap, layer) {
 					if drop_recording(
 						path,
 					) {starter_open(&e, .Recording, path)} else {drop(&e, path)}

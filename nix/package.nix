@@ -14,7 +14,7 @@
 }:
 stdenv.mkDerivation {
   pname = "sig";
-  version = "0.14.0";
+  version = "0.14.1";
   src = ../.;
   nativeBuildInputs = [
     (callPackage ./odin.nix { })

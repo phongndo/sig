@@ -239,7 +239,24 @@ convolver_waveform_peaks :: proc(
 	[]f32,
 	string,
 ) {
-	if bins < 1 || asset == "" {return nil, ""}
+	peaks, _, err := convolver_waveform_info(root, asset, rate, shape, bins, allocator)
+	return peaks, err
+}
+
+// Compute normalized stereo-max waveform peaks AND the raw impulse duration in ms
+// for interactive Convolver envelope editing on the control thread.
+convolver_waveform_info :: proc(
+	root, asset: string,
+	rate: int,
+	shape: Convolver_Shape,
+	bins: int,
+	allocator := context.allocator,
+) -> (
+	[]f32,
+	f64,
+	string,
+) {
+	if bins < 1 || asset == "" {return nil, 0, ""}
 	scratch: vm.Arena
 	defer vm.arena_destroy(&scratch)
 	temp := vm.arena_allocator(&scratch)
@@ -253,11 +270,12 @@ convolver_waveform_peaks :: proc(
 		context.allocator = temp
 		raw, err = rack_impulse(&cache, root, asset, rate)
 	}
-	if err != "" {return nil, strings.clone(err, allocator)}
+	if err != "" {return nil, 0, strings.clone(err, allocator)}
+	raw_ms := f64(len(raw)) * 1000.0 / f64(max(1, rate))
 	shaped, serr := shape_impulse(raw, rate, shape, temp)
-	if serr != "" {return nil, strings.clone(serr, allocator)}
+	if serr != "" {return nil, raw_ms, strings.clone(serr, allocator)}
 	out, aerr := make([]f32, bins, allocator)
-	if aerr != nil {return nil, "cannot allocate waveform peaks"}
+	if aerr != nil {return nil, raw_ms, "cannot allocate waveform peaks"}
 	n := len(shaped)
 	max_peak: f32 = 0
 	for b in 0 ..< bins {
@@ -276,7 +294,34 @@ convolver_waveform_peaks :: proc(
 		inv := 1.0 / max_peak
 		for &v in out {v *= inv}
 	}
-	return out, ""
+	return out, raw_ms, ""
+}
+
+// Evaluate exact composite 4-band + HPF parametric EQ response (dB) across freqs_hz.
+eq_response_curve :: proc(p: dsp.EQ_Params, rate: int, freqs_hz: []f64, out_db: []f64) {
+	eq: dsp.EQ
+	if !dsp.eq_init(&eq, rate, p) {return}
+	n := min(len(freqs_hz), len(out_db))
+	for i in 0 ..< n {
+		out_db[i] = dsp.eq_magnitude_db(&eq, freqs_hz[i])
+	}
+}
+
+eq_params_from_effect :: proc(fx: ^model.Effect) -> dsp.EQ_Params {
+	return {
+		high_pass_hz = model.effect_value(fx, "high_pass_hz"),
+		band1_freq = model.effect_value(fx, "band1_freq"),
+		band1_gain = model.effect_value(fx, "band1_gain"),
+		band2_freq = model.effect_value(fx, "band2_freq"),
+		band2_gain = model.effect_value(fx, "band2_gain"),
+		band2_q = model.effect_value(fx, "band2_q"),
+		band3_freq = model.effect_value(fx, "band3_freq"),
+		band3_gain = model.effect_value(fx, "band3_gain"),
+		band3_q = model.effect_value(fx, "band3_q"),
+		band4_freq = model.effect_value(fx, "band4_freq"),
+		band4_gain = model.effect_value(fx, "band4_gain"),
+		output_db = model.effect_value(fx, "output_db"),
+	}
 }
 
 // One compilation owns one view of each asset and one shared read budget.
@@ -509,6 +554,8 @@ compile_owner :: proc(
 			}
 			stage.kind = .Convolver
 			wet := f32(model.effect_value(&fx, "wet"))
+			has_dry := model.effect_has_param(&fx, "dry")
+			dry := f32(model.effect_value(&fx, "dry"))
 			gain_db := model.effect_value(&fx, "gain_db")
 			pre_delay_ms := model.effect_value(&fx, "pre_delay_ms")
 			pre_delay := max(0, int(math.round(pre_delay_ms * f64(rate) / 1000.0)))
@@ -520,8 +567,10 @@ compile_owner :: proc(
 				reverse     = model.effect_value(&fx, "reverse") >= 0.5,
 			}
 			stage.convolver = dsp.Convolver_Params {
-				wet  = wet,
-				gain = f32(math.pow(10.0, gain_db / 20.0)),
+				wet     = wet,
+				gain    = f32(math.pow(10.0, gain_db / 20.0)),
+				dry     = dry,
+				has_dry = has_dry,
 			}
 
 			kernel, kerr := rack_kernel(cache, root, fx.asset, rate, pre_delay, shape, wet == 0)

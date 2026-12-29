@@ -510,7 +510,7 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		if ready &&
 		   !live.active &&
 		   b.job == nil &&
-		   action_button(c, {x + 688, y + 7, 126, 28}, .Expand, "Open editor") {
+		   action_button(c, {x + 688, y + 7, 126, 28}, .Expand, "Open editor", true) {
 			a^ = plugin_action(.OpenEditor)
 		}
 		if ready {

@@ -90,7 +90,13 @@ plugin_window_wait :: proc(job: ^Plugin_Job, region: ^m.Mapping, child: os.Proce
 				sync.atomic_store(&job.cancel, true)
 				return "Cancelled"
 			}
-			if !saving || phase != .Captured {return "Plug-in editor exited without saving"}
+			when #config(SIG_PLUGIN_TEST, false) {
+				if !saving || phase != .Captured {return "Plug-in editor exited without saving"}
+			} else {
+				// Accepting .Captured directly allows musicians to close the plug-in's
+				// native X button and automatically keep their loaded patch/edits.
+				if phase != .Captured {return "Plug-in editor exited without saving"}
+			}
 			return ""
 		}
 		why := ""
@@ -134,5 +140,46 @@ plugin_window_wait :: proc(job: ^Plugin_Job, region: ^m.Mapping, child: os.Proce
 			return why
 		}
 		time.sleep(10 * time.Millisecond)
+	}
+}
+
+@(private)
+plugin_launch_pending_slot :: proc(e: ^Editor) {
+	b := &e.plugin
+	if b.catalog == nil || b.pending_slot_path_len == 0 {return}
+	want_path := string(b.pending_slot_path[:b.pending_slot_path_len])
+	want_class := string(b.pending_slot_class[:b.pending_slot_class_len])
+	b.pending_slot_path_len = 0
+	b.pending_slot_class_len = 0
+	// Find the matching catalog entry by module path or basename.
+	for row in 0 ..< b.files.count {
+		idx := b.files.matches[row]
+		item := b.catalog.catalog.items[idx]
+		if item.path == want_path ||
+		   (want_path != "" && strings.has_suffix(item.path, want_path)) {
+			plugin_select(b, false, row, true)
+			b.auto_open_editor = true
+			if plugin_ready(b) && (want_class == "" || b.page.reply.id == want_class) {
+				b.auto_open_editor = false
+				when !#config(SIG_PLUGIN_TEST, false) {
+					plugin_open_window(e)
+				}
+			} else {
+				plugin_inspect(e, want_class)
+			}
+			return
+		}
+	}
+}
+
+@(private)
+plugin_open_for_slot :: proc(e: ^Editor, module_path, class_id: string) {
+	plugin_open(e, false)
+	b := &e.plugin
+	if !b.active {return}
+	b.pending_slot_path_len = copy(b.pending_slot_path[:], module_path)
+	b.pending_slot_class_len = copy(b.pending_slot_class[:], class_id)
+	if b.catalog != nil && b.job == nil {
+		plugin_launch_pending_slot(e)
 	}
 }

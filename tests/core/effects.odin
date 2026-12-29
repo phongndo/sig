@@ -48,7 +48,7 @@ effects_parameter_schemas_static_and_defaults :: proc(t: ^testing.T) {
 	eq := model.effect_parameters("eq")
 	testing.expect_value(t, len(comp), 8)
 	testing.expect_value(t, len(lim), 5)
-	testing.expect_value(t, len(conv), 8)
+	testing.expect_value(t, len(conv), 9)
 	testing.expect_value(t, len(eq), 12)
 	testing.expect(t, model.effect_parameters("unknown") == nil)
 	testing.expect(t, model.effect_parameters("") == nil)

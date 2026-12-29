@@ -48,12 +48,23 @@ run :: proc(args: []string) -> int {
 resize :: proc "c" (owner: rawptr, w, h: u32) -> bool {
 	if w == 0 || h == 0 || w > 8192 || h > 8192 {return false}
 	window := (^s.Window)(owner)
-	return s.SetWindowSize(window, i32(w), i32(h))
+	tw, th := i32(w), i32(h)
+	when ODIN_OS == .Windows && !FIXTURE {
+		// VST3 HWND views report physical pixels; SDL3 SetWindowSize uses logical points.
+		scale := s.GetWindowDisplayScale(window)
+		if scale > 1.01 {
+			tw = max(i32(160), i32(f32(w) / scale + 0.5))
+			th = max(i32(120), i32(f32(h) / scale + 0.5))
+		}
+	}
+	return s.SetWindowSize(window, tw, th)
 }
 
 @(private)
 edit :: proc(p: ^m.Page, format, path, id, output, input: string) -> (bool, string) {
 	if sync.atomic_load(&p.stop) {return false, ""}
+	com_owned := com_init()
+	defer com_uninit(com_owned)
 	when FIXTURE {
 		s.SetHintWithPriority(s.HINT_VIDEO_DRIVER, "dummy", .OVERRIDE)
 	} else when ODIN_OS == .Linux {
@@ -69,7 +80,11 @@ edit :: proc(p: ^m.Page, format, path, id, output, input: string) -> (bool, stri
 		if string(s.GetCurrentVideoDriver()) !=
 		   "x11" {return false, "Plug-in editors need X11 or XWayland"}
 	}
-	window := s.CreateWindow("Sig · Plug-in editor", 480, 320, {.HIDDEN, .HIGH_PIXEL_DENSITY})
+	flags := s.WindowFlags{.HIDDEN, .HIGH_PIXEL_DENSITY}
+	when !FIXTURE {
+		flags += {.RESIZABLE}
+	}
+	window := s.CreateWindow("Sig · Plug-in editor", 480, 320, flags)
 	if window == nil {return false, "cannot create plug-in window"}
 	defer s.DestroyWindow(window)
 	props := s.GetWindowProperties(window)
@@ -115,7 +130,7 @@ edit :: proc(p: ^m.Page, format, path, id, output, input: string) -> (bool, stri
 	if sync.atomic_load(&p.stop) {return false, ""}
 	s.SetWindowTitle(
 		window,
-		fmt.ctprintf("%s · Use edits in Sig to keep changes", e.instance.info.name),
+		fmt.ctprintf("%s · Close window to keep changes in Sig", e.instance.info.name),
 	)
 	when !FIXTURE {
 		if !s.ShowWindow(window) {return false, "cannot show plug-in window"}
@@ -136,7 +151,14 @@ edit :: proc(p: ^m.Page, format, path, id, output, input: string) -> (bool, stri
 		sync.atomic_add(&p.progress, 1)
 		ev: s.Event
 		for i := 0; i < 64 && s.PollEvent(&ev); i += 1 {
-			if ev.type == .QUIT || ev.type == .WINDOW_CLOSE_REQUESTED {return false, ""}
+			if ev.type == .QUIT || ev.type == .WINDOW_CLOSE_REQUESTED {
+				when FIXTURE {
+					return false, ""
+				} else {
+					if err := host.save_editor(&e, output); err != "" {return false, err}
+					return true, ""
+				}
+			}
 			if ev.type == .WINDOW_DISPLAY_SCALE_CHANGED {
 				host.scale_editor(&e, f64(s.GetWindowDisplayScale(window)))
 			}

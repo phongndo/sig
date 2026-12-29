@@ -1,6 +1,6 @@
 # Sig for macOS
 
-Download `Sig-0.14.0-macos-arm64.zip` on an Apple Silicon Mac with macOS 14
+Download `Sig-0.14.1-macos-arm64.zip` on an Apple Silicon Mac with macOS 14
 or later. Unzip the archive and move the whole **Sig.app** to Applications.
 The app has an ad hoc signature. It has no Developer ID or notarization, so
 macOS may block a downloaded copy. Check the release checksum and origin
@@ -38,7 +38,7 @@ script tests a relocated copy with a fresh home directory before replacing
 either file. To repeat the binary and source checks independently, run
 
 ```sh
-python3 tests/macos_release.py build/macos-release/Sig-0.14.0-macos-arm64{,-sources}.zip
+python3 tests/macos_release.py build/macos-release/Sig-0.14.1-macos-arm64{,-sources}.zip
 ```
 
 The development command `just app` still depends on the local Nix store.
@@ -54,7 +54,7 @@ In Finder, choose **Show Package Contents**. `Contents/Resources` holds
 the library versions and upstream source URLs.
 This software is based in part on the work of the FreeType Team (<https://freetype.org/>).
 
-`Sig-0.14.0-macos-arm64-sources.zip` contains the original GLib and gettext
+`Sig-0.14.1-macos-arm64-sources.zip` contains the original GLib and gettext
 (libintl) sources, pinned Nixpkgs recipes and patches, and the relocation
 scripts. These are separate dynamically linked libraries in
 `Contents/Frameworks`. To rebuild them from the corresponding Sig source

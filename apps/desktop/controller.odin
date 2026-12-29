@@ -304,6 +304,7 @@ drop :: proc(e: ^Editor, path: string) {
 		import_score(e, path)
 		return
 	}
+	if drop_on_convolver(e, path) {return}
 	if edit_busy(e) {defer_file(e, path, .Sample); return}
 	id := fresh_id(e.current.project.samples, "sample", e.current.revision)
 	args := encode(struct {
@@ -313,6 +314,43 @@ drop :: proc(e: ^Editor, path: string) {
 	if submit_edit(e, "import", args) {
 		on_edited(e, mix_id(id), sample_added)
 	}
+}
+
+// If the user is currently inspecting a Convolver effect, import the dropped
+// WAV file and attach it directly as that Convolver's impulse response!
+@(private)
+drop_on_convolver :: proc(e: ^Editor, path: string) -> bool {
+	if e.mix.page != .Effect || e.current == nil {return false}
+	ch := mix_channel(e)
+	stage_idx := mix_stage(e, &ch)
+	if stage_idx < 0 || e.current.project.effects[stage_idx].kind != "convolver" {return false}
+	if midi_path(strings.to_lower(path, context.temp_allocator)) {return false}
+	if edit_busy(e) {return false}
+	id := fresh_id(e.current.project.samples, "ir", e.current.revision)
+	args := encode(struct {
+		path, id:          string,
+		expected_revision: int,
+	}{path, id, e.current.revision})
+	if submit_edit(e, "import", args) {
+		on_edited(e, mix_id(id), convolver_ir_imported)
+		return true
+	}
+	return false
+}
+
+@(private)
+convolver_ir_imported :: proc(e: ^Editor, id: Mixer_Id) {
+	target := id
+	sample_id := listen_id(&target)
+	if e.current == nil || model.index(e.current.project.samples, sample_id) < 0 {return}
+	ch := mix_channel(e)
+	stage_idx := mix_stage(e, &ch)
+	if stage_idx < 0 || e.current.project.effects[stage_idx].kind != "convolver" {return}
+	fx_id := e.current.project.effects[stage_idx].id
+	edit(e, encode(struct {
+			op, id, asset: string,
+		}{"effect.asset", fx_id, sample_id}))
+	notice(e, fmt.tprintf("Loaded IR %s into Convolver", sample_id))
 }
 
 @(private)

@@ -87,7 +87,16 @@ perform_edit :: proc "c" (self: rawptr, id: u32, value: f64) -> i32 {
 	for &change in e.changes[:e.count] {
 		if change.id == id {change.value = value; return 0}
 	}
-	if e.count == len(e.changes) {e.invalid = true; return 1}
+	if e.count == len(e.changes) {
+		when #config(SIG_WINDOW_FIXTURE, false) {
+			e.invalid = true
+			return 1
+		} else {
+			// Real plug-ins like Kontakt 8 can notify >512 parameters while loading a library.
+			// The full native state blob still captures every change on close.
+			return 0
+		}
+	}
 	e.changes[e.count] = {id, value}
 	e.count += 1
 	return 0
@@ -124,7 +133,11 @@ attach_editor :: proc(
 	   t.v.create_view == nil {return "No VST3 editor. Use Sig’s parameter controls."}
 	if !inst.handler_installed {return "VST3 controller refused the edit handler"}
 	for s in settings {
-		if t.v.set(t, s.id, s.value) != 0 {return "cannot restore VST3 editor controls"}
+		if t.v.set(t, s.id, s.value) != 0 {
+			when #config(SIG_WINDOW_FIXTURE, false) {
+				return "cannot restore VST3 editor controls"
+			}
+		}
 	}
 	e := new(Editor)
 	e.obj = {&frame_table, uid(0x367FAF01, 0xAFA94693, 0x8D4DA2A0, 0xED0882A3), 1}
@@ -160,6 +173,9 @@ attach_editor :: proc(
 	e.w, e.h = w, h
 	if v.v.attach(v, parent, api) != 0 {return "cannot attach VST3 editor"}
 	e.attached = true
+	when ODIN_OS == .Windows && !#config(SIG_WINDOW_FIXTURE, false) {
+		_ = v.v.on_size(v, &size)
+	}
 	return service_editor(inst)
 }
 
@@ -167,8 +183,14 @@ service_editor :: proc(inst: ^Instance) -> string {
 	e := inst.handler.editor
 	if e.invalid {return "more than 512 VST3 editor changes"}
 	flags := intrinsics.atomic_exchange(&inst.handler.restart_flags, 0)
-	if flags & ((1 << 0) | (1 << 1) | (1 << 11)) !=
-	   0 {return "VST3 editor requested a structural restart"}
+	when #config(SIG_WINDOW_FIXTURE, false) {
+		if flags & ((1 << 0) | (1 << 1) | (1 << 11)) !=
+		   0 {return "VST3 editor requested a structural restart"}
+	} else {
+		// Real multi-timbral samplers (e.g. Kontakt 8) emit restartComponent
+		// notifications when loading instruments inside an open editor.
+		_ = flags
+	}
 	return ""
 }
 

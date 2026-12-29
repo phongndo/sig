@@ -334,12 +334,12 @@ convolver_tier_boundaries_and_stereo_overlap :: proc(t: ^testing.T) {
 	chunks := make([][2]f32, total)
 	copy(whole, signal)
 	copy(chunks, signal)
-	dsp.convolver_process(k, state, whole, {1, 1})
+	dsp.convolver_process(k, state, whole, {wet = 1, gain = 1})
 	dsp.convolver_reset(state)
 	sizes := [?]int{1, 3, 17, 63, 64, 65, 257, 1024, 4095}
 	for at, i := 0, 0; at < total; i += 1 {
 		end := min(total, at + sizes[i % len(sizes)])
-		dsp.convolver_process(k, state, chunks[at:end], {1, 1})
+		dsp.convolver_process(k, state, chunks[at:end], {wet = 1, gain = 1})
 		at = end
 	}
 	for actual, i in chunks {

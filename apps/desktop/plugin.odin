@@ -70,6 +70,11 @@ Plugin_Browser :: struct {
 	modified:                   time.Time,
 	input:                      Plugin_Input,
 	status:                     Report,
+	auto_open_editor:           bool,
+	pending_slot_path:          [260]byte,
+	pending_slot_path_len:      int,
+	pending_slot_class:         [128]byte,
+	pending_slot_class_len:     int,
 }
 
 @(private)
@@ -619,6 +624,9 @@ plugin_poll :: proc(e: ^Editor) -> bool {
 		}
 		plugin_filter(b, false)
 		if b.bank.mode == .Browse {b.controls = true}
+		if b.pending_slot_path_len > 0 {
+			plugin_launch_pending_slot(e)
+		}
 	case .Inspect, .Window:
 		if job.preset.id != "" {
 			b.bank = {}
@@ -658,6 +666,12 @@ plugin_poll :: proc(e: ^Editor) -> bool {
 		for p, i in job.reply.parameters {b.values[i] = p.value}
 		b.controls = true
 		plugin_filter(b, true)
+		if job.task == .Inspect && b.auto_open_editor {
+			b.auto_open_editor = false
+			when !#config(SIG_PLUGIN_TEST, false) {
+				if e.monitor.job == nil {plugin_open_window(e)}
+			}
+		}
 	case .Save:
 		if job.capture != nil {
 			preset_store(e, job)

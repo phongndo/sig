@@ -52,11 +52,14 @@ convolver_tier_spec :: proc "contextless" (tier: int) -> Convolver_Tier_Spec {
 }
 
 // Dry/wet mix and linear output gain for convolver_process:
-//   out = ((1 - wet) * dry + wet * conv(dry)) * gain
-// Both wet [0, 1] and gain [0, CONVOLVER_MAX_GAIN] smooth click-free over 256 samples.
+//   out = (dry * input + wet * conv(input)) * gain
+// When has_dry is false, dry defaults to (1 - wet) for backward compatibility.
+// dry [0, 1], wet [0, 1], and gain [0, CONVOLVER_MAX_GAIN] smooth click-free over 256 samples.
 Convolver_Params :: struct {
-	wet:  f32,
-	gain: f32,
+	wet:     f32,
+	gain:    f32,
+	dry:     f32,
+	has_dry: bool,
 }
 
 @(private = "file")
@@ -117,6 +120,9 @@ Convolver_State :: struct {
 	q_pos:        int,
 	tick:         int,
 	params_ready: bool,
+	dry_start:    f32,
+	dry_target:   f32,
+	dry_cur:      f32,
 	wet_start:    f32,
 	wet_target:   f32,
 	wet_cur:      f32,
@@ -698,11 +704,16 @@ convolver_process :: proc "contextless" (
 	}
 
 	target_wet := clamp(params.wet, 0, 1) if convolver_is_finite(params.wet) else 0
+	target_dry :=
+		clamp(params.dry, 0, 1) if (params.has_dry && convolver_is_finite(params.dry)) else (1 - target_wet)
 	target_gain :=
 		clamp(params.gain, 0, CONVOLVER_MAX_GAIN) if convolver_is_finite(params.gain) else 0
 
 	if !state.params_ready {
 		state.params_ready = true
+		state.dry_start = target_dry
+		state.dry_target = target_dry
+		state.dry_cur = target_dry
 		state.wet_start = target_wet
 		state.wet_target = target_wet
 		state.wet_cur = target_wet
@@ -710,7 +721,11 @@ convolver_process :: proc "contextless" (
 		state.gain_target = target_gain
 		state.gain_cur = target_gain
 		state.smooth_pos = CONVOLVER_SMOOTH_SAMPLES
-	} else if target_wet != state.wet_target || target_gain != state.gain_target {
+	} else if target_dry != state.dry_target ||
+	   target_wet != state.wet_target ||
+	   target_gain != state.gain_target {
+		state.dry_start = state.dry_cur
+		state.dry_target = target_dry
 		state.wet_start = state.wet_cur
 		state.wet_target = target_wet
 		state.gain_start = state.gain_cur
@@ -778,19 +793,21 @@ convolver_process :: proc "contextless" (
 			}
 		}
 
-		wet, gain: f32
+		dry, wet, gain: f32
 		if state.smooth_pos < CONVOLVER_SMOOTH_SAMPLES {
 			state.smooth_pos += 1
 			u := f32(state.smooth_pos) / f32(CONVOLVER_SMOOTH_SAMPLES)
+			dry = state.dry_start + (state.dry_target - state.dry_start) * u
 			wet = state.wet_start + (state.wet_target - state.wet_start) * u
 			gain = state.gain_start + (state.gain_target - state.gain_start) * u
+			state.dry_cur = dry
 			state.wet_cur = wet
 			state.gain_cur = gain
 		} else {
+			dry = state.dry_target
 			wet = state.wet_target
 			gain = state.gain_target
 		}
-		dry := 1 - wet
 		sample.x = convolver_flush((dry * xl + wet * wl) * gain)
 		sample.y = convolver_flush((dry * xr + wet * wr) * gain)
 	}

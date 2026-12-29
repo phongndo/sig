@@ -1,9 +1,7 @@
 package main
 
-import "../../src/audio"
 import "../../src/model"
 import "core:fmt"
-import "core:math"
 
 @(private)
 mix_button :: proc(op: Mix_Op, row := 0, col := 0) -> Action {
@@ -291,14 +289,17 @@ mix_inspector :: proc(c: ^Canvas, e: ^Editor, panel: Box, ch: ^Mixer_Channel, a:
 	case .Effect:
 		fx := &p.effects[index]
 		title = mix_title(p, fx)
-		if fx.kind == "convolver" {title = fmt.tprintf("Convolver   /   %s", title)}
+		if fx.kind == "convolver" {
+			title =
+				"Convolver" if (fx.asset == ":studio" || fx.asset == ":plate" || fx.asset == ":hall") else fmt.tprintf("Convolver   /   %s", title)
+		}
 		if tool(
 			c,
 			{b.x + b.w - 28, b.y, 28, 30},
 			.Power,
 			!fx.bypassed,
 		) {a^ = mix_button(.Power, index)}
-		mix_effect_view(c, e, body, index, a)
+		mix_effect_view(c, e, body, index, ch.row, a)
 	case .Add:
 		title = "Add insert"
 	case .Impulse:
@@ -350,6 +351,8 @@ mix_field_name :: proc(name: string) -> string {
 		return "Filter HP"
 	case "mix":
 		return "Mix"
+	case "dry":
+		return "Dry"
 	case "wet":
 		return "Wet"
 	case "gain_db":
@@ -498,111 +501,32 @@ mix_control :: proc(
 }
 
 @(private)
-convolver_waveform_view :: proc(c: ^Canvas, e: ^Editor, b: Box, fx: ^model.Effect, a: ^Action) {
-	// Top row: IR preset pills (Studio / Plate / Hall) + Sample picker + Import WAV IR.
-	bar_h :: 24
-	p := e.current.project
-	names := [3]string{"Studio", "Plate", "Hall"}
-	assets := [3]string{":studio", ":plate", ":hall"}
-	btn_w := max(44, (b.w - 16) / 5)
-	for i in 0 ..< 3 {
-		pb := Box{b.x + i * (btn_w + 4), b.y, btn_w, bar_h}
-		active := fx.asset == assets[i]
-		hot := over(c, pb)
-		frame_box(
-			c,
-			pb,
-			c.theme.armed if active else (c.theme.hover if hot else c.theme.strip),
-			c.theme.accent if active || hot else c.theme.rule,
-		)
-		label(c, pb, names[i], c.theme.accent if active else c.theme.fg, .Small, true)
-		if hot {a^ = mix_button(.Set_Asset, i)}
-	}
-	sample_x := b.x + 3 * (btn_w + 4)
-	sample_b := Box{sample_x, b.y, btn_w, bar_h}
-	has_samples := impulse_count(p) > 0
-	is_custom := fx.asset != ":studio" && fx.asset != ":plate" && fx.asset != ":hall"
-	shot := over(c, sample_b) && has_samples
-	frame_box(
-		c,
-		sample_b,
-		c.theme.armed if is_custom else (c.theme.hover if shot else c.theme.strip),
-		c.theme.accent if is_custom || shot else c.theme.rule,
-	)
-	label(c, sample_b, "IR WAV", c.theme.fg if has_samples else c.theme.disabled, .Small, true)
-	if shot {a^ = mix_button(.Page, int(Mixer_Page.Impulse))}
-
-	imp_x := sample_x + btn_w + 4
-	imp_b := Box{imp_x, b.y, max(40, b.x + b.w - imp_x), bar_h}
-	ihot := over(c, imp_b)
-	frame_box(
-		c,
-		imp_b,
-		c.theme.hover if ihot else c.theme.strip,
-		c.theme.accent if ihot else c.theme.rule,
-	)
-	label(c, imp_b, "Import", c.theme.accent if ihot else c.theme.fg, .Small, true)
-	if ihot {a^ = mix_button(.Import_IR)}
-
-	// Waveform preview box showing the exact shaped impulse response.
-	wf := Box{b.x, b.y + bar_h + 4, b.w, max(36, b.h - bar_h - 8)}
-	frame_box(c, wf, c.theme.bg, c.theme.rule)
-	shape := audio.Convolver_Shape {
-		ir_start    = model.effect_value(fx, "ir_start"),
-		ir_end      = model.effect_value(fx, "ir_end"),
-		fade_in_ms  = model.effect_value(fx, "fade_in_ms"),
-		fade_out_ms = model.effect_value(fx, "fade_out_ms"),
-		reverse     = model.effect_value(fx, "reverse") >= 0.5,
-	}
-	cache := &e.mix.ir_wave
-	cur_id := mix_id(fx.asset)
-	if !cache.valid || cache.asset != cur_id || cache.shape != shape {
-		peaks, perr := audio.convolver_waveform_peaks(
-			e.root,
-			fx.asset,
-			RATE,
-			shape,
-			len(cache.peaks),
-			context.temp_allocator,
-		)
-		cache.asset = cur_id
-		cache.shape = shape
-		cache.peaks = {}
-		if perr == "" && len(peaks) == len(cache.peaks) {
-			copy(cache.peaks[:], peaks)
-			cache.valid = true
-		} else {
-			cache.valid = false
-		}
-	}
-	mid_y := wf.y + wf.h / 2
-	fill(c, {wf.x + 1, mid_y, wf.w - 2, 1}, c.theme.line)
-	if cache.valid && wf.w > 4 {
-		inner_w := wf.w - 4
-		max_h := max(2, (wf.h - 6) / 2)
-		for px in 0 ..< inner_w {
-			bin := px * len(cache.peaks) / inner_w
-			amp := int(math.round(f64(cache.peaks[bin]) * f64(max_h)))
-			if amp < 1 {amp = 1}
-			fill(c, {wf.x + 2 + px, mid_y - amp, 1, amp * 2}, c.theme.accent)
-		}
-	}
-	if shape.reverse {
-		label(c, {wf.x + wf.w - 40, wf.y + 2, 36, 16}, "REV", c.theme.warn, .Small, true)
-	}
-}
-
-@(private)
-mix_effect_view :: proc(c: ^Canvas, e: ^Editor, b: Box, index: int, a: ^Action) {
+mix_effect_view :: proc(c: ^Canvas, e: ^Editor, b: Box, index, ch_row: int, a: ^Action) {
 	fx := &e.current.project.effects[index]
 	area := b
-	if fx.kind == "convolver" && b.h >= 120 {
-		wf_h := clamp(b.h / 3, 76, 118)
-		convolver_waveform_view(c, e, {b.x, b.y, b.w, wf_h}, fx, a)
-		area = {b.x, b.y + wf_h + 4, b.w, b.h - wf_h - 4}
-	} else if fx.kind == "custom_dsp" && b.h >= 90 {
-		custom_dsp_mode_bar(c, {b.x, b.y, b.w, 24}, fx, a)
-		area = {b.x, b.y + 28, b.w, b.h - 28}
+	if b.h >= 120 {
+		switch fx.kind {
+		case "convolver":
+			vh := clamp(b.h * 2 / 5, 96, 152)
+			convolver_visual_view(c, e, {b.x, b.y, b.w, vh}, index, a)
+			area = {b.x, b.y + vh + 4, b.w, b.h - vh - 4}
+		case "eq":
+			vh := clamp(b.h * 2 / 5, 118, 176)
+			eq_visual_view(c, e, {b.x, b.y, b.w, vh}, index, a)
+			area = {b.x, b.y + vh + 4, b.w, b.h - vh - 4}
+		case "compressor":
+			vh := clamp(b.h / 3, 92, 140)
+			compressor_visual_view(c, e, {b.x, b.y, b.w, vh}, index, ch_row, a)
+			area = {b.x, b.y + vh + 4, b.w, b.h - vh - 4}
+		case "limiter":
+			vh := clamp(b.h / 3, 92, 140)
+			limiter_visual_view(c, e, {b.x, b.y, b.w, vh}, index, ch_row, a)
+			area = {b.x, b.y + vh + 4, b.w, b.h - vh - 4}
+		case "custom_dsp":
+			vh := clamp(b.h / 3, 92, 132)
+			custom_dsp_visual_view(c, e, {b.x, b.y, b.w, vh}, index, a)
+			area = {b.x, b.y + vh + 4, b.w, b.h - vh - 4}
+		}
 	}
 	specs := model.effect_parameters(fx.kind)
 	e.mix.field = clamp(e.mix.field, 0, len(specs) - 1)

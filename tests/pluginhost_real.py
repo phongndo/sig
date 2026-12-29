@@ -210,6 +210,52 @@ def exercise(sig, work, module, param, value, original, effect=False, listen=Fal
             run("studio", full, "--style", "hyperhouse")
             check_mix(full, "hats", "1")
         assert (project / "project.json").read_bytes() == before
+
+        # The portable print reopens on its own. A private effect audition
+        # must start from the original voices even when it is already active.
+        def source_print(song, track, revision):
+            target = ["--project", song]
+            dry, wet = [work / f"source-{track}-{x}.wav" for x in ("dry", "wet")]
+            run(*target, "render", "--output", dry)
+            row = run(
+                *target,
+                kind,
+                "bounce",
+                module,
+                "--track",
+                track,
+                "--preset",
+                "tone",
+                "--expected-revision",
+                revision,
+                "--print-effect",
+            )
+            assert row["track"] == track and row["preset"] == "tone"
+            output = song / "assets" / f"{row['wav_sha256']}.freeze.wav"
+            assert hashlib.sha256(output.read_bytes()).hexdigest() == row["wav_sha256"]
+            run(*target, "render", "--output", wet)
+            assert dry.read_bytes() != wet.read_bytes()
+            if listen:
+                for mode, file in (("dry", dry), ("wet", wet)):
+                    subprocess.run(
+                        command(probe, song, track, module, info["id"], file, mode, state),
+                        cwd=work,
+                        env=env,
+                        check=True,
+                        timeout=30,
+                    )
+            run(*target, "print", "bypass", track)
+            check = work / f"bypassed-{track}.wav"
+            run(*target, "render", "--output", check)
+            assert dry.read_bytes() == check.read_bytes()
+            return output
+
+        printed = source_print(project, "src", "2")
+        with wave.open(str(printed), "rb") as result:
+            assert result.readframes(frames + 1) == recalled
+        if listen:
+            run("--project", full, "preset", "import", state, "--id", "tone")
+            source_print(full, "hats", "2")
     return plain, sound
 
 

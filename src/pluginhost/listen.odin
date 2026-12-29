@@ -28,11 +28,18 @@ plan_listener :: proc(
 	project: ^model.Project,
 	root, track: string,
 	rate: int,
+	preinsert := false,
 ) -> (
 	^Listener,
 	string,
 ) {
-	source, why := audio.open_track_stream(project, root, track, rate, true)
+	source: ^audio.Track_Stream
+	why: string
+	if preinsert {
+		source, why = audio.open_preinsert_stream(project, root, track, rate, in_mix = true)
+	} else {
+		source, why = audio.open_track_stream(project, root, track, rate, true)
+	}
 	if why != "" {return nil, why}
 	s := new(Listener)
 	s.source = source

@@ -11,7 +11,7 @@ import "core:testing"
 
 // Simulate a zero-latency external effect over the transport in irregular
 // blocks. Delay and tail compensation here belong to the native graph.
-@(private = "file")
+@(private)
 returned_signal :: proc(
 	t: ^testing.T,
 	p: ^model.Project,
@@ -19,8 +19,13 @@ returned_signal :: proc(
 	rate: int,
 	gain: f32,
 	impulse_tail := 0,
+	preinsert := false,
 ) -> [][2]f32 {
-	s, why := audio.open_track_stream(p, root, track, rate, true)
+	s: ^audio.Track_Stream
+	why: string
+	if preinsert {
+		s, why = audio.open_preinsert_stream(p, root, track, rate, in_mix = true)
+	} else {s, why = audio.open_track_stream(p, root, track, rate, true)}
 	if !testing.expect_value(t, why, "") {return nil}
 	m, issue := audio.open_track_mix(s, impulse_tail)
 	if !testing.expect_value(t, issue, "") {return nil}

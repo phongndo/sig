@@ -40,6 +40,39 @@ valid_note :: proc(n: model.Note, length: int) -> bool {
 	)
 }
 
+// Use the lowest free voice at each onset. An optional single-row pass
+// extracts a dry source while compacting all remaining events in order.
+// Unselected events allocate no new scratch. The default consumes all.
+@(private)
+schedule_voices :: proc(plan: ^Plan, events: []Event, lanes: []int, row := -1) -> (int, string) {
+	ends, sizes: [MAX_VOICES]int
+	for &e, i in events {
+		if row >= 0 && e.track != row {continue}
+		v := 0
+		for v < MAX_VOICES && ends[v] > e.start {v += 1}
+		if v == MAX_VOICES {return 0, fmt.aprintf("more than %d overlapping voices", MAX_VOICES)}
+		ends[v] = e.end
+		sizes[v] += 1
+		lanes[i] = v
+		plan.voices = max(plan.voices, v + 1)
+		plan.frames = max(plan.frames, e.end)
+	}
+	for v in 0 ..< plan.voices {plan.lanes[v] = make([]Event, sizes[v])}
+	written: [MAX_VOICES]int
+	remaining := 0
+	for &e, i in events {
+		if row >= 0 && e.track != row {
+			if remaining != i {events[remaining] = e}
+			remaining += 1
+			continue
+		}
+		v := lanes[i]
+		plan.lanes[v][written[v]] = e
+		written[v] += 1
+	}
+	return remaining, ""
+}
+
 // Lower a validated project to scheduled voices. The project may be freed
 // on return. Allocate plan data from the caller's arena and keep indices,
 // sorted events and lane-assignment scratch local to this compilation.
@@ -66,6 +99,7 @@ compile_plan :: proc(
 	lease: ^Asset_Lease,
 	feed: ^Track_Return = nil,
 	allow_stale := false,
+	source_tap: ^Plan = nil,
 ) -> (
 	result: ^Plan,
 	issue: string,
@@ -482,29 +516,27 @@ compile_plan :: proc(
 	plan.rate, plan.tempo_milli = rate, p.tempo_milli
 	plan.beat_ticks, plan.bar_ticks = model.beat_ticks(p.meter), model.bar_ticks(p.meter)
 	plan.length, plan.frames = length, length
-	ends, sizes: [MAX_VOICES]int
-	lanes := make([]int, count, temp)
-	for e, i in events {
-		v := 0
-		for v < MAX_VOICES && ends[v] > e.start {v += 1}
-		if v == MAX_VOICES {
-			return nil, fmt.aprintf("more than %d overlapping voices", MAX_VOICES)
+	lanes := make([]int, len(events), temp)
+	if source_tap != nil {
+		if plan.routing == nil ||
+		   !plan.routing.live_enabled {return nil, "Source track is muted or excluded from this mix"}
+		source_tap^ = Plan {
+			rate        = rate,
+			tempo_milli = p.tempo_milli,
+			tracks      = plan.tracks,
+			beat_ticks  = plan.beat_ticks,
+			bar_ticks   = plan.bar_ticks,
 		}
-		ends[v] = e.end
-		sizes[v] += 1
-		lanes[i] = v
-		plan.voices = max(plan.voices, v + 1)
-		plan.frames = max(plan.frames, e.end)
+		// Routed events already have unity track gain. Schedule the
+		// original voices in isolation, retaining exactly the lane order
+		// used by a source-only print, then reuse scratch for the backing.
+		rest, err := schedule_voices(source_tap, events, lanes, input)
+		if err != "" {return nil, err}
+		if source_tap.frames == 0 {return nil, "no unmuted audio on this source track"}
+		source_tap.length = source_tap.frames
+		events = events[:rest]
 	}
-	for v in 0 ..< plan.voices {
-		plan.lanes[v] = make([]Event, sizes[v])
-	}
-	written: [MAX_VOICES]int
-	for e, i in events {
-		v := lanes[i]
-		plan.lanes[v][written[v]] = e
-		written[v] += 1
-	}
+	if _, why := schedule_voices(plan, events, lanes); why != "" {return nil, why}
 	cache := Rack_Cache {
 		samples = samples,
 		budget  = budget,

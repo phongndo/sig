@@ -2,6 +2,7 @@ package audio
 
 import "../model"
 import "core:math"
+import "core:slice"
 
 // One offline cursor over a single mixer tap. The caller's request arena
 // owns both the plan and this stream. Never share with the playback cursor.
@@ -12,6 +13,7 @@ Track_Stream :: struct {
 	cursor:      Cursor,
 	levels:      Levels,
 	return_path: ^Track_Return,
+	source_mix:  ^Plan,
 }
 
 // A bus can carry other tracks' sends without having any events itself.
@@ -62,6 +64,7 @@ open_preinsert_stream :: proc(
 	p: ^model.Project,
 	root, track: string,
 	rate: int,
+	in_mix := false,
 ) -> (
 	^Track_Stream,
 	string,
@@ -74,6 +77,24 @@ open_preinsert_stream :: proc(
 		if route.destination == track {return nil, "choose a source track without incoming routes"}
 	}
 	view := p^
+	if in_mix {
+		// Only the row being auditioned returns to its original voices.
+		// Other printed channels, mixer automation and native FX stay in
+		// the return path. Compile both sides against the same PCM budget.
+		if i := model.print_index(p, track); i >= 0 {
+			if len(p.prints) > model.MAX_PRINTS {return nil, "too many channel prints"}
+			view.prints = slice.clone(p.prints)
+			view.prints[i].bypassed = true
+		}
+		s := new(Track_Stream)
+		s.plan = new(Plan)
+		backing, why := compile_plan(&view, root, rate, {}, row, nil, source_tap = s.plan)
+		if why != "" {return nil, why}
+		if max(s.plan.frames, backing.frames) >
+		   rate * MAX_STEM_SECONDS {return nil, "mix exceeds 10 minutes"}
+		s.source_mix, s.row, s.frames = backing, row, s.plan.frames
+		return s, ""
+	}
 	view.routes, view.effects, view.automation = nil, nil, nil
 	view.prints = nil // Always feed the original sources to a replacement print.
 	view.tracks = make([]model.Track, len(p.tracks))

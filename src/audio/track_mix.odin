@@ -80,6 +80,9 @@ return_tail :: proc(p: ^Plan, row: int) -> int {
 // Only open after the processor has learned its tail length. No file
 // access, re-decoding, or new snapshot is required at this point.
 open_track_mix :: proc(s: ^Track_Stream, tail_frames: int) -> (^Track_Mix, string) {
+	if s != nil && s.source_mix != nil {
+		return open_local_mix(s.source_mix, s.frames, tail_frames)
+	}
 	if s == nil ||
 	   s.return_path == nil ||
 	   s.return_path.plan == nil ||
@@ -135,6 +138,12 @@ plan_instrument_mix :: proc(
 }
 
 open_instrument_mix :: proc(plan: ^Plan, tail_frames: int) -> (^Track_Mix, string) {
+	if plan == nil {return nil, "Invalid rehearsal mixer"}
+	return open_local_mix(plan, plan.length, tail_frames)
+}
+
+@(private)
+open_local_mix :: proc(plan: ^Plan, frames_in, tail_frames: int) -> (^Track_Mix, string) {
 	row := live_track(plan)
 	if row < 0 ||
 	   plan.inserts == nil ||
@@ -144,7 +153,7 @@ open_instrument_mix :: proc(plan: ^Plan, tail_frames: int) -> (^Track_Mix, strin
 	p^ = plan^
 	// Backing audio can already extend beyond the last clip. Its decay
 	// runs in parallel with the plug-in and its route, never in series.
-	end := p.length + tail_frames
+	end := frames_in + tail_frames
 	frames := max(p.frames, end + return_tail(p, row))
 	return prepare_mix(p, frames, frames - end)
 }

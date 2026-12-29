@@ -54,10 +54,15 @@ song :: proc(t: ^testing.T, root: string, frames: int) -> []byte {
 // Master lookahead is 192 samples. The fixture changes timing on its
 // first block in this 7/8 project, delaying by 301 with a 3-frame tail.
 @(private = "file")
-listen_direct :: proc(t: ^testing.T, root, kind, path, id: string, frames: int) {
+listen_direct :: proc(
+	t: ^testing.T,
+	root, kind, path, id: string,
+	frames: int,
+	preinsert := false,
+) {
 	state, err := store.load(root)
 	if !testing.expect_value(t, err, "") {return}
-	s, why := h.plan_listener(&state.project, root, "src", m.RATE)
+	s, why := h.plan_listener(&state.project, root, "src", m.RATE, preinsert)
 	if !testing.expect_value(t, why, "") {return}
 	inst, issue := h.open(kind, path, id, live = true)
 	if !testing.expect_value(t, issue, "") {return}
@@ -101,6 +106,7 @@ listen_child :: proc(
 	cli, root, expected, kind, path, id: string,
 	frames: int,
 	mode: Case,
+	preinsert := false,
 ) {
 	region, ok := m.create(128, 105000 if mode == .Tempo else 100000, {{1, 0.5}}, audition = true)
 	if !testing.expect(t, ok) {return}
@@ -112,7 +118,7 @@ listen_child :: proc(
 	module := expected if stale || mode == .Cancel else path
 	args := []string {
 		cli,
-		"_listen",
+		"_listen_source" if preinsert else "_listen",
 		m.name(&region),
 		kind,
 		module,
@@ -126,7 +132,7 @@ listen_child :: proc(
 	command := args[:len(args) - 1]
 	if mode == .Play && frames == 60 {
 		// Recover the same gain from native state without initial controls.
-		saved := fmt.aprintf("%s/%s.sigstate", root, kind)
+		saved := fmt.aprintf("%s/%s-%s.sigstate", root, kind, "source" if preinsert else "track")
 		inst, why := h.open(kind, path, id)
 		if !testing.expect_value(t, why, "") {return}
 		_, reason := h.save_state(inst, {{1, 0.5}}, saved)
@@ -253,11 +259,13 @@ finite_effect_audition :: proc(t: ^testing.T) {
 			if !ok {return}
 			defer release_fixture(&fh)
 			id := "dev.sig.test.gain" if kind == "clap" else "BA43010174724D0EA6ED32719D412F71"
-			listen_direct(t, project, kind, fh.path, id, frames)
-			if !child {continue}
-			listen_child(t, cli, project, expected, kind, fh.path, id, frames, .Play)
-			if testing.failed(t) {return}
-			if frames == 60 {continue}
+			for source in ([2]bool{false, true}) {
+				listen_direct(t, project, kind, fh.path, id, frames, source)
+				if !child {continue}
+				listen_child(t, cli, project, expected, kind, fh.path, id, frames, .Play, source)
+				if testing.failed(t) {return}
+			}
+			if !child || frames == 60 {continue}
 			for mode in ([?]Case{.Early, .Cancel, .Revision, .Tempo, .Fail, .Bad_Read, .Stale}) {
 				listen_child(
 					t,

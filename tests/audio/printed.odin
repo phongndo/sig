@@ -185,3 +185,71 @@ printed_media_changes_invalidate_only_new_plans :: proc(t: ^testing.T) {
 	audio.process(plan, &cursor, buf[:], false)
 	testing.expect(t, buf[0] == freeze_signal(0) && plan.prints[0] == .Active)
 }
+
+@(test)
+print_audition_matches_reopen :: proc(t: ^testing.T) {
+	arena: vm.Arena
+	defer vm.arena_destroy(&arena)
+	context.allocator = vm.arena_allocator(&arena)
+	p, root, _ := effect_project(t)
+	defer os.remove_all(root)
+	// The same waveform is used on a second track after the source
+	// finishes. The mix must retain that audio without extending the
+	// processor input, rereading it, or applying limiter latency twice.
+	p.tracks = []model.Track {
+		p.tracks[0],
+		{id = "aux", name = "Parallel", pan = -0.4},
+		{id = "back", name = "Guide", pan = 0.2},
+	}
+	p.tracks[0].pan = 0.3
+	p.routes = []model.Route{{source = "t", destination = "aux", gain_db = -6, send = true}}
+	p.clips = []model.Clip {
+		p.clips[0],
+		p.clips[1],
+		p.clips[2],
+		{"backing", "back", "b", 701, false},
+	}
+	p.effects = []model.Effect {
+		{
+			id = "comp",
+			track = "t",
+			kind = "compressor",
+			parameters = []model.Parameter{{"threshold_db", -36}},
+		},
+		{id = "ahead", track = "t", kind = "limiter"},
+		{id = "bus", track = "aux", kind = "limiter"},
+		{id = "master", kind = "limiter"},
+	}
+	for rate in ([?]int{44100, 48000, 96000}) {
+		plan, err := audio.compile(&p, root, rate)
+		if !testing.expect_value(t, err, "") {return}
+		want := make([][2]f32, plan.frames)
+		cursor, why := audio.prepare_cursor(plan)
+		if !testing.expect_value(t, why, "") {return}
+		audio.seek(plan, &cursor, 0)
+		audio.process(plan, &cursor, want, false)
+		got := returned_signal(t, &p, root, "t", rate, 0.5, preinsert = true)
+		if !testing.expect_value(t, len(got), len(want)) {return}
+		for v, i in got {
+			if !testing.expectf(
+				t,
+				v == want[i],
+				"%d Hz frame %d: %v vs %v",
+				rate,
+				i,
+				v,
+				want[i],
+			) {return}
+		}
+	}
+	// An invalid old effect is precisely when reprinting is needed.
+	p.prints[0].source_sha256 = p.plugin_presets[0].sha256
+	_, stale := audio.open_preinsert_stream(&p, root, "t", 48000, true)
+	testing.expect_value(t, stale, "")
+	p.tracks[0].muted = true
+	_, muted := audio.open_preinsert_stream(&p, root, "t", 48000, true)
+	testing.expect(t, muted != "")
+	p.tracks[0].muted = false
+	_, bus := audio.open_preinsert_stream(&p, root, "aux", 48000, true)
+	testing.expect(t, strings.contains(bus, "incoming routes"))
+}

@@ -11,7 +11,14 @@ import "core:strconv"
 import "core:sync"
 import "core:time"
 
-listen_child :: proc(args: []string, rehearse := false) -> int {
+Listen_Mode :: enum {
+	Track,
+	Source,
+	Song,
+}
+
+listen_child :: proc(args: []string, mode: Listen_Mode) -> int {
+	rehearse := mode == .Song
 	count := 9 if rehearse else 8
 	if len(args) != count && len(args) != count + 1 {return 2}
 	if rehearse && (args[8] == "" || len(args[8]) > 64) {return 2}
@@ -19,7 +26,7 @@ listen_child :: proc(args: []string, rehearse := false) -> int {
 	if !ok {return 2}
 	defer m.close(&region)
 	p := region.page
-	if why := stream_listen(p, args, rehearse); why != "" {
+	if why := stream_listen(p, args, mode); why != "" {
 		m.fail(p, why)
 		return 1
 	}
@@ -28,7 +35,8 @@ listen_child :: proc(args: []string, rehearse := false) -> int {
 }
 
 @(private)
-stream_listen :: proc(p: ^m.Page, args: []string, rehearse: bool) -> string {
+stream_listen :: proc(p: ^m.Page, args: []string, mode: Listen_Mode) -> string {
+	rehearse := mode == .Song
 	if sync.atomic_load(&p.stop) {return ""}
 	format, path, id := args[1], args[2], args[3]
 	root, track, expected := args[4], args[5], args[7]
@@ -72,7 +80,13 @@ stream_listen :: proc(p: ^m.Page, args: []string, rehearse: bool) -> string {
 	if rehearse {
 		listener, issue = host.plan_rehearsal(head.project, root, track, args[8], m.RATE, p.meter)
 	} else {
-		listener, issue = host.plan_listener(head.project, root, track, m.RATE)
+		listener, issue = host.plan_listener(
+			head.project,
+			root,
+			track,
+			m.RATE,
+			preinsert = mode == .Source,
+		)
 	}
 	if issue != "" {return issue}
 	if sync.atomic_load(&p.stop) {return ""}

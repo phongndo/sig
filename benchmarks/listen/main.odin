@@ -19,7 +19,8 @@ when ODIN_OS != .Linux && ODIN_OS != .Darwin {
 }
 
 main :: proc() {
-	if len(os.args) != 7 {panic("Use tests/pluginhost_real.py build/sig --listen")}
+	if len(os.args) != 7 &&
+	   len(os.args) != 8 {panic("Use tests/pluginhost_real.py build/sig --listen")}
 	root, track, module, id, reference, mode :=
 		os.args[1], os.args[2], os.args[3], os.args[4], os.args[5], os.args[6]
 	if mode != "wet" && mode != "dry" {panic("Unknown bypass mode")}
@@ -35,9 +36,11 @@ main :: proc() {
 	   pcm.rate != m.RATE {panic("Expected 48 kHz stereo PCM16")}
 	state, load_err := store.load(root)
 	if load_err != "" {panic(load_err)}
-	s, issue := h.plan_listener(&state.project, root, track, m.RATE)
+	preinsert := len(os.args) == 8
+	preset := os.args[7] if preinsert else ""
+	s, issue := h.plan_listener(&state.project, root, track, m.RATE, preinsert)
 	if issue != "" {panic(issue)}
-	inst, problem := h.open("vst3", module, id, live = true)
+	inst, problem := h.open("vst3", module, id, preset, live = true)
 	if problem != "" {panic(problem)}
 	defer h.close(inst)
 	wet := u32(1000) if mode == "wet" else 0
@@ -74,6 +77,7 @@ main :: proc() {
 		}
 		at += len(block[0])
 	}
+	if preinsert {mode = fmt.tprintf("source-%s", mode)}
 	if count > 100 {
 		// Time only processing. Decode, startup, reference comparison, ring
 		// transfer and device scheduling are outside the measured interval.

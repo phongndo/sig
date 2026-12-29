@@ -169,8 +169,9 @@ usage :: proc(machine: bool, message: string) -> int {
 
 run :: proc(args: []string) -> int {
 	if len(args) == 1 && args[0] == "--worker-abi" {fmt.println(bridge.worker_abi()); return 0}
-	if len(args) != 0 && args[0] == "_listen" {return listen_child(args[1:])}
-	if len(args) != 0 && args[0] == "_rehearse" {return listen_child(args[1:], rehearse = true)}
+	if len(args) != 0 && args[0] == "_listen" {return listen_child(args[1:], .Track)}
+	if len(args) != 0 && args[0] == "_listen_source" {return listen_child(args[1:], .Source)}
+	if len(args) != 0 && args[0] == "_rehearse" {return listen_child(args[1:], .Song)}
 	if len(args) != 0 && args[0] == "_instrument" {return instrument_child(args[1:])}
 	machine := false
 	for arg in args {

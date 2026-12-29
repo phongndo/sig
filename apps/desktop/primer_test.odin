@@ -604,8 +604,9 @@ primed_wake :: proc(t: ^testing.T) {
 	for i in 0 ..< 8 {
 		time.sleep(3 * time.Millisecond)
 		if i % 2 == 0 {
-			request := count_begin(&rt, 1, 0, 120000, {}, true)
-			click_record(&rt, 0, 120000)
+			frame := transport_position(&rt)
+			request := count_begin(&rt, 1, frame, 120000, {}, true)
+			click_arm(&rt.click.anchor, sync.atomic_load(&rt.click.anchor.word), frame, 120000)
 			testing.expect(t, count_activate(request))
 			device_output(&rt, out[:])
 			for _ in 0 ..< 500 {

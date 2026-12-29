@@ -92,6 +92,59 @@ count_in_clock :: proc(t: ^testing.T) {
 }
 
 @(test)
+count_in_pending_tempo :: proc(t: ^testing.T) {
+	// Publish the new tempo immediately before Record. A normal paused
+	// transport would transfer frame 24,017 to 48,034 on the next block.
+	for in_flight in ([2]bool{false, true}) {
+		e := new(Editor)
+		defer free(e)
+		e.device = true
+		e.settings.current.recording_count_in_bars = 1
+		rt := &e.rt
+		old := audio.Plan {
+			tempo_milli = 120000,
+			rate        = RATE,
+			length      = 96000,
+			frames      = 96000,
+		}
+		slow := audio.Plan {
+			tempo_milli = 60000,
+			rate        = RATE,
+			length      = 192000,
+			frames      = 192000,
+		}
+		publish(rt, &Snapshot{plan = &old})
+		transport_seek(rt, 24017)
+		out: [257][2]f32
+		device_output(rt, out[:])
+		music := model.Project {
+			tempo_milli = slow.tempo_milli,
+		}
+		e.current = &Snapshot{plan = &slow, project = &music}
+		if !in_flight {publish(rt, e.current)}
+		clock, why := record_prepare(e)
+		if !testing.expect_value(t, why, "") {return}
+		testing.expect(t, clock.lead.frame == 24017 && clock.lead.waiting.backing)
+		// Exercise the same state as a callback which already claimed the
+		// publication but has yet to transfer the old cursor at arm time.
+		if in_flight {publish(rt, e.current)}
+		click_arm(clock.anchor, clock.before, clock.lead.frame, clock.tempo, clock.meter)
+		if !testing.expect(t, count_activate(clock.lead)) {return}
+		device_output(rt, out[:])
+		if in_flight {
+			testing.expect(t, rt.click.count.state.phase == .Failed && !transport_running(rt))
+			continue
+		}
+		for left := int(clock.lead.waiting.left) - len(out); left > 0; left -= len(out) {
+			device_output(rt, out[:min(left, len(out))])
+		}
+		device_output(rt, out[:])
+		testing.expect(t, rt.click.count.state.phase == .Started && transport_running(rt))
+		testing.expect_value(t, rt.frame, 24017 + len(out))
+	}
+}
+
+@(test)
 count_in_cancel :: proc(t: ^testing.T) {
 	dir, err := os.mkdir_temp("", "sig-count-*", context.allocator)
 	if !testing.expect(t, err == nil) {return}

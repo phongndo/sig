@@ -88,12 +88,15 @@ record_prepare :: proc(e: ^Editor) -> (clock: Capture_Clock, why: string) {
 	if !e.device {return {}, "Connect an output or turn off count-in in Recording"}
 	frame := transport_position(&e.rt)
 	w := playback_window(&e.rt, e.current, sync.atomic_load(&e.rt.once))
-	if w.end > w.start && (frame < w.start || frame >= w.end) {
-		frame = w.start
-		transport_seek(&e.rt, frame)
-	}
+	outside := w.end > w.start && (frame < w.start || frame >= w.end)
+	if outside {frame = w.start}
 	plan := e.current.plan
 	backing := plan != nil && frame < plan.length
+	// A pending tempo edit would normally transfer the previous cursor by
+	// musical time. Explicitly park the new graph at the take's sample.
+	if outside || backing && sync.atomic_load(&e.rt.pending) != nil {
+		transport_seek(&e.rt, frame)
+	}
 	clock.lead = count_begin(&e.rt, bars, frame, clock.tempo, clock.meter, backing)
 	if clock.lead.count == nil {return {}, "Cannot start the count-in at this position"}
 	return

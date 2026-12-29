@@ -98,6 +98,22 @@ count_activate :: proc "contextless" (request: Count_Request) -> bool {
 	return ok
 }
 
+// A publication already in flight at arm time can still move the cursor
+// before the first click. Never start a backing graph at a different sample.
+@(private)
+count_aligned :: proc "contextless" (rt: ^Playback, tempo, beat, bar: int) -> bool {
+	if rt.active == nil || rt.active.plan == nil {return false}
+	p := rt.active.plan
+	frame := sync.atomic_load(&rt.click.anchor.frame)
+	w := rt.window
+	if rt.cursor.frame != frame ||
+	   frame >= p.length ||
+	   p.tempo_milli != tempo ||
+	   w.end > w.start && (frame < w.start || frame >= w.end) {return false}
+	if p.beat_ticks == 0 && p.bar_ticks == 0 {return beat == model.PPQ && bar == model.BAR}
+	return p.beat_ticks == beat && p.bar_ticks == bar
+}
+
 // The input may already be advancing when output enters its next quantum.
 // Sample state once per block and split exactly at the scheduled boundary.
 device_output :: proc "contextless" (rt: ^Playback, out: [][2]f32) {
@@ -110,14 +126,15 @@ device_output :: proc "contextless" (rt: ^Playback, out: [][2]f32) {
 	anchor := sync.atomic_load(&rt.click.anchor.word)
 	word := sync.atomic_load(&rt.control)
 	tempo := int(anchor & 0x7ffff)
+	beat, bar := click_anchor_grid(anchor)
 	next := s
 	if tempo == 0 ||
 	   word & CTRL_PLAY != 0 ||
-	   (word & CTRL_EPOCH_MASK) >> CTRL_EPOCH_SHIFT != s.transport_epoch {
+	   (word & CTRL_EPOCH_MASK) >> CTRL_EPOCH_SHIFT != s.transport_epoch ||
+	   s.backing && !count_aligned(rt, tempo, beat, bar) {
 		next.phase = .Failed
 	} else {
 		if s.backing {preprime(rt, word | CTRL_PLAY)}
-		beat, bar := click_anchor_grid(anchor)
 		total := model.frame(int(s.bars) * bar, tempo, RATE)
 		// A pickup keeps its phase against the project grid.
 		phase := sync.atomic_load(&c.pickup)

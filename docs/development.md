@@ -46,8 +46,8 @@ is required inside the build.
 ThreadSanitizer can print a race even when the Odin test runner reports
 success. Set `halt_on_error` so the first race stops the run with status
 66. This focused check covers worker wakeup, retirement, seeks, rolling
-edits, live monitoring, end of playback and count-in. It uses synthetic
-audio and no physical devices.
+edits, live monitoring, end of playback, count-in and the background
+meter. It uses synthetic audio and no physical devices.
 
 ```sh
 (
@@ -57,6 +57,7 @@ audio and no physical devices.
   tests=main.primed_transport,main.primed_roll,main.primed_live,main.primed_retirement
   tests=$tests,main.primed_once,main.primed_count_boundary,main.primed_wake
   tests=$tests,main.count_in_clock,main.count_in_cancel,main.count_in_placement
+  tests=$tests,main.count_in_pending_tempo,main.measurement_workflow
   odin test apps/desktop -debug -vet -sanitize:thread -thread-count:4 \
     -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES="$tests" \
     -keep-executable -out:build/handoff-tests

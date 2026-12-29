@@ -77,10 +77,7 @@ click_arm :: proc "contextless" (
 	}
 	next := (before >> CLICK_EPOCH_SHIFT) + 1
 	value :=
-		next << CLICK_EPOCH_SHIFT |
-		unit << 23 |
-		u64(meter.numerator - 1) << 19 |
-		u64(tempo_milli)
+		next << CLICK_EPOCH_SHIFT | unit << 23 | u64(meter.numerator - 1) << 19 | u64(tempo_milli)
 	sync.atomic_store(&anchor.frame, start_frame)
 	sync.atomic_compare_exchange_strong(&anchor.word, before, value)
 }

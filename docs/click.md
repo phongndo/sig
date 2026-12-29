@@ -20,10 +20,10 @@ A loop that begins between beats keeps that position in the bar. It
 doesn't get an extra downbeat at the loop boundary.
 
 You can record with the transport stopped, even in an empty arrangement.
-The metronome follows the recording start on the grid. A manual recording
-offset shifts the saved take and leaves the pulse alone. If playback is
-running it follows playback, then continues at the last tempo when a
-one-shot arrangement ends during the take.
+The metronome keeps the exact parked sample frame, even when you start
+between two ticks. A manual recording offset shifts the saved take and
+leaves the pulse alone. If playback is running, the click follows it and
+continues at the last tempo after a one-shot arrangement ends.
 
 Choose a [recording count-in](inputs.md#count-in) to hear one or two bars
 before a stopped take. The count uses the Click level at the time you arm

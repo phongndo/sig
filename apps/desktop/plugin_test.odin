@@ -159,7 +159,7 @@ plugin_desktop :: proc(t: ^testing.T) {
 		plugin_class(&e, 1)
 		if !plugin_wait(t, &e) || !testing.expect(t, b.page.reply.has_note_input) {return}
 		testing.expect(t, len(b.page.state) == 0 && b.page.reply.state_kind == "")
-		if !plugin_test_live(t, &e, &c, format) {return}
+		if !plugin_test_live(t, &e, &c, dir, format) {return}
 		b.duration = 300
 		plugin_render(&e, .Preview)
 		if !plugin_wait(t, &e) {return}
@@ -329,7 +329,7 @@ plugin_test_level :: proc(t: ^testing.T, e: ^Editor, expected: f32) -> (f32, boo
 }
 
 @(private)
-plugin_test_live :: proc(t: ^testing.T, e: ^Editor, c: ^Canvas, format: string) -> bool {
+plugin_test_live :: proc(t: ^testing.T, e: ^Editor, c: ^Canvas, dir, format: string) -> bool {
 	b := &e.plugin
 	release_audition(&e.rt)
 	plugin_text(e, "lev")
@@ -438,10 +438,61 @@ plugin_test_live :: proc(t: ^testing.T, e: ^Editor, c: ^Canvas, format: string) 
 	testing.expect(t, monitor_view(e).active)
 	plugin_press(c, e, plugin_action(.Search, 1), false, false)
 	plugin_text(e, "el")
-	return(
-		testing.expect(t, !monitor_view(e).active && rename_text(&b.params.query) == "level") &&
-		plugin_wait(t, e) \
-	)
+	if !testing.expect(t, !monitor_view(e).active && rename_text(&b.params.query) == "level") ||
+	   !plugin_wait(t, e) {return false}
+	return plugin_test_live_recall(t, e, dir, format, level)
+}
+
+// The reference note above used the fixture's 0.5 default. Compare the
+// actual mixed samples so a correct control readout alone cannot pass.
+@(private)
+plugin_test_live_recall :: proc(
+	t: ^testing.T,
+	e: ^Editor,
+	dir, format: string,
+	reference: f32,
+) -> bool {
+	b := &e.plugin
+	rev := e.current.revision
+	path := fmt.tprintf("%s/%s-instrument.sigstate", dir, format)
+	b.choosing, b.dialog = true, .PluginLoad
+	plugin_dialog(e, .PluginLoad, path)
+	if !plugin_wait(t, e) ||
+	   !testing.expect(
+			   t,
+			   b.page.reply.state_kind == "native" && b.page.reply.parameters[0].value == 0.375,
+		   ) {return false}
+	page := b.page
+	for gain, i in ([4]f32{0.375, 0.375, 0.125, 0.375}) {
+		if i == 1 {
+			// Replace the source with a valid, louder preset for the same class.
+			replacement := fmt.tprintf("%s/%s-second.sigstate", dir, format)
+			if !testing.expect(t, os.remove(path) == nil && os.rename(replacement, path) == nil) {
+				return false
+			}
+		} else if i == 2 {
+			if !testing.expect(t, os.remove(path) == nil) {return false}
+		}
+		testing.expect_value(t, b.values[0], f64(gain))
+		plugin_key(e, {key = s.K_L, mod = s.KMOD_CTRL})
+		if _, ok := plugin_test_level(t, e, 0); !ok {return false}
+		// Only the explicit edit should require a host override on rearm.
+		testing.expect_value(t, e.monitor.job.region.page.initial_count, 1 if i == 2 else 0)
+		plugin_key(e, {key = s.K_Z})
+		if _, ok := plugin_test_level(t, e, reference * 2 * gain); !ok {return false}
+		if i == 1 || i == 2 {
+			edit: f32 = 0.125 if i == 1 else 0.375
+			plugin_set(b, 0, f64(edit))
+			if _, ok := plugin_test_level(t, e, reference * 2 * edit); !ok {return false}
+		}
+		plugin_key(e, {key = s.K_ESCAPE})
+		if !plugin_wait(t, e) ||
+		   !testing.expect(
+				   t,
+				   e.monitor.job == nil && b.page == page && e.current.revision == rev,
+			   ) {return false}
+	}
+	return true
 }
 
 // An idle Sig process with a pipe kept open models a module stuck in a

@@ -285,6 +285,19 @@ def state_roundtrip(root, kind, path, info, source):
         assert report["state_kind"] == "parameters" and report["component_bytes"] == 0
         assert run(*inspect, fallback)["parameters"][0]["value"] == 0.375
 
+    # A distinct native instrument level with zero host overrides lets the
+    # live child test detect a skipped restore even when inspection worked.
+    native = root / f"{kind}-instrument.sigstate"
+    record = run(*save, "--plugin-id", tone, "--output", native)
+    assert record["state_kind"] == "native" and record["state_controls"] == 0
+    raw = bytearray(native.read_bytes())
+    assert raw[control : control + 4] == (b"CLP1" if kind == "clap" else b"VST1")
+    struct.pack_into("<d" if kind == "clap" else "<f", raw, control + 4, 0.375)
+    struct.pack_into("<I", raw, len(raw) - 4, zlib.crc32(raw[:-4]))
+    native.write_bytes(raw)
+    loaded = run(*inspect, native)
+    assert loaded["state_controls"] == 0 and loaded["parameters"][0]["value"] == 0.375
+
 
 def freeze(root, kind, path, tone_id):
     project = root / f"{kind}.sigproj"

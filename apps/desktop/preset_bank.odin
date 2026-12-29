@@ -103,6 +103,10 @@ preset_capture :: proc(e: ^Editor) {
 		notice(&b.status, "Project is full. Remove a preset first.", true)
 		return
 	}
+	if monitor_view(e).audition {
+		notice(&b.status, "Stop listening before saving a preset", true)
+		return
+	}
 	bank.live = {}
 	if monitor_view(e).active {
 		if e.monitor.job == nil || e.monitor.stopping || !e.monitor.ready {

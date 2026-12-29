@@ -27,16 +27,19 @@ Monitor :: struct {
 	held:               [128]s.Keycode,
 	dropped, underruns: u32,
 	held_notes:         u32,
+	position:           int, // last displayed audition frame
 }
 
 Monitor_View :: struct {
-	active, ready:      bool,
-	underruns, latency: int,
+	active, ready, audition, bypassed: bool,
+	position, frames:                  int,
+	underruns, latency:                int,
 }
 
 Monitor_Job :: struct {
 	arena:            vm.Arena,
 	region:           bridge.Mapping,
+	audition:         bool, // the child owns both cursors, never an armed slot
 	format, path, id: string,
 	state:            []byte,
 	problem:          string,
@@ -56,6 +59,10 @@ monitor_view :: proc(e: ^Editor) -> Monitor_View {
 	return {
 		active = true,
 		ready = m.ready,
+		audition = m.job.audition,
+		bypassed = m.job.audition && sync.atomic_load(&p.wet) == 0,
+		position = m.position,
+		frames = int(sync.atomic_load(&p.total)),
 		underruns = int(sync.atomic_load(&p.underruns)),
 		latency = int(sync.atomic_load(&p.latency)),
 	}
@@ -67,19 +74,48 @@ monitor_held :: proc(e: ^Editor) -> (pitch, count: int) {
 	return int(held & 255), int(held >> 8)
 }
 
-monitor_toggle :: proc(e: ^Editor) {
+monitor_toggle :: proc(e: ^Editor) {monitor_start_or_stop(e, false)}
+
+audition_toggle :: proc(e: ^Editor) {monitor_start_or_stop(e, true)}
+
+audition_bypass :: proc(e: ^Editor) {
+	m := &e.monitor
+	if m.stopping || m.job == nil || !m.job.audition {return}
+	p := m.job.region.page
+	sync.atomic_store(&p.wet, u32(1000) if sync.atomic_load(&p.wet) == 0 else 0)
+}
+
+@(private)
+monitor_start_or_stop :: proc(e: ^Editor, audition: bool) {
 	b, m := &e.plugin, &e.monitor
 	if m.stopping {monitor_reap(e, false)}
 	if m.job != nil {
-		if m.stopping {notice(&b.status, "Previous instrument is closing", true)} else {monitor_stop(e)}
+		if m.stopping {notice(&b.status, "Previous plug-in is closing", true)} else {monitor_stop(e)}
 		return
 	}
-	if !plugin_ready(b) || b.job != nil || !b.page.reply.has_note_input {return}
+	if !plugin_ready(b) || b.job != nil {return}
+	if audition {
+		if b.input != .Track || !b.in_mix || !b.page.reply.has_audio_input {return}
+		if !plugin_current(e) ||
+		   e.current.project == nil ||
+		   len(e.current.validated.manifest) == 0 {
+			notice(&b.status, "Project changed. Reopen Plug-ins to listen.", true)
+			return
+		}
+		if record_busy(e) || edit_busy(e) || e.swap.active {
+			notice(&b.status, "Finish the current take or edit first", true)
+			return
+		}
+		if why := plugin_track_problem(e, .Print); why != "" {
+			notice(&b.status, why, true)
+			return
+		}
+	} else if !b.page.reply.has_note_input {return}
 	if !e.device || e.current == nil || e.current.project == nil {
 		notice(&b.status, "Choose an audio output to play live", true)
 		return
 	}
-	if e.grid.track == nil && len(e.current.project.tracks) != 0 {
+	if !audition && e.grid.track == nil && len(e.current.project.tracks) != 0 {
 		notice(&b.status, "Select a destination track to play this instrument", true)
 		return
 	}
@@ -95,25 +131,30 @@ monitor_toggle :: proc(e: ^Editor) {
 		count += 1
 	}
 	size := max(e.outputs.frames, e.outputs.actual_frames)
-	region, ok := bridge.create(size, e.current.project.tempo_milli, initial[:count])
+	region, ok := bridge.create(size, e.current.project.tempo_milli, initial[:count], audition)
 	if !ok {
-		notice(&b.status, "Cannot prepare live instrument audio", true)
+		notice(&b.status, "Cannot prepare plug-in audio", true)
 		return
 	}
 	job := new(Monitor_Job)
 	job.region = region
+	job.audition = audition
 	alloc := vm.arena_allocator(&job.arena)
 	job.root = strings.clone(e.root, alloc)
 	job.base = e.current
-	job.armed = vacant(&e.slots, e.current, e.swap.variant)
 	sync.atomic_add(&job.base.borrows, 1)
-	sync.atomic_add(&job.armed.borrows, 1)
-	job.armed.input = {}
-	if e.grid.track != nil {job.track = e.grid.track.id}
-	job.listen.bus = e.listen.bus
-	if len(e.listen.lanes) > 0 {
-		job.listen.lanes = make([dynamic]Listen_Row, len(e.listen.lanes), alloc)
-		copy(job.listen.lanes[:], e.listen.lanes[:])
+	if audition {
+		job.track = strings.clone(listen_id(&b.track), alloc)
+	} else {
+		job.armed = vacant(&e.slots, e.current, e.swap.variant)
+		sync.atomic_add(&job.armed.borrows, 1)
+		job.armed.input = {}
+		if e.grid.track != nil {job.track = e.grid.track.id}
+		job.listen.bus = e.listen.bus
+		if len(e.listen.lanes) > 0 {
+			job.listen.lanes = make([dynamic]Listen_Row, len(e.listen.lanes), alloc)
+			copy(job.listen.lanes[:], e.listen.lanes[:])
+		}
 	}
 	job.path = strings.clone(b.page.path, alloc)
 	job.format = strings.clone(b.page.reply.format, alloc)
@@ -130,7 +171,13 @@ monitor_toggle :: proc(e: ^Editor) {
 	if m.thread == nil {
 		monitor_stop(e)
 		monitor_reap(e, false)
-		notice(&b.status, "Cannot start live instrument supervisor", true)
+		notice(&b.status, "Cannot start plug-in supervisor", true)
+	} else if audition {
+		// Pause in place. A nil preview plan fades out an earlier print,
+		// without retiring the old slot until the callback is done.
+		if transport_running(&e.rt) {transport_pause(&e.rt)}
+		publish_preview(&e.rt, vacant_preview(&e.rt.preview_slots))
+		e.preview_row = -1
 	}
 }
 
@@ -142,6 +189,7 @@ monitor_save :: proc(e: ^Editor, name: [32]byte, path: string, project := false)
 	if !m.ready ||
 	   m.stopping ||
 	   m.job == nil ||
+	   m.job.audition ||
 	   m.job.region.name != name ||
 	   m.source != b.page ||
 	   e.current != m.job.base ||
@@ -177,7 +225,7 @@ monitor_save :: proc(e: ^Editor, name: [32]byte, path: string, project := false)
 
 monitor_panic :: proc(e: ^Editor) {
 	m := &e.monitor
-	if m.job == nil || m.stopping {return}
+	if m.job == nil || m.stopping || m.job.audition {return}
 	m.held = {}
 	sync.atomic_store(&m.job.region.page.panic, true)
 }
@@ -186,7 +234,7 @@ monitor_panic :: proc(e: ^Editor) {
 // key is held must release the original note, including after a focus change.
 monitor_key :: proc(e: ^Editor, code: s.Keycode, pitch: int, down: bool) -> bool {
 	m := &e.monitor
-	if !m.ready || code == 0 {return false}
+	if !m.ready || code == 0 || m.job.audition {return false}
 	p := m.job.region.page
 	for &key, i in m.held {
 		if key != code {continue}
@@ -205,7 +253,9 @@ monitor_key :: proc(e: ^Editor, code: s.Keycode, pitch: int, down: bool) -> bool
 monitor_stop :: proc(e: ^Editor) {
 	m := &e.monitor
 	if m.job == nil || m.stopping {return}
-	if m.ready {
+	if m.ready && m.job.audition {
+		bridge.connect(&e.rt.audition, nil)
+	} else if m.ready {
 		bridge.connect(&m.job.armed.input, nil)
 		bridge.connect(&e.rt.monitor, nil)
 		// A project refresh already published its replacement.
@@ -224,16 +274,17 @@ monitor_reap :: proc(e: ^Editor, shutdown: bool) {
 		   save != nil {sync.atomic_store(&save.cancel, true)}
 		monitor_stop(e)
 	}
-	if !m.stopping ||
-	   !bridge.quiescent(&e.rt.monitor) ||
-	   !bridge.quiescent(&m.job.armed.input) {return}
+	if !m.stopping {return}
+	if m.job.audition {
+		if !bridge.quiescent(&e.rt.audition) {return}
+	} else if !bridge.quiescent(&e.rt.monitor) || !bridge.quiescent(&m.job.armed.input) {return}
 	if m.thread != nil {
 		if !shutdown && !thread.is_done(m.thread) {return}
 		thread.join(m.thread)
 		thread.destroy(m.thread)
 	}
 	sync.atomic_sub(&m.job.base.borrows, 1)
-	sync.atomic_sub(&m.job.armed.borrows, 1)
+	if m.job.armed != nil {sync.atomic_sub(&m.job.armed.borrows, 1)}
 	if save := sync.atomic_load(&m.job.capture); save != nil {
 		b := &e.plugin
 		if b.job == save {
@@ -275,14 +326,33 @@ monitor_update :: proc(e: ^Editor) -> bool {
 			   !b.active ||
 			   b.page != m.source ||
 			   !plugin_ready(b) ||
-			   e.current != m.job.base) {
+			   e.current != m.job.base ||
+			   (m.job.audition &&
+					   (transport_running(&e.rt) ||
+							   record_busy(e) ||
+							   b.input != .Track ||
+							   !b.in_mix ||
+							   listen_id(&b.track) != m.job.track ||
+							   !plugin_current(e) ||
+							   e.root != m.job.root))) {
 		monitor_stop(e)
 	}
 	if m.stopping {monitor_reap(e, false); return m.job == nil}
 	p := m.job.region.page
+	finished := sync.atomic_load(&m.job.finished)
 	phase := sync.atomic_load(&p.phase)
-	if phase == .Failed || sync.atomic_load(&m.job.finished) {
-		message := "Instrument disconnected"
+	if m.job.audition &&
+	   phase == .Stopped &&
+	   sync.atomic_load(&p.read) == sync.atomic_load(&p.total) {
+		if n := sync.atomic_load(&p.underruns); n > 0 {
+			notice(&b.status, fmt.tprintf("Listen ended · %d buffer underruns", n), true)
+		} else {notice(&b.status, "Listen ended")}
+		monitor_stop(e)
+		monitor_reap(e, false)
+		return true
+	}
+	if phase == .Failed || finished {
+		message := "Plug-in disconnected"
 		if phase == .Failed {
 			message = strings.string_from_ptr(&p.error[0], len(p.error))
 			message = strings.trim_right(message, "\x00")
@@ -296,7 +366,21 @@ monitor_update :: proc(e: ^Editor) -> bool {
 	}
 	if phase != .Playing {return false}
 	refresh := !m.ready
-	if !m.ready {
+	if m.job.audition {
+		if !m.ready {
+			if n := sync.atomic_load(&p.total); n == 0 || n > RATE * audio.MAX_STEM_SECONDS {
+				notice(&b.status, "Invalid mix duration", true)
+				monitor_stop(e)
+				return true
+			}
+			bridge.connect(&e.rt.audition, p)
+			m.ready = true
+		}
+		if r := int(sync.atomic_load(&p.read)); r != m.position {
+			refresh = true
+			m.position = r
+		}
+	} else if !m.ready {
 		bridge.connect(&m.job.armed.input, p)
 		publish(&e.rt, m.job.armed)
 		bridge.connect(&e.rt.monitor, p)
@@ -337,7 +421,7 @@ monitor_update :: proc(e: ^Editor) -> bool {
 monitor_worker :: proc(job: ^Monitor_Job) {
 	context.allocator = vm.arena_allocator(&job.arena)
 	defer sync.atomic_store(&job.finished, true)
-	job.problem = monitor_prepare(job)
+	if !job.audition {job.problem = monitor_prepare(job)}
 	if job.problem == "" {job.problem = monitor_run(job)}
 }
 
@@ -391,6 +475,32 @@ monitor_run :: proc(job: ^Monitor_Job) -> string {
 		state_path = fmt.aprintf("%s/input.sigstate", dir)
 		if why := files.publish(state_path, job.state); why != "" {return why}
 	}
+	if job.audition {
+		// The child checks the saved manifest before loading plug-in code.
+		root, problem := os.get_absolute_path(job.root, context.allocator)
+		if problem != nil {return "Cannot resolve the project folder"}
+		expected := fmt.aprintf("%s/expected.json", dir)
+		if why := files.publish(expected, job.base.validated.manifest); why != "" {return why}
+		if sync.atomic_load(&p.stop) {return ""}
+		args := [?]string {
+			cli,
+			"_listen",
+			bridge.name(&job.region),
+			job.format,
+			job.path,
+			job.id,
+			root,
+			job.track,
+			fmt.aprintf("%d", job.base.revision),
+			expected,
+			state_path,
+		}
+		child, start_err := os.process_start(
+			{command = args[:10] if state_path == "" else args[:]},
+		)
+		if start_err != nil {return "Cannot start the mix audition"}
+		return monitor_supervise(job, child)
+	}
 	args := [8]string {
 		cli,
 		"_instrument",
@@ -436,9 +546,15 @@ monitor_supervise :: proc(
 	for {
 		state, wait_err := os.process_wait(child, 0)
 		if wait_err == nil {
-			if !state.success ||
-			   state.exit_code != 0 {return "Instrument process exited unexpectedly"}
-			return ""
+			if state.success && state.exit_code == 0 {return ""}
+			if state.exit_code == 2 && sync.atomic_load(&p.progress) == 0 {
+				return(
+					"Cannot attach audio worker. Check that sig and sig-editor are the same version." \
+				)
+			}
+			return(
+				"Effect process exited unexpectedly" if job.audition else "Instrument process exited unexpectedly" \
+			)
 		}
 		why := ""
 		if wait_err != .Timeout {why = "Lost the instrument process"}
@@ -463,6 +579,7 @@ monitor_supervise :: proc(
 			}
 		}
 		if why != "" {
+			if job.audition {why = "Effect process stopped responding"}
 			_ = os.process_kill(child)
 			_, _ = os.process_wait(child, 2 * time.Second)
 			return why

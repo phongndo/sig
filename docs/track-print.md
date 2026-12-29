@@ -1,4 +1,4 @@
-# Print a track or a full mix through a plug-in
+# Listen to and print a track through a plug-in
 
 Use **Track** to process one mixer channel through a trusted CLAP or VST3 effect.
 For example, send the drums to a return, select that return in Mixer and compare
@@ -12,10 +12,31 @@ no clips of its own.
    Use the arrows beside the channel number or **Alt+Left/Right** to switch
    tracks. If Master was selected, choose a track or bus first.
 3. Choose **Solo** with **Cmd/Ctrl+5** or **In mix** with **Cmd/Ctrl+6**.
-   These choices affect the offline render only. The mixer stays unchanged.
+   These choices leave the project mixer unchanged.
 4. Set the parameters or recall a preset. **Preview** plays a temporary render
    through an available audio output. **Space** previews when the controls have
-   focus, the parameter search is empty and live playing is off.
+   focus, the parameter search is empty and live instrument playing is off.
+
+## Adjust the effect while the song plays
+
+In **Track → In mix**, press **Cmd/Ctrl+L** or click **Listen**. Sig pauses
+arrangement playback in place, stops any preview and plays the saved mix
+from the beginning through an available audio output. The effect runs in a
+separate process for this pass. The footer shows elapsed and total time,
+latency in frames and any buffer underruns.
+
+- Search the parameters, drag a slider, use **Left/Right** to adjust a value
+  or press **Enter** to type one. Listen accepts no keyboard or MIDI notes.
+- Press **Cmd/Ctrl+B** or click **Bypass** to compare the original channel
+  with the processed one. The effect keeps running while Sig switches between
+  the time-aligned signals. Bypass applies only to this listening pass.
+- Press **Esc**, **Cmd/Ctrl+L** or **Stop** to end the pass. Changing the
+  source or opening Presets also stops it. Stop before saving a preset or state.
+
+**Listen** streams up to ten minutes including tails. It keeps your current
+parameter values in the dialog without recording the performance. **Preview**
+and **Print mix WAV** stop Listen and use the effect settings with bypass off.
+To keep an exact take from a randomized effect, use Preview first.
 
 ## Choose the output
 
@@ -29,7 +50,7 @@ folder. Full mix filenames start with `mix-`. Printed files stay outside the
 undo history. In Solo, **Cmd/Ctrl+Enter** adds a separate project sample in one
 undoable edit. Printing and adding a sample both work without an audio device.
 
-Both actions reuse the last preview while the source, mode, processor, settings
+Both actions reuse the last **Preview** while the source, mode, processor, settings
 and project remain unchanged. This preserves the exact take even for randomized
 effects. Changing a control or switching modes discards that preview.
 Press **Esc** to cancel a render. If the project changes, reopen **Plug-ins**

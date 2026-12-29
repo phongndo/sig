@@ -29,6 +29,8 @@ Plugin_Cmd :: enum {
 	Key,
 	Duration,
 	Live,
+	Listen,
+	Bypass,
 	Octave,
 	Preview,
 	Add,
@@ -100,7 +102,7 @@ plugin_number :: proc(e: ^Editor) {
 	b := &e.plugin
 	i := plugin_index(&b.params)
 	if i < 0 || !plugin_ready(b) || !b.page.reply.parameters[i].writable {return}
-	if monitor_view(e).active {monitor_panic(e)}
+	if live := monitor_view(e); live.active && !live.audition {monitor_panic(e)}
 	b.number = {
 		active   = true,
 		selected = true,
@@ -129,7 +131,7 @@ plugin_text :: proc(e: ^Editor, text: string) {
 	if !b.active || b.job != nil || b.dragging || b.choosing {return}
 	if b.bank.mode != .Closed {preset_text(e, text); return}
 	if b.number.active {rename_input(&b.number, text); return}
-	if monitor_view(e).active {return}
+	if live := monitor_view(e); live.active && !live.audition {return}
 	if b.controls && text == " " && b.params.query.buf_len == 0 {return}
 	list := &b.params if b.controls else &b.files
 	rename_input(&list.query, text)
@@ -143,6 +145,11 @@ plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	if event.key == s.K_ESCAPE && !event.repeat {
 		if b.job != nil {sync.atomic_store(&b.job.cancel, true); return}
 		if b.bank.mode != .Closed {preset_action(e, .PresetBack); return}
+		if monitor_view(e).audition {
+			b.number, b.status = {}, {}
+			monitor_stop(e)
+			return
+		}
 		if b.number.active {b.number = {}; b.status = {}; return}
 		if monitor_view(e).active {monitor_stop(e); return}
 		plugin_close(e)
@@ -152,7 +159,7 @@ plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	mod := event.mod & (s.KMOD_GUI | s.KMOD_CTRL) != {}
 	fine := event.mod & s.KMOD_SHIFT != {}
 	if mod && (event.key == s.K_P || event.key == s.K_S && fine) {
-		if !event.repeat {preset_action(e, .PresetToggle if event.key == s.K_P else .PresetCapture)}
+		if !event.repeat {plugin_preset_action(e, .PresetToggle if event.key == s.K_P else .PresetCapture)}
 		return
 	}
 	if b.bank.mode != .Closed {preset_key(e, event); return}
@@ -171,9 +178,9 @@ plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	list := &b.params if b.controls else &b.files
 	switch event.key {
 	case s.K_1, s.K_2, s.K_3, s.K_4, s.K_5:
-		if mod && !event.repeat {plugin_input(b, Plugin_Input(int(event.key) - int(s.K_1)))}
+		if mod && !event.repeat {plugin_input(e, Plugin_Input(int(event.key) - int(s.K_1)))}
 	case s.K_6:
-		if mod && !event.repeat {plugin_input(b, .Track, true)}
+		if mod && !event.repeat {plugin_input(e, .Track, true)}
 	case s.K_TAB:
 		plugin_move(e, !b.controls, 0)
 	case s.K_BACKSPACE:
@@ -230,7 +237,8 @@ plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 		if mod &&
 		   !event.repeat {plugin_choose_state(e, .PluginSave if event.key == s.K_S else .PluginLoad)}
 	case s.K_A:
-		if mod && !monitor_view(e).active {list.query.selected = true}
+		if live := monitor_view(e);
+		   mod && (!live.active || live.audition) {list.query.selected = true}
 	}
 }
 
@@ -304,7 +312,7 @@ plugin_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool) {
 		if b.bank.mode != .Browse ||
 		   (cmd != .Select && cmd != .Search && cmd != .Clear && cmd != .Refresh) {return}
 	}
-	if cmd != .Live && !plugin_number_done(b) {return}
+	if cmd != .Live && cmd != .Listen && cmd != .Bypass && !plugin_number_done(b) {return}
 	if right && cmd != .Slider && cmd != .Number && cmd != .Param {return}
 	switch cmd {
 	case .PresetToggle,
@@ -319,18 +327,22 @@ plugin_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool) {
 	     .PresetAccept,
 	     .PresetTrack,
 	     .PresetName:
-		preset_action(e, cmd, a.delta)
+		plugin_preset_action(e, cmd, a.delta)
 	case .Close, .Cancel, .UseEdits:
 	case .OpenEditor:
 		plugin_open_window(e)
 	case .Live:
 		plugin_live_toggle(e)
+	case .Listen:
+		plugin_listen_toggle(e)
+	case .Bypass:
+		if live := monitor_view(e); live.audition && live.ready {audition_bypass(e)}
 	case .Octave:
 		plugin_octave(e, a.delta)
 	case .Refresh:
 		plugin_scan(e)
 	case .Search, .Clear:
-		monitor_stop(e)
+		if !monitor_view(e).audition {monitor_stop(e)}
 		plugin_focus(e, a.delta != 0)
 		if cmd == .Clear {
 			list := &b.params if b.controls else &b.files
@@ -351,9 +363,9 @@ plugin_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool) {
 	case .LoadState, .SaveState:
 		plugin_choose_state(e, .PluginSave if cmd == .SaveState else .PluginLoad)
 	case .Input:
-		plugin_input(b, Plugin_Input(a.delta), b.in_mix)
+		plugin_input(e, Plugin_Input(a.delta), b.in_mix)
 	case .Scope:
-		plugin_input(b, .Track, a.delta == 1)
+		plugin_input(e, .Track, a.delta == 1)
 	case .Track:
 		plugin_cycle_track(e, a.delta)
 	case .Print:

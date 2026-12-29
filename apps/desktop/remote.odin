@@ -119,14 +119,17 @@ transport_request :: proc(e: ^Editor, req: ipc.Transport_Request) -> ipc.Transpo
 		if s.plan.length <= 0 || dur <= 0 {
 			return remote_error(e, req.request_id, "arrangement is empty")
 		}
+		if monitor_view(e).audition {monitor_stop(e)}
 		transport_play(&e.rt)
 		return remote_ok(e, req.request_id, remote_snapshot(e))
 
 	case .Pause:
+		if monitor_view(e).audition {monitor_stop(e)}
 		transport_pause(&e.rt)
 		return remote_ok(e, req.request_id, remote_snapshot(e))
 
 	case .Stop:
+		if monitor_view(e).audition {monitor_stop(e)}
 		dispatch(e, {op = .Stop})
 		return remote_ok(e, req.request_id, remote_snapshot(e))
 

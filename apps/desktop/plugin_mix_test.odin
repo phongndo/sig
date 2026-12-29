@@ -98,7 +98,10 @@ plugin_test_in_mix :: proc(t: ^testing.T, e: ^Editor, c: ^Canvas, format: string
 	key_event(e, {key = s.K_6, mod = s.KMOD_CTRL})
 	if !testing.expect(t, b.active && b.in_mix && e.space.focus == focus) {return false}
 	c.mx, c.my = panel.x + 754, panel.y + 515
+	testing.expect(t, draw(c, e) == plugin_action(.Listen))
+	e.device = false
 	testing.expect(t, draw(c, e).op == .None)
+	e.device = true
 	key_event(e, {key = s.K_RETURN, mod = s.KMOD_CTRL})
 	testing.expect(
 		t,
@@ -154,6 +157,7 @@ plugin_test_in_mix :: proc(t: ^testing.T, e: ^Editor, c: ^Canvas, format: string
 		b.staged == wet &&
 		e.current.revision == rev,
 	) {return false}
+	if !audition_test_pass(t, e, c, format, ref) {return false}
 	c.mx, c.my = panel.x + PLUGIN_SPLIT + 326, panel.y + 457
 	a := draw(c, e)
 	if !testing.expect_value(t, a, plugin_action(.Scope, 0)) {return false}

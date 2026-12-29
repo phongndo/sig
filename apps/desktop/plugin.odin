@@ -252,8 +252,11 @@ plugin_input_available :: proc(b: ^Plugin_Browser, input: Plugin_Input) -> bool 
 }
 
 @(private)
-plugin_input :: proc(b: ^Plugin_Browser, input: Plugin_Input, in_mix := false) {
+plugin_input :: proc(e: ^Editor, input: Plugin_Input, in_mix := false) {
+	b := &e.plugin
 	if !plugin_input_available(b, input) || b.input == input && b.in_mix == in_mix {return}
+	// Never carry a playing instrument's note input into an effect audition.
+	if b.in_mix || input == .Track && in_mix {monitor_stop(e)}
 	plugin_unstage(b)
 	b.input, b.in_mix = input, input == .Track && in_mix
 	b.status = {}
@@ -321,6 +324,7 @@ plugin_begin_choice :: proc(e: ^Editor, kind: Dialog_Kind) -> bool {
 	if !plugin_ready(b) || b.job != nil || b.choosing {return false}
 	b.chosen_live = {}
 	if kind == .PluginSave && monitor_view(e).active {
+		if monitor_view(e).audition {plugin_listen_save_hint(b); return false}
 		if !e.monitor.ready {
 			notice(&b.status, "Wait for the instrument to start before saving", true)
 			return false
@@ -384,6 +388,7 @@ plugin_render :: proc(e: ^Editor, task: Plugin_Task) {
 		notice(&b.status, "Select a project sound before opening this effect", true)
 		return
 	}
+	if monitor_view(e).audition {monitor_stop(e)}
 	job := plugin_configure(b, task)
 	if job == nil {return}
 	{

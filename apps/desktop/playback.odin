@@ -66,6 +66,7 @@ Playback :: struct {
 	primer:                                            ^Primer,
 	click:                                             Click,
 	monitor:                                           bridge.Port,
+	audition:                                          bridge.Port, // full-mix worker, never receives MIDI
 	controller:                                        ^audio.Controller,
 	scope:                                             ^Spectrum_Tap, // owned by editor, fixed until device_uninit
 	levels:                                            audio.Levels,
@@ -586,6 +587,18 @@ play_block :: proc "contextless" (rt: ^Playback, out: [][2]f32, change: Transpor
 	}
 	rt.preview_playing = preview_on
 	sync.atomic_store(&rt.preview_frame, rt.preview_cursor.frame if preview_on else 0)
+
+	// The audition contains the processed stereo master. Keep it clear
+	// of the song and any retiring WAV preview. A fresh transport request
+	// takes precedence even if it races the UI detaching the page.
+	if !had_main && !armed && !was_armed && !had_preview {
+		if sync.atomic_load(&rt.audition.current) != nil || rt.audition.warm > 0 {
+			gain := 1 - transmute(f32)sync.atomic_load(&rt.preview_trim)
+			had_preview = bridge.mix(&rt.audition, out, gain)
+		}
+	} else if rt.audition.warm > 0 {
+		bridge.fade(&rt.audition, out)
+	}
 
 	click_plan: ^audio.Plan
 	click_window: audio.Region

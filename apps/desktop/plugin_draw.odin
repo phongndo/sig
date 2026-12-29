@@ -133,7 +133,13 @@ plugin_trust_draw :: proc(c: ^Canvas, b: ^Plugin_Browser, a: ^Action, panel: Box
 }
 
 @(private)
-plugin_param_draw :: proc(c: ^Canvas, b: ^Plugin_Browser, a: ^Action, panel: Box, live: bool) {
+plugin_param_draw :: proc(
+	c: ^Canvas,
+	b: ^Plugin_Browser,
+	a: ^Action,
+	panel: Box,
+	live: Monitor_View,
+) {
 	x, y := panel.x + PLUGIN_SPLIT, panel.y
 	r := &b.page.reply
 	list := &b.params
@@ -173,23 +179,32 @@ plugin_param_draw :: proc(c: ^Canvas, b: ^Plugin_Browser, a: ^Action, panel: Box
 		{x + 16, y + 91, 186, 28},
 		list,
 		true,
-		b.controls && !b.number.active && !live,
+		b.controls && !b.number.active && (!live.active || live.audition),
 	)
-	if action_button(c, {x + 207, y + 91, 116, 28}, .Plus, "Save preset") {
-		a^ = plugin_action(.PresetCapture)
-	}
+	plugin_button(
+		c,
+		a,
+		{x + 207, y + 91, 116, 28},
+		.PresetCapture,
+		.Plus,
+		"Save preset",
+		!live.audition,
+	)
 	if action_button(
 		c,
 		{x + 328, y + 91, 108, 28},
 		.Folder,
 		"Load state",
 	) {a^ = plugin_action(.LoadState)}
-	if action_button(
+	plugin_button(
 		c,
+		a,
 		{x + 441, y + 91, 125, 28},
+		.SaveState,
 		.Export,
-		"Stop & save" if live else "Save state",
-	) {a^ = plugin_action(.SaveState)}
+		"Stop & save" if live.active && !live.audition else "Save state",
+		!live.audition,
+	)
 	if list.count == 0 {
 		label(
 			c,
@@ -246,7 +261,7 @@ plugin_param_draw :: proc(c: ^Canvas, b: ^Plugin_Browser, a: ^Action, panel: Box
 		   tool(c, {x + 536, box.y + 2, 27, 26}, .Undo) {a^ = plugin_action(.Default, index)}
 	}
 	rows_end(c, rows, d)
-	if r.has_note_input && b.status.hint_size > 0 {
+	if (live.audition || r.has_note_input && !b.in_mix) && b.status.hint_size > 0 {
 		fitted_label(
 			c,
 			{x + 17, y + 406, 540, 24},
@@ -254,7 +269,7 @@ plugin_param_draw :: proc(c: ^Canvas, b: ^Plugin_Browser, a: ^Action, panel: Box
 			c.theme.warn if b.status.error else c.theme.dim,
 			.Caption,
 		)
-	} else if b.input == .Track && b.staged != nil {
+	} else if b.input == .Track && b.staged != nil && !live.audition {
 		plugin_track_stats(c, x, y, &b.staged.reply)
 	} else if i := plugin_index(list); i >= 0 {
 		p := &r.parameters[i]
@@ -271,7 +286,7 @@ plugin_param_draw :: proc(c: ^Canvas, b: ^Plugin_Browser, a: ^Action, panel: Box
 }
 
 @(private)
-plugin_output_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box) {
+plugin_output_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live: Monitor_View) {
 	b := &e.plugin
 	x, y := panel.x + PLUGIN_SPLIT, panel.y
 	r := &b.page.reply
@@ -287,7 +302,7 @@ plugin_output_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box) {
 			c.theme.warn,
 		)
 	} else if b.input == .Track {
-		plugin_track_draw(c, e, a, panel)
+		plugin_track_draw(c, e, a, panel, live)
 		return
 	} else if freeze && usable {
 		icon(c, {x + 13, y + 445, 26, 28}, .Piano, c.theme.accent)
@@ -446,7 +461,17 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 				if hot {a^ = plugin_action(.Input, i)}
 				xx += rect.w + 1
 			}
-			if live.active {
+			if live.audition {
+				col := c.theme.caution if live.bypassed else c.theme.accent
+				icon(c, {x + 695, y + 7, 26, 28}, .Mix, col)
+				label(
+					c,
+					{x + 727, y, 88, 42},
+					"Bypassed" if live.bypassed else "Listening" if live.ready else "Starting…",
+					col,
+					.Bold,
+				)
+			} else if live.active {
 				pitch, count := monitor_held(e)
 				label(c, {x + 718, y, 30, 42}, "Live", c.theme.accent, .Bold)
 				label(
@@ -476,8 +501,8 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 			a^ = plugin_action(.OpenEditor)
 		}
 		if ready {
-			plugin_param_draw(c, b, a, panel, live.active)
-			plugin_output_draw(c, e, a, panel)
+			plugin_param_draw(c, b, a, panel, live)
+			plugin_output_draw(c, e, a, panel, live)
 		} else {plugin_trust_draw(c, b, a, panel)}
 	}
 	if b.bank.saving {
@@ -521,7 +546,9 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		) {a^ = plugin_action(.Cancel)}
 	} else if opened {
 		// Presets own the footer while the browser is open.
-	} else if ready && b.page.reply.has_note_input {
+	} else if ready && live.audition {
+		plugin_listen_draw(c, a, panel, live)
+	} else if ready && b.page.reply.has_note_input && !b.in_mix {
 		plugin_live_draw(c, e, a, panel, live)
 	} else if b.status.hint_size > 0 {
 		fitted_label(

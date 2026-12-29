@@ -6,6 +6,7 @@ import s "vendor:sdl3"
 @(private)
 plugin_live_toggle :: proc(e: ^Editor) {
 	b := &e.plugin
+	if b.in_mix {return}
 	if !monitor_view(e).active {
 		if !plugin_input_available(b, .Note) || !plugin_number_done(b) {return}
 		plugin_focus(e, true)
@@ -25,8 +26,21 @@ plugin_octave :: proc(e: ^Editor, delta: int) {
 @(private)
 plugin_live_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 	b := &e.plugin
-	if !plugin_input_available(b, .Note) {return false}
 	mod := event.mod & (s.KMOD_GUI | s.KMOD_CTRL) != {}
+	if b.in_mix {
+		if !mod || event.mod & (s.KMOD_SHIFT | s.KMOD_ALT) != {} {return false}
+		switch event.key {
+		case s.K_L:
+			if !event.repeat {plugin_listen_toggle(e)}
+			return true
+		case s.K_B:
+			if live := monitor_view(e);
+			   !event.repeat && live.audition && live.ready {audition_bypass(e)}
+			return true
+		}
+		return false
+	}
+	if !plugin_input_available(b, .Note) {return false}
 	if mod && event.key == s.K_L && event.mod & (s.KMOD_SHIFT | s.KMOD_ALT) == {} {
 		if !event.repeat {plugin_live_toggle(e)}
 		return true

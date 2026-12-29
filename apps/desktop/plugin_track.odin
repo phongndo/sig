@@ -16,6 +16,7 @@ plugin_cycle_track :: proc(e: ^Editor, delta: int) {
 	tracks := e.current.project.tracks
 	row := model.index(tracks, listen_id(&b.track)) + delta
 	if row < 0 || row >= len(tracks) {return}
+	if monitor_view(e).audition {monitor_stop(e)}
 	plugin_unstage(b)
 	b.track = mix_id(tracks[row].id)
 	b.status = {}
@@ -91,7 +92,7 @@ plugin_track_stats :: proc(c: ^Canvas, x, top: int, r: ^Plugin_Reply) {
 }
 
 @(private)
-plugin_track_button :: proc(
+plugin_button :: proc(
 	c: ^Canvas,
 	a: ^Action,
 	b: Box,
@@ -111,7 +112,7 @@ plugin_track_button :: proc(
 }
 
 @(private)
-plugin_track_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box) {
+plugin_track_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live: Monitor_View) {
 	x, y := panel.x + PLUGIN_SPLIT, panel.y
 	b, t := &e.plugin, c.theme
 	tracks := e.current.project.tracks
@@ -151,7 +152,7 @@ plugin_track_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box) {
 		label(c, rect, name, t.accent if active else t.dim, .Bold, true)
 		if hot {a^ = plugin_action(.Scope, i)}
 	}
-	plugin_track_button(
+	plugin_button(
 		c,
 		a,
 		{x + 434, y + 444, 132, 30},
@@ -159,9 +160,9 @@ plugin_track_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box) {
 		.Export,
 		"Print mix WAV" if b.in_mix else "Print WAV",
 		print_problem == "",
-		b.in_mix,
+		b.in_mix && !e.device,
 	)
-	plugin_track_button(
+	plugin_button(
 		c,
 		a,
 		{x + 317, y + 499, 109, 32},
@@ -170,14 +171,24 @@ plugin_track_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box) {
 		"Preview",
 		e.device && sample_problem == "",
 	)
-	plugin_track_button(
+	if b.in_mix {
+		plugin_listen_button(
+			c,
+			a,
+			{x + 434, y + 499, 132, 32},
+			live,
+			e.device && print_problem == "" && !edit_busy(e) && !record_busy(e),
+		)
+		return
+	}
+	plugin_button(
 		c,
 		a,
 		{x + 434, y + 499, 132, 32},
 		.Add,
 		.Plus,
 		"Add sample",
-		!b.in_mix && sample_problem == "",
+		sample_problem == "",
 		true,
 	)
 }

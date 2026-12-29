@@ -30,13 +30,15 @@ crash if a plug-in misbehaves. These commands are unavailable through MCP.
    Preview requires an output device. In Sample or Note mode, **Add sample**
    renders again and imports a separate, selected sound. Undo removes it.
 5. Choose [Track](track-print.md) to process a mixer strip or return bus.
-   Choose **In mix**, pause the transport and press **Cmd/Ctrl+L** to listen
-   from the start while adjusting parameters. **Cmd/Ctrl+B** crossfades
+   Use [Source](desktop-print.md) for a reversible print before the track's
+   native inserts, or **In mix** to process the channel after the fader.
+   Press **Cmd/Ctrl+L** to listen from the start while adjusting
+   parameters. **Cmd/Ctrl+B** crossfades
    between the aligned dry and processed signals in 5 ms. **Esc** stops
    the pass. Saving a preset retains the settings for reuse. The project
    does not run the effect automatically when you reopen it.
    **Print WAV** exports the full result to the project's renders folder.
-   In Track mode, Print WAV and Add sample reuse an unchanged preview,
+   In Solo and In mix, available exports reuse an unchanged preview,
    including sounds with random variation. The dry mix stays intact.
 
 ### Use the plug-in’s own window

@@ -36,6 +36,12 @@ Plugin_Input :: enum {
 	Song,
 }
 
+Track_Scope :: enum {
+	Solo,
+	InMix,
+	Source,
+}
+
 Plugin_Browser :: struct {
 	bank:                       Preset_Bank,
 	window_status:              Window_Status,
@@ -59,7 +65,7 @@ Plugin_Browser :: struct {
 	track:                      Mixer_Id,
 	song_track:                 Mixer_Id, // clip destination, independent of mixer focus
 	track_count:                int,
-	in_mix:                     bool,
+	scope:                      Track_Scope,
 	inode:                      u128,
 	modified:                   time.Time,
 	input:                      Plugin_Input,
@@ -284,14 +290,14 @@ plugin_input_available :: proc(b: ^Plugin_Browser, input: Plugin_Input) -> bool 
 }
 
 @(private)
-plugin_input :: proc(e: ^Editor, input: Plugin_Input, in_mix := false) {
+plugin_input :: proc(e: ^Editor, input: Plugin_Input, scope: Track_Scope = .Solo) {
 	b := &e.plugin
-	mix := input == .Song || input == .Track && in_mix
-	if !plugin_input_available(b, input) || b.input == input && b.in_mix == mix {return}
-	// A finite mix pass and a live instrument have different transport owners.
-	if b.in_mix || mix {monitor_stop(e)}
+	next := scope if input == .Track else Track_Scope.InMix if input == .Song else Track_Scope.Solo
+	if !plugin_input_available(b, input) || b.input == input && b.scope == next {return}
+	// A finite pass belongs to one exact position in the signal path.
+	if b.scope != .Solo || next != .Solo {monitor_stop(e)}
 	plugin_unstage(b)
-	b.input, b.in_mix = input, mix
+	b.input, b.scope = input, next
 	b.status = {}
 }
 
@@ -402,6 +408,15 @@ plugin_dialog :: proc(e: ^Editor, kind: Dialog_Kind, path: string) {
 plugin_render :: proc(e: ^Editor, task: Plugin_Task, source_print := false) {
 	b := &e.plugin
 	if !plugin_ready(b) || b.job != nil || e.current == nil {return}
+	if b.input == .Track && b.scope == .Source && !source_print {
+		if task == .Preview {plugin_listen_toggle(e)} else {
+			notice(
+				&b.status,
+				"Use " + PRIMARY + "Shift F to print the source. Choose Solo for WAV or sample.",
+			)
+		}
+		return
+	}
 	if task == .Preview && !e.device {notice(&b.status, "No audio output available", true); return}
 	r := &b.page.reply
 	source := plugin_source(e)
@@ -422,7 +437,7 @@ plugin_render :: proc(e: ^Editor, task: Plugin_Task, source_print := false) {
 	if task == .Print && b.input != .Track {return}
 	if b.input == .Track && !source_print {
 		if why := plugin_track_problem(e, task); why != "" {
-			notice(&b.status, why, !b.in_mix || task != .Add)
+			notice(&b.status, why, b.scope != .InMix || task != .Add)
 			return
 		}
 	}
@@ -446,7 +461,7 @@ plugin_render :: proc(e: ^Editor, task: Plugin_Task, source_print := false) {
 					true, b.parameter_serial, b.page.preset
 				if job.settings != "" {job.err = PRINT_CHANGED}
 			}
-			job.in_mix = b.in_mix
+			job.in_mix = b.scope == .InMix
 			job.inode, job.modified = b.inode, b.modified
 			track := e.current.project.tracks[model.index(e.current.project.tracks, job.track)]
 			job.filename = plugin_filename(track.name, r.name)
@@ -621,10 +636,10 @@ plugin_poll :: proc(e: ^Editor) -> bool {
 		b.page = job
 		if (len(job.state) == 0 && b.input != .Track && b.input != .Song) ||
 		   !plugin_input_available(b, b.input) {
-			b.in_mix = false
+			b.scope = .Solo
 			b.input = .Sample
 			if plugin_input_available(b, .Song) {
-				b.input, b.in_mix = .Song, true
+				b.input, b.scope = .Song, .InMix
 			} else if !plugin_input_available(b, .Sample) {
 				if plugin_input_available(
 					b,

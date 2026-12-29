@@ -15,7 +15,7 @@ plugin_counting :: proc(e: ^Editor) -> bool {
 @(private)
 plugin_live_toggle :: proc(e: ^Editor) {
 	b := &e.plugin
-	if b.in_mix {return}
+	if b.scope != .Solo {return}
 	if !monitor_view(e).active {
 		if !plugin_input_available(b, .Note) || !plugin_number_done(b) {return}
 		plugin_focus(e, true)
@@ -36,7 +36,7 @@ plugin_octave :: proc(e: ^Editor, delta: int) {
 plugin_live_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 	b := &e.plugin
 	mod := event.mod & (s.KMOD_GUI | s.KMOD_CTRL) != {}
-	if b.in_mix {
+	if b.scope != .Solo {
 		if !mod || event.mod & (s.KMOD_SHIFT | s.KMOD_ALT) != {} {return false}
 		switch event.key {
 		case s.K_L:
@@ -82,14 +82,7 @@ plugin_live_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 }
 
 @(private)
-plugin_live_draw :: proc(
-	c: ^Canvas,
-	e: ^Editor,
-	a: ^Action,
-	panel: Box,
-	live: Monitor_View,
-	buttons_only := false,
-) {
+plugin_live_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live: Monitor_View) {
 	b := &e.plugin
 	x, y := panel.x, panel.y + 499
 	button := Box{x + 16, y, 143, 32}
@@ -135,7 +128,6 @@ plugin_live_draw :: proc(
 		)
 	}
 
-	if buttons_only {return}
 	x += PLUGIN_SPLIT + 16
 	top := Box{x, y - 3, 288, 19}
 	bottom := Box{x, y + 16, 288, 19}

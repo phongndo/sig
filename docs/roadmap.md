@@ -22,9 +22,10 @@ a device. Protect the real-time path and measure release builds.
   IPC. Headless writers commit to disk under a project lock.
 - [Record](inputs.md) mono or stereo to disk, import [audio tracks](linear.md),
   count in with the project meter, adjust placement by sample frames
-  and split, trim or fade the edges without changing the WAV.
-  [Choose a take](commands.md#comp-recorded-takes) for a phrase or blend
-  two recordings on separate tracks.
+  and edit source frames in the waveform without changing the WAV.
+  [Measure recording offset](inputs.md#measure-a-cable-loopback) offline.
+  [Choose a take](commands.md#comp-recorded-takes) for a phrase from up to
+  32 tracks, audition other takes or blend the edges.
   [Templates](templates.md) can capture a whole song or its starting setup.
   Mixing includes [buses and parallel levels](audio-effects.md), native
   compression, convolution, limiting and delay compensation on parallel
@@ -40,6 +41,8 @@ a device. Protect the real-time path and measure release builds.
   the plug-in. The MIDI and mixer stay editable.
   [Listen through a CLAP or VST3 effect](track-print.md), adjust it
   during a pass, compare with aligned bypass and print a channel or mix.
+  [Commit an effect before the inserts](desktop-print.md) with the original
+  source available for bypass and the fader, native inserts and sends live.
   Open supported native editors in separate processes. Project presets
   survive template copies and remain inert until explicitly recalled.
 
@@ -70,8 +73,8 @@ Professional device reliability needs sustained tests on real systems.
    positions for notes and source frames for recordings, including splits
    across tempo changes, save, reload and undo. Test automation and
    different workflows with musicians.
-5. **Live processors.** Make an external effect recallable and reversible
-   on a channel. Preserve the original on missing modules or worker failure.
+5. **Live processors.** Extend reversible source prints to streaming
+   inserts. Preserve the original on missing modules or worker failure.
    Support latency changes during playback, bypass across loops and long
    tails. Verify automatic state recall and MIDI timing before enabling
    persistent live inserts. Test each format

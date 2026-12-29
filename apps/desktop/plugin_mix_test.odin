@@ -96,7 +96,7 @@ plugin_test_in_mix :: proc(t: ^testing.T, e: ^Editor, c: ^Canvas, format: string
 	panel := plugin_panel(c)
 	rev, focus := e.current.revision, e.space.focus
 	key_event(e, {key = s.K_6, mod = s.KMOD_CTRL})
-	if !testing.expect(t, b.active && b.in_mix && e.space.focus == focus) {return false}
+	if !testing.expect(t, b.active && b.scope == .InMix && e.space.focus == focus) {return false}
 	c.mx, c.my = panel.x + 754, panel.y + 515
 	testing.expect(t, draw(c, e) == plugin_action(.Listen))
 	e.device = false
@@ -158,12 +158,12 @@ plugin_test_in_mix :: proc(t: ^testing.T, e: ^Editor, c: ^Canvas, format: string
 		e.current.revision == rev,
 	) {return false}
 	if !audition_test_pass(t, e, c, format, ref) {return false}
-	c.mx, c.my = panel.x + PLUGIN_SPLIT + 326, panel.y + 457
+	c.mx, c.my = panel.x + PLUGIN_SPLIT + 284, panel.y + 457
 	a := draw(c, e)
 	if !testing.expect_value(t, a, plugin_action(.Scope, 0)) {return false}
 	plugin_press(c, e, a, false, false)
 	return testing.expect(
 		t,
-		!b.in_mix && b.staged == nil && b.input == .Track && e.space.focus == focus,
+		b.scope == .Solo && b.staged == nil && b.input == .Track && e.space.focus == focus,
 	)
 }

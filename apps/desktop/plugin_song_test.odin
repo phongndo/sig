@@ -91,7 +91,7 @@ plugin_test_link :: proc(
 			t,
 			plugin_ready(b) &&
 			b.input == .Song &&
-			b.in_mix &&
+			b.scope == .InMix &&
 			b.page.preset.id == e.current.project.samples[0].preset &&
 			b.values[0] == 0.25 &&
 			e.monitor.job == nil &&
@@ -155,14 +155,17 @@ plugin_test_song :: proc(t: ^testing.T, c: ^Canvas, dir, format: string, freeze 
 	if !plugin_wait(t, e) ||
 	   !testing.expect(
 			   t,
-			   b.input == .Song && b.in_mix && plugin_can_listen(b) && e.monitor.job == nil,
+			   b.input == .Song &&
+			   b.scope == .InMix &&
+			   plugin_can_listen(b) &&
+			   e.monitor.job == nil,
 		   ) {return false}
 	plugin_set(b, 0, 0.25)
 	if !plugin_test_link(t, e, c, format, !freeze) {return false}
 	if freeze {return plugin_test_freeze(t, e, c, format)}
 	before := e.current.revision
 	plugin_key(e, {key = s.K_3, mod = TEST_PRIMARY})
-	if !testing.expect(t, b.input == .Lane && !b.in_mix) {return false}
+	if !testing.expect(t, b.input == .Lane && b.scope == .Solo) {return false}
 	plugin_key(e, {key = s.K_7, mod = TEST_PRIMARY})
 	panel := plugin_panel(c)
 	c.mx, c.my = panel.x + PLUGIN_SPLIT + 485, panel.y + 457
@@ -272,7 +275,7 @@ plugin_test_song :: proc(t: ^testing.T, c: ^Canvas, dir, format: string, freeze 
 	) {return false}
 	// Changing source must stop the pass without arming a live instrument.
 	plugin_key(e, {key = s.K_2, mod = TEST_PRIMARY})
-	if !testing.expect(t, b.input == .Note && !b.in_mix && !monitor_view(e).active) ||
+	if !testing.expect(t, b.input == .Note && b.scope == .Solo && !monitor_view(e).active) ||
 	   !plugin_wait(t, e) {return false}
 
 	// No audio device is needed for either kind of print. A full mix or

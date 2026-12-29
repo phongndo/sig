@@ -183,7 +183,7 @@ modal_plugin_rows :: proc(t: ^testing.T, c: ^Canvas) {
 	   path != "" && c.scale == 1 {
 		testing.expect(t, screenshot(c, path))
 	}
-	b.in_mix = true
+	b.scope = .InMix
 	notice(
 		&b.status,
 		"4194293 clipped  ·  renders/mix-parallel-drum-ret-r2147483647-1893274589193876543.wav",

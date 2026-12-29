@@ -96,8 +96,8 @@ plugin_listen_controls :: proc(t: ^testing.T, c: ^Canvas, e: ^Editor, p: ^bridge
 	testing.expect(t, p.stop && b.active)
 	restart(e, &job)
 	key_event(e, {key = s.K_5, mod = s.KMOD_CTRL})
-	testing.expect(t, p.stop && b.input == .Track && !b.in_mix)
-	b.in_mix = true
+	testing.expect(t, p.stop && b.input == .Track && b.scope == .Solo)
+	b.scope = .InMix
 	previous := e.current.project.tracks
 	defer e.current.project.tracks = previous
 	e.current.project.tracks = []model.Track{{id = "bus"}, {id = "return"}}

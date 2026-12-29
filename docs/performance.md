@@ -794,6 +794,22 @@ Listen attaches to an already running output. Both cases use a silent
 test consumer. They exclude the full GUI and cannot establish drop-free
 playback on other machines.
 
+### Auditioning a source before the inserts
+
+Run `python3 -B tests/pluginhost_real.py build/sig --listen` with the
+supported modules above. The source pass compares listening against a
+separate 48 kHz stereo print routed through the track. With Nebula
+De-Esser 3.4.0 VST3, maximum error over 2,119,719 frames was 0.74805
+PCM16 steps wet and 0.50098 bypassed. This checks the built-in test
+settings of this specific processor.
+
+For 16,567 wet blocks of 128 frames, the isolated worker took 96.21 µs
+median, 136.83 µs p95, 185.08 µs p99 and 13.56 ms maximum wall time.
+Four blocks exceeded 2.67 ms. Maximum thread CPU time was 512.17 µs.
+Other development jobs ran on the same host. This comparison exercises
+the worker without the output queue or an audio device. It cannot measure
+audible underruns.
+
 ## Restoring a frozen instrument
 
 On the M4 Max above, a [ten-second stereo print](frozen-audio.md#rendering-and-verification)

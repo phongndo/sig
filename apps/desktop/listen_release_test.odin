@@ -89,10 +89,10 @@ listen_release :: proc(t: ^testing.T) {
 		key_event(&e, {key = s.K_5, mod = s.KMOD_LCTRL})
 		if !testing.expect(
 			t,
-			b.input == .Track && !b.in_mix && listen_id(&b.track) == "src",
+			b.input == .Track && b.scope == .Solo && listen_id(&b.track) == "src",
 		) {return}
 		key_event(&e, {key = s.K_6, mod = s.KMOD_LCTRL})
-		if !testing.expect(t, b.in_mix && e.space.focus == focus) {return}
+		if !testing.expect(t, b.scope == .InMix && e.space.focus == focus) {return}
 		panel := plugin_panel(&c)
 		c.mx, c.my = panel.x + 751, panel.y + 515
 		if !testing.expect_value(t, draw(&c, &e), plugin_action(.Listen)) {return}
@@ -121,7 +121,7 @@ listen_release :: proc(t: ^testing.T) {
 		}
 		if !testing.expect(
 			   t,
-			   !monitor_view(&e).active && b.active && b.in_mix && e.space.focus == focus,
+			   !monitor_view(&e).active && b.active && b.scope == .InMix && e.space.focus == focus,
 		   ) ||
 		   !plugin_wait(t, &e) {return}
 		quiet: [64][2]f32

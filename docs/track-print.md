@@ -11,15 +11,30 @@ no clips of its own.
 2. Choose **Track**. Sig starts here when you open a compatible effect from Mixer.
    Use the arrows beside the channel number or **Alt+Left/Right** to switch
    tracks. If Master was selected, choose a track or bus first.
-3. Choose **Solo** with **Cmd/Ctrl+5** or **In mix** with **Cmd/Ctrl+6**.
-   These choices leave the project mixer unchanged.
-4. Set the parameters or recall a preset. **Preview** plays a temporary render
-   through an available audio output. **Space** previews when the controls have
-   focus, the parameter search is empty and live instrument playing is off.
+3. Choose [**Source**](desktop-print.md) (**Cmd/Ctrl+8**) to audition before
+   native inserts and make a reversible print. For post-fader effects, choose
+   **Solo** (**Cmd/Ctrl+5**) or **In mix** (**Cmd/Ctrl+6**).
+4. Set the parameters or recall a preset. With the controls focused, the
+   parameter search empty and live instrument playing off, press **Space**.
+   Source starts **Listen**. Solo and In mix play a temporary **Preview**.
+   Auditioning requires an audio output.
+
+## Choose where the effect listens
+
+**Track → Source** feeds the effect with this track's original clips
+and any frozen MIDI sounds. The processed audio goes back through the
+track's inserts, fader, automation and sends. Use this mode to hear a
+[reversible print](desktop-print.md) in context. An existing print on
+the selected row is set aside for this pass. Other channels keep their
+own prints. A channel receiving another track needs **In mix**.
+
+**Track → In mix** places the effect after the selected fader. This is
+useful for trying a processor on a bus. **Solo** can export that same
+signal without the rest of the mix.
 
 ## Adjust the effect while the song plays
 
-In **Track → In mix**, press **Cmd/Ctrl+L** or click **Listen**. Sig pauses
+In **Source** or **In mix**, press **Cmd/Ctrl+L** or click **Listen**. Sig pauses
 arrangement playback in place, stops any preview and plays the saved mix
 from the beginning through an available audio output. The effect runs in a
 separate process for this pass. The footer shows elapsed and total time,
@@ -42,21 +57,23 @@ To keep an exact take from a randomized effect, use Preview first.
 
 | Mode | What you hear | What you can keep |
 | --- | --- | --- |
-| **Solo** (default) | The processed channel alone, before its outgoing trims and downstream effects | **Print WAV** or **Add sample** |
+| **Source** | The original track through the processor before inserts, in the full mix | **Print source** after saving or recalling a preset |
+| **Solo** | The processed channel alone, before its outgoing trims and downstream effects | **Print WAV** or **Add sample** |
 | **In mix** | The song with the processed channel routed through its original outputs, sends and Master | **Print mix WAV** |
 
-**Cmd/Ctrl+Shift+Enter** prints a new stereo WAV under the project's `renders/`
+**Cmd/Ctrl+Shift+F** prints a [reversible source](desktop-print.md).
+In Solo or In mix, **Cmd/Ctrl+Shift+Enter** prints a new stereo WAV under the project's `renders/`
 folder. Full mix filenames start with `mix-`. Printed files stay outside the
 undo history. In Solo, **Cmd/Ctrl+Enter** adds a separate project sample in one
 undoable edit. Printing and adding a sample both work without an audio device.
 
-Both actions reuse the last **Preview** while the source, mode, processor, settings
+Solo and In mix reuse the last **Preview** while the source, mode, processor, settings
 and project remain unchanged. This preserves the exact take even for randomized
 effects. Changing a control or switching modes discards that preview.
 Press **Esc** to cancel a render. If the project changes, reopen **Plug-ins**
 to work with the new revision. The original routing and clips stay intact.
 
-## Signal path and duration
+## Post-fader WAV signal path and duration
 
 Sig renders the saved arrangement from the beginning. The plug-in receives the
 selected channel after its incoming sends, inserts, gain, pan and automation.

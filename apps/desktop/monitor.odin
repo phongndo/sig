@@ -54,6 +54,7 @@ Monitor_Job :: struct {
 	base, armed:      ^Snapshot,
 	root, track:      string,
 	lane:             string, // nonempty only for a scheduled MIDI instrument
+	preinsert:        bool, // compare against the original channel source
 	listen:           Listen_State,
 }
 
@@ -140,6 +141,7 @@ audition_current :: proc(e: ^Editor, job: ^Monitor_Job) -> bool {
 		b.page.reply.id == job.id &&
 		b.page.reply.format == job.format &&
 		plugin_audition_track(b) == job.track &&
+		(b.scope == .Source) == job.preinsert &&
 		plugin_audition_lane(b) == job.lane \
 	)
 }
@@ -229,6 +231,7 @@ monitor_start_or_stop :: proc(e: ^Editor, audition: bool) {
 	if audition {
 		job.track = strings.clone(plugin_audition_track(b), alloc)
 		job.lane = strings.clone(plugin_audition_lane(b), alloc)
+		job.preinsert = b.scope == .Source
 	} else {
 		job.armed = vacant(snapshot_pool(e), e.current, e.swap.variant)
 		sync.atomic_add(&job.armed.borrows, 1)
@@ -595,7 +598,7 @@ monitor_run :: proc(job: ^Monitor_Job) -> string {
 		if sync.atomic_load(&p.stop) {return ""}
 		args := [?]string {
 			cli,
-			"_rehearse" if job.lane != "" else "_listen",
+			"_rehearse" if job.lane != "" else "_listen_source" if job.preinsert else "_listen",
 			bridge.name(&job.region),
 			job.format,
 			job.path,

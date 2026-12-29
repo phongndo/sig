@@ -25,7 +25,9 @@ plugin_cycle_track :: proc(e: ^Editor, delta: int) {
 @(private)
 plugin_track_problem :: proc(e: ^Editor, task: Plugin_Task) -> string {
 	b := &e.plugin
-	if b.in_mix &&
+	if b.scope ==
+	   .Source {if why := print_target(e.current.project, plugin_audition_track(b)); why != "" {return why}}
+	if b.scope == .InMix &&
 	   task == .Add {return "Choose Solo to add a sample. Use Print mix WAV for the full mix."}
 	tracks := e.current.project.tracks
 	row := model.index(tracks, plugin_audition_track(b))
@@ -42,7 +44,8 @@ plugin_track_problem :: proc(e: ^Editor, task: Plugin_Task) -> string {
 	// The worker checks the exact wet duration once the plug-in
 	// and downstream inserts report their tails.
 	if plan.length > audio.MAX_STEM_SECONDS * RATE {return "Over the 10-minute limit"}
-	if task != .Print && plan.length > PLUGIN_SAMPLE_FRAMES {return plugin_sample_limit(b.in_mix)}
+	if task != .Print &&
+	   plan.length > PLUGIN_SAMPLE_FRAMES {return plugin_sample_limit(b.scope == .InMix)}
 	return ""
 }
 
@@ -129,50 +132,70 @@ plugin_track_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live: 
 		row + 1 < len(tracks),
 	) {a^ = plugin_action(.Track, 1)}
 	print_problem := plugin_track_problem(e, .Print)
-	sample_problem := plugin_track_problem(e, .Preview)
+	sample_problem := print_problem if b.scope == .Source else plugin_track_problem(e, .Preview)
 	if row >= 0 {
 		fill(c, {x + 128, y + 447, 3, 24}, track_color(c, row))
-		fitted_label(c, {x + 138, y + 439, 155, 20}, tracks[row].name, t.fg, .Bold)
+		fitted_label(c, {x + 138, y + 439, 118, 20}, tracks[row].name, t.fg, .Bold)
 	}
-	detail := "Through Master  ·  48 kHz" if b.in_mix else "Post-fader  ·  48 kHz"
-	if sample_problem != "" {detail = sample_problem}
-	if !b.in_mix && !live.active && over(c, source_box(panel)) {detail = "Pre-insert  ·  48 kHz"}
-	fitted_label(
-		c,
-		{x + 138, y + 459, 155, 20},
-		detail,
-		t.caution if sample_problem != "" else t.dim,
-		.Small,
-	)
-	for name, i in ([2]string{"Solo", "In mix"}) {
-		rect := Box{x + 301 + i * 62, y + 444, 61, 30}
-		active := b.in_mix == (i == 1)
-		hot := !active && over(c, rect)
+	details := [Track_Scope]string {
+		.Solo   = "Post-fader  ·  48 kHz",
+		.InMix  = "Through Master",
+		.Source = "Before inserts",
+	}
+	detail := sample_problem if sample_problem != "" else details[b.scope]
+	ink := t.caution if sample_problem != "" else t.dim
+	shortcuts := [3]string {
+		PRIMARY + "5   Post-fader",
+		PRIMARY + "6   Post-fader",
+		PRIMARY + "8   Pre-insert",
+	}
+	for name, i in ([3]string{"Solo", "In mix", "Source"}) {
+		rect := Box{x + 260 + i * 55, y + 444, 54, 30}
+		active := int(b.scope) == i
+		hover := over(c, rect)
+		if hover {detail, ink = shortcuts[i], t.fg}
+		hot := !active && hover
 		fill(c, rect, t.focus if active else t.hover if hot else t.bg)
 		if active {fill(c, {rect.x, rect.y + 29, rect.w, 1}, t.accent)}
 		label(c, rect, name, t.accent if active else t.dim, .Bold, true)
 		if hot {a^ = plugin_action(.Scope, i)}
 	}
-	plugin_button(
-		c,
-		a,
-		{x + 434, y + 444, 132, 30},
-		.Print,
-		.Export,
-		"Print mix WAV" if b.in_mix else "Print WAV",
-		print_problem == "",
-		b.in_mix && !e.device,
-	)
-	plugin_button(
-		c,
-		a,
-		{x + 317, y + 499, 109, 32},
-		.Preview,
-		.Play,
-		"Preview",
-		e.device && sample_problem == "",
-	)
-	if b.in_mix {
+	fitted_label(c, {x + 138, y + 459, 118, 20}, detail, ink, .Small)
+	if b.scope == .Source {
+		title :=
+			"Reprint source" if model.print_index(e.current.project, listen_id(&b.track)) >= 0 else "Print source"
+		plugin_button(
+			c,
+			a,
+			source_box(panel),
+			.SourcePrint,
+			.Freeze,
+			title,
+			source_problem(e) == "",
+			!e.device,
+		)
+	} else {
+		plugin_button(
+			c,
+			a,
+			{x + 434, y + 444, 132, 30},
+			.Print,
+			.Export,
+			"Print mix WAV" if b.scope == .InMix else "Print WAV",
+			print_problem == "",
+			b.scope == .InMix && !e.device,
+		)
+		plugin_button(
+			c,
+			a,
+			{x + 317, y + 499, 109, 32},
+			.Preview,
+			.Play,
+			"Preview",
+			e.device && sample_problem == "",
+		)
+	}
+	if b.scope != .Solo {
 		plugin_listen_button(
 			c,
 			a,
@@ -190,6 +213,6 @@ plugin_track_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live: 
 		.Plus,
 		"Add sample",
 		sample_problem == "",
-		source_problem(e) != "",
+		true,
 	)
 }

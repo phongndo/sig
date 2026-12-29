@@ -158,7 +158,9 @@ preset_capture :: proc(e: ^Editor) {
 	bank.from_browser = bank.mode == .Browse
 	bank.mode, b.controls, b.status = .Capture, true, {}
 	bank.track = {}
-	if e.grid.track != nil {bank.track = mix_id(e.grid.track.id)}
+	if b.input == .Track &&
+	   b.scope ==
+		   .Source {bank.track = b.track} else if e.grid.track != nil {bank.track = mix_id(e.grid.track.id)}
 	bank.name = {
 		active = true,
 	}
@@ -192,6 +194,15 @@ preset_finished :: proc(e: ^Editor, ok: bool) {
 		page.preset = {
 			id   = strings.clone(listen_id(&bank.selected), alloc),
 			name = strings.clone(strings.trim_space(rename_text(&bank.name)), alloc),
+		}
+		// The committed preset owns the exact captured bytes. Keep a copy
+		// of the proof beyond this snapshot. The print worker still opens
+		// the project preset and compares every byte before launching.
+		saved := e.current.project.plugin_presets
+		if i := model.index(saved, page.preset.id); i >= 0 && page.reply.has_audio_input {
+			v := saved[i]
+			page.preset.class_id, page.preset.format = page.reply.id, page.reply.format
+			page.preset.sha256, page.preset.bytes = strings.clone(v.sha256, alloc), v.bytes
 		}
 		page.state_path = page.preset.name
 		parameters := page.reply.state_kind != "native"

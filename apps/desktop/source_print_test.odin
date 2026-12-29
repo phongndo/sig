@@ -1,5 +1,6 @@
 package main
 
+import "../../src/audio"
 import "../../src/files"
 import "../../src/model"
 import ws "../../src/workspace"
@@ -158,6 +159,7 @@ print_desk :: proc(t: ^testing.T, c: ^Canvas, dir, kind: string) {
 {"op":"mixer.set","track":"lead","gain_db":-6,"pan":0.25},
 {"op":"mixer.send","track":"lead","output":"room","gain_db":-12},
 {"op":"effect.insert","track":"lead","id":"fx","kind":"compressor","asset":""},
+{"op":"parameter.set","effect":"fx","name":"threshold_db","value":-38},
 {"op":"sound.create","id":"keys","name":"Keys","kind":"keys-v1"},
 {"op":"pattern.create","id":"part","name":"Chorus","bars":1},
 {"op":"note.insert","id":"a","pattern":"part","sample":"keys","tick":0,"duration":480,"key":60,"velocity":92},
@@ -178,23 +180,25 @@ print_desk :: proc(t: ^testing.T, c: ^Canvas, dir, kind: string) {
 	key_event(e, {key = s.K_RETURN})
 	if !plugin_wait(t, e) {return}
 	b := &e.plugin
-	if !testing.expect(t, b.active && b.input == .Track && listen_id(&b.track) == "lead") {return}
+	if !testing.expect(
+		t,
+		b.active && b.input == .Track && b.scope == .Source && listen_id(&b.track) == "lead",
+	) {return}
 	if !print_fixture(t, e, kind) {return}
 	if !plugin_wait(t, e) ||
 	   !testing.expect(t, plugin_ready(b) && source_problem(e) != "") {return}
 	plugin_set(b, 0, 0.5)
+	if !check_source_listen(t, c, e, kind) {return}
 	plugin_key(e, {key = s.K_S, mod = TEST_PRIMARY | s.KMOD_SHIFT})
 	plugin_text(e, "Studio tape")
 	plugin_key(e, {key = s.K_RETURN})
 	if !plugin_wait(t, e) ||
 	   !testing.expect(
 			   t,
-			   len(e.current.project.plugin_presets) == 1 && source_problem(e) != "",
+			   len(e.current.project.plugin_presets) == 1 &&
+			   b.page.capture != nil &&
+			   source_problem(e) == "",
 		   ) {return}
-	plugin_key(e, {key = s.K_P, mod = TEST_PRIMARY})
-	plugin_key(e, {key = s.K_RETURN})
-	if !testing.expect(t, b.job != nil && b.job.task == .Inspect) {return}
-	if !plugin_wait(t, e) || !testing.expect_value(t, source_problem(e), "") {return}
 	shortcut := s.KeyboardEvent {
 		key = s.K_F,
 		mod = TEST_PRIMARY | s.KMOD_SHIFT,
@@ -203,10 +207,13 @@ print_desk :: proc(t: ^testing.T, c: ^Canvas, dir, kind: string) {
 	plugin_key(e, shortcut)
 	testing.expect(t, b.job == nil && b.status.error)
 	plugin_cycle_track(e, -1)
-	plugin_input(e, .Track, true)
+	key_event(e, {key = s.K_6, mod = TEST_PRIMARY})
 	plugin_key(e, shortcut)
 	testing.expect(t, b.job == nil && b.status.error)
-	plugin_input(e, .Track)
+	key_event(e, {key = s.K_8, mod = TEST_PRIMARY})
+	testing.expect(t, b.scope == .Source)
+	plugin_key(e, {key = s.K_RETURN, mod = TEST_PRIMARY | s.KMOD_SHIFT})
+	testing.expect(t, b.job == nil)
 	plugin_set(b, 0, 0.75)
 	plugin_key(e, shortcut)
 	testing.expect(t, b.job == nil && b.status.error)
@@ -257,6 +264,23 @@ print_desk :: proc(t: ^testing.T, c: ^Canvas, dir, kind: string) {
 	testing.expect(t, e.current.plan != nil && e.current.plan.prints[0] == .Active)
 	c.mx, c.my = -1, -1
 	print_shot(t, c, e, kind, "active")
+	// Rehearsing the same effect over a committed print must read the
+	// original source exactly once. Compare the entire routed stereo mix.
+	path_ref := fmt.tprintf("%s/reference-%s.wav", dir, kind)
+	stats, problem := audio.render(p, e.root, path_ref, RATE)
+	if !testing.expect(t, problem == "" && stats.peak > 0, problem) {return}
+	ref, issue := files.read(path_ref, audio.MAX_FILE_BYTES)
+	defer delete(ref)
+	if !testing.expect_value(t, issue, "") {return}
+	key_event(e, {key = s.K_RETURN})
+	if !plugin_wait(t, e) || !print_fixture(t, e, kind) || !plugin_wait(t, e) {return}
+	plugin_key(e, {key = s.K_P, mod = TEST_PRIMARY})
+	plugin_key(e, {key = s.K_RETURN})
+	if !plugin_wait(t, e) || !testing.expect_value(t, source_problem(e), "") {return}
+	e.device = true
+	if !audition_test_pass(t, e, c, kind, ref) {return}
+	e.device = false
+	plugin_close(e)
 	key_event(e, {key = s.K_ESCAPE})
 	if !testing.expect(t, e.mix.page == .Channel) {return}
 	print_shot(t, c, e, kind, "channel")
@@ -334,5 +358,72 @@ print_desk :: proc(t: ^testing.T, c: ^Canvas, dir, kind: string) {
 		e.current.project.prints[0].bypassed &&
 		os.exists(path),
 		string(e.hint[:e.hint_size]),
+	)
+}
+
+// Drive the real worker without a physical audio device. No saved state is
+// required to audition. Changing scope must retire this exact monitor pass.
+@(private = "file")
+check_source_listen :: proc(t: ^testing.T, c: ^Canvas, e: ^Editor, kind: string) -> bool {
+	b := &e.plugin
+	e.device = true
+	defer e.device = false
+	defer monitor_reap(e, true)
+	panel := plugin_panel(c)
+	focus := e.space.focus
+	key_event(e, {key = s.K_5, mod = TEST_PRIMARY})
+	if !testing.expect(t, b.scope == .Solo) {return false}
+	c.mx, c.my = panel.x + PLUGIN_SPLIT + 396, panel.y + 456
+	hit := draw(c, e)
+	if !testing.expect_value(t, hit, plugin_action(.Scope, int(Track_Scope.Source))) {return false}
+	plugin_press(c, e, hit, false, false)
+	if !testing.expect(
+		t,
+		b.scope == .Source && b.controls && e.space.focus == focus,
+	) {return false}
+	c.mx, c.my = panel.x + 654, panel.y + 515
+	if !testing.expect(t, draw(c, e).op == .None) {return false}
+	c.mx = panel.x + 751
+	hit = draw(c, e)
+	if !testing.expect_value(t, hit, plugin_action(.Listen)) {return false}
+	print_shot(t, c, e, kind, "ready")
+	plugin_press(c, e, hit, false, false)
+	start := time.tick_now()
+	for monitor_view(e).active &&
+	    !monitor_view(e).ready &&
+	    time.tick_since(start) < 10 * time.Second {
+		monitor_update(e)
+		time.sleep(time.Millisecond)
+	}
+	if !testing.expect(
+		t,
+		monitor_view(e).ready &&
+		e.monitor.job.preinsert &&
+		e.monitor.job.lane == "" &&
+		e.monitor.job.armed == nil,
+		string(b.status.hint[:b.status.hint_size]),
+	) {return false}
+	print_shot(t, c, e, kind, "listen")
+	for value in ([2]f64{0.75, 0.5}) {
+		plugin_set(b, 0, value)
+		monitor_update(e)
+		if !testing.expect(
+			t,
+			e.monitor.serial == b.parameter_serial && e.monitor.sent[0] == value,
+		) {return false}
+	}
+	key_event(e, {key = s.K_B, mod = TEST_PRIMARY})
+	if !testing.expect(t, monitor_view(e).bypassed) {return false}
+	key_event(e, {key = s.K_F, mod = TEST_PRIMARY | s.KMOD_SHIFT})
+	if !testing.expect(t, b.job == nil && b.status.error) {return false}
+	key_event(e, {key = s.K_6, mod = TEST_PRIMARY})
+	if !testing.expect(
+		t,
+		b.scope == .InMix && e.monitor.stopping && !audition_current(e, e.monitor.job),
+	) {return false}
+	key_event(e, {key = s.K_8, mod = TEST_PRIMARY})
+	return testing.expect(
+		t,
+		b.scope == .Source && e.space.focus == focus && e.current.revision == b.revision,
 	)
 }

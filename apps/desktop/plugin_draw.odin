@@ -261,7 +261,7 @@ plugin_param_draw :: proc(
 		   tool(c, {x + 536, box.y + 2, 27, 26}, .Undo) {a^ = plugin_action(.Default, index)}
 	}
 	rows_end(c, rows, d)
-	if (live.audition || r.has_note_input && !b.in_mix) && b.status.hint_size > 0 {
+	if (live.audition || r.has_note_input && b.scope == .Solo) && b.status.hint_size > 0 {
 		fitted_label(
 			c,
 			{x + 17, y + 406, 540, 24},
@@ -567,9 +567,9 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		// Presets own the footer while the browser is open.
 	} else if ready && live.audition {
 		plugin_listen_draw(c, a, panel, live, b.input == .Song)
-	} else if ready && !live.active && b.input == .Track && !b.in_mix && plugin_current(e) {
-		source_footer(c, e, a, panel, live)
-	} else if ready && b.page.reply.has_note_input && !b.in_mix {
+	} else if ready && b.input == .Track && b.scope == .Source && plugin_current(e) {
+		source_footer(c, e, panel)
+	} else if ready && b.page.reply.has_note_input && b.scope == .Solo {
 		plugin_live_draw(c, e, a, panel, live)
 	} else if ready && b.input == .Song && plugin_current(e) && over(c, freeze_box(panel)) {
 		plugin_song_hint(c, e, panel)
@@ -592,15 +592,17 @@ plugin_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 				PRIMARY +
 				"5   Solo   ·   " +
 				PRIMARY +
-				"6   In mix"
+				"6   In mix   ·   " +
+				PRIMARY +
+				"8   Source"
 			if b.input == .Track {
-				mode := "5   Solo" if b.in_mix else "6   In mix"
+				mode := "5   Solo" if b.scope == .InMix else "6   In mix"
 				preview :=
 					"   ·   Space   Preview" if e.device && b.controls && b.params.query.buf_len == 0 && plugin_track_problem(e, .Preview) == "" else ""
 				print :=
 					"   ·   " + PRIMARY + "Shift Enter   Print" if plugin_track_problem(e, .Print) == "" else ""
 				hint = fmt.tprintf(
-					"Alt ← →   Track   ·   %s%s%s%s",
+					"Alt ← →   Track   ·   %s%s   ·   " + PRIMARY + "8   Source%s%s",
 					PRIMARY,
 					mode,
 					preview,

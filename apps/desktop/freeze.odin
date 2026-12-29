@@ -80,7 +80,8 @@ freeze_problem :: proc(e: ^Editor) -> string {
 	row := model.index(p.plugin_presets, sound.preset)
 	if row < 0 {return PRIMARY + "P   Choose a project preset and link it to this sound."}
 	preset, page := &p.plugin_presets[row], b.page
-	if page.preset.id != preset.id ||
+	if page.capture != nil ||
+	   page.preset.id != preset.id ||
 	   page.reply.id != preset.class_id ||
 	   page.reply.format != preset.format ||
 	   page.preset.sha256 != preset.sha256 ||

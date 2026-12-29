@@ -5,7 +5,7 @@ import "core:fmt"
 @(private)
 plugin_can_listen :: proc(b: ^Plugin_Browser) -> bool {
 	return(
-		b.in_mix &&
+		b.scope != .Solo &&
 		(b.input == .Song || b.input == .Track) &&
 		plugin_input_available(b, b.input) \
 	)

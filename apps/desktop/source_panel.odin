@@ -52,7 +52,7 @@ source_help :: proc(op: Source_Action) -> string {
 	case .Show:
 		return "Source before inserts   ·   P   View print, bypass or remove"
 	case .Plugins:
-		return "Choose a local plug-in and recall a saved preset   ·   Enter"
+		return "Listen to a trusted local effect before printing   ·   Enter"
 	case .Bypass:
 		return "Switch between original clips and the source print   ·   B"
 	case .Remove:
@@ -70,6 +70,7 @@ source_action :: proc(e: ^Editor, ch: ^Mixer_Channel, op: Source_Action) {
 	if op == .Plugins {
 		if why := print_target(e.current.project, ch.id); why != "" {notice(e, why, true); return}
 		plugin_open(e)
+		if e.plugin.active {e.plugin.input, e.plugin.scope, e.plugin.track = .Track, .Source, mix_id(ch.id)}
 		return
 	}
 	p := e.current.project
@@ -117,7 +118,7 @@ source_panel :: proc(c: ^Canvas, e: ^Editor, header, body: Box, ch: ^Mixer_Chann
 	label(c, {header.x + 31, header.y, header.w - 140, 30}, "Source print", c.theme.fg, .Bold)
 	if index >=
 	   0 {label(c, {header.x + header.w - 106, header.y, 106, 30}, title, ink, .Bold, true)}
-	name, info := "Print an external effect", "Track → Solo   ·   Recall a project preset"
+	name, info := "Print an external effect", "Track → Source   ·   Listen before printing"
 	bypass := "Bypass"
 	if index >= 0 {
 		print := p.prints[index]

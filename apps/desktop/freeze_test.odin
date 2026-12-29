@@ -194,7 +194,7 @@ freeze_identity :: proc(t: ^testing.T) {
 		),
 	) {return}
 	b := &e.plugin
-	b.active, b.input, b.in_mix = true, .Song, true
+	b.active, b.input, b.scope = true, .Song, .InMix
 	b.revision, b.inode, b.modified = e.current.revision, e.inode, e.modified
 	b.catalog, b.page = new(Plugin_Job), new(Plugin_Job)
 	b.catalog.catalog.items = []plugins.Descriptor{{path = e.manifest, format = .CLAP}}

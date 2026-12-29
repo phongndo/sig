@@ -186,6 +186,7 @@ plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 		     s.K_5,
 		     s.K_6,
 		     s.K_7,
+		     s.K_8,
 		     s.K_RETURN,
 		     s.K_KP_ENTER:
 			if mod {return}
@@ -219,7 +220,9 @@ plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	case s.K_7:
 		if mod && !event.repeat {plugin_input(e, .Song)}
 	case s.K_6:
-		if mod && !event.repeat {plugin_input(e, .Track, true)}
+		if mod && !event.repeat {plugin_input(e, .Track, .InMix)}
+	case s.K_8:
+		if mod && !event.repeat {plugin_input(e, .Track, .Source)}
 	case s.K_TAB:
 		plugin_move(e, !b.controls, 0)
 	case s.K_BACKSPACE:
@@ -420,9 +423,9 @@ plugin_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool) {
 	case .LoadState, .SaveState:
 		plugin_choose_state(e, .PluginSave if cmd == .SaveState else .PluginLoad)
 	case .Input:
-		plugin_input(e, Plugin_Input(a.delta), b.input == .Track && b.in_mix)
+		plugin_input(e, Plugin_Input(a.delta), b.scope if b.input == .Track else .Solo)
 	case .Scope:
-		plugin_input(e, .Track, a.delta == 1)
+		plugin_input(e, .Track, Track_Scope(a.delta))
 	case .Track:
 		plugin_cycle_track(e, a.delta)
 	case .FreezeLane:

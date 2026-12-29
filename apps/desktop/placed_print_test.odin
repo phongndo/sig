@@ -28,7 +28,7 @@ printed_lane_identity :: proc(t: ^testing.T) {
 	) {return}
 	rev := e.current.revision
 	b := &e.plugin
-	b.active, b.input, b.in_mix = true, .Song, true
+	b.active, b.input, b.scope = true, .Song, .InMix
 	b.revision, b.modified, b.inode = rev, e.modified, e.inode
 	b.source_len = copy(b.source[:], "lane")
 	b.song_track = mix_id("lead")

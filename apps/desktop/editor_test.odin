@@ -147,6 +147,7 @@ software_canvas :: proc(t: ^testing.T) {
 	paint_text_cache_keyed_and_lru(t)
 	paint_square_edges_and_hidpi(t)
 	density_check(t)
+	automation_canvas(t)
 	spectrum_draw_sidebar_and_mixer_software(t)
 	c: Canvas
 	defer close_canvas(&c)

@@ -889,6 +889,7 @@ panel_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool, mod:
 	if idx, ok := ws.group_at(&st.geometry, c.mx, c.my); ok {
 		g := &st.geometry.groups[idx]
 		st.capture = g.active
+		if a.op != .Automation {e.automation.focus = false}
 		// A clip gesture takes keyboard focus together with its selection on
 		// release. Escape must preserve the prior target of Delete.
 		defer_focus :=
@@ -1008,6 +1009,9 @@ set_pointer :: proc(c: ^Canvas, e: ^Editor, a: Action) {
 	act := e.drag.action if e.drag.action.op != .None else a
 	cursor := s.SystemCursor.DEFAULT
 	#partial switch act.op {
+	case .Automation:
+		cursor = .POINTER
+		if Automation_Op(act.delta) == .Point {cursor = .MOVE if act.col >= 0 else .CROSSHAIR}
 	case .Ruler, .Seek, .Pan, .ResizeNote:
 		cursor = .EW_RESIZE
 	case .Split:

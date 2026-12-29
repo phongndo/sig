@@ -10,6 +10,7 @@ import "core:time"
 import s "vendor:sdl3"
 
 Editor :: struct {
+	automation:                                  Automation,
 	assets:                                      audio.Asset_Cache,
 	starter:                                     Starter,
 	nav:                                         Navigation,
@@ -154,6 +155,7 @@ Operation :: enum {
 	Track,
 	Octave,
 	TrackPage,
+	Automation,
 	SamplePage,
 	Typing,
 	KeyRange,
@@ -187,6 +189,7 @@ Action :: struct {
 	grip:            bool,
 }
 Drag :: struct {
+	automation:                     Automation_Drag,
 	clip:                           Clip_Drag,
 	scrub:                          Scrub,
 	roll:                           Roll_Drag,
@@ -200,14 +203,15 @@ Layout :: struct {
 }
 
 arrangement_layout :: proc(e: ^Editor, height: int) -> Layout {
-	available := max(1, height - LANES)
+	split := height - automation_height(e, height)
+	available := max(1, split - LANES)
 	total := len(e.current.project.tracks)
 	rows := clamp(total, 1, max(1, available / 44))
 	limit := 420 if recording_lane(e) else 86
 	// While scrolling, reveal another partial lane instead of stretching
 	// every lane whenever the panel crosses a whole-row boundary.
 	lane := 44 if total > rows else clamp(available / rows, 28, limit)
-	return {split = height, track_count = rows, lane = lane, bottom = height}
+	return {split = split, track_count = rows, lane = lane, bottom = height}
 }
 
 detail_layout :: proc(e: ^Editor, height: int, view: View) -> Layout {
@@ -453,6 +457,8 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	fill(c, {0, c.h - FOOT, c.w, FOOT}, c.theme.bg)
 	fill(c, {0, c.h - FOOT, c.w, 1}, c.theme.rule)
 	hint := help(a)
+	if (a.op == .Pan || a.op == .Fader) &&
+	   automation_touch(e, a) {hint = automation_touch_hint(e, a)}
 	if a.op == .Toggle || a.op == .Velocity {hint = step_hint(e, a)}
 	col: u32 = c.theme.dim
 	if e.typing &&
@@ -468,6 +474,10 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 		hint = "Release to apply   ·   Esc to cancel"
 		if e.drag.action.op ==
 		   .Click {hint = fmt.tprintf("Metronome    %d dB    ·    Drag vertically to adjust", e.drag.value)}
+		if e.drag.action.op == .Automation {hint = automation_feedback(e)}
+		if e.drag.action.op == .Fader || e.drag.action.op == .Pan {
+			if msg := automation_touch_hint(e, e.drag.action); msg != "" {hint = msg}
+		}
 		if e.drag.stroke.timing {hint = step_drag_hint(e)}
 		if e.drag.action.op == .Seek {hint = "Drag to seek   ·   Esc restores position and loop"}
 		if e.drag.roll.mode != .None {hint = roll_feedback(e)}

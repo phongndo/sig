@@ -11,6 +11,11 @@ Press **Command-Shift-M** or **Ctrl-Shift-M** to
 (`analysis.mix`). Bind **Measure loop loudness** (`analysis.loop`)
 separately for comparisons of selected passages.
 
+Press **A** to show or hide [automation](automation-editor.md)
+(`view.automation`). With a point selected, use the arrow keys to nudge it
+by a tick, 0.1 dB or 1% pan. Hold Shift for a larger step. Option or Alt
+with Left or Right selects a neighbor.
+
 ## Edit in Settings
 
 Open Settings with **Command-comma** or **Ctrl-comma** and choose

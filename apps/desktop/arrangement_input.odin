@@ -23,7 +23,7 @@ Clip_Drag :: struct {
 	audio:                           Audio_Drag,
 }
 
-@(private = "file")
+@(private)
 clip_step :: proc(e: ^Editor, mod: s.Keymod) -> int {
 	if mod & (s.KMOD_GUI | s.KMOD_CTRL) != {} {return 1}
 	return clip_grid(e)

@@ -477,11 +477,11 @@ play_block :: proc "contextless" (rt: ^Playback, out: [][2]f32, change: Transpor
 	entry_frame := rt.cursor.frame
 	if play || armed {
 		track := int(sync.atomic_load(&active.mix_row)) - 1
-		target: [2]f32
+		target: u64
 		if track >= 0 && track < active.plan.tracks {
-			target = transmute([2]f32)sync.atomic_load(&active.mix_balance[track])
+			target = sync.atomic_load(&active.mix_balance[track])
 		}
-		audio.preview_mix(&rt.levels, active.plan, track, target)
+		audio.preview_target(&rt.levels, active.plan, track, target)
 		if armed {
 			process_armed(rt, out, play, loop)
 		} else if rt.window.end > 0 {

@@ -43,6 +43,7 @@ Key_Command :: enum u8 {
 	WorkspaceArrange,
 	ViewZoomIn,
 	ViewZoomOut,
+	ViewAutomation,
 	ViewFitSong,
 	ViewFitSelection,
 	PatternPrevBar,
@@ -308,6 +309,13 @@ key_info :: proc(id: Key_Command) -> Key_Info {
 		},
 		.ViewZoomIn         = {"view.zoom_in", "View", "Zoom in", "timeline", {'=', {}}},
 		.ViewZoomOut        = {"view.zoom_out", "View", "Zoom out", "timeline", {'-', {}}},
+		.ViewAutomation     = {
+			"view.automation",
+			"View",
+			"Toggle automation lane",
+			"arrangement track gain volume pan envelope points curve",
+			{'A', {}},
+		},
 		.ViewFitSong        = {
 			"view.fit_song",
 			"View",

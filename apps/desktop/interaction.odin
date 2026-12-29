@@ -3,6 +3,7 @@ package main
 import "../../src/audio"
 import "../../src/model"
 import pref "../../src/preferences"
+import "core:fmt"
 import "core:sync"
 import s "vendor:sdl3"
 
@@ -43,6 +44,8 @@ help :: proc(a: Action) -> string {
 		return "Keep the last played bars as a new independent track with the original timing"
 	case .TakeSize:
 		return "Choose how many bars to keep, ending with the last note"
+	case .Automation:
+		return automation_help(a)
 	case .Track:
 		return "Double click to rename this track"
 	case .Guides:
@@ -177,6 +180,7 @@ press :: proc(
 	g := &e.grid
 	if right &&
 	   a.op != .Ruler &&
+	   a.op != .Automation &&
 	   a.op != .Move &&
 	   a.op != .Toggle &&
 	   a.op != .Pitch &&
@@ -194,6 +198,11 @@ press :: proc(
 		value  = a.delta,
 	}
 	#partial switch a.op {
+	case .Automation:
+		if Automation_Op(a.delta) == .Point {
+			automation_press(c, e, &d, right, mod)
+		} else if !right {dispatch(e, a)}
+		return
 	case .FitTime:
 		if mod & s.KMOD_SHIFT != {} {d.action.delta = 1}
 		dispatch(e, d.action)
@@ -263,6 +272,10 @@ press :: proc(
 	case .Tempo:
 		d.value = e.current.project.tempo_milli
 	case .Pan, .Fader:
+		if right && automation_touch(e, a) {
+			dispatch(e, automation_action(.Pan if a.op == .Pan else .Gain, a.row))
+			return
+		}
 		if right {dispatch(e, {op = a.op, row = a.row}); return}
 		if !a.grip {monitor_mix(e, &d)}
 	case:
@@ -314,6 +327,8 @@ motion :: proc(c: ^Canvas, e: ^Editor) {
 		w := envelope(e, e.grid.row)
 		if w !=
 		   nil {d.value = clamp((c.mx - d.action.row) * w.frames / max(1, d.action.col), 0, w.frames)}
+	case .Automation:
+		automation_motion(c, e)
 	case .Move:
 		drag_clip(c, e, l)
 	case .Click:
@@ -336,8 +351,8 @@ mix_value :: proc(t: model.Track, op: Operation, value: int) -> (f64, f64) {
 monitor_mix :: proc(e: ^Editor, d: ^Drag) {
 	s := e.current
 	gain, pan := mix_value(s.project.tracks[d.row], d.action.op, d.value)
-	target := audio.balance(gain, pan)
-	sync.atomic_store(&s.mix_balance[d.row], transmute(u64)target)
+	target := audio.mix_target(s.plan, d.row, gain, pan, d.action.op == .Pan)
+	sync.atomic_store(&s.mix_balance[d.row], target)
 	sync.atomic_store(&s.mix_row, i32(d.row + 1))
 }
 
@@ -378,6 +393,8 @@ release :: proc(e: ^Editor) {
 		if d.moved && d.value != d.initial {
 			select_section(e, min(d.initial, d.value), max(d.initial, d.value))
 		} else {dispatch(e, {op = .Seek, delta = d.action.delta})}
+	case .Automation:
+		automation_finish(e, d)
 	case .Move:
 		finish_clip(e, d)
 	case .NoteLevel:
@@ -418,7 +435,7 @@ release :: proc(e: ^Editor) {
 	case .Tempo:
 		dispatch(e, {op = .Tempo, delta = (d.value - e.current.project.tempo_milli) / 1000})
 	case .Pan, .Fader:
-		if d.action.grip && d.value == d.action.delta {
+		if automation_touch(e, d.action) || d.action.grip && d.value == d.action.delta {
 			sync.atomic_store(&e.current.mix_row, 0)
 			return
 		}
@@ -439,4 +456,15 @@ wheel :: proc(c: ^Canvas, e: ^Editor, direction: int) {
 	   e.view == .Mixer {dispatch(e, {op = .TrackPage, delta = -direction}); return}
 	if e.view == .Roll {dispatch(e, {op = .Octave, delta = direction}); return}
 	dispatch(e, {op = .Row, delta = -direction})
+}
+
+automation_touch_hint :: proc(e: ^Editor, a: Action) -> string {
+	if a.op == .Fader && e.drag.action.op == .Fader {
+		limit := audio.preview_max_db(e.current.plan, a.row)
+		if f64(e.drag.value) / 10 >
+		   limit {return fmt.tprintf("Preview limited to %.1f dB by the routing gain limit", limit)}
+	}
+	if !automation_touch(e, a) {return ""}
+	if e.drag.action.op == a.op {return "Auditioning   ·   Release to return to automation"}
+	return "Automated   ·   Drag to audition   ·   Right click to edit the curve"
 }

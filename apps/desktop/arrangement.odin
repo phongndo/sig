@@ -34,6 +34,7 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 	axis := track_rows(e, l)
 	advance_rows(c, e, axis)
 	rows := row_window(axis, LANES, len(p.tracks))
+	if l.split == LANES {rows.end = rows.first}
 	lanes := Box{SIDE, LANES, c.w - SIDE, l.split - LANES}
 	fill(c, {SIDE, HEADER, c.w - SIDE, 32}, c.theme.bg)
 	x := SIDE + max(132, c.tab_end + 4)
@@ -111,8 +112,8 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		}
 	}
 	fill(c, {SIDE, LANES - 28, c.w - SIDE, 28}, c.theme.panel)
-	label(c, {SIDE + 19, LANES - 28, 90, 28}, "TRACKS", c.theme.soft, .Small)
-	if len(p.tracks) > l.track_count {
+	automation_toggle(c, e, a)
+	if len(p.tracks) > l.track_count && l.split > LANES {
 		if tool(c, {LEFT - 65, LANES - 26, 24, 24}, .Left) {a^ = {
 				op    = .TrackPage,
 				delta = -1,
@@ -135,6 +136,7 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 			}}
 		if g.track == &p.tracks[i] || over(c, b) {fill(c, b, c.theme.focus)}
 		fill(c, {SIDE, y + 1, 3, l.lane - 2}, track_color(c, i))
+		automation_marker(c, e, a, i, y, l.lane)
 		header := min(72, l.lane) if recording else l.lane
 		if e.rename.active && e.rename.row == i {
 			fill(
@@ -344,6 +346,7 @@ arrangement :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		}
 	}
 	draw_clip_ghost(c, e, l, clock_height, rows)
+	if e.automation.open && l.bottom > l.split {automation_draw(c, e, l, a)}
 	head := timeline_head(c, e)
 	if head >= LEFT && head < c.w - PAD {
 		hot := !c.secondary && inside({head - 5, LANES - 28, 11, l.split - LANES + 28}, c.mx, c.my)

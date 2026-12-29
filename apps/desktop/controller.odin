@@ -99,6 +99,7 @@ present :: proc(e: ^Editor, slot: ^Snapshot, force: bool) {
 	reset_selection(e)
 	meter_changed := model.resolved_meter(e.grid.meter) != model.resolved_meter(slot.project.meter)
 	e.current = slot
+	automation_refresh(e)
 	// The plan length excludes effect tails. Fall back to the document if
 	// the device-independent plan could not be built (e.g. missing media).
 	if plan := slot.plan; plan != nil {
@@ -366,6 +367,8 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		keep_swap(e)
 	case .CancelSwap:
 		end_swap(e, true)
+	case .Automation:
+		automation_dispatch(e, a)
 	case .Ruler:
 	case .SplitAudio:
 		split_audio(e)
@@ -534,6 +537,7 @@ dispatch :: proc(e: ^Editor, a: Action) {
 	case .Scroll:
 		navigate_time(e, .Arrangement, 0, 1, 0.5 * f64(a.delta))
 	case .Track:
+		if e.automation.open {automation_track(e, a.row)}
 		if e.space.focus == .Mixer && e.mix.wide {mix_focus(e, a.row)}
 		for clip, i in p.clips {if clip.track == p.tracks[a.row].id {select_clip(e, i); break}}
 	case .TrackPage:
@@ -750,6 +754,7 @@ select_clip :: proc(e: ^Editor, index: int) {
 	e.nav.piano = {}
 	g.page = 0
 	reindex(g, p)
+	if e.automation.open && g.track != nil {automation_track(e, model.index(p.tracks, g.track.id))}
 	if g.pattern == nil {return}
 	if len(g.pattern.notes) > 0 {g.row = max(0, model.index(p.samples, g.pattern.notes[0].sample))}
 	focus_pitch(e)
@@ -868,6 +873,7 @@ key_event :: proc(e: ^Editor, event: s.KeyboardEvent) {
 		return
 	}
 	if event.key == s.K_ESCAPE {
+		if e.drag.action.op == .None && !e.menu && automation_key(e, event) {return}
 		if e.drag.action.op == .None && !e.menu && e.roll.menu == .Closed {
 			if e.roll.selection.count >
 			   0 {e.roll.selection = {}} else if e.roll.focused {e.roll.focused = false} else if e.roll.expanded {e.roll.expanded = false; focus_pitch(e)}
@@ -882,6 +888,7 @@ key_event :: proc(e: ^Editor, event: s.KeyboardEvent) {
 		}
 	}
 	if e.roll.menu != .Closed {return}
+	if automation_key(e, event) {return}
 	if shortcut_key(e, event) {return}
 	if event.mod & (s.KMOD_CTRL | s.KMOD_GUI | s.KMOD_ALT) == {} && !event.repeat {
 		switch event.key {

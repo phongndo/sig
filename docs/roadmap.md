@@ -20,7 +20,8 @@ a device. Protect the real-time path and measure release builds.
   [Templates](templates.md) can capture a whole song or its starting setup.
   Mixing includes [buses and parallel levels](audio-effects.md), native
   compression, convolution, limiting and delay compensation on parallel
-  paths. Third-party [plug-ins](plugins.md)
+  paths. Draw [fader and pan curves](automation-editor.md), audition a
+  temporary override, or splice points via the CLI or MCP. Third-party [plug-ins](plugins.md)
   can render in separate processes. One CLAP or VST3 instrument can play
   through a mixer track, save its settings and freeze into the project.
 

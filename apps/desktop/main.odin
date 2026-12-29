@@ -133,6 +133,19 @@ run :: proc(
 				return 1
 			}
 		}
+		if axis := os.get_env("SIG_SNAPSHOT_AUTOMATION", context.temp_allocator); axis != "" {
+			if !model.valid_automation_parameter(axis) || e.grid.track == nil {
+				fmt.eprintln("Choose gain_db or pan and a clip for automation")
+				return 2
+			}
+			automation_dispatch(
+				&e,
+				automation_action(
+					.Pan if axis == "pan" else .Gain,
+					model.index(e.current.project.tracks, e.grid.track.id),
+				),
+			)
+		}
 		if search := os.get_env("SIG_SNAPSHOT_SEARCH", context.temp_allocator); search != "" {
 			palette_open(&e.palette)
 			palette_input(&e.palette, search)

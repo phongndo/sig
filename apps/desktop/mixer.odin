@@ -519,8 +519,15 @@ mixer :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		if mixer_switch(c, parts.listen, "L", listen_id(&e.listen.bus) == t.id, c.theme.warn) {
 			a^ = listen_button(.Bus, i)
 		}
-		pan := int(math.round(t.pan * 100))
-		gain := int(math.round(t.gain_db * 10))
+		pan_curve, pan_on := model.automation_lane(p, t.id, "pan")
+		gain_curve, gain_on := model.automation_lane(p, t.id, "gain_db")
+		pan_on = pan_on && !pan_curve.bypassed
+		gain_on = gain_on && !gain_curve.bypassed
+		pan_value, gain_value := t.pan, t.gain_db
+		if pan_on {pan_value = automation_value(pan_curve.points, e.tick, t.pan)}
+		if gain_on {gain_value = automation_value(gain_curve.points, e.tick, t.gain_db)}
+		pan := int(math.round(pan_value * 100))
+		gain := int(math.round(gain_value * 10))
 		dragging_pan := e.drag.action.op == .Pan && e.drag.action.row == i
 		dragging_fader := e.drag.action.op == .Fader && e.drag.action.row == i
 		if dragging_pan {pan = e.drag.value}
@@ -528,8 +535,8 @@ mixer :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 
 		pos := "C" if pan == 0 else fmt.tprintf("%d %s", abs(pan), "L" if pan < 0 else "R")
 		pan_col: u32 =
-			c.theme.accent if dragging_pan else (c.theme.soft if pan == 0 else c.theme.dim)
-		frame_box(c, parts.pan_read, c.theme.bg, c.theme.accent if dragging_pan else c.theme.rule)
+			c.theme.accent if dragging_pan || pan_on else (c.theme.soft if pan == 0 else c.theme.dim)
+		automation_readout(c, a, parts.pan_read, i, true, pan_on, dragging_pan)
 		label(c, parts.pan_read, pos, pan_col, .Small, true)
 
 		// Precision bipolar pan slider with center detent.
@@ -548,6 +555,10 @@ mixer :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 			fill_x := min(cx, tx)
 			fill_w := max(1, abs(tx - cx))
 			fill(c, {fill_x, pb.y + 10, fill_w, 4}, c.theme.accent if dragging_pan else col_ink)
+		}
+		if pan_on {
+			x := pb.x + int(math.round(f64(pb.w) * (1 + t.pan) / 2))
+			fill(c, {x - 1, pb.y + 1, 3, 4}, c.theme.accent)
 		}
 		thumb := Box{clamp(tx - 3, pb.x, pb.x + pb.w - 6), pb.y + 5, 6, 14}
 		frame_box(
@@ -625,6 +636,10 @@ mixer :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		if bot > yy {
 			fill(c, {fx - 1, yy, 2, bot - yy}, c.theme.accent if dragging_fader else col_ink)
 		}
+		if gain_on {
+			y := mixer_fader_y(ml, int(math.round(t.gain_db * 10)))
+			fill(c, {fx + parts.cap_w / 2 + 1, y - 1, 5, 3}, c.theme.accent)
+		}
 		fader_hot := over(c, parts.fader_hit) || dragging_fader
 		cap_box := Box{fx - cap_half, yy - 9, parts.cap_w, 18}
 		cap_border: u32 =
@@ -665,12 +680,12 @@ mixer :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		mixer_output_strip(c, e, parts.output, i, channel.row == i && e.mix.page == .Output, a)
 
 		// Recessed digital dB readout.
-		frame_box(c, parts.readout, c.theme.bg, c.theme.accent if dragging_fader else c.theme.rule)
+		automation_readout(c, a, parts.readout, i, false, gain_on, dragging_fader)
 		level_readout(
 			c,
 			parts.readout,
 			f64(gain) / 10,
-			c.theme.accent if dragging_fader else (c.theme.fg if audible else c.theme.soft),
+			c.theme.accent if dragging_fader || gain_on else (c.theme.fg if audible else c.theme.soft),
 		)
 	}
 

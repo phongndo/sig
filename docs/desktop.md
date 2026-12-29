@@ -49,6 +49,7 @@ missing or invalid WAV blocks creation. See the [design evidence](decisions/002-
 | Click or drag the ruler, playhead or empty lane | Seek freely. Step numbers seek to sixteenths |
 | Drag ruler with Cmd/Ctrl, Shift, Alt or Shift+Alt | Loop by bars, beats, sixteenths or individual ticks respectively. Right-click to clear |
 | Cmd/Ctrl L | Loop the selected clip |
+| A or a mixer readout | Draw [gain and pan automation](automation-editor.md) on the arrangement timeline |
 | M or right-click on clip | Mute or restore one occurrence |
 | S or Swap | Loop this clip and compare sounds on the selected pattern lane |
 | Drag BPM vertically or wheel | Change tempo in 1 BPM increments |

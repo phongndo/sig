@@ -129,7 +129,7 @@ prepare_request :: proc(p: ^Primer) {
 	p.ok = why == ""
 	if p.ok {
 		audio.seek(plan, &c, p.frame)
-		audio.preview_mix(&p.levels, plan, p.key.track, transmute([2]f32)p.key.balance)
+		audio.preview_target(&p.levels, plan, p.key.track, p.key.balance)
 		p.ok = audio.prime_cursor(plan, &c, p.key.window, &p.levels)
 		p.cursor = c
 	}

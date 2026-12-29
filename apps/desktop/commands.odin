@@ -266,6 +266,9 @@ command_item :: proc(
 			delta = 1,
 		}
 		item.enabled = timeline_window(e).span < timeline_limit(e)
+	case .ViewAutomation:
+		item.action = automation_action(.Toggle)
+		item.enabled = len(p.tracks) > 0
 	case .ViewFitSong:
 		item.action = {
 			op = .FitTime,
@@ -479,6 +482,8 @@ menu_enabled :: proc(e: ^Editor, item: Palette_Item) -> bool {
 
 menu_checked :: proc(e: ^Editor, a: Action) -> bool {
 	#partial switch a.op {
+	case .Automation:
+		return e.automation.open
 	case .View:
 		return int(e.view) == a.delta
 	case .Typing:

@@ -37,6 +37,7 @@ Diff_Point :: struct {
 @(private)
 Diff_Value :: union {
 	model.Plugin_Preset,
+	model.Frozen_Lane,
 	Diff_Lane,
 	Diff_Point,
 	Diff_Project,
@@ -96,6 +97,8 @@ diff_record :: proc(d: ^Diff, kind, change: string) -> bool {
 diff_key :: proc(row: $T) -> string {
 	when T == model.Automation_Lane {
 		return fmt.aprintf("%s/%s", row.track, row.parameter)
+	} else when T == model.Frozen_Lane {
+		return fmt.aprintf("%s/%s", row.track, row.sample)
 	} else when T == model.Route {
 		// Endpoints uniquely identify a route. '>' is not legal in an ID.
 		return fmt.aprintf("%s>%s", row.source, row.destination)
@@ -238,6 +241,7 @@ project_diff :: proc(p, q: ^model.Project, offset, limit: int) -> Diff {
 	diff_rows(&d, "track", p.tracks, q.tracks)
 	diff_rows(&d, "sample", p.samples, q.samples)
 	diff_rows(&d, "plugin_preset", p.plugin_presets, q.plugin_presets)
+	diff_rows(&d, "freeze", p.freezes, q.freezes)
 	diff_rows(&d, "route", p.routes, q.routes)
 	diff_rows(&d, "effect", p.effects, q.effects)
 	diff_rows(&d, "automation", p.automation, q.automation)

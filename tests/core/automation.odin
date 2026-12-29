@@ -256,7 +256,7 @@ automation_manifest_schema_and_order :: proc(t: ^testing.T) {
 		{`"shape":"linear"`, `"mode":"linear"`},
 		{`"bypassed":true,`, ``},
 		{`,"automation":[]`, ``},
-		{`"schema":14`, `"schema":10`},
+		{`"schema":15`, `"schema":10`},
 	}
 	for tc in bad {
 		changed, replaced := strings.replace(string(data), tc[0], tc[1], 1)

@@ -59,7 +59,8 @@ recording_budget :: proc(p: ^model.Project, assets: files.Directory) -> (int, st
 	for pattern, i in p.patterns {
 		if used[i] {for note in pattern.notes {needed[note.sample] = true}}
 	}
-	remaining := audio.MAX_PROJECT_WAVE
+	remaining := audio.MAX_PROJECT_WAVE - audio.frozen_budget(p)
+	if remaining < 0 {return 0, audio.WAVE_BUDGET_ERROR}
 	for sample in p.samples {
 		if sample.kind != "" || !needed[sample.id] {continue}
 		id := sample.id

@@ -6,7 +6,7 @@ import "../model"
 import "core:fmt"
 import "core:slice"
 
-SCHEMA :: 14
+SCHEMA :: 15
 MAX_HISTORY :: 16
 MAX_COMMANDS :: 4096
 MAX_NOTE_SCANS :: 8 * model.MAX_NOTES
@@ -140,6 +140,18 @@ Tempo :: struct {
 Import :: struct {
 	id, name: string,
 }
+// Only a trusted local bounce can create or replace a print. Clients
+// can control an existing lane without referring to any file.
+Lane_Freeze :: struct {
+	lane: model.Frozen_Lane,
+}
+Lane_Bypass :: struct {
+	track, sample: string,
+	bypassed:      bool,
+}
+Lane_Thaw :: struct {
+	track, sample: string,
+}
 Preset_Import :: struct {
 	preset:  model.Plugin_Preset,
 	replace: bool,
@@ -211,6 +223,9 @@ Command :: union {
 	Tempo,
 	Meter,
 	Import,
+	Lane_Freeze,
+	Lane_Bypass,
+	Lane_Thaw,
 	Preset_Import,
 	Preset_Assign,
 	Preset_Rename,
@@ -295,6 +310,7 @@ Draft :: struct {
 	effects:              [dynamic]model.Effect,
 	automation:           [dynamic]model.Automation_Lane,
 	plugin_presets:       [dynamic]model.Plugin_Preset,
+	freezes:              [dynamic]model.Frozen_Lane,
 	submitted_points:     int,
 	curve_buffers:        map[Curve_Key][]model.Automation_Point,
 	lanes:                map[string]^Lane,
@@ -344,6 +360,7 @@ apply :: proc(
 		effects        = slice.clone_to_dynamic(p.effects),
 		automation     = slice.clone_to_dynamic(p.automation),
 		plugin_presets = slice.clone_to_dynamic(p.plugin_presets),
+		freezes        = slice.clone_to_dynamic(p.freezes),
 		lanes          = make(map[string]^Lane),
 		lookup         = lookup,
 		audio          = make(map[string]model.Audio_Clip, len(p.audio_clips)),
@@ -402,8 +419,31 @@ apply :: proc(
 		d.meter,
 		d.automation[:],
 		d.plugin_presets[:],
+		d.freezes[:],
+	}
+	// Dropping a lane's last placement cannot strand an unselectable
+	// print. Compact only the draft, once after all moves and inserts.
+	if len(s.project.freezes) > 0 {
+		at := 0
+		for &f in p.freezes {
+			if model.index(p.tracks, f.track) < 0 ||
+			   model.freeze_presence(&p, &f) == .Absent &&
+				   model.freeze_presence(&s.project, &f) != .Absent {continue}
+			p.freezes[at] = f
+			at += 1
+		}
+		p.freezes = p.freezes[:at]
 	}
 	if err := model.validate(&p); err != "" {return err}
+	// Editing an active lane may make it stale. Explicit reactivation
+	// requires a matching source in the final state of the entire batch.
+	for &f in p.freezes {
+		if f.bypassed {continue}
+		i := model.freeze_index(&s.project, f.track, f.sample)
+		if i >= 0 && s.project.freezes[i].bypassed && !model.freeze_current(&p, &f) {
+			return "frozen lane is stale, reprint before enabling"
+		}
+	}
 	if !b.dry_run {
 		s.undo = push(s.undo, s)
 		s.redo = nil
@@ -702,6 +742,26 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		if i < 0 {return "unknown clip"}
 		delete_key(&d.audio, c.id)
 		ordered_remove(&d.clips, i)
+	case Lane_Freeze:
+		i := model.freeze_index(
+			&model.Project{freezes = d.freezes[:]},
+			c.lane.track,
+			c.lane.sample,
+		)
+		if i < 0 {
+			if len(d.freezes) >= model.MAX_FREEZES {return "too many frozen lanes"}
+			append(&d.freezes, c.lane)
+		} else {
+			d.freezes[i] = c.lane
+		}
+	case Lane_Bypass:
+		i := model.freeze_index(&model.Project{freezes = d.freezes[:]}, c.track, c.sample)
+		if i < 0 {return "no frozen lane for this track and sound"}
+		d.freezes[i].bypassed = c.bypassed
+	case Lane_Thaw:
+		i := model.freeze_index(&model.Project{freezes = d.freezes[:]}, c.track, c.sample)
+		if i < 0 {return "no frozen lane for this track and sound"}
+		ordered_remove(&d.freezes, i)
 	case Preset_Import:
 		i := model.index(d.plugin_presets[:], c.preset.id)
 		if c.replace {

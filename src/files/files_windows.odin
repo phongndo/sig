@@ -421,7 +421,7 @@ read_leaf :: proc(
 	return read_all(&r, allocator)
 }
 
-begin :: proc(path: string, dir: Directory = INVALID) -> (Writer, string) {
+begin :: proc(path: string, dir: Directory = INVALID, readable := false) -> (Writer, string) {
 	w := Writer {
 		dir = INVALID,
 		fd  = win32.INVALID_HANDLE_VALUE,
@@ -459,7 +459,7 @@ begin :: proc(path: string, dir: Directory = INVALID) -> (Writer, string) {
 		return Writer{dir = INVALID, fd = win32.INVALID_HANDLE_VALUE}, "invalid file name"
 	}
 
-	fd, ok := create_temp_at(w.dir, &w.tmp)
+	fd, ok := create_temp_at(w.dir, &w.tmp, readable)
 	if !ok {
 		delete(leaf_utf16)
 		discard(&w)
@@ -1090,7 +1090,7 @@ read_all :: proc(r: ^Reader, allocator := context.allocator) -> ([]byte, string)
 }
 
 @(private = "file")
-create_temp_at :: proc(dir: Directory, buf: ^[28]byte) -> (win32.HANDLE, bool) {
+create_temp_at :: proc(dir: Directory, buf: ^[28]byte, readable: bool) -> (win32.HANDLE, bool) {
 	PREFIX :: ".sig-write-"
 	hex := "0123456789abcdef"
 	ACCESS ::
@@ -1103,6 +1103,8 @@ create_temp_at :: proc(dir: Directory, buf: ^[28]byte) -> (win32.HANDLE, bool) {
 	OPTIONS ::
 		win32.FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT
 
+	access := ACCESS
+	if readable {access |= win32.FILE_READ_DATA}
 	copy(buf[:len(PREFIX)], PREFIX)
 	buf[len(buf) - 1] = 0
 	name_utf16: [27]u16
@@ -1126,7 +1128,7 @@ create_temp_at :: proc(dir: Directory, buf: ^[28]byte) -> (win32.HANDLE, bool) {
 		h, status := nt_open_relative_utf16(
 			dir,
 			name_utf16[:],
-			ACCESS,
+			access,
 			0,
 			win32.FILE_CREATE,
 			OPTIONS,

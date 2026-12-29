@@ -20,6 +20,7 @@ Query_Kind :: enum {
 	Routes,
 	Effects,
 	Presets,
+	Freezes,
 	Automation,
 	Expression,
 }
@@ -68,6 +69,11 @@ Query_Field :: enum {
 	Class_ID,
 	SHA256,
 	Bytes,
+	Frames,
+	State,
+	Current,
+	Source_SHA256,
+	WAV_SHA256,
 }
 
 @(private = "file")
@@ -125,7 +131,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 	if !kind_ok {
 		return failure(
 			"invalid",
-			"expected kind: tracks, patterns, clips, notes, expression, samples, routes, effects, presets or automation",
+			"expected kind: tracks, patterns, clips, notes, expression, samples, routes, effects, presets, freezes or automation",
 			r,
 		)
 	}
@@ -179,18 +185,19 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 	   kind != .Routes &&
 	   kind != .Effects &&
 	   kind != .Presets &&
+	   kind != .Freezes &&
 	   kind != .Automation {
 		return failure(
 			"invalid",
-			"track filter is only supported for clips, routes, effects, presets and automation",
+			"track filter is only supported for clips, routes, effects, presets, freezes and automation",
 			r,
 		)
 	}
 	if has_parameter && (kind != .Automation || !model.valid_automation_parameter(parameter)) {
 		return failure("invalid", "parameter filter requires automation and gain_db or pan", r)
 	}
-	if has_sample && kind != .Notes {
-		return failure("invalid", "sample filter is only supported for notes", r)
+	if has_sample && kind != .Notes && kind != .Freezes {
+		return failure("invalid", "sample filter is only supported for notes and freezes", r)
 	}
 	if (has_start || has_end) &&
 	   kind != .Clips &&
@@ -523,6 +530,40 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 			total += 1
 		}
 
+	case .Freezes:
+		for &f in p.freezes {
+			if has_track && f.track != track_id || has_sample && f.sample != sample_id {continue}
+			if has_search &&
+			   !query_contains_fold(f.track, search) &&
+			   !query_contains_fold(f.sample, search) {continue}
+			if total >= offset && len(items) < limit {
+				row := make(json.Object, len(field_ids))
+				current := model.freeze_current(p, &f)
+				for field, i in field_ids {
+					key := field_names[i]
+					#partial switch field {
+					case .Track:
+						row[key] = f.track
+					case .Sample:
+						row[key] = f.sample
+					case .State:
+						row[key] = freeze_state(p, &f, current)
+					case .Frames:
+						row[key] = i64(f.frames)
+					case .Bypassed:
+						row[key] = f.bypassed
+					case .Current:
+						row[key] = current
+					case .WAV_SHA256:
+						row[key] = f.wav_sha256
+					case .Source_SHA256:
+						row[key] = f.source_sha256
+					}
+				}
+				append(&items, row)
+			}
+			total += 1
+		}
 	case .Presets:
 		for preset in p.plugin_presets {
 			if has_track && preset.track != track_id {continue}
@@ -654,6 +695,7 @@ QUERY_NAMES := [Query_Kind]string {
 	.Automation = "automation",
 	.Expression = "expression",
 	.Presets    = "presets",
+	.Freezes    = "freezes",
 }
 
 @(private = "file")
@@ -769,6 +811,16 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		{"asset", .Asset},
 		{"parameters", .Parameters},
 	}
+	@(static) freeze_specs := [?]Query_Field_Spec {
+		{"track", .Track},
+		{"sample", .Sample},
+		{"state", .State},
+		{"frames", .Frames},
+		{"bypassed", .Bypassed},
+		{"current", .Current},
+		{"wav_sha256", .WAV_SHA256},
+		{"source_sha256", .Source_SHA256},
+	}
 	@(static) preset_specs := [?]Query_Field_Spec {
 		{"id", .Id},
 		{"name", .Name},
@@ -809,6 +861,8 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		return expression_specs[:], len(expression_specs)
 	case .Effects:
 		return effect_specs[:], len(effect_specs)
+	case .Freezes:
+		return freeze_specs[:], 6
 	case .Presets:
 		return preset_specs[:], 5
 	case .Automation:

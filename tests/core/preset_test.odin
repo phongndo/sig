@@ -157,13 +157,17 @@ preset_manifest_migration_and_limits :: proc(t: ^testing.T) {
 	if !testing.expect(t, ok && store.manifest(fresh)) {return}
 	mixed, _ := strings.replace(string(fresh), `,"plugin_presets":[]`, "", 1)
 	testing.expect(t, !store.manifest(transmute([]byte)mixed))
-	legacy, _ := strings.replace_all(string(fresh), `"schema":14`, `"schema":11`)
+	legacy, _ := strings.replace_all(
+		string(pre_freeze_fixture(fresh)),
+		`"schema":14`,
+		`"schema":11`,
+	)
 	testing.expect(t, !store.manifest(transmute([]byte)legacy))
 	legacy, _ = strings.replace_all(legacy, `,"plugin_presets":[]`, "")
 	if !testing.expect(t, os.write_entire_file(path, legacy) == nil) {return}
 	loaded, why := store.load(root)
 	if !testing.expect_value(t, why, "") {return}
-	testing.expect(t, loaded.schema == 14 && len(loaded.project.plugin_presets) == 0)
+	testing.expect(t, loaded.schema == session.SCHEMA && len(loaded.project.plugin_presets) == 0)
 	for stack in ([2][]session.Snapshot{loaded.undo, loaded.redo}) {
 		testing.expect(t, len(stack) == 1 && len(stack[0].project.plugin_presets) == 0)
 	}
@@ -288,7 +292,7 @@ midi_preset_history_migration :: proc(t: ^testing.T) {
 		t,
 		ok &&
 		!strings.contains(string(data), `"preset"`) &&
-		os.write_entire_file(path, data) == nil,
+		os.write_entire_file(path, pre_freeze_fixture(data)) == nil,
 	) {return}
 	loaded, why := store.load(root)
 	if !testing.expect_value(t, why, "") {return}
@@ -304,6 +308,8 @@ midi_preset_history_migration :: proc(t: ^testing.T) {
 	testing.expect_value(t, reopened.redo[0].project.samples[0].preset, "lead")
 	fresh, read_err := os.read_entire_file(path, context.allocator)
 	if !testing.expect(t, read_err == nil) {return}
+	fresh = pre_freeze_fixture(fresh)
+	if !testing.expect(t, store.manifest(fresh)) {return}
 	invalid := [][2]string {
 		{`"schema":14`, `"schema":13`},
 		{`"preset":"lead"`, `"preset":"gone"`},

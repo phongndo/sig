@@ -39,6 +39,8 @@ registry :: proc() -> []Registration {
 			{"note.duration", session.Note_Duration{}},
 			{"sound.create", session.Sound_Create{}},
 			{"sound.preset", session.Sound_Preset{}},
+			{"lane.bypass", session.Lane_Bypass{}},
+			{"lane.thaw", session.Lane_Thaw{}},
 			{"sample.loop", session.Sample_Loop{}},
 			{"clip.create", session.Clip_Create{}},
 			{"clip.duplicate", session.Clip_Duplicate{}},

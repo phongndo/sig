@@ -11,15 +11,18 @@ compile_live :: proc(
 	track_id: string,
 	listen := Listen{},
 	lease: ^Asset_Lease = nil,
+	allow_stale := false, // Editor only: omit out-of-date frozen lanes.
 ) -> (
 	^Plan,
 	string,
 ) {
 	if p == nil {return nil, "missing project"}
-	if track_id == "" {return compile(p, root, rate, listen, lease)}
-	track := model.index(p.tracks, track_id)
-	if track < 0 {return nil, "unknown live input track"}
-	return compile_plan(p, root, rate, listen, track, lease)
+	track := -1
+	if track_id != "" {
+		track = model.index(p.tracks, track_id)
+		if track < 0 {return nil, "unknown live input track"}
+	}
+	return compile_plan(p, root, rate, listen, track, lease, allow_stale = allow_stale)
 }
 
 // Even muted tracks retain their binding. Never reroute a muted input to

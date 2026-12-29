@@ -103,6 +103,7 @@ plan_instrument_mix :: proc(
 	project: ^model.Project,
 	root, track: string,
 	rate: int,
+	source := "",
 ) -> (
 	^Plan,
 	string,
@@ -111,7 +112,12 @@ plan_instrument_mix :: proc(
 	row := model.index(project.tracks, track)
 	if row < 0 {return nil, "Unknown MIDI track"}
 	if project.tracks[row].muted {return nil, "MIDI track is muted"}
-	p, why := compile_live(project, root, rate, track)
+	// The injected performance replaces just this frozen lane. A mute
+	// does not disable the live input or any other source on the row.
+	listen: Listen
+	mute := [1]Lane_ID{{track, source}}
+	if model.freeze_index(project, track, source) >= 0 {listen.mute = mute[:]}
+	p, why := compile_live(project, root, rate, track, listen)
 	if why != "" {return nil, why}
 	if p.routing == nil || !p.routing.live_enabled {
 		// A soloed child can still feed this bus while excluding the

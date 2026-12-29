@@ -752,3 +752,20 @@ and 512 frames per format) and zero in the measured intervals. Normal
 Listen attaches to an already running output. Both cases use a silent
 test consumer. They exclude the full GUI and cannot establish drop-free
 playback on other machines.
+
+## Restoring a frozen instrument
+
+On the M4 Max above, a [ten-second stereo print](frozen-audio.md#rendering-and-verification)
+at 48 kHz with 32,768 scheduled notes from one repeated pattern took
+2.07 ms to verify, decode and compile once with an empty PCM cache.
+That first timing includes filesystem reads with no OS cache eviction.
+After 16 warmups, the same optimized one-thread Odin test measured
+256 iterations with test allocation tracking enabled.
+
+| Operation | Median | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Check source fingerprint | 4.29 µs | 4.50 µs | 4.54 µs |
+| Compile with cached PCM | 46.46 µs | 50.67 µs | 54.21 µs |
+
+This measures work before playback. The instrument itself, physical
+output latency and the cost of creating the print are outside the test.

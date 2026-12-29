@@ -268,7 +268,7 @@ read_leaf :: proc(
 	return read_all(&r, allocator)
 }
 
-begin :: proc(path: string, dir: Directory = INVALID) -> (Writer, string) {
+begin :: proc(path: string, dir: Directory = INVALID, readable := false) -> (Writer, string) {
 	w := Writer {
 		dir = INVALID,
 		fd  = INVALID,
@@ -299,7 +299,7 @@ begin :: proc(path: string, dir: Directory = INVALID) -> (Writer, string) {
 		w.dir = dir
 	}
 
-	fd, ok := create_temp_at(w.dir, &w.tmp)
+	fd, ok := create_temp_at(w.dir, &w.tmp, readable)
 	if !ok {
 		discard(&w)
 		return Writer{dir = INVALID, fd = INVALID}, "cannot create temporary file"
@@ -457,11 +457,12 @@ split_parent_leaf :: proc(path: string) -> (string, string) {
 }
 
 @(private = "file")
-create_temp_at :: proc(dir: Directory, buf: ^[28]byte) -> (posix.FD, bool) {
+create_temp_at :: proc(dir: Directory, buf: ^[28]byte, readable: bool) -> (posix.FD, bool) {
 	PREFIX :: ".sig-write-"
 	hex := "0123456789abcdef"
 	MODE :: posix.mode_t{.IRUSR, .IWUSR}
-	FLAGS :: posix.O_Flags{.WRONLY, .CREAT, .EXCL, .CLOEXEC, .NOFOLLOW}
+	flags := posix.O_Flags{.CREAT, .EXCL, .CLOEXEC, .NOFOLLOW}
+	if readable {flags += {.RDWR}} else {flags += {.WRONLY}}
 
 	copy(buf[:len(PREFIX)], PREFIX)
 	buf[len(buf) - 1] = 0
@@ -472,7 +473,7 @@ create_temp_at :: proc(dir: Directory, buf: ^[28]byte) -> (posix.FD, bool) {
 			buf[len(PREFIX) + 2 * i] = hex[b >> 4]
 			buf[len(PREFIX) + 2 * i + 1] = hex[b & 0xf]
 		}
-		fd := posix.openat(dir, cstring(raw_data(buf[:])), FLAGS, MODE)
+		fd := posix.openat(dir, cstring(raw_data(buf[:])), flags, MODE)
 		if fd >= 0 {
 			return fd, true
 		}

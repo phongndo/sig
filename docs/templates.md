@@ -3,8 +3,8 @@
 Save a project once and start as many independent sessions from it as you
 like. The default template includes the full arrangement, linked patterns,
 notes, tempo, samples and loop points, mixer levels, mute and solo settings,
-bus routing, sends, native effects and saved plug-in presets. Every copy starts at revision 0
-with fresh undo and redo history.
+bus routing, sends, native effects, saved plug-in presets and frozen MIDI
+lanes. Every copy starts at revision 0 with fresh undo and redo history.
 
 Choose **File > Save template…** (Cmd/Ctrl+Shift+S), give the template a
 name and choose **Full project** or **Setup only**. Tab or either horizontal
@@ -36,8 +36,8 @@ sig template new "Band setup" "New song"
 ```
 
 This version keeps the sounds, mixer, routing, effects, MIDI channel
-assignments, tempo and meter.
-It clears gain and pan automation and replaces the arrangement with a blank two-bar clip at the start of each
+assignments, tempo and meter. It leaves out frozen renders and clears gain
+and pan automation. A blank two-bar clip replaces the music on each
 track that had a clip or has no incoming routes. Empty returns and buses
 stay empty. An entirely trackless setup gets one playable track.
 
@@ -57,7 +57,8 @@ sig template new "Live band v2" "Third take.sigproj" --json
 The save response includes the source revision, template path, name and
 `setup_only`. List returns a sorted `templates` array with each name, path,
 `tempo_milli` and counts of tracks, samples, effects, routes, patterns,
-clips and notes. Notes count pattern events once, regardless of how many
+clips, notes, plug-in presets and frozen lanes. The `freezes` count includes
+bypassed and stale lanes. Notes count pattern events once, regardless of how many
 clips use them. Check each entry's `error` for manifest problems. Sig checks
 the actual audio when it makes a copy. The new response includes the
 destination path and the new revision.
@@ -77,12 +78,18 @@ without looking for matching WAV files. Saved plug-in sounds keep their
 track associations. Sig checks each state file and copies identical
 content once. Opaque state may include personal data. Review it before
 sharing. Starting from the template never arms a live instrument.
-Renders, orphan files, external plug-ins, scripts and personal preferences
+Exports in `renders/`, orphan files, external plug-ins, scripts and personal preferences
 stay outside the copy. A template never loads executable plug-ins. The
 project audio budget is 768 MiB in total, with 256 MiB per asset.
 Each WAV counts as the larger of
 its file size or decoded stereo buffer. WAVs larger than 16 MiB can be up
 to ten minutes long.
+
+Full templates also copy [frozen MIDI lanes](project-format.md#frozen-midi-lanes)
+from the current revision, including bypassed and stale prints. Each unique
+print counts once toward the same audio budget. Sig verifies the format,
+length and SHA-256 of the copied audio. A setup-only template works even
+if a freeze file is missing.
 
 Sig rejects linked templates, linked media and missing or malformed audio.
 It writes the manifest last, after checking the files in the new bundle.

@@ -1,5 +1,18 @@
 package files
 
+// Inspect an uncommitted file opened with readable = true. The writer
+// owns the descriptor. Finish writing first, never close the borrowed
+// reader, and stop reading before commit or discard.
+borrow_staged :: proc(w: ^Writer, size: int) -> (Reader, Reader_Stamp, bool) {
+	if w == nil || !w.has_fd || !w.has_tmp {return {}, {}, false}
+	r := Reader {
+		fd   = w.fd,
+		size = size,
+	}
+	stamp, ok := reader_stamp(&r)
+	return r, stamp, ok
+}
+
 // Publish a regular file in a caller-owned directory. The stamp belongs to
 // the committed leaf, and is zero if its identity could not be verified.
 // Failure to obtain a stamp never rolls back a completed recording.

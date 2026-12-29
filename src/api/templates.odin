@@ -113,6 +113,7 @@ template_list :: proc(config: string) -> ([]string, string) {
 @(private = "file")
 template_setup :: proc(p: ^model.Project) {
 	p.automation = nil
+	p.freezes = nil
 	if len(p.tracks) == 0 {
 		p.tracks = make([]model.Track, 1)
 		p.tracks[0] = {
@@ -159,7 +160,7 @@ template_copy :: proc(
 	state.project.name = title
 	if err := session.validate(&state); err != "" {return err}
 	assets := files.INVALID
-	if has_wav(p.samples) || len(p.plugin_presets) > 0 {
+	if has_wav(p.samples) || len(p.plugin_presets) > 0 || len(p.freezes) > 0 {
 		assets = files.directory_child(src, "assets")
 		if assets == files.INVALID {return "missing or symlinked source assets"}
 	}
@@ -177,7 +178,7 @@ template_copy :: proc(
 	output := files.directory_child(dst, "assets")
 	if output == files.INVALID {return "cannot open new assets directory"}
 	defer files.close(output)
-	copied := make([dynamic]string, 0, len(p.samples))
+	copied := make(map[string]bool, len(p.samples) + len(p.plugin_presets) + len(p.freezes))
 	remaining := audio.MAX_PROJECT_WAVE
 	defer if !complete {
 		for filename in copied {files.remove_leaf(output, filename)}
@@ -190,7 +191,7 @@ template_copy :: proc(
 		defer files.close_reader(&r)
 		pcm, wav_err := audio.copy_project_wave(&r, output, filename, remaining)
 		if wav_err != "" {return wav_err}
-		append(&copied, filename)
+		copied[filename] = true
 		if sample.loop_end > pcm.frames {return "sample loop exceeds frame count"}
 		for a in p.audio_clips {
 			if a.sample == sample.id && (a.rate != pcm.rate || a.frames != pcm.frames) {
@@ -199,15 +200,33 @@ template_copy :: proc(
 		}
 		remaining -= audio.wave_charge(&r, pcm)
 	}
-	presets := make(map[string]bool, len(p.plugin_presets))
-	defer if !complete {
-		for filename in presets {files.remove_leaf(output, filename)}
+	// Preserve every referenced print, including stale or bypassed lanes.
+	// The model guarantees equal frame counts for a shared digest.
+	for &f in p.freezes {
+		filename := audio.freeze_leaf(&f)
+		if filename in copied {continue}
+		size := 44 + f.frames * 4
+		r, err := files.open_leaf_reader(assets, filename, min(size, remaining))
+		if err != "" {return err}
+		defer files.close_reader(&r)
+		if r.size != size {return "invalid frozen WAV length"}
+		stamp, ok := files.reader_stamp(&r)
+		if !ok {return "cannot inspect frozen WAV"}
+		pcm, why := audio.copy_project_wave(&r, output, filename, remaining, &stamp)
+		if why != "" {return why}
+		copied[filename] = true
+		// Check the bytes we actually copied before publishing the manifest.
+		dst_wave, read_err := files.open_leaf_reader(output, filename, size)
+		if read_err != "" {return read_err}
+		defer files.close_reader(&dst_wave)
+		if problem := audio.verify_frozen_wave(&dst_wave, &f); problem != "" {return problem}
+		remaining -= audio.wave_charge(&r, pcm)
 	}
 	for preset in p.plugin_presets {
 		filename := preset_leaf(preset)
-		if filename in presets {continue}
+		if filename in copied {continue}
 		if why := copy_preset(assets, output, preset); why != "" {return why}
-		presets[filename] = true
+		copied[filename] = true
 	}
 	if err := store.save("", &state, true, dst); err != "" {return err}
 	complete = true
@@ -273,7 +292,7 @@ template_source :: proc(config, name: string) -> (files.Directory, string) {
 Template_Info :: struct {
 	name, path, error:                                                     string,
 	tempo_milli, tracks, patterns, clips, notes, samples, routes, effects: int,
-	plugin_presets:                                                        int,
+	plugin_presets, freezes:                                               int,
 	meter:                                                                 model.Meter,
 }
 
@@ -298,6 +317,7 @@ template_info :: proc(config, name: string) -> (info: Template_Info) {
 	info.tracks, info.patterns, info.clips = len(p.tracks), len(p.patterns), len(p.clips)
 	info.samples, info.routes, info.effects = len(p.samples), len(p.routes), len(p.effects)
 	info.plugin_presets = len(p.plugin_presets)
+	info.freezes = len(p.freezes)
 	for pattern in p.patterns {info.notes += len(pattern.notes)}
 	return
 }

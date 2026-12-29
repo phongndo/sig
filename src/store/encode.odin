@@ -12,10 +12,11 @@ import "core:io"
 MAX_ENCODE_BYTES :: 16 << 20
 MAX_ENCODE_CONTAINERS :: 140_000
 
-#assert(session.SCHEMA == 14)
+#assert(session.SCHEMA == 15)
 #assert(intrinsics.type_struct_field_count(Disk_State) == 7)
 #assert(intrinsics.type_struct_field_count(Disk_Snapshot) == 4)
-#assert(intrinsics.type_struct_field_count(model.Project) == 12)
+#assert(intrinsics.type_struct_field_count(model.Project) == 13)
+#assert(intrinsics.type_struct_field_count(model.Frozen_Lane) == 6)
 #assert(intrinsics.type_struct_field_count(model.Sample) == 6)
 #assert(intrinsics.type_struct_field_count(model.Plugin_Preset) == 7)
 #assert(intrinsics.type_struct_field_count(model.Automation_Lane) == 4)
@@ -78,8 +79,17 @@ add_clamped :: proc(acc: ^int, delta: int) {
 
 @(private = "file")
 preflight_project :: proc(p: ^model.Project, containers, min_bytes, est: ^int) -> bool {
-	// Every head and snapshot has a project object, nine arrays and a meter object.
-	if !add_cap(containers, 11, MAX_ENCODE_CONTAINERS) {return false}
+	// Every head and snapshot has a project object, ten arrays and a meter object.
+	if !add_cap(containers, 12, MAX_ENCODE_CONTAINERS) {return false}
+	if len(p.freezes) > model.MAX_FREEZES {return false}
+	if !add_cap(containers, len(p.freezes), MAX_ENCODE_CONTAINERS) {return false}
+	for &f in p.freezes {
+		add_clamped(est, 92)
+		for text in ([4]string{f.track, f.sample, f.source_sha256, f.wav_sha256}) {
+			if !add_cap(min_bytes, len(text), MAX_ENCODE_BYTES) {return false}
+			add_clamped(est, len(text))
+		}
+	}
 	if len(p.plugin_presets) > model.MAX_PLUGIN_PRESETS {return false}
 	if !add_cap(containers, len(p.plugin_presets), MAX_ENCODE_CONTAINERS) {return false}
 	for &preset in p.plugin_presets {
@@ -404,6 +414,8 @@ write_project :: proc(e: ^Encoder, p: ^model.Project) {
 	write_automation(e, p.automation)
 	write_raw(e, `,"plugin_presets":`)
 	write_json(e, p.plugin_presets)
+	write_raw(e, `,"freezes":`)
+	write_json(e, p.freezes)
 	write_byte(e, '}')
 }
 

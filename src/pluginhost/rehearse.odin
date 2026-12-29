@@ -142,7 +142,7 @@ plan_rehearsal :: proc(
 	events, err := lane_events(project, track, source, rate, &q.length)
 	if err != "" {return nil, err}
 	if with_mix {
-		plan, why := audio.plan_instrument_mix(project, root, track, rate)
+		plan, why := audio.plan_instrument_mix(project, root, track, rate, source)
 		if why != "" {return nil, why}
 		q.plan, q.length = plan, plan.length
 	} else if q.length > rate * 600 {

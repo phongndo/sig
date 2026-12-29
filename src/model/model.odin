@@ -13,6 +13,7 @@ Project :: struct {
 	meter:          Meter,
 	automation:     []Automation_Lane,
 	plugin_presets: []Plugin_Preset,
+	freezes:        []Frozen_Lane,
 }
 
 Track :: struct {

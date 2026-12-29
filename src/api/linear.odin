@@ -56,5 +56,6 @@ apply_edits :: proc(
 		if why != "" {return why}
 		if rate != a.rate || frames != a.frames {return "recording rate or frame count changed"}
 	}
+	if err := validate_enabled_lanes(root, &before, &s.project); err != "" {return err}
 	return validate_loops(root, &s.project, b.commands)
 }

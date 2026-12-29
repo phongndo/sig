@@ -28,7 +28,7 @@ expression_budget_and_schema :: proc(t: ^testing.T) {
 	if !testing.expect(t, ok && store.manifest(good)) {return}
 	disk.schema = 13
 	old, _ := store.encode(disk)
-	testing.expect(t, !store.manifest(old))
+	testing.expect(t, !store.manifest(pre_freeze_fixture(old)))
 	add := []session.Command{session.Expression_Insert{"q", "e0", "mod", "before", 1, 0}}
 	testing.expect(t, session.apply(&s, {commands = add}) != "")
 	testing.expect_value(t, s.revision, 1)

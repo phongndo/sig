@@ -89,7 +89,7 @@ sound_schema_and_history :: proc(t: ^testing.T) {
 	disk.schema = 12
 	legacy, ok := store.encode(disk)
 	if !testing.expect(t, ok && !strings.contains(string(legacy), `"kind"`)) {return}
-	if !testing.expect(t, os.write_entire_file(path, legacy) == nil) {return}
+	if !testing.expect(t, os.write_entire_file(path, pre_freeze_fixture(legacy)) == nil) {return}
 	loaded, why := store.load(root)
 	if !testing.expect_value(t, why, "") {return}
 	testing.expect_value(t, loaded.schema, session.SCHEMA)
@@ -109,6 +109,8 @@ sound_schema_and_history :: proc(t: ^testing.T) {
 	testing.expect_value(t, reopened.project.samples[0].kind, model.SOUND_KEYS)
 	fresh, read_err := os.read_entire_file(path, context.allocator)
 	if !testing.expect(t, read_err == nil) {return}
+	fresh = pre_freeze_fixture(fresh)
+	if !testing.expect(t, store.manifest(fresh)) {return}
 	invalid := [][2]string {
 		{`"schema":14`, `"schema":12`},
 		{`"kind":"keys-v1"`, `"kind":"future"`},

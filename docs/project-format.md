@@ -1,4 +1,4 @@
-# Project format 14
+# Project format 15
 
 A portable project is a directory ending in `.sigproj`. Copy it as a unit.
 `project.json` is UTF-8 JSON with a stable field order on save and no
@@ -6,7 +6,7 @@ platform data. A blank bundle has this logical content.
 
 ```json
 {
-  "schema": 14,
+  "schema": 15,
   "revision": 0,
   "project": {
     "name": "Session",
@@ -20,7 +20,8 @@ platform data. A blank bundle has this logical content.
     "audio_clips": [],
     "meter": {"numerator": 4, "denominator": 4},
     "automation": [],
-    "plugin_presets": []
+    "plugin_presets": [],
+    "freezes": []
   },
   "undo": [],
   "redo": [],
@@ -29,13 +30,14 @@ platform data. A blank bundle has this logical content.
 }
 ```
 
-Sample `kind`, track `midi_channel` and pattern `expression` are optional.
+Sample `kind`, MIDI sound `preset`, track `midi_channel` and pattern
+`expression` are optional.
 Other fields are required exactly once.
 Use literal ASCII keys. Unknown
 fields, nulls, quoted numeric values and unsupported schemas are rejected.
 The reader checks the manifest shape against the declared value types
 before decoding, then checks invariants on the current and historical
-documents. Schemas 1 through 13 remain readable. Every snapshot must use
+documents. Schemas 1 through 14 remain readable. Every snapshot must use
 the declared schema, including entries in undo and redo. Loading supplies
 these defaults for fields absent from older schemas.
 
@@ -54,8 +56,9 @@ these defaults for fields absent from older schemas.
 | 12 | Project `plugin_presets` | Empty array, no saved plug-in sounds |
 | 13 | Optional sample `kind` | Empty string, backed by WAV |
 | 14 | Optional track `midi_channel`, pattern `expression` and MIDI sound `preset` | Unassigned channel, no controller events or preset link |
+| 15 | Project `freezes` | Empty array, no frozen MIDI lanes |
 
-Only a successful write upgrades the manifest to schema 14. Keep a copy
+Only a successful write upgrades the manifest to schema 15. Keep a copy
 before editing if you need to reopen a project with an older binary.
 
 The writer emits an integer `midi_channel` on every track. Zero means
@@ -101,6 +104,32 @@ A digest detects accidental edits. It cannot establish trust in a project.
 Opaque state may include sample paths, personal settings or other private
 data. Check before sharing. Plug-in binaries and external libraries are
 never bundled. See [using presets](plugins.md#project-presets).
+
+## Frozen MIDI lanes
+
+A freeze stores a rendered MIDI performance while keeping the original
+notes editable. Each project and history snapshot has a `freezes` array
+of up to 32 entries. Each pair of `track` and `sample` IDs appears at most
+once, in any order. The IDs must resolve to a track and a MIDI sound in
+that snapshot. History diffs use the kind `freeze` and ID `track/sample`.
+
+Each entry has four more fields.
+
+- `source_sha256` identifies the input to the render, including the
+  linked preset, placed notes, expression, channel, tempo and meter.
+  A missing link or changed source makes the print stale. Track faders,
+  inserts and routing still apply after the print.
+- `wav_sha256` covers the entire file at
+  `assets/<wav_sha256>.freeze.wav`. Both hashes use 64 lowercase hex digits.
+- `frames` is an integer from 1 through 28,800,000. The file has Sig's
+  44-byte WAV header followed by exactly four bytes per frame of 48 kHz
+  stereo 16-bit PCM. Lanes sharing the same file must agree on the length.
+- `bypassed` is a boolean. A bypassed or stale print stays in the project
+  but does not play.
+
+Keep files referenced by either history stack, including stale and
+bypassed prints. Loading metadata requires no WAV access. Full
+[templates](templates.md) verify and copy each referenced print once.
 
 ## Automation
 

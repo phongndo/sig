@@ -44,6 +44,13 @@ r_collect_project_ptrs :: proc(out: ^[dynamic]rawptr, p: ^model.Project) {
 		r_add_str(out, c.track)
 		r_add_str(out, c.pattern)
 	}
+	r_add_slice(out, p.freezes)
+	for &f in p.freezes {
+		r_add_str(out, f.track)
+		r_add_str(out, f.sample)
+		r_add_str(out, f.source_sha256)
+		r_add_str(out, f.wav_sha256)
+	}
 	r_add_slice(out, p.plugin_presets)
 	for &preset in p.plugin_presets {
 		r_add_str(out, preset.id)
@@ -271,6 +278,9 @@ r_seed_rich_project :: proc(t: ^testing.T, root: string, note_count: int) {
 		),
 		"",
 	)
+	s.project.freezes = []model.Frozen_Lane {
+		{"bass", "guide", strings.repeat("b", 64), strings.repeat("c", 64), 1, true},
+	}
 	testing.expect_value(t, store.save(root, s), "")
 }
 

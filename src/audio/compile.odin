@@ -65,6 +65,7 @@ compile_plan :: proc(
 	input: int,
 	lease: ^Asset_Lease,
 	feed: ^Track_Return = nil,
+	allow_stale := false,
 ) -> (
 	result: ^Plan,
 	issue: string,
@@ -243,6 +244,8 @@ compile_plan :: proc(
 	}
 
 	if edits != len(p.audio_clips) {return nil, "unknown audio clip"}
+	if why := model.validate_freezes(p); why != "" {return nil, why}
+	count += min(len(p.freezes), MAX_EVENTS - count)
 	events := make([]Event, count, temp)
 	budget := MAX_PROJECT_WAVE
 	recording :=
@@ -355,6 +358,22 @@ compile_plan :: proc(
 		}
 	}
 
+	if len(p.freezes) != 0 {
+		n, why := frozen_events(
+			p,
+			root,
+			rate,
+			audible[:],
+			mask,
+			routed,
+			allow_stale,
+			&budget,
+			lease,
+			events[index:],
+		)
+		if why != "" {return nil, why}
+		index += n
+	}
 	events = events[:index]
 	// Stable sort preserves clip order then note order at simultaneous onsets.
 	// Assign the lowest free lane. Overflow is a compile error, never a

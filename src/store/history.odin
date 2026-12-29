@@ -105,6 +105,7 @@ check_lengths :: proc(
 	   len(p.routes) > model.MAX_ROUTES ||
 	   len(p.effects) > model.MAX_EFFECTS ||
 	   len(p.plugin_presets) > model.MAX_PLUGIN_PRESETS ||
+	   len(p.freezes) > model.MAX_FREEZES ||
 	   !automation_fits(p.automation) {
 		return {}, "project entity limit exceeded"
 	}

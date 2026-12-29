@@ -232,6 +232,14 @@ Missing assets appear in
 are the only file import and export path for saved plug-in state. No MCP
 grant can open a native module or retrieve the contents of a state file.
 
+Use `sig_query` with `kind: "freezes"`, `track` and `sample` to check
+whether a MIDI lane is ready, muted, bypassed or stale. `sig_inspect`
+also reports missing print files. Use `sig_apply` with a revision and
+[`lane.bypass` or `lane.thaw`](commands.md#freeze-an-instrument) to
+silence or remove one print. Enabling a bypassed lane checks the audio
+against the saved digest. A new instrument pass requires the user to
+choose a module in the editor or CLI. No MCP tool loads the plug-in.
+
 For [fader automation](commands.md#automate-a-fader), read the `automation`
 summary in `sig_inspect` and the parameter ranges and point fields in
 `sig_schema.automation`. Request `kind: "automation"`, a track and

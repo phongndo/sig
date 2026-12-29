@@ -141,6 +141,8 @@ Grants :: struct {
 	// Borrowed from the trusted desktop host for a single call.
 	preset_state: []byte,
 	take_stamp:   ^files.Reader_Stamp,
+	// Optional private pre-fader print. Borrowed from the local worker.
+	staged_lane:  ^files.Reader,
 }
 
 parse_object :: proc(args: []byte) -> (json.Object, string) {
@@ -229,6 +231,7 @@ call_object :: proc(
 		     "library_add",
 		     "library_save",
 		     "clip_score",
+		     "lane_freeze",
 		     "clip_freeze":
 			return failure("denied", "local operation only")
 		}
@@ -315,6 +318,19 @@ call_object :: proc(
 		)
 	case "clip_score":
 		why = arguments(obj, "clip", "sample", "whole_pattern", "output", "expected_revision")
+	case "lane_freeze":
+		why = arguments(obj, "track", "sample", "preset", "path", "expected_revision")
+		if previous == nil ||
+		   len(previous.manifest) == 0 ||
+		   grants.take_stamp == nil ||
+		   grants.take_stamp^ == {} {
+			return failure(
+				"denied",
+				"an exact local plug-in print and project snapshot are required",
+			)
+		}
+		if "expected_revision" not_in
+		   obj {return failure("invalid", "expected_revision is required to freeze a lane")}
 	case "clip_freeze":
 		why = arguments(obj, "clip", "sample", "whole_pattern", "path", "id", "expected_revision")
 		if "expected_revision" not_in
@@ -566,8 +582,18 @@ mutate :: proc(
 	assets := files.INVALID
 	defer files.close(assets)
 	data: []byte
+	print: model.Frozen_Lane
 	take: Audio_Import
 	switch method {
+	case "lane_freeze":
+		assets = files.directory_child(fd, "assets")
+		if assets ==
+		   files.INVALID {return failure("io", "missing or symlinked assets directory", r)}
+		print, asset, err = import_lane(s, b, obj, assets, grants)
+		if err == "" && !files.matches(assets, fmt.aprintf("%s/assets", root)) {
+			if asset != "" {files.remove_leaf(assets, asset)}
+			return failure("conflict", "project assets changed before lane freeze", r)
+		}
 	case "preset_import":
 		assets = files.directory_child(fd, "assets")
 		if assets ==
@@ -661,6 +687,23 @@ mutate :: proc(
 			}
 		}
 	}
+	if method == "lane_freeze" {
+		return reply(struct {
+			ok:                                       bool,
+			revision, commands:                       int,
+			track, sample, source_sha256, wav_sha256: string,
+			frames:                                   int,
+		} {
+			true,
+			s.revision,
+			count,
+			print.track,
+			print.sample,
+			print.source_sha256,
+			print.wav_sha256,
+			print.frames,
+		})
+	}
 	if method == "audio_import" {return reply(take)}
 	if method == "midi_import" {
 		midi_receipt.ok, midi_receipt.revision, midi_receipt.commands = true, s.revision, count
@@ -736,6 +779,7 @@ Overview :: struct {
 	automation:              []Lane_Info,
 	plugin_presets:          []model.Plugin_Preset,
 	missing_presets:         []string,
+	freezes:                 []Freeze_Info,
 	patterns:                []Pattern_Info,
 	samples:                 []model.Sample,
 	clips:                   []model.Clip,
@@ -780,6 +824,7 @@ inspect :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([
 		automation      = lane_info(p),
 		plugin_presets  = p.plugin_presets,
 		missing_presets = preset_unavailable(root, p.plugin_presets),
+		freezes         = freeze_overview(root, p),
 		samples         = p.samples,
 		patterns        = make([]Pattern_Info, len(p.patterns)),
 		clips           = p.clips[min(offset, n):min(offset + limit, n)],

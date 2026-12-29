@@ -20,14 +20,23 @@ Asset_Cache :: struct {
 // its plan has retired. Releasing it preserves the cache binding for reuse.
 Asset_Lease :: struct {
 	cache: ^Asset_Cache,
-	items: [model.MAX_ITEMS]^Cached_PCM,
+	items: [model.MAX_ITEMS + model.MAX_FREEZES]^Cached_PCM,
 	count: int,
+}
+
+// A normal sample or another content-addressed name may be a hard link
+// to this file. Only reuse frozen PCM verified against this exact digest.
+@(private)
+Wave_Key :: struct {
+	stamp:  files.Reader_Stamp,
+	frozen: bool,
+	digest: [32]byte,
 }
 
 @(private)
 Cached_PCM :: struct {
 	next:        ^Cached_PCM,
-	stamp:       files.Reader_Stamp,
+	key:         Wave_Key,
 	sample:      Sample,
 	refs, bytes: int,
 	generation:  u64,
@@ -55,10 +64,10 @@ release_assets :: proc(lease: ^Asset_Lease) {
 }
 
 @(private)
-cached_entry :: proc(cache: ^Asset_Cache, stamp: files.Reader_Stamp) -> ^Cached_PCM {
-	if !files.reusable_stamp(stamp) {return nil}
+cached_entry :: proc(cache: ^Asset_Cache, key: Wave_Key) -> ^Cached_PCM {
+	if !files.reusable_stamp(key.stamp) {return nil}
 	for entry := cache.head; entry != nil; entry = entry.next {
-		if entry.stamp == stamp {return entry}
+		if entry.key == key {return entry}
 	}
 	return nil
 }
@@ -77,7 +86,7 @@ lease_entry :: proc(lease: ^Asset_Lease, entry: ^Cached_PCM, generation: ^u64) -
 @(private)
 cache_lookup :: proc(
 	lease: ^Asset_Lease,
-	stamp: files.Reader_Stamp,
+	key: Wave_Key,
 	size: int,
 	budget: ^int,
 	generation: ^u64,
@@ -89,7 +98,7 @@ cache_lookup :: proc(
 	cache := lease.cache
 	sync.mutex_lock(&cache.mutex)
 	defer sync.mutex_unlock(&cache.mutex)
-	if hit := cached_entry(cache, stamp); hit != nil {
+	if hit := cached_entry(cache, key); hit != nil {
 		charge := max(size, hit.bytes)
 		if charge > budget^ {return {}, WAVE_BUDGET_ERROR}
 		budget^ -= charge
@@ -102,7 +111,7 @@ cache_lookup :: proc(
 cache_decode :: proc(
 	lease: ^Asset_Lease,
 	r: ^files.Reader,
-	stamp: files.Reader_Stamp,
+	key: Wave_Key,
 	pcm: PCM,
 	offset: int,
 	generation: ^u64,
@@ -115,7 +124,7 @@ cache_decode :: proc(
 	{
 		sync.mutex_lock(&cache.mutex)
 		defer sync.mutex_unlock(&cache.mutex)
-		if hit := cached_entry(cache, stamp);
+		if hit := cached_entry(cache, key);
 		   hit != nil {return lease_entry(lease, hit, generation), ""}
 		if bytes > MAX_CACHED_PCM - cache.bytes {return {}, "active sample memory exceeds 1 GiB"}
 		cache.bytes += bytes
@@ -123,7 +132,7 @@ cache_decode :: proc(
 	// Avoid holding the lock over any allocation, I/O or decoding. A monitor
 	// worker may compile a new plan at the same time as the editor.
 	context.allocator = runtime.heap_allocator()
-	sample, err := decode_reader(r, pcm, offset)
+	sample, err := decode_reader(r, pcm, offset, key)
 	after, ok := files.reader_stamp(r)
 	entry, alloc_err := new(Cached_PCM)
 	sync.mutex_lock(&cache.mutex)
@@ -136,13 +145,12 @@ cache_decode :: proc(
 	}
 	if err != "" {return {}, err}
 	if alloc_err != nil {return {}, "cannot allocate asset cache entry"}
-	if !ok || after != stamp {return {}, "WAV changed during read"}
-	if hit := cached_entry(cache, stamp);
-	   hit != nil {return lease_entry(lease, hit, generation), ""}
+	if !ok || after != key.stamp {return {}, "WAV changed during read"}
+	if hit := cached_entry(cache, key); hit != nil {return lease_entry(lease, hit, generation), ""}
 	cache.generation += 1
 	entry^ = {
 		next       = cache.head,
-		stamp      = stamp,
+		key        = key,
 		sample     = sample,
 		bytes      = bytes,
 		generation = cache.generation,

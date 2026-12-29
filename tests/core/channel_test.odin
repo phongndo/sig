@@ -35,7 +35,12 @@ channel_edits_and_history :: proc(t: ^testing.T) {
 	if !testing.expect_value(t, store.save(root, &s), "") {return}
 	fresh, read_err := os.read_entire_file(path, context.allocator)
 	if !testing.expect(t, read_err == nil) {return}
-	partial, changed := strings.replace(string(fresh), `,"midi_channel":0`, "", 1)
+	partial, changed := strings.replace(
+		string(pre_freeze_fixture(fresh)),
+		`,"midi_channel":0`,
+		"",
+		1,
+	)
 	if !testing.expect(t, changed && os.write_entire_file(path, partial) == nil) {return}
 	loaded, why := store.load(root)
 	if !testing.expect_value(t, why, "") {return}

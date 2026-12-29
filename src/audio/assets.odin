@@ -3,6 +3,7 @@ package audio
 import "../dsp"
 import "../files"
 import "../model"
+import "core:encoding/hex"
 import "core:fmt"
 import "core:math"
 import "core:strings"
@@ -11,7 +12,6 @@ import "core:strings"
 MAX_WAVE_BYTES :: (model.MAX_AUDIO_FRAMES + 1) * size_of([2]f32)
 MAX_PROJECT_WAVE :: 768 << 20
 
-@(private)
 WAVE_BUDGET_ERROR :: "sample budget exceeds 256 MiB per asset or 768 MiB per plan"
 
 // Include metadata as well as the interpolation sentinel in the budget.
@@ -102,24 +102,63 @@ load_sample :: proc(
 	Sample,
 	string,
 ) {
-	if id == "" || strings.contains_any(id, "/\\\x00") || strings.contains(root, "\x00") {
+	if id == "" || strings.contains_any(id, "/\\\x00") {
 		return {}, "invalid sample path"
 	}
+	return load_wave(root, fmt.aprintf("%s.wav", id), budget, lease, generation, ir_rate)
+}
+
+@(private)
+load_wave :: proc(
+	root, leaf: string,
+	budget: ^int,
+	lease: ^Asset_Lease,
+	generation: ^u64,
+	ir_rate: int,
+	frozen: ^model.Frozen_Lane = nil,
+) -> (
+	Sample,
+	string,
+) {
+	if strings.contains(root, "\x00") {return {}, "invalid sample path"}
 	dir := files.subdir(root, "assets")
 	if dir < 0 {return {}, "assets directory missing, inaccessible or symlinked"}
 	defer files.close(dir)
-	r, read_err := files.open_leaf_reader(dir, fmt.aprintf("%s.wav", id), MAX_WAVE_BYTES)
+	r, read_err := files.open_leaf_reader(dir, leaf, MAX_WAVE_BYTES)
 	if read_err != "" {return {}, "missing, inaccessible, oversized or symlinked WAV asset"}
 	defer files.close_reader(&r)
 	stamp, valid := files.reader_stamp(&r)
 	if !valid {return {}, "cannot inspect WAV asset"}
+	key := Wave_Key {
+		stamp = stamp,
+	}
+	if frozen != nil {
+		if r.size != 44 + 4 * frozen.frames {return {}, "invalid frozen WAV length"}
+		key.frozen = true
+		hex.decode_into_buffer(transmute([]byte)frozen.wav_sha256, key.digest[:])
+	}
 	cacheable := lease != nil && lease.cache != nil && ir_rate == 0
 	if cacheable {
-		hit, issue := cache_lookup(lease, stamp, r.size, budget, generation)
+		hit, issue := cache_lookup(lease, key, r.size, budget, generation)
 		if hit.frames != nil || issue != "" {return hit, issue}
 	}
-	pcm, offset, err := project_wave(&r, budget^)
-	if err != "" {return {}, err}
+	pcm: PCM
+	offset: int
+	if frozen != nil {
+		// read_frozen_wave checks the complete canonical header and
+		// digest during decoding. Bound allocation before reading.
+		pcm = {
+			rate     = model.FREEZE_RATE,
+			frames   = frozen.frames,
+			width    = 2,
+			channels = 2,
+		}
+		if wave_charge(&r, pcm) > budget^ {return {}, WAVE_BUDGET_ERROR}
+	} else {
+		err: string
+		pcm, offset, err = project_wave(&r, budget^)
+		if err != "" {return {}, err}
+	}
 	budget^ -= wave_charge(&r, pcm)
 	// Reject a long impulse before allocating a full recording for it.
 	if ir_rate > 0 &&
@@ -127,9 +166,9 @@ load_sample :: proc(
 		return {}, "impulse response exceeds 10s limit at 48 kHz"
 	}
 	if cacheable {
-		return cache_decode(lease, &r, stamp, pcm, offset, generation)
+		return cache_decode(lease, &r, key, pcm, offset, generation)
 	}
-	out, why := decode_reader(&r, pcm, offset)
+	out, why := decode_reader(&r, pcm, offset, key)
 	if why != "" {return {}, why}
 	if after, ok := files.reader_stamp(&r); !ok || after != stamp {
 		delete(out.frames)
@@ -139,10 +178,24 @@ load_sample :: proc(
 }
 
 @(private)
-decode_reader :: proc(r: ^files.Reader, info: PCM, offset: int) -> (Sample, string) {
+decode_reader :: proc(
+	r: ^files.Reader,
+	info: PCM,
+	offset: int,
+	key: Wave_Key,
+) -> (
+	Sample,
+	string,
+) {
 	pcm := info
 	out, alloc_err := make([][2]f32, pcm.frames + 1)
 	if alloc_err != nil {return {}, "cannot allocate sample frames"}
+	if key.frozen {
+		digest, why := read_frozen_wave(r, pcm.frames, out[:pcm.frames])
+		if why != "" {delete(out); return {}, why}
+		if digest != key.digest {delete(out); return {}, "frozen WAV digest mismatch"}
+		return Sample{out, pcm.rate}, ""
+	}
 	stride := pcm.width * pcm.channels
 	block: [64 * 1024]byte
 	for at := 0; at < pcm.frames; {

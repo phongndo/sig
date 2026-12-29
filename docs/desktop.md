@@ -111,8 +111,9 @@ whole target row. Resizing the panel preserves the fraction in view.
 The command palette follows precise trackpad motion. On macOS, Sig enables
 [native momentum](https://wiki.libsdl.org/SDL3/SDL_HINT_MAC_SCROLL_MOMENTUM)
 before video startup. Your gesture and its momentum stay in the original
-panel. A fresh contact holds a moving list where it was painted, even
-before the trackpad reports movement. A key, click or pinch cancels the
+panel. A fresh contact holds a moving list at its last displayed
+position. Any movement on that first touch counts immediately, even
+when old momentum was queued for the same frame. A key, click or pinch cancels the
 glide. A click on a moving command uses its last displayed position.
 Precise scrolling over BPM leaves the
 tempo alone. Drag the BPM number to change it. In a list, each mouse wheel
@@ -122,7 +123,8 @@ Switching to a trackpad takes over at the displayed position. On systems
 without gesture phases, Sig treats whole units within 180 ms of fractional
 motion as part of the same gesture. When SDL provides device IDs this
 applies only to the wheel or pad that started it.
-Drag the scrollbar for fine control or click its rail for a longer jump.
+Drag the scrollbar for fine control, or click its rail to jump and keep
+dragging. Assigning a shortcut keeps a fully visible command in place.
 At high display densities, a list can move one physical pixel at a time.
 
 In Shortcuts, the sample library, templates and plug-in lists, scrolling

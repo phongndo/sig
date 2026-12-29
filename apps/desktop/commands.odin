@@ -593,7 +593,7 @@ search_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 			if p.browsing && p.selected < 0 {return}
 			sync_selection(p, items, matches[:count], min(count, PALETTE_VISIBLE_MAX))
 			if p.selected < 0 {return}
-			p.browsing, p.viewport = false, {}
+			p.browsing, p.viewport.dragging = false, false
 			start_binding(p, matches[p.selected].index)
 		}
 		return

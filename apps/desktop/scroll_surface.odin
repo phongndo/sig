@@ -68,11 +68,12 @@ wheel_claim :: proc(g: ^Wheel_Gesture, owner: uintptr) -> bool {
 	return g.owner == owner
 }
 
-// A trackpad can announce contact before the first vertical delta. Freeze
-// only the animation under that contact, without selecting a row or
-// advancing a discrete control. Movement still follows the original anchor.
+// Freeze the list under a stationary touch. If a new touch interrupts
+// momentum on that same list, drop any unpainted momentum even when the
+// first touch packet already carries movement. Precise packets update
+// goal and offset together, so an equal pair need not be on screen yet.
 @(private)
-grip_wheel :: proc(c: ^Canvas, e: ^Editor, mod: s.Keymod) {
+grip_wheel :: proc(c: ^Canvas, e: ^Editor, mod: s.Keymod, interrupted: uintptr) {
 	r: List_Rows
 	if e.swap.active {
 		r = browser_dock_rows(e)
@@ -92,13 +93,14 @@ grip_wheel :: proc(c: ^Canvas, e: ^Editor, mod: s.Keymod) {
 	} else if panel, _, _, ok := navigation_target(c, e); ok {
 		if mod & (s.KMOD_SHIFT | s.KMOD_GUI | s.KMOD_CTRL) != {} {return}
 		axis := &e.nav.tracks if panel == .Arrangement else &e.nav.keys
-		if axis.motion.goal != axis.motion.offset {stop_row_axis(e, axis)}
+		if axis.motion.goal != axis.motion.offset ||
+		   interrupted == uintptr(axis) {stop_row_axis(e, axis)}
 		return
 	} else if !navigation_overlay(e) {
 		r = browser_dock_rows(e)
 	}
 	v := r.v
-	if v == nil || v.dragging || v.goal == v.offset {return}
+	if v == nil || v.dragging || v.goal == v.offset && interrupted != uintptr(v) {return}
 	// The palette takes wheel input anywhere and derives its first row at draw time.
 	if r.first != nil && !over(c, r.view) {return}
 	scroll_direct(v, v.painted if v.has_paint else v.offset, rows_limit(r))

@@ -121,11 +121,13 @@ scroll_press :: proc(s: ^List_Scroll, bar: Scroll_Bar, x, y: int) -> bool {
 	if !inside(bar.track, x, y) {return false}
 	s.dragging, s.precise_until = true, 0
 	scroll_direct(s, s.offset, bar.limit)
-	s.grab_y, s.grab_offset = y, s.offset
 	if !inside(bar.thumb, x, y) {
 		s.grab_y, s.grab_offset = bar.track.y + bar.thumb.h / 2, 0
 		scroll_drag(s, bar, y)
 	}
+	// A rail jump can clamp at either end. Anchor the drag at the actual
+	// landing so the first pixel of reverse travel moves the thumb.
+	s.grab_y, s.grab_offset = y, s.offset
 	return true
 }
 

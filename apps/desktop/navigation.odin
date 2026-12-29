@@ -285,15 +285,17 @@ navigation_wheel :: proc(
 	dx, dy := f64(event.x), f64(event.y)
 	if math.is_nan(dx) || math.is_nan(dy) || math.is_inf(dx) || math.is_inf(dy) {return}
 	now := s.GetTicks()
+	// Remember who owned the coast before the next touch clears its anchor.
+	interrupted := c.wheel.owner if c.wheel.phase == .Momentum else 0
 	if !wheel_begin(c, event, phase, flags, now) {return}
 	g := &c.wheel
 	mod := flags
 	mx, my := c.mx, c.my
 	defer {c.mx, c.my = mx, my}
 	if phase != .Wheel {c.mx, c.my, mod = g.x, g.y, g.mod}
-	if phase == .Contact && event.integer_y == SCROLL_BEGAN && dy == 0 {
-		grip_wheel(c, e, mod)
-		if dx == 0 {return}
+	if phase == .Contact && event.integer_y == SCROLL_BEGAN && (dy == 0 || interrupted != 0) {
+		grip_wheel(c, e, mod, interrupted)
+		if dx == 0 && dy == 0 {return}
 	}
 	if e.swap.active {
 		// The sound picker remains available during A/B. Its scroll must
@@ -311,7 +313,7 @@ navigation_wheel :: proc(
 		return
 	}
 	n := &e.nav
-	owner := &n.timeline if p == .Arrangement else &n.piano
+	owner := &n.tracks if p == .Arrangement else &n.keys
 	if !wheel_claim(g, uintptr(owner)) {return}
 	if mod & (s.KMOD_CTRL | s.KMOD_GUI) != {} {
 		if dy != 0 {navigate_time(e, p, f64(x) / f64(w), math.pow(2.0, clamp(dy, -24, 24) / 4), 0)}

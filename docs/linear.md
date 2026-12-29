@@ -19,6 +19,16 @@ sig --project Song.sigproj audio import "Voice.wav" --expected-revision 3 \
   --start-tick 3840 --name "Lead vocal" --id lead --json
 ```
 
+For precise timing, replace `--start-tick` with `--start-frame`. Use
+the source sample rate. At 48 kHz, `--start-frame 48007` places the first
+sample seven frames after one second. A negative value hides any pre-roll
+before the project starts. For example, `--start-frame -240` plays from
+source frame 240 at timeline zero and keeps the first 5 ms in the WAV.
+A take entirely before the start or beyond the timeline is rejected.
+The JSON receipt includes the audible timeline `start_frame`, the first
+used source frame `source_start`, the preceding or coincident `start_tick`
+and the full file length `frames`.
+
 The local CLI accepts WAV, FLAC and MP3. The import preserves the project
 tempo and plays the recording at its original speed. Omit `--start-tick` to
 start at zero. Omit `--name` to use the filename. Omit `--id` to generate a
@@ -100,6 +110,13 @@ A dry run checks the requested ranges against the project WAV.
   edge. The two nonnegative lengths may span the clip but cannot overlap.
   The curves use smoothstep, reaching silence on the first or last
   rendered frame of each nonempty ramp.
+- **Align** with `{"op":"clip.align","id":"second","frame":48007}` to
+  place the first retained frame at an absolute timeline frame in the
+  source rate. The frame must be nonnegative. The source region and fade
+  endpoints stay intact. The clip follows its new anchor tick after a
+  tempo change. Repeated edits start at absolute frames without accumulating
+  rounding error. If the entire source is so short that no tick falls
+  inside it at that position, Sig rejects the edit.
 - **Move** places the first retained frame at the specified project tick.
   To close the gap after trimming an intro, include
   `{"op":"clip.move","id":"reference","track":"reference","tick":0}`.

@@ -139,6 +139,7 @@ Command :: union {
 	Clip_Resize,
 	Clip_Split,
 	Clip_Trim,
+	Clip_Align,
 	Clip_Fade,
 	Clip_Insert,
 	Clip_Assign,
@@ -496,6 +497,8 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 	case Clip_Duplicate:
 		return duplicate_clip(d, c)
 	case Clip_Split:
+		return edit_recording(d, c.id, cmd)
+	case Clip_Align:
 		return edit_recording(d, c.id, cmd)
 	case Clip_Trim:
 		return edit_recording(d, c.id, cmd)

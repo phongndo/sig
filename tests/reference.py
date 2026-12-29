@@ -1,6 +1,7 @@
 """Full-length project import, using only generated nonmusical PCM impulses."""
 
 import filecmp
+import json
 import struct
 import subprocess
 import tempfile
@@ -381,6 +382,71 @@ def aggregate_limit(tmp):
     assert (project / "project.json").read_bytes() == manifest and not (assets / "d.wav").exists()
 
 
+def recording_alignment(tmp):
+    """Compare actual rendered frames to a known source at a non-grid offset."""
+    for rate in (44_100, 48_000, 96_000):
+        alignment_at_rate(tmp, rate)
+
+
+def alignment_at_rate(tmp, rate):
+    project = tmp / f"Sync {rate}.sigproj"
+    source = tmp / f"Pulse {rate}.wav"
+    taps = [(0, 1234, -5678), (17, -9876, 344), (99, 42, 1)]
+    write_wave(source, 100, rate=rate, taps=taps)
+    cli("new", project)
+    p = ("--project", project)
+    args = (*p, "audio", "import", source, "--expected-revision", 0, "--id", "pulse")
+    manifest = project / "project.json"
+    initial = manifest.read_bytes()
+    for flags in (
+        ("--start-frame", -100),
+        ("--start-frame", 99999999999999),
+        ("--start-frame", 0, "--start-tick", 0),
+    ):
+        cli(*args, *flags, exit_code=2)
+        assert manifest.read_bytes() == initial and not list((project / "assets").iterdir())
+
+    def compare(start, cut=0):
+        out = tmp / "shift.wav"
+        cli(*p, "render", "--rate", rate, "--output", out)
+        with wave.open(str(out)) as w:
+            assert w.getframerate() == rate
+            data = w.readframes(w.getnframes())
+        expected = bytearray(4 * (start + 100 - cut))
+        for pos, left, right in taps:
+            if pos >= cut:
+                struct.pack_into("<hh", expected, (start + pos - cut) * 4, left, right)
+        assert data == expected, (rate, start, cut, len(data), len(expected))
+        out.unlink()
+
+    placed = cli(*args, "--start-frame", 101)
+    assert placed["start_frame"] == 101 and placed["source_start"] == 0
+    compare(101)
+    edit = tmp / "align.json"
+
+    def align(frame, exit_code=0):
+        command = dict(op="clip.align", id="pulse", frame=frame)
+        edit.write_text(json.dumps(dict(version=1, expected_revision=1, commands=[command])))
+        cli(*p, "apply", edit, exit_code=exit_code)
+
+    original = manifest.read_bytes()
+    align(-1, 2)
+    align(99999999999999, 2)
+    assert manifest.read_bytes() == original
+    align(1)
+    compare(1)
+    cli(*p, "undo")
+    compare(101)
+    cli(*p, "redo")
+    compare(1)
+    cli(*p, "undo")
+    cli(*p, "undo")
+    clipped = cli(*p, "audio", "import", source, "--expected-revision", 6, "--start-frame", -17)
+    assert clipped["start_frame"] == 0 and clipped["source_start"] == 17
+    compare(0, 17)
+    assert filecmp.cmp(project / "assets" / (clipped["sample"] + ".wav"), source, shallow=False)
+
+
 def invalid(tmp):
     source = tmp / "invalid.wav"
     target = tmp / "Rejected.sigproj"
@@ -441,6 +507,7 @@ if __name__ == "__main__":
         chunks(root)
         mono_wav(root)
         recording_track(root)
+        recording_alignment(root)
         compressed(root)
         long_reference(root)
         aggregate_limit(root)

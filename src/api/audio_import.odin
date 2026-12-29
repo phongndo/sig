@@ -14,6 +14,7 @@ Audio_Import :: struct {
 	revision, commands:           int,
 	sample, track, pattern, clip: string,
 	start_tick, rate, frames:     int,
+	start_frame, source_start:    int,
 }
 
 // An undo removes the project references but keeps the WAV for redo.
@@ -113,15 +114,34 @@ import_recording :: proc(
 	if err != "" {return {}, err}
 	ticks := model.tick_at_frame(pcm.frames, s.project.tempo_milli, pcm.rate)
 	if ticks < 1 {return {}, "recording is shorter than one tick"}
+	// Start in the source clock. A late-recording correction can hide
+	// pre-roll before zero, but must never rewrite or truncate the asset.
+	start, exact := obj["start_frame"].(i64)
+	from := model.frame(at, s.project.tempo_milli, pcm.rate)
+	trim := 0
+	if exact {
+		from = int(start)
+		if from <= -pcm.frames {return {}, "recording ends before timeline start"}
+		if from > model.frame(model.MAX_TICK, s.project.tempo_milli, pcm.rate) - pcm.frames {
+			return {}, "recording ends outside timeline"
+		}
+		trim = max(0, -from)
+	}
 	b := batch
-	b.commands = []session.Command {
+	ops := [?]session.Command {
 		session.Import{id, name},
 		session.Track_Create{id, name},
 		session.Pattern_Create{id, name, 1},
 		session.Pattern_Resize{id, ticks},
 		session.Note_Insert{pattern = id, id = id, sample = id, key = 60, velocity = 127},
 		session.Clip_Insert{id, id, id, at, nil},
-		session.Clip_Trim{id, 0, pcm.frames},
+		session.Clip_Trim{id, trim, pcm.frames},
+		session.Clip_Align{id, max(0, from)},
+	}
+	b.commands = ops[:len(ops) - 1]
+	if exact {
+		b.commands = ops[:]
+		at = model.tick_at_frame(max(0, from), s.project.tempo_milli, pcm.rate)
 	}
 	// Validate the complete edit before publishing anything. Supply the
 	// measured header in lieu of opening a file that does not yet exist.
@@ -130,5 +150,19 @@ import_recording :: proc(
 	if why = session.apply(s, b, {recording_info, &cache}); why != "" {return {}, why}
 	leaf := fmt.aprintf("%s.wav", id)
 	if why = publish_recording(&r, pcm, encoded, assets, leaf, budget); why != "" {return {}, why}
-	return {true, s.revision, len(b.commands), id, id, id, id, at, pcm.rate, pcm.frames}, ""
+	return {
+			ok = true,
+			revision = s.revision,
+			commands = len(b.commands),
+			sample = id,
+			track = id,
+			pattern = id,
+			clip = id,
+			start_tick = at,
+			rate = pcm.rate,
+			frames = pcm.frames,
+			start_frame = max(0, from),
+			source_start = trim,
+		},
+		""
 }

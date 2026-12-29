@@ -10,6 +10,12 @@ Clip_Trim :: struct {
 	id:                     string,
 	start_frame, end_frame: int,
 }
+// Absolute timeline position of the first visible sample, measured at
+// the source rate. This does not trim the recording or change its fades.
+Clip_Align :: struct {
+	id:    string,
+	frame: int,
+}
 Clip_Fade :: struct {
 	id:                string,
 	fade_in, fade_out: int,
@@ -92,6 +98,23 @@ edit_recording :: proc(d: ^Draft, id: string, cmd: Command) -> string {
 		if a.fade_in + a.fade_out > a.end_frame - a.start_frame {
 			return "shorten the fades before trimming"
 		}
+	case Clip_Align:
+		if op.frame < 0 ||
+		   op.frame >
+			   model.frame(model.MAX_TICK, d.tempo, a.rate) - (a.end_frame - a.start_frame) {
+			return "clip alignment outside timeline"
+		}
+		// The tick before the requested frame is the visible clip start.
+		// Place the anchor on whichever adjacent tick maps into the WAV.
+		tick := model.tick_at_frame(op.frame, d.tempo, a.rate)
+		a.origin_tick = tick
+		a.origin_frame = a.start_frame + model.frame(tick, d.tempo, a.rate) - op.frame
+		if a.origin_frame < 0 {
+			a.origin_tick += 1
+			a.origin_frame = a.start_frame + model.frame(a.origin_tick, d.tempo, a.rate) - op.frame
+		}
+		if a.origin_frame >= a.frames {return "recording has no tick at this position"}
+		d.clips[i].tick = tick
 	case Clip_Fade:
 		if op.fade_in < 0 ||
 		   op.fade_out < 0 ||

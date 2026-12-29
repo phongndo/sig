@@ -94,6 +94,8 @@ arguments :: proc(obj: json.Object, allowed: ..string) -> string {
 		     "end_tick":
 			n, ok := v.(i64)
 			valid = ok && n >= 0
+		case "start_frame":
+			_, valid = v.(i64)
 		case "commands":
 			_, valid = v.(json.Array)
 		case "edits", "listen":
@@ -291,7 +293,18 @@ call_object :: proc(
 		if "expected_revision" not_in
 		   obj {return failure("invalid", "expected_revision is required to freeze a clip")}
 	case "audio_import":
-		why = arguments(obj, "path", "id", "name", "start_tick", "expected_revision")
+		why = arguments(
+			obj,
+			"path",
+			"id",
+			"name",
+			"start_tick",
+			"start_frame",
+			"expected_revision",
+		)
+		if "start_frame" in obj && "start_tick" in obj {
+			return failure("invalid", "choose start_frame or start_tick")
+		}
 		if "expected_revision" not_in
 		   obj {return failure("invalid", "expected_revision is required to import a recording")}
 	case "import":

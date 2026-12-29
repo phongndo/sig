@@ -380,7 +380,7 @@
   },
   {
     "name": "sig_audio_import",
-    "description": "Add one approved PCM WAV as a new track in a single undoable edit. Use a .wav basename in the host import directory. Returns the shared sample, track, pattern and clip ID, revision, start_tick, rate and frames.",
+    "description": "Add one approved PCM WAV as a new track in a single undoable edit. Use a .wav basename in the host import directory. Set start_tick or start_frame in the source sample rate. A negative start_frame hides pre-roll before timeline zero. Returns IDs, revision, audible start_tick and start_frame, source_start, rate and total frames.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -388,6 +388,7 @@
         "id": {"type": "string", "pattern": "^[a-z0-9_-]{1,64}$"},
         "name": {"type": "string"},
         "start_tick": {"type": "integer", "minimum": 0, "maximum": 999999999},
+        "start_frame": {"type": "integer"},
         "expected_revision": {"type": "integer", "minimum": 0}
       },
       "required": ["path", "expected_revision"],

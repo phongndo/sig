@@ -341,6 +341,29 @@ def main():
         assert tail["audio"] in a["audio_clips"] + b["audio_clips"]
         assert tail["track_name"] == a["tracks"][0]["name"]
         assert tail["pattern_name"] == a["patterns"][0]["name"]
+
+        invalid, before, moved, again = exchange(
+            takes,
+            tool(1, method, path="sample.wav", start_tick=0, start_frame=12, expected_revision=2),
+            tool(2, method, path="sample.wav", id="dub", start_frame=-7, expected_revision=2),
+            tool(
+                3,
+                "apply",
+                version=1,
+                expected_revision=3,
+                commands=[dict(op="clip.align", id="dub", frame=47)],
+            ),
+            tool(4, "inspect"),
+            grants=("--import-dir", root),
+        )
+        assert content(invalid, False)["error"]["code"] == "invalid"
+        assert content(before)["source_start"] == 7 and content(before)["start_frame"] == 0
+        assert content(moved)["revision"] == 4
+        dub = next(c for c in content(again)["audio_clips"] if c["id"] == "dub")
+        assert dub["start_frame"] == 7
+        # Rate and project tempo determine the absolute frame of the integer tick.
+        anchor = (dub["origin_tick"] * dub["rate"] + 960) // 1920
+        assert anchor + dub["start_frame"] - dub["origin_frame"] == 47
     print("MCP stdio and CLI equivalence passed")
 
 

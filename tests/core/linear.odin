@@ -142,6 +142,55 @@ linear_split_and_trim :: proc(t: ^testing.T) {
 }
 
 @(test)
+linear_frame_alignment :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+	tmp, err := os.mkdir_temp("", "sig-align-*", context.allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer os.remove_all(tmp)
+	root, _ := linear_take(t, tmp)
+	// The source uses 44.1 kHz at 127.125 BPM. The first frame lies
+	// between grid ticks. Verify phase across splits, seeks and block sizes.
+	align :: `{"op":"clip.align","id":"reference","frame":13}`
+	linear_apply(t, root, align, true, "validate")
+	before, _ := store.load(root)
+	testing.expect_value(t, before.revision, 1)
+	linear_apply(t, root, align)
+	placed, why := store.load(root)
+	if !testing.expect_value(t, why, "") {return}
+	p := &placed.project
+	source := linear_mix(t, &before.project, root, 44100, 47)
+	take := linear_mix(t, p, root, 44100, 128)
+	if !testing.expect_value(t, len(take), len(source) + 13) {return}
+	for x in take[:13] {testing.expect_value(t, x, [2]f32{})}
+	testing.expect(t, slice.equal(take[13:], source))
+	linear_apply(t, root, `{"op":"clip.split","id":"reference","right_id":"end","frame":1397}`)
+	split, issue := store.load(root)
+	if !testing.expect_value(t, issue, "") {return}
+	for rate in ([4]int{8000, 44100, 48000, 192000}) {
+		full := linear_mix(t, p, root, rate, 8192)
+		cut := linear_mix(t, &split.project, root, rate, 31)
+		testing.expectf(t, slice.equal(full, cut), "aligned split changed PCM at %d Hz", rate)
+	}
+
+	// A trimmed region can use a preceding anchor in the same file.
+	linear_apply(
+		t,
+		root,
+		`{"op":"clip.remove","id":"reference"},
+		{"op":"clip.fade","id":"end","fade_in":0,"fade_out":35},
+		{"op":"clip.align","id":"end","frame":3}`,
+	)
+	last, final_err := store.load(root)
+	if !testing.expect_value(t, final_err, "") {return}
+	remaining := linear_mix(t, &last.project, root, 44100, 19)
+	if !testing.expect_value(t, len(remaining), 3 + len(source) - 1397) {return}
+	testing.expect(t, slice.equal(remaining[3:len(remaining) - 35], source[1397:len(source) - 35]))
+	testing.expect_value(t, remaining[len(remaining) - 1], [2]f32{})
+}
+
+@(test)
 linear_guards :: proc(t: ^testing.T) {
 	a: vm.Arena
 	defer vm.arena_destroy(&a)

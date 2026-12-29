@@ -595,6 +595,24 @@ with tempfile.TemporaryDirectory(prefix="sig MIDI ") as name:
     assert reset["meter"] == common and reset["tempo_milli"] == 100000
     assert [p["length"] for p in reset["patterns"][-2:]] == [6720, 3840]
 
+    # Full take of 128 simultaneous voices at every onset. Each channel
+    # repeats the same chord, played softly to leave headroom for unison.
+    assert cli("capabilities")["voices"] == 128
+    chord = bytearray()
+    for status in (0x90, 0x80):
+        for i in range(128):
+            delta = 15 if status == 0x80 and i == 0 else 0
+            chord.extend((delta, status | (i // 8), 48 + i % 8, 2))
+    poly = root / "Polyphonic.sigproj"
+    notes = root / "chords.mid"
+    notes.write_bytes(format_zero(chord * 256 + b"\x00\xff\x2f\x00"))
+    cli("new", poly)
+    target = ("--project", poly)
+    result = cli(*target, "midi", "import", notes, "--instrument", "keys-v1")
+    assert result["tracks"] == 16 and result["notes"] == 32768
+    stats = cli(*target, "render", "--output", root / "chords.wav")
+    assert stats["rms"] > 0 and stats["clipped_frames"] == 0
+
     # An empty score with one long sample ID. The user batch cap remains
     # independent of the importer even for a dry run.
     dense = root / "Dense.sigproj"

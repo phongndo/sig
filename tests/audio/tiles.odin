@@ -102,7 +102,7 @@ metered_short_loops_and_max_tracks :: proc(t: ^testing.T) {
 	p, root := project(t, audio.fixture())
 	defer os.remove_all(root)
 
-	// 128 declared tracks (METER_TRACKS), 64 active voices spanning tracks 0..62 plus 127.
+	// Cover the full range of meter indices, including the last track.
 	tracks := make([]model.Track, audio.METER_TRACKS)
 	for &tr, i in tracks {
 		pan := -1.0 + 2.0 * f64(i) / f64(audio.METER_TRACKS - 1)

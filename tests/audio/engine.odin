@@ -177,7 +177,7 @@ malformed_and_resource_bounds :: proc(t: ^testing.T) {
 		note = {fmt.aprintf("n%d", i), "pulse", 0, 60, 127, 0}
 	}
 	_, err = audio.compile(&p, root, 48000)
-	testing.expect(t, strings.contains(err, "64 overlapping"))
+	testing.expect(t, strings.contains(err, fmt.tprintf("%d overlapping", audio.MAX_VOICES)))
 	p.patterns[0].notes = p.patterns[0].notes[:audio.MAX_VOICES]
 	plan, ok := audio.compile(&p, root, 48000)
 	if !testing.expect_value(t, ok, "") {return}
@@ -393,7 +393,7 @@ mute_and_solo_routing :: proc(t: ^testing.T) {
 	testing.expect_value(t, buf[0], [2]f32{0, 0})
 	testing.expect_value(t, buf[tail_at], [2]f32{0, 0})
 
-	// Silenced track does not consume voice lanes or trigger 64-voice overflow.
+	// Silenced track does not consume voice lanes or trigger voice overflow.
 	p.tracks[3].solo = false
 	p.tracks[0].muted = true
 	heavy := make([]model.Note, audio.MAX_VOICES)

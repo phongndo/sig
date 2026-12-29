@@ -1,6 +1,6 @@
 package audio
 
-MAX_VOICES :: 64
+MAX_VOICES :: 128
 
 // Borrowed read-only data. Keep the plan's arena and any asset lease alive.
 Sample :: struct {

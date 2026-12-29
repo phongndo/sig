@@ -131,8 +131,12 @@ to 5 ms. Committed notes finish their release inside their written length.
   The cost per loaded WAV is the larger of the encoded file and its decoded
   stereo floats with one extra interpolation frame. Assets larger than 16 MiB
   may span at most 600 seconds. Compilation decodes in 64 KiB blocks before
-  playback. It rejects over 262,144 scheduled events or 64 concurrent voices.
-  There is no voice stealing.
+  playback. Compilation rejects more than 262,144 scheduled events or
+  128 concurrent arrangement voices across all tracks. Check `voices` in
+  `sig capabilities --json` for the running build. Overlapping WAV tails and held
+  Keys both count. MIDI-only notes occupy no voices. Compilation fails on
+  overflow before playback, so no arrangement note gets stolen. The live
+  controller and plug-in monitors have separate limits.
 - A full offline render requires a nonempty arrangement of at most 600
   seconds including tails. An explicit tick interval within the arrangement
   produces an exact frame count. Plans with active inserts and voices
@@ -160,6 +164,18 @@ across block sizes on the same build and machine. Cross-platform bit identity
 is unverified, especially for fractional pitch and decibel conversion.
 
 ## Metered playback
+
+To measure the voice budget, run
+`odin test tests/audio -o:speed -define:SIG_POLY_BENCH=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=audio_tests.polyphony_benchmark`.
+The test plays 128 simultaneous Keys notes on 128 metered tracks. It measures
+64-frame calls both dry and with 64 sends and 4,096 automation points. The
+one-frame loop deliberately stresses repeated wraps. On an Apple M4 Max
+and a Ryzen 9 9950X with Odin dev-2026-12, routed 250 ms loops at 48 kHz
+took under 90 µs at p99 over 512 calls per CPU after 32 warm-ups.
+The 64-frame budget falls from 1,333 µs at 48 kHz to 333 µs at 192 kHz.
+These synthetic timings exclude devices, inserts and scheduling jitter
+from other audio work. Leave headroom for effects and for peaks when
+layering many voices.
 
 `process_metered` uses the same voice loop and interpolation as `process`.
 A 64-frame tile accumulates post-gain and post-pan stereo contributions

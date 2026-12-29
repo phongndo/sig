@@ -402,7 +402,7 @@ compile_plan :: proc(
 		v := 0
 		for v < MAX_VOICES && ends[v] > e.start {v += 1}
 		if v == MAX_VOICES {
-			return nil, "more than 64 overlapping voices"
+			return nil, fmt.aprintf("more than %d overlapping voices", MAX_VOICES)
 		}
 		ends[v] = e.end
 		sizes[v] += 1

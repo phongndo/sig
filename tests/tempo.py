@@ -182,9 +182,46 @@ def frame_placement(root):
     assert [clip["tick"] for clip in p["clips"]] == [960, 960, 960]
 
 
+def crossing_pickup(root):
+    song = root / "Crossing.sigproj"
+    cli("new", song)
+    scope = ("--project", song)
+    cli(*scope, "tempo", 20)
+    cli(*scope, "tempo", 400, "--tick", 960)
+    sample = root / "cross.wav"
+    load = (*scope, "audio", "import", sample, "--expected-revision", 2, "--start-frame")
+    # Frame 143999 is the final sample at 20 BPM. The next full tick
+    # spans [144000, 144008), so the pickup needs at least nine frames.
+    impulse(sample, 8)
+    short = cli(*load, 143999, exit_code=2)
+    assert "shorter than one tick" in short["error"]["message"]
+    impulse(sample, 48)
+    receipt = cli(*load, 143999)
+    assert receipt["start_tick"] == 959 and receipt["start_frame"] == 143999
+    out = root / "placed.wav"
+    cli(*scope, "render", "--output", out, "--rate", 48000)
+    data = wav(out, 144047)
+    assert not any(data[: 143999 * 4]) and any(data[143999 * 4 : 144000 * 4])
+    cli(*scope, "undo")
+    cli(*scope, "tempo", "remove", "--tick", 960)
+    last = 1_000_000_000 - 1
+    cli(*scope, "tempo", 400, "--tick", last)
+    pivot = last * 150
+    edge = (*scope, "audio", "import", sample, "--expected-revision", 6, "--start-frame")
+    impulse(sample, 9)
+    late = cli(*edge, pivot, exit_code=2)
+    assert "outside timeline" in late["error"]["message"]
+    # No room for an unshifted nine-frame source at the final fast tick.
+    short = cli(*edge, pivot - 1, exit_code=2)
+    assert "shorter than one tick" in short["error"]["message"]
+    impulse(sample, 8)
+    assert cli(*edge, pivot)["start_tick"] == last
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="sig tempo ") as folder:
         transactions(Path(folder))
         take(Path(folder))
         frame_placement(Path(folder))
+        crossing_pickup(Path(folder))
     print("Tempo maps, CLI and MCP edits, impulse positions and recording anchor checks passed")

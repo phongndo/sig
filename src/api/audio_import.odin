@@ -142,7 +142,21 @@ import_recording :: proc(
 	}
 	// The pattern and initial trim need the clock at placement, even
 	// when Clip_Align will subsequently recover a sub-tick frame offset.
-	ticks := model.recording_ticks(at, pcm.frames, clock, pcm.rate)
+	origin := at
+	ticks := model.recording_ticks(origin, pcm.frames, clock, pcm.rate)
+	// A short pickup can contain a whole faster tick despite being
+	// shorter than the tick it starts in. Only borrow that next anchor
+	// if the full recording also fits there before exact alignment.
+	if exact &&
+	   ticks == 0 &&
+	   at <= model.MAX_TICK - 2 &&
+	   from > model.frame(at, clock, pcm.rate) &&
+	   model.frame(at + 2, clock, pcm.rate) <= from + pcm.frames &&
+	   model.frame(at + 1, clock, pcm.rate) + pcm.frames <=
+		   model.frame(model.MAX_TICK, clock, pcm.rate) {
+		origin += 1
+		ticks = model.recording_ticks(origin, pcm.frames, clock, pcm.rate)
+	}
 	if ticks < 1 {return {}, "recording is shorter than one tick"}
 	b := batch
 	if !existing {track = id}
@@ -152,7 +166,7 @@ import_recording :: proc(
 		session.Pattern_Create{id, name, 1},
 		session.Pattern_Resize{id, ticks},
 		session.Note_Insert{pattern = id, id = id, sample = id, key = 60, velocity = 127},
-		session.Clip_Insert{id, track, id, at, nil},
+		session.Clip_Insert{id, track, id, origin, nil},
 		session.Clip_Trim{id, trim, pcm.frames},
 		session.Clip_Align{id, max(0, from)},
 	}

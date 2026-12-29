@@ -71,8 +71,17 @@ shortcut_panel_move :: proc(e: ^Editor, direction: int) {
 	if p.binding {return}
 	_, n := shortcut_matches(e)
 	p.feedback_n = 0
+	next := p.selected - direction
+	if p.browsing && p.visible > 0 {
+		r := List_Rows {
+			view = {h = p.visible * 26},
+			step = 26,
+			v = &p.viewport,
+		}
+		next = rows_key_target(r, p.selected, -direction)
+	}
 	p.browsing = false
-	p.selected = clamp(p.selected - direction, 0, max(0, n - 1))
+	p.selected = clamp(next, 0, max(0, n - 1))
 }
 
 shortcut_panel_action :: proc(e: ^Editor, a: Action) {

@@ -11,6 +11,35 @@ import s "vendor:sdl3"
 import ttf "vendor:sdl3/ttf"
 
 @(test)
+thumb_pointer_anchor :: proc(t: ^testing.T) {
+	// In a large catalog one pixel of thumb travel can span several rows.
+	// Clicking the thumb or coming back to the grab point must not move it.
+	v: List_Scroll
+	first: int
+	r := List_Rows{{25, 50, 225, 180}, 24, 1000, &first, &v}
+	at := 7175.75
+	scroll_direct(&v, at, rows_limit(r))
+	first = 299
+	bar := rows_bar(r)
+	c := Canvas {
+		mx      = bar.thumb.x + 1,
+		my      = bar.thumb.y + 5,
+		pressed = true,
+	}
+	grab := c.my
+	if !testing.expect(t, rows_press(&c, r)) {return}
+	rows_motion(&c, r)
+	testing.expect_value(t, v.offset, at)
+	c.my += 1
+	rows_motion(&c, r)
+	testing.expect_value(t, v.offset, at + f64(bar.limit) / f64(bar.track.h - bar.thumb.h))
+	c.my, c.pressed = grab, false
+	rows_motion(&c, r)
+	testing.expect_value(t, v.offset, at)
+	testing.expect(t, !v.dragging && first == 299)
+}
+
+@(test)
 list_offsets :: proc(t: ^testing.T) {
 	e: Editor
 	st := &e.settings
@@ -72,6 +101,7 @@ list_viewports :: proc(t: ^testing.T) {
 				if font != nil {testing.expect(t, ttf.SetFontSize(font, f32(sizes[i]) * scale))}
 			}
 		}
+		list_pixel_edges(t, &c)
 		samples: [30]model.Sample
 		entries: [30]lib.Entry
 		matches: [30]int
@@ -165,6 +195,21 @@ list_viewports :: proc(t: ^testing.T) {
 			testing.expect(t, browser_scroll_motion(&c, &e) && !r.v.dragging)
 			testing.expect(t, r.v.offset == f64(rows_limit(r)))
 			testing.expect(t, e.browser.row == 0 && e.grid.row == 0 && e.browser.worker == nil)
+			if shared {
+				// The previously auditioned sample is now several pages away.
+				// An arrow should audition a visible entry, with no worker.
+				v = enter_panel(&c, .Sounds, dock, true)
+				draw_sounds(&c, &e, &a)
+				leave_panel(&c, v, true)
+				at = r.v.offset
+				browser_key(&e, {key = s.K_DOWN})
+				testing.expect(
+					t,
+					e.browser.row == r.count - e.browser.rows &&
+					r.v.offset == at &&
+					e.browser.worker == nil,
+				)
+			}
 		}
 		e.settings.active = true
 		settings_page(&e, .Shortcuts)
@@ -204,6 +249,15 @@ list_viewports :: proc(t: ^testing.T) {
 			t,
 			!panel.browsing && panel.selected == panel.count - 1 && !lists_animating(&e),
 		)
+		// Resume arrow navigation on the page we scrolled to. A queued
+		// unpainted packet must not move the starting row for that key.
+		c.my = r.view.y + 1
+		settings_wheel(&c, &e, 1000.5, 990)
+		draw_shortcuts(&c, &e, b, &a)
+		settings_wheel(&c, &e, -8.5, 991)
+		shortcut_panel_key(&e, {key = s.K_UP})
+		draw_shortcuts(&c, &e, b, &a)
+		testing.expect(t, panel.selected == panel.visible - 1 && r.v.offset == 0)
 		settings_page(&e, .MIDI)
 		devices: [20]midiin.Device
 		e.midi.devices = devices[:]
@@ -238,6 +292,53 @@ list_viewports :: proc(t: ^testing.T) {
 		testing.expect(t, a.op == .None && !s.RenderViewportSet(c.renderer))
 	}
 	when #config(SIG_FRAME_BENCH, false) {benchmark_list_motion(t, &c)}
+}
+
+@(private)
+list_pixel_edges :: proc(t: ^testing.T, c: ^Canvas) {
+	// One row is 24, 30 or 48 physical pixels in this test. Keep the
+	// origin aligned at 125% and move exactly one physical pixel per frame.
+	view := Box{40, 80, 144, 72}
+	x, y := i32(f32(view.x) * c.scale), i32(f32(view.y) * c.scale)
+	h, step := i32(f32(view.h) * c.scale), i32(24 * c.scale)
+	first: int
+	v: List_Scroll
+	r := List_Rows{view, 24, 8, &first, &v}
+	for pixel in i32(0) ..< step {
+		fill(c, {view.x, view.y - 2, view.w, view.h + 4}, c.theme.bg)
+		scroll_direct(&v, f64(pixel) / f64(c.scale), rows_limit(r))
+		d := rows_begin(c, r)
+		for i in d.first ..< d.end {
+			b := Box{view.x, d.y + (i - d.first) * r.step, d.w, r.step}
+			label(
+				c,
+				{b.x + 12, b.y, 36, b.h},
+				"A long file name which must be clipped",
+				c.theme.fg,
+			)
+			fill(c, {b.x, b.y, 6, b.h}, c.theme.accent if i == 0 else c.theme.focus)
+		}
+		rows_end(c, r, d)
+		if !testing.expect(
+			t,
+			!s.RenderClipEnabled(c.renderer) && !s.RenderViewportSet(c.renderer),
+		) {return}
+		rect := s.Rect{x, y - 1, 2, h + 2}
+		surf := s.RenderReadPixels(c.renderer, &rect)
+		if !testing.expect(t, surf != nil) {return}
+		defer s.DestroySurface(surf)
+		n := step - pixel
+		if !testing.expectf(
+			t,
+			pixel_matches(surf, 0, 0, c.theme.bg) &&
+			pixel_matches(surf, 0, n, c.theme.accent) &&
+			pixel_matches(surf, 0, n + 1, c.theme.focus) &&
+			pixel_matches(surf, 0, h + 1, c.theme.bg),
+			"scale %v pixel %d",
+			c.scale,
+			pixel,
+		) {return}
+	}
 }
 
 // Time just the wheel route and panel draw into an SDL software target.

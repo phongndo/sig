@@ -62,11 +62,10 @@ plugin_index :: proc(list: ^Plugin_Filter) -> int {
 }
 
 @(private)
-plugin_select :: proc(list: ^Plugin_Filter, row, rows: int, reveal := true) {
+plugin_select :: proc(b: ^Plugin_Browser, controls: bool, row: int, reveal := true) {
+	list := &b.params if controls else &b.files
 	list.row = clamp(row, 0, max(0, list.count - 1))
-	if !reveal {return}
-	list.viewport = {}
-	list.first = clamp(list.first, max(0, list.row - rows + 1), list.row)
+	if reveal {rows_reveal(plugin_rows({}, b, controls), list.row)}
 }
 
 @(private)

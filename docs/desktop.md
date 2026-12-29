@@ -114,11 +114,15 @@ panel. A key, click or pinch cancels the glide. A click on a moving command
 uses its last displayed position. Precise scrolling over BPM leaves the
 tempo alone. Drag the BPM number to change it. In a list, each mouse wheel
 detent moves one row and carries forward the velocity from the previous
-detent. Drag the scrollbar or click
-its rail for a longer jump. Page Up, Page Down, Home and End move the
-active selection. Scrolling alone never runs a command or loads a plug-in.
-Samples, library results, settings, plug-ins and templates use the same
-scroll model.
+detent. Switching to a trackpad takes over at the displayed position.
+Drag the scrollbar for fine control or click its rail for a longer jump.
+At high display densities, a list can move one physical pixel at a time.
+
+In Shortcuts, the sample library, templates and plug-in lists, scrolling
+leaves your selection alone. If it scrolls completely out of view,
+Down selects the first full row on screen and Up selects the last.
+Page Up and Page Down move by a page, and Home and End go to the ends
+of the list. Scrolling alone never runs a command or loads a plug-in.
 
 Piano roll zoom ranges from one beat to four bars, capped by the pattern's
 bar count. The span menu restores a whole-bar preset. Snapping stays

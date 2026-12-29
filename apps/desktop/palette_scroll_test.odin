@@ -43,7 +43,7 @@ palette_pixel_motion :: proc(t: ^testing.T) {
 	// divider. At 1× preserve the original nearest-point behavior.
 	for d in ([5]f32{1, 1.25, 1.5, 2, 3}) {
 		for i in 0 ..= 3 * PALETTE_ROW_H * 3 {
-			y, px := palette_offset(f64(i) / f64(d), d)
+			y, px := scroll_pixels(f64(i) / f64(d), d)
 			testing.expect_value(t, int(math.round(f32(y) * d)) + px, i)
 			testing.expect(t, px >= 0 && px <= int(d))
 		}

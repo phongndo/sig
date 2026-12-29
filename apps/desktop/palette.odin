@@ -174,7 +174,7 @@ palette_draw :: proc(c: ^Canvas, p: ^Palette, items: []Palette_Item, a: ^Action)
 		scroll_direct(&p.viewport, p.viewport.painted, count * PALETTE_ROW_H - lay.list.h)
 	}
 	bar := palette_position(p, lay, count, s.GetTicks())
-	y, extra_px := palette_offset(p.viewport.offset, c.scale)
+	y, extra_px := scroll_pixels(p.viewport.offset, c.scale)
 	partial := y % PALETTE_ROW_H
 	clipped := partial != 0 || extra_px != 0
 	changed := y != p.drawn_y
@@ -264,16 +264,7 @@ palette_draw :: proc(c: ^Canvas, p: ^Palette, items: []Palette_Item, a: ^Action)
 			.Caption,
 		)
 	} else {
-		restore_x, restore_y := c.ox, c.oy
-		if clipped {
-			// Labels have their own clip rectangles. Shift the viewport by
-			// at most one divider's thickness, then paint that divider last.
-			x, w := px_span(lay.list.x, lay.list.w, c.scale)
-			py, h := px_span(lay.list.y, lay.list.h, c.scale)
-			vp := s.Rect{i32(x), i32(py) - i32(extra_px), i32(w), i32(h) + i32(extra_px)}
-			s.SetRenderViewport(c.renderer, &vp)
-			c.ox, c.oy = lay.list.x, lay.list.y
-		}
+		clip := list_clip(c, lay.list, clipped, y, extra_px)
 		for i in 0 ..< lay.visible + int(clipped) {
 			rank_idx := p.scroll + i
 			if rank_idx >= count {break}
@@ -312,10 +303,7 @@ palette_draw :: proc(c: ^Canvas, p: ^Palette, items: []Palette_Item, a: ^Action)
 				.Body,
 			)
 		}
-		if clipped {
-			c.ox, c.oy = restore_x, restore_y
-			s.SetRenderViewport(c.renderer, nil)
-		}
+		restore_rows(c, clip)
 		if has_scroll {draw_scroll_bar(c, bar, p.viewport.dragging)}
 	}
 

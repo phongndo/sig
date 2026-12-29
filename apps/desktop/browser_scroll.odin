@@ -20,10 +20,16 @@ rows_bar :: proc(r: List_Rows) -> Scroll_Bar {
 	return scroll_bar(r.view, r.count * r.step, r.v.offset)
 }
 
+@(private)
+rows_first :: proc(r: List_Rows) -> int {
+	y, _ := scroll_pixels(r.v.offset, r.v.paint_scale)
+	return y / r.step
+}
+
 rows_sync :: proc(r: List_Rows) {
 	limit := rows_limit(r)
 	v := r.v
-	if r.first^ != int(math.round(v.offset)) / r.step {
+	if r.first^ != rows_first(r) {
 		v^ = {}
 		scroll_direct(v, f64(clamp(r.first^, 0, r.count) * r.step), limit)
 		v.painted = v.offset
@@ -31,7 +37,7 @@ rows_sync :: proc(r: List_Rows) {
 		scroll_direct(v, v.offset, limit)
 	}
 	if limit == 0 {v^ = {}}
-	r.first^ = int(math.round(v.offset)) / r.step
+	r.first^ = rows_first(r)
 }
 
 // Keyboard navigation reveals just the clipped edge. Keep the exact
@@ -45,14 +51,26 @@ rows_reveal :: proc(r: List_Rows, target: int) {
 	y := clamp(r.v.painted, f64(top + r.step - max(r.step, r.view.h)), f64(top))
 	scroll_direct(r.v, y, rows_limit(r))
 	r.v.painted, r.v.precise_until = r.v.offset, 0
-	r.first^ = int(math.round(r.v.offset)) / r.step
+	r.first^ = rows_first(r)
+}
+
+// Scrolling does not audition, bind, or change the active file. When the
+// old selection has left the view, navigate from the nearest full row of
+// the last painted page. A visible fragment still counts as a selection.
+rows_key_target :: proc(r: List_Rows, row, delta: int) -> int {
+	if r.v == nil || !r.v.has_paint || delta == 0 {return row + delta}
+	y, _ := scroll_pixels(r.v.painted, r.v.paint_scale)
+	bottom := y + r.view.h
+	if row < 0 && y == 0 || row * r.step < bottom && (row + 1) * r.step > y {return row + delta}
+	if delta > 0 {return (y + r.step - 1) / r.step + delta - 1}
+	return bottom / r.step + delta
 }
 
 rows_wheel :: proc(c: ^Canvas, r: List_Rows, dy: f64, now: u64) -> bool {
 	if r.v == nil || !over(c, r.view) || rows_limit(r) == 0 || dy == 0 {return false}
 	rows_sync(r)
 	if !list_wheel(c, r.v, dy, r.step, rows_limit(r), now) {return false}
-	r.first^ = int(math.round(r.v.offset)) / r.step
+	r.first^ = rows_first(r)
 	return true
 }
 
@@ -60,14 +78,14 @@ rows_press :: proc(c: ^Canvas, r: List_Rows) -> bool {
 	if r.v == nil || !over(c, r.view) {return false}
 	rows_sync(r)
 	if !scroll_press(r.v, rows_bar(r), c.mx, c.my) {return false}
-	r.first^ = int(math.round(r.v.offset)) / r.step
+	r.first^ = rows_first(r)
 	return true
 }
 
 rows_motion :: proc(c: ^Canvas, r: List_Rows) -> bool {
 	if r.v == nil || !r.v.dragging {return false}
 	scroll_drag(r.v, rows_bar(r), c.my)
-	r.first^ = int(math.round(r.v.offset)) / r.step
+	r.first^ = rows_first(r)
 	if !c.pressed {r.v.dragging = false}
 	return true
 }
@@ -90,29 +108,47 @@ rows_begin :: proc(c: ^Canvas, r: List_Rows) -> Rows_Paint {
 		scroll_advance(r.v, s.GetTicks())
 	}
 	r.v.painted, r.v.has_paint = r.v.offset, true
-	offset := int(math.round(r.v.offset))
+	r.v.paint_scale = c.scale
+	offset, extra_px := scroll_pixels(r.v.offset, c.scale)
 	r.first^ = offset / r.step
 	view := r.view
 	d := Rows_Paint {
 		first = r.first^,
-		end   = min(r.count, (offset + view.h + r.step - 1) / r.step),
+		end   = min(r.count, (offset + view.h + r.step - 1 + int(extra_px != 0)) / r.step),
 		y     = view.y - offset % r.step,
 		w     = view.w,
 		bar   = rows_bar(r),
 	}
 	if d.bar.limit > 0 {d.w -= d.bar.track.w}
-	d.clip = clip_rows(c, view, d.y != view.y || (d.end - d.first) * r.step > view.h)
+	clipped := extra_px != 0 || d.y != view.y || (d.end - d.first) * r.step > view.h
+	d.clip = list_clip(c, view, clipped, offset, extra_px)
 	if r.v.dragging || over(c, d.bar.track) {c.mx, c.my = -1000, -1000}
 	return d
 }
 
 Row_Clip :: struct {
-	viewport:          s.Rect,
-	preserve, clipped: bool,
-	mx, my, ox, oy:    int,
+	viewport:                   s.Rect,
+	preserve, clipped, trimmed: bool,
+	mx, my, ox, oy:             int,
 }
 
-clip_rows :: proc(c: ^Canvas, view: Box, clip := true) -> Row_Clip {
+// Use a whole-pixel viewport translation. At quarter-step scales such
+// as 125%, four logical points always advance by an integral pixel count.
+// Keeping that grid fixed avoids rounding text and row edges differently.
+@(private)
+list_clip :: proc(c: ^Canvas, view: Box, clip: bool, points, pixels: int) -> Row_Clip {
+	shift, trim := 0, pixels
+	if clip && c.scale != math.trunc(c.scale) {
+		shift = points % 4
+		trim +=
+			int(math.round(f32(points) * c.scale)) - int(math.round(f32(points - shift) * c.scale))
+	}
+	d := clip_rows(c, view, clip, trim)
+	c.oy -= shift
+	return d
+}
+
+clip_rows :: proc(c: ^Canvas, view: Box, clip := true, trim_px := 0) -> Row_Clip {
 	d := Row_Clip {
 		mx = c.mx,
 		my = c.my,
@@ -134,13 +170,22 @@ clip_rows :: proc(c: ^Canvas, view: Box, clip := true) -> Row_Clip {
 		max(0, min(i32(w), d.viewport.w - i32(x))),
 		max(0, min(i32(h), d.viewport.h - i32(y))),
 	}
+	trim := i32(trim_px)
+	rect.y -= trim
+	rect.h += trim
 	s.SetRenderViewport(c.renderer, &rect)
+	if trim > 0 {
+		d.trimmed = true
+		bounds := s.Rect{0, trim, rect.w, rect.h - trim}
+		s.SetRenderClipRect(c.renderer, &bounds)
+	}
 	c.ox, c.oy = view.x, view.y
 	return d
 }
 
 restore_rows :: proc(c: ^Canvas, d: Row_Clip) {
 	c.mx, c.my, c.ox, c.oy = d.mx, d.my, d.ox, d.oy
+	if d.trimmed {s.SetRenderClipRect(c.renderer, nil)}
 	if d.preserve {
 		vp := d.viewport
 		s.SetRenderViewport(c.renderer, &vp)

@@ -110,8 +110,10 @@ wheel_rows :: proc(e: ^Editor, panel: ws.Panel, dy: f64, now: u64, precise: bool
 	}
 	// Untagged high-resolution wheels report fractions of a detent.
 	// AppKit contact and momentum are already in tenths of a point.
+	axis.motion.painted, axis.motion.has_paint = axis.painted, true
 	if !precise && math.trunc(dy) != dy {
-		scroll_direct(&axis.motion, axis.motion.offset - dy * f64(axis.step), axis.limit)
+		at := axis.painted if axis.motion.offset != axis.motion.goal else axis.motion.offset
+		scroll_direct(&axis.motion, at - dy * f64(axis.step), axis.limit)
 	} else {
 		scroll_wheel(&axis.motion, dy, axis.step, axis.limit, now, precise)
 	}

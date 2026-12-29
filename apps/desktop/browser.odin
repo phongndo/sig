@@ -369,14 +369,14 @@ browser_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 		if b.filter.buf_len > 0 {
 			browser_action(e, {op = .BrowserAction, delta = int(Browser_Op.Clear)})
 		} else {browser_action(e, {op = .OpenLibrary})}
-	case s.K_UP, s.K_DOWN:
-		hear_library(e, b.row + (1 if event.key == s.K_DOWN else -1))
+	case s.K_UP, s.K_DOWN, s.K_PAGEUP, s.K_PAGEDOWN:
+		delta := 1 if event.key == s.K_DOWN || event.key == s.K_PAGEDOWN else -1
+		if event.key == s.K_PAGEUP || event.key == s.K_PAGEDOWN {delta *= max(1, b.rows)}
+		hear_library(e, rows_key_target(browser_dock_rows(e), b.row, delta))
 	case s.K_HOME:
 		hear_library(e, 0)
 	case s.K_END:
 		if b.list != nil {hear_library(e, b.list.count - 1)}
-	case s.K_PAGEUP, s.K_PAGEDOWN:
-		hear_library(e, b.row + max(1, b.rows) * (1 if event.key == s.K_PAGEDOWN else -1))
 	case s.K_RETURN, s.K_KP_ENTER:
 		if !event.repeat {
 			if b.row < 0 {hear_library(e, 0)} else {use_sound(e)}

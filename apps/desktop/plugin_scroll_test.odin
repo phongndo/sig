@@ -100,14 +100,28 @@ modal_plugin_rows :: proc(t: ^testing.T, c: ^Canvas) {
 		testing.expect(t, b.controls && b.files.row == 0 && b.params.row == 0 && plugin_ready(b))
 		testing.expect(t, b.worker == nil && b.parameter_serial == 0 && !page.stop && !page.panic)
 	}
+	plugin_draw(c, &e, &a)
+	plugin_key(&e, {key = s.K_DOWN})
+	testing.expect(
+		t,
+		b.params.row == len(params) - PLUGIN_CONTROLS && b.parameter_serial == 0 && !page.stop,
+	)
 	// The visible thumb/value on a partial row must resolve to the same
 	// parameter and stay put during a horizontal slider drag.
 	plugin_key(&e, {key = s.K_HOME})
+	plugin_draw(c, &e, &a)
 	r := plugin_rows(panel, b, true)
 	c.mx, c.my = plugin_track(c, 0).x, r.view.y + 2
 	plugin_scroll(c, &e, -1, -0.25)
-	c.my = r.view.y + r.step - 1
+	c.my = r.view.y + r.step - 2
 	c.mx += plugin_track(c, 0).w - 1
+	// Pressing before the wheel packet is painted still addresses slider 0.
+	c.pressed = true
+	plugin_draw(c, &e, &a)
+	testing.expect(t, a == plugin_action(.Slider, 0) && r.v.offset == 0)
+	c.pressed = false
+	plugin_scroll(c, &e, -1, -0.25)
+	plugin_draw(c, &e, &a)
 	c.pressed = true
 	plugin_draw(c, &e, &a)
 	if testing.expect(t, a == plugin_action(.Slider, 1)) {
@@ -165,6 +179,9 @@ modal_template_rows :: proc(t: ^testing.T, c: ^Canvas) {
 	c.my, c.pressed = c.h, false
 	panel_motion(c, &e)
 	testing.expect(t, st.first == 12 && st.row == 1 && !st.choosing && st.job == nil)
+	starter_draw(c, &e, &a)
+	starter_key(&e, {key = s.K_DOWN})
+	testing.expect(t, st.row == 12 && st.first == 12 && !st.choosing && st.job == nil)
 	starter_key(&e, {key = s.K_HOME})
 	starter_draw(c, &e, &a)
 	testing.expect(t, st.first == 0 && st.row == 0 && !lists_animating(&e))

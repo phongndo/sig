@@ -59,11 +59,8 @@ plugin_focus :: proc(e: ^Editor, controls: bool) {
 plugin_move :: proc(e: ^Editor, controls: bool, delta: int, reveal := true) {
 	b := &e.plugin
 	plugin_focus(e, controls)
-	if b.controls {
-		plugin_select(&b.params, b.params.row + delta, PLUGIN_CONTROLS, reveal)
-	} else {
-		plugin_select(&b.files, b.files.row + delta, PLUGIN_ROWS, reveal)
-	}
+	row := b.params.row if b.controls else b.files.row
+	plugin_select(b, b.controls, row + delta, reveal)
 }
 
 @(private)
@@ -160,7 +157,8 @@ plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 		dir := -1 if event.key == s.K_UP || event.key == s.K_PAGEUP else 1
 		if event.key == s.K_PAGEUP ||
 		   event.key == s.K_PAGEDOWN {dir *= PLUGIN_CONTROLS if b.controls else PLUGIN_ROWS}
-		plugin_move(e, b.controls, dir)
+		target := rows_key_target(plugin_rows({}, b, b.controls), list.row, dir)
+		plugin_move(e, b.controls, target - list.row)
 	case s.K_HOME, s.K_END:
 		plugin_move(e, b.controls, -list.count if event.key == s.K_HOME else list.count)
 	case s.K_LEFT, s.K_RIGHT:
@@ -172,7 +170,7 @@ plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 		}
 		i := plugin_index(&b.params)
 		if i < 0 || !b.controls {return}
-		plugin_select(list, list.row, PLUGIN_CONTROLS)
+		plugin_select(b, true, list.row)
 		p := b.page.reply.parameters[i]
 		step := p.step if p.stepped else (p.max - p.min) / (1000 if fine else 100)
 		plugin_set(b, i, b.values[i] + step * f64(dir))
@@ -181,19 +179,19 @@ plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 		if mod && plugin_ready(b) {
 			plugin_render(e, .Add)
 		} else if b.controls {
-			plugin_select(list, list.row, PLUGIN_CONTROLS)
+			plugin_select(b, true, list.row)
 			plugin_number(e)
 		} else if plugin_ready(b) {
 			plugin_move(e, true, 0)
 		} else {
-			plugin_select(list, list.row, PLUGIN_ROWS)
+			plugin_select(b, false, list.row)
 			plugin_inspect(e)
 		}
 	case s.K_SPACE:
 		if !event.repeat && b.controls && b.params.query.buf_len == 0 {plugin_render(e, .Preview)}
 	case s.K_DELETE:
 		if i := plugin_index(&b.params); b.controls && i >= 0 {
-			plugin_select(list, list.row, PLUGIN_CONTROLS)
+			plugin_select(b, true, list.row)
 			plugin_set(b, i, b.page.reply.parameters[i].default_value)
 		}
 	case s.K_R:

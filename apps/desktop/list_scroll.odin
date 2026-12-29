@@ -10,7 +10,22 @@ List_Scroll :: struct {
 	duration, tangent:      f64,
 	started, precise_until: u64,
 	dragging, has_paint:    bool,
-	grab:                   int,
+	grab_y:                 int,
+	grab_offset:            f64,
+	paint_scale:            f32,
+}
+
+// Pointer coordinates are integral points. Keep the remainder in physical
+// pixels so slow motion can advance one pixel at a time on a Retina screen.
+// Choose the last point at or above the painted edge for row hit testing.
+@(private)
+scroll_pixels :: proc(offset: f64, scale: f32) -> (points, pixels: int) {
+	density := max(1.0, f64(scale))
+	paint := int(math.round(offset * density))
+	points = int(offset)
+	if int(math.round(f64(points + 1) * density)) <= paint {points += 1}
+	pixels = paint - int(math.round(f64(points) * density))
+	return
 }
 
 Scroll_Bar :: struct {
@@ -40,19 +55,24 @@ scroll_advance :: proc(s: ^List_Scroll, now: u64) -> f64 {
 
 scroll_wheel :: proc(s: ^List_Scroll, dy: f64, row, limit: int, now: u64, precise := false) {
 	if dy == 0 || s.dragging || math.is_nan(dy) || math.is_inf(dy) {return}
-	speed := scroll_advance(s, now)
 	// SDL exposes precise and detent events through the same field. Preserve
 	// integral samples in a trackpad gesture including OS-supplied momentum.
 	if precise || math.trunc(dy) != dy || (s.precise_until != 0 && now <= s.precise_until) {
 		s.precise_until = 0 if precise else now + 180
 		// SDL's Cocoa backend converts precise motion to 0.1 units per point.
 		unit := 10.0 if precise || ODIN_OS == .Darwin else f64(row)
-		scroll_direct(s, s.offset - dy * unit, limit)
+		// A finger taking over from an animated wheel starts at the frame
+		// on screen. Continue accumulating subsequent precise packets.
+		base := s.painted if s.has_paint && s.goal != s.offset else s.offset
+		scroll_direct(s, base - dy * unit, limit)
 		return
 	}
 	// A detent moves one row. Reverse at the displayed position so the list
 	// never moves the wrong way while cancelling a previous wheel burst.
-	base := s.offset if (s.goal - s.offset) * dy > 0 else s.goal
+	reverse := (s.goal - s.offset) * dy > 0
+	if reverse && s.has_paint {scroll_direct(s, s.painted, limit)}
+	speed := scroll_advance(s, now)
+	base := s.offset if reverse else s.goal
 	s.origin, s.started = s.offset, now
 	s.goal = clamp(base - dy * f64(row), 0, f64(max(0, limit)))
 	span := s.goal - s.origin
@@ -77,17 +97,19 @@ scroll_drag :: proc(s: ^List_Scroll, bar: Scroll_Bar, y: int) {
 	if !s.dragging {return}
 	travel := bar.track.h - bar.thumb.h
 	if travel <= 0 {return}
-	scroll_direct(s, f64(y - bar.track.y - s.grab) * f64(bar.limit) / f64(travel), bar.limit)
+	// A rounded thumb can represent several rows. Use pointer displacement
+	// from the press, never the rounded thumb as a new absolute origin.
+	delta := f64(y - s.grab_y) * f64(bar.limit) / f64(travel)
+	scroll_direct(s, s.grab_offset + delta, bar.limit)
 }
 
 scroll_press :: proc(s: ^List_Scroll, bar: Scroll_Bar, x, y: int) -> bool {
 	if !inside(bar.track, x, y) {return false}
-	s.dragging = true
+	s.dragging, s.precise_until = true, 0
 	scroll_direct(s, s.offset, bar.limit)
-	if inside(bar.thumb, x, y) {
-		s.grab = y - bar.thumb.y
-	} else {
-		s.grab = bar.thumb.h / 2
+	s.grab_y, s.grab_offset = y, s.offset
+	if !inside(bar.thumb, x, y) {
+		s.grab_y, s.grab_offset = bar.track.y + bar.thumb.h / 2, 0
 		scroll_drag(s, bar, y)
 	}
 	return true

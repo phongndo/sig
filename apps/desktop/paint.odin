@@ -401,9 +401,21 @@ label :: proc(c: ^Canvas, b: Box, str: string, color: u32, font: Font = .Body, c
 	x := x0
 	if center {x += max(0, math.floor((cw - f32(w)) * 0.5))}
 	y := y0 + math.floor((ch - f32(h)) * 0.5)
-	if w > clip.w {s.SetRenderClipRect(c.renderer, &clip)}
+	// Partially scrolled rows can already be clipped to their viewport.
+	// An overlong caption may narrow that clip but must never erase it.
+	outer: s.Rect
+	nested := w > clip.w && s.RenderClipEnabled(c.renderer)
+	if w > clip.w {
+		if nested {
+			s.GetRenderClipRect(c.renderer, &outer)
+			intersection: s.Rect
+			if !s.GetRectIntersection(outer, clip, &intersection) {return}
+			clip = intersection
+		}
+		s.SetRenderClipRect(c.renderer, &clip)
+	}
 	ttf.DrawRendererText(t, x, y)
-	if w > clip.w {s.SetRenderClipRect(c.renderer, nil)}
+	if nested {s.SetRenderClipRect(c.renderer, &outer)} else if w > clip.w {s.SetRenderClipRect(c.renderer, nil)}
 }
 
 tint :: proc(a, b: u32, fraction: int) -> u32 {

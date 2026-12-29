@@ -293,9 +293,7 @@ starter_scroll_motion :: proc(c: ^Canvas, e: ^Editor) {
 starter_move :: proc(st: ^Starter, row: int, reveal := true) {
 	if st.mode != .Browse || st.job != nil || st.choosing {return}
 	st.row = clamp(row, 0, max(0, st.count - 1))
-	if !reveal {return}
-	st.viewport = {}
-	st.first = clamp(st.first, max(0, st.row - STARTER_ROWS + 1), st.row)
+	if reveal {rows_reveal(starter_rows(st, {}), st.row)}
 }
 
 starter_action :: proc(e: ^Editor, op: Starter_Op, row := 0) {
@@ -370,14 +368,10 @@ starter_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	case s.K_BACKSPACE:
 		rename_backspace(&st.entry)
 		starter_text(st, "")
-	case s.K_UP:
-		starter_move(st, st.row - 1)
-	case s.K_DOWN:
-		starter_move(st, st.row + 1)
-	case s.K_PAGEUP:
-		starter_move(st, st.row - STARTER_ROWS)
-	case s.K_PAGEDOWN:
-		starter_move(st, st.row + STARTER_ROWS)
+	case s.K_UP, s.K_DOWN, s.K_PAGEUP, s.K_PAGEDOWN:
+		delta := 1 if event.key == s.K_DOWN || event.key == s.K_PAGEDOWN else -1
+		if event.key == s.K_PAGEUP || event.key == s.K_PAGEDOWN {delta *= STARTER_ROWS}
+		starter_move(st, rows_key_target(starter_rows(st, {}), st.row, delta))
 	case s.K_HOME:
 		starter_move(st, 0)
 	case s.K_END:

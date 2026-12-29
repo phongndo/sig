@@ -81,7 +81,7 @@ dense_validation_scratch :: proc(t: ^testing.T) {
 		}}
 	notes := make([]model.Note, model.MAX_NOTES)
 	for &n, i in notes {
-		n = {fmt.aprintf("m%d", i), samples[i % len(samples)].id, i, 60, 127, 1}
+		n = {fmt.aprintf("m%d", i), samples[i % len(samples)].id, i, 60, 127, 1, ""}
 	}
 	p := model.Project {
 		name        = "Take",

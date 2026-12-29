@@ -115,7 +115,7 @@ freeze_clip :: proc(t: ^testing.T) {
 	frozen := p.patterns[1]
 	if !testing.expect(t, frozen.length == 971 && len(frozen.notes) == 2) {return}
 	testing.expect_value(t, frozen.notes[0], s.project.patterns[0].notes[1])
-	testing.expect_value(t, frozen.notes[1], model.Note{"first", "take", 0, 60, 127, 0})
+	testing.expect_value(t, frozen.notes[1], model.Note{"first", "take", 0, 60, 127, 0, ""})
 	testing.expect(t, os.exists(asset) && p.samples[2].name == "Instrument.wav")
 	_, ok = api.call_object(root, "undo", json.Object{}, "desktop", {})
 	testing.expect(t, ok && os.exists(asset))
@@ -153,10 +153,10 @@ freeze_dense_lane :: proc(t: ^testing.T) {
 	p.samples = {{id = "lead", name = "Lead"}, {id = "pad", name = "Pad"}}
 	p.clips = {{"a", "keys", "p", 0, false}, {"b", "keys", "p", 40000, false}}
 	notes := make([]model.Note, model.MAX_NOTES)
-	for &n, i in notes {n = {fmt.aprintf("n%d", i), "lead", i, 60, 64, 1}}
+	for &n, i in notes {n = {fmt.aprintf("n%d", i), "lead", i, 60, 64, 1, ""}}
 	// Leave two other notes in source order, including the usual trigger ID.
-	notes[0] = {"freeze", "pad", 17, 54, 76, 19}
-	notes[4098] = {"pad", "pad", 0, 57, 79, 0}
+	notes[0] = {"freeze", "pad", 17, 54, 76, 19, ""}
+	notes[4098] = {"pad", "pad", 0, 57, 79, 0, ""}
 	p.patterns = {{"p", "Part", model.MAX_NOTES, notes, nil}}
 	data, why := api.score_bytes(p, 0, "a", "", true)
 	if !testing.expect(
@@ -214,6 +214,6 @@ freeze_dense_lane :: proc(t: ^testing.T) {
 		if !testing.expect_value(t, len(frozen), 3) {return}
 		testing.expect_value(t, frozen[0], notes[0])
 		testing.expect_value(t, frozen[1], notes[4098])
-		testing.expect_value(t, frozen[2], model.Note{"n1", "take", 0, 60, 127, 0})
+		testing.expect_value(t, frozen[2], model.Note{"n1", "take", 0, 60, 127, 0, ""})
 	}
 }

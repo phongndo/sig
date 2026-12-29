@@ -121,7 +121,7 @@ compile_plan :: proc(
 	#assert(METER_TRACKS == model.MAX_ITEMS)
 	#assert(MAX_ROUTE_EDGES == model.MAX_ROUTES)
 	if len(p.tracks) > METER_TRACKS {return nil, "too many tracks"}
-	if len(p.automation) > 2 * len(p.tracks) {return nil, "too many automation lanes"}
+	if len(p.automation) > model.MAX_AUTOMATION_LANES {return nil, "too many automation lanes"}
 	mask, listen_err := listen_mask(p, listen, temp)
 	if listen_err != "" {return nil, listen_err}
 	mix_tracks := p.tracks
@@ -132,7 +132,11 @@ compile_plan :: proc(
 	routed := input >= 0 || len(p.routes) > 0
 	automated := false
 	for lane in p.automation {
-		if !lane.bypassed {automated = true; routed = true; break}
+		if !lane.bypassed && (lane.parameter == "gain_db" || lane.parameter == "pan") {
+			automated = true
+			routed = true
+			break
+		}
 	}
 	for t in mix_tracks {if t.output_gain_db != 0 {routed = true; break}}
 	if len(p.effects) > 0 {
@@ -343,12 +347,14 @@ compile_plan :: proc(
 			   note.key != 60 {continue}
 			start_tick := clip.tick + note.tick
 			start := model.frame(start_tick, tempo, rate)
+			delay_ms := model.track_delay_ms(p, track.id) if edited else model.note_delay_ms(p, track^, note.articulation)
+			delay_frames := int(math.round(delay_ms * f64(rate) / 1000.0))
 			vel := f32(note.velocity) / 127
 			ev_gain := [2]f32{vel, vel} if routed else bal * vel
 			if slot.kind == model.SOUND_KEYS {
 				if keys == nil {keys = keys_bank(rate)}
 				end := model.frame(clip.tick + keys_release(note, pattern.length), tempo, rate)
-				events[index] = keys_event(keys, note.key, start, end, ev_gain, vel, track_index)
+				events[index] = keys_event(keys, note.key, start + delay_frames, end + delay_frames, ev_gain, vel, track_index)
 				if pattern.bends != nil {
 					if bend == nil {
 						if len(p.clips) > model.MAX_CLIPS {return nil, "too many clips"}
@@ -418,6 +424,8 @@ compile_plan :: proc(
 					ev.fade = min(taper_frames(rate), (ev.end - ev.start) / 2)
 				}
 			}
+			ev.start += delay_frames
+			ev.end += delay_frames
 			events[index] = ev
 			index += 1
 		}
@@ -443,11 +451,27 @@ compile_plan :: proc(
 		index += n
 	}
 	events = events[:index]
+	// Native negative track/articulation delay compensation: if any event
+	// shifts before frame 0 (e.g. bar 1 beat 1), advance all tracks by the
+	// exact lead so every transient aligns on the downbeat without clipping
+	// pre-attack transients or requiring dummy MinusDelay plug-ins.
+	lead := 0
+	for &ev in events {
+		if ev.start < 0 {lead = max(lead, -ev.start)}
+	}
+	if lead > 0 {
+		for &ev in events {
+			ev.start += lead
+			ev.end += lead
+		}
+		length += lead
+	}
 	// Stable sort preserves clip order then note order at simultaneous onsets.
 	// Assign the lowest free lane. Overflow is a compile error, never a
 	// dropped live event or unbounded work in the callback.
 	slice.sort_by(events, proc(a, b: Event) -> bool {return a.start < b.start})
 	plan := new(Plan)
+	plan.lead = lead
 	plan.prints = status
 	if mask == nil {
 		plan.source_audible = audible

@@ -34,7 +34,7 @@ preinsert_source :: proc(t: ^testing.T) {
 	p.samples = []model.Sample{p.samples[0], {id = "missing"}}
 	p.patterns = []model.Pattern {
 		p.patterns[0],
-		{id = "unused", length = 48, notes = {{"x", "missing", 0, 60, 127, 0}}},
+		{id = "unused", length = 48, notes = {{"x", "missing", 0, 60, 127, 0, ""}}},
 	}
 	p.clips = []model.Clip {
 		{"a", "source", "pattern", 1, false},

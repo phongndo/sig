@@ -68,7 +68,7 @@ pedal_fixture :: proc(t: ^testing.T, expression: bool) -> model.Pattern {
 		notes      = make([]model.Note, len(lane.notes)),
 	}
 	for n, i in lane.notes {
-		pat.notes[i] = {fmt.aprintf("n%d", i), "pulse", n.tick, n.key, n.velocity, n.duration}
+		pat.notes[i] = {fmt.aprintf("n%d", i), "pulse", n.tick, n.key, n.velocity, n.duration, ""}
 	}
 	return pat
 }
@@ -164,10 +164,10 @@ pedal_pattern_scope :: proc(t: ^testing.T) {
 	// A default Keys gate releases at 240. The same pitch on another
 	// sound must not steal the sustained tail. Linked MIDI is silent.
 	pat.notes = []model.Note {
-		{"next", "keys", 420, 60, 90, 37},
-		{"sample", "pulse", 270, 60, 90, 40},
-		{"silent", "silent", 250, 60, 80, 51},
-		{"first", "keys", 0, 60, 90, 0},
+		{"next", "keys", 420, 60, 90, 37, ""},
+		{"sample", "pulse", 270, 60, 90, 40, ""},
+		{"silent", "silent", 250, 60, 80, 51, ""},
+		{"first", "keys", 0, 60, 90, 0, ""},
 	}
 	pat.expression = []model.Expression_Event {
 		{"repress", "sustain", "after", 400, 127},
@@ -223,9 +223,9 @@ pedal_clip_reset :: proc(t: ^testing.T) {
 	pat.length = 100
 	p.clips[0].tick, p.clips[1].tick = 100, 0
 	pat.notes = []model.Note {
-		{"first", "pulse", 0, 60, 90, 10},
-		{"middle", "pulse", 18, 62, 90, 10},
-		{"last", "pulse", 80, 60, 90, 10},
+		{"first", "pulse", 0, 60, 90, 10, ""},
+		{"middle", "pulse", 18, 62, 90, 10, ""},
+		{"last", "pulse", 80, 60, 90, 10, ""},
 	}
 	// Pedal pressed just after the first release, lifted mid-pattern,
 	// then left down at the seam. Each linked clip starts unpedaled.
@@ -256,7 +256,7 @@ pedal_voice_limit_and_validation :: proc(t: ^testing.T) {
 	pat := &p.patterns[0]
 	pat.notes = make([]model.Note, audio.MAX_VOICES + 1)
 	for &n, i in pat.notes {
-		n = {fmt.aprintf("v%d", i), "pulse", i, i % 128, 50, 1}
+		n = {fmt.aprintf("v%d", i), "pulse", i, i % 128, 50, 1, ""}
 	}
 	pat.notes[audio.MAX_VOICES].sample = "next"
 	pat.expression = []model.Expression_Event {
@@ -318,7 +318,7 @@ pedal_compile_benchmark :: proc(t: ^testing.T) {
 		p.clips = make([]model.Clip, copies)
 		for &c, i in p.clips {c = {fmt.aprintf("c%d", i), "t", "p", i * pat.length, false}}
 		pat.notes = make([]model.Note, model.MAX_NOTES / copies)
-		for &n, i in pat.notes {n = {fmt.aprintf("n%d", i), "k", 8 * (i / 16), 48 + i % 16, 60, 2}}
+		for &n, i in pat.notes {n = {fmt.aprintf("n%d", i), "k", 8 * (i / 16), 48 + i % 16, 60, 2, ""}}
 		N :: 21
 		times: [2][N]i64
 		for trial in -3 ..< N {

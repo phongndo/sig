@@ -23,6 +23,7 @@ compile_automation :: proc(p: ^model.Project, rate: int) -> []Fader_Curves {
 	rows := make([]Fader_Curves, len(p.tracks))
 	for lane in p.automation {
 		if lane.bypassed {continue}
+		if lane.parameter != "gain_db" && lane.parameter != "pan" {continue}
 		row := model.index(p.tracks, lane.track)
 		f := &rows[row]
 		f.active = true

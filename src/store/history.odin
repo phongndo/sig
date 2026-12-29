@@ -80,7 +80,7 @@ Lengths :: [model.MAX_ITEMS]int
 
 @(private)
 automation_fits :: proc(lanes: []model.Automation_Lane) -> bool {
-	if len(lanes) > 2 * model.MAX_ITEMS {return false}
+	if len(lanes) > model.MAX_AUTOMATION_LANES {return false}
 	total := 0
 	for &lane in lanes {
 		if len(lane.points) > model.MAX_LANE_POINTS {return false}
@@ -108,11 +108,16 @@ check_lengths :: proc(
 	   len(p.freezes) > model.MAX_FREEZES ||
 	   len(p.blends) > model.MAX_BLENDS ||
 	   len(p.prints) > model.MAX_PRINTS ||
+	   len(p.track_delays) > model.MAX_ITEMS ||
+	   len(p.articulations) > model.MAX_ARTICULATIONS ||
+	   len(p.cc_fanout) > model.MAX_CC_FANOUT ||
+	   len(p.macros) > model.MAX_MACROS ||
+	   len(p.plugin_slots) > model.MAX_PLUGIN_SLOTS ||
 	   !automation_fits(p.automation) {
 		return {}, "project entity limit exceeded"
 	}
 	for fx in p.effects {
-		if len(fx.parameters) > 8 {return {}, "project entity limit exceeded"}
+		if len(fx.parameters) > model.MAX_EFFECT_PARAMS {return {}, "project entity limit exceeded"}
 	}
 	lengths: Lengths
 	total, events := 0, 0

@@ -15,7 +15,7 @@ expression_budget_and_schema :: proc(t: ^testing.T) {
 	context.allocator = vm.arena_allocator(&arena)
 	s := session.create("Events")
 	events := make([]model.Expression_Event, model.MAX_EXPRESSION_EVENTS)
-	for &e, i in events {e = {fmt.aprintf("e%d", i), "bend", "attack", i, i}}
+	for &e, i in events {e = {fmt.aprintf("e%d", i), "bend", "attack", i % (2 * model.BAR), i % 16384}}
 	setup := []session.Command {
 		session.Pattern_Create{"p", "Part", 2},
 		session.Expression_Import{"p", events},

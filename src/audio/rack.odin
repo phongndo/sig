@@ -16,6 +16,7 @@ Rack_Kind :: enum {
 	Compressor,
 	Limiter,
 	Convolver,
+	EQ,
 }
 
 Rack_Stage :: struct {
@@ -24,6 +25,7 @@ Rack_Stage :: struct {
 	compressor: dsp.Compressor_Params,
 	limiter:    dsp.Limiter_Config,
 	convolver:  dsp.Convolver_Params,
+	eq:         dsp.EQ_Params,
 	kernel:     ^dsp.Convolver_Kernel, // immutable; shared across Rack_State instances
 	latency:    int,
 	tail:       int,
@@ -46,6 +48,7 @@ Rack_State :: struct {
 	compressors:       [model.MAX_TRACK_EFFECTS]dsp.Compressor,
 	limiters:          [model.MAX_TRACK_EFFECTS]^dsp.Limiter,
 	convolvers:        [model.MAX_TRACK_EFFECTS]^dsp.Convolver_State,
+	eqs:               [model.MAX_TRACK_EFFECTS]dsp.EQ,
 	gain_reduction_db: [model.MAX_TRACK_EFFECTS]f32, // per-stage peak GR in last block (<= 0 dB)
 	last_reduction_db: f32, // deepest GR across all stages in last block (<= 0 dB)
 }
@@ -76,6 +79,17 @@ rack_validate_params :: proc(fx: ^model.Effect) -> string {
 		   p.value != 0.0 &&
 		   p.value < 20.0 {
 			return "detector_hp must be 0 or 20..500 Hz"
+		}
+		if fx.kind == "eq" &&
+		   spec.name == "high_pass_hz" &&
+		   p.value != 0.0 &&
+		   p.value < 20.0 {
+			return "high_pass_hz must be 0 or 20..500 Hz"
+		}
+	}
+	if fx.kind == "convolver" {
+		if model.effect_value(fx, "ir_end") - model.effect_value(fx, "ir_start") < 0.009999 {
+			return "convolver ir_end must exceed ir_start"
 		}
 	}
 	return ""
@@ -159,6 +173,97 @@ rack_resample_ir :: proc(sample: Sample, target_rate: int) -> ([][2]f32, string)
 	return out, ""
 }
 
+Convolver_Shape :: struct {
+	ir_start:    f64,
+	ir_end:      f64,
+	fade_in_ms:  f64,
+	fade_out_ms: f64,
+	reverse:     bool,
+}
+
+// Non-destructively trim, reverse, and fade an impulse response, then L2-normalize.
+// Shared between the DSP compiler and desktop IR waveform preview so what you see
+// in the Convolver editor is bit-identical to what the audio engine convolves.
+shape_impulse :: proc(raw: [][2]f32, rate: int, shape: Convolver_Shape, allocator := context.allocator) -> ([][2]f32, string) {
+	if len(raw) == 0 {return nil, "empty impulse response"}
+	total := len(raw)
+	lo := clamp(int(math.floor(shape.ir_start * f64(total))), 0, total - 1)
+	hi := clamp(int(math.ceil(shape.ir_end * f64(total))), lo + 1, total)
+	n := hi - lo
+	out, err := make([][2]f32, n, allocator)
+	if err != nil {return nil, "cannot allocate shaped impulse response"}
+	if shape.reverse {
+		for i in 0 ..< n {
+			out[i] = raw[hi - 1 - i]
+		}
+	} else {
+		copy(out, raw[lo:hi])
+	}
+	fade_in := clamp(int(math.round(shape.fade_in_ms * f64(rate) / 1000.0)), 0, n)
+	if fade_in > 0 {
+		for i in 0 ..< fade_in {
+			t := f32(i) / f32(fade_in)
+			g := t * t * (3.0 - 2.0 * t)
+			out[i] *= g
+		}
+	}
+	fade_out := clamp(int(math.round(shape.fade_out_ms * f64(rate) / 1000.0)), 0, n)
+	if fade_out > 0 {
+		for i in 0 ..< fade_out {
+			t := f32(i) / f32(fade_out)
+			g := t * t * (3.0 - 2.0 * t)
+			out[n - 1 - i] *= g
+		}
+	}
+	rack_normalize_wav_ir(out)
+	return out, ""
+}
+
+// Compute a display peak envelope for a convolver's impulse response (built-in or WAV).
+convolver_waveform_peaks :: proc(
+	root, asset: string,
+	rate: int,
+	shape: Convolver_Shape,
+	bins: int,
+	allocator := context.allocator,
+) -> ([]f32, string) {
+	if bins < 1 || asset == "" {return nil, ""}
+	scratch: vm.Arena
+	defer vm.arena_destroy(&scratch)
+	temp := vm.arena_allocator(&scratch)
+	cache := Rack_Cache{budget = 64 << 20, temp = temp}
+	raw: [][2]f32
+	err: string
+	{
+		context.allocator = temp
+		raw, err = rack_impulse(&cache, root, asset, rate)
+	}
+	if err != "" {return nil, strings.clone(err, allocator)}
+	shaped, serr := shape_impulse(raw, rate, shape, temp)
+	if serr != "" {return nil, strings.clone(serr, allocator)}
+	out, aerr := make([]f32, bins, allocator)
+	if aerr != nil {return nil, "cannot allocate waveform peaks"}
+	n := len(shaped)
+	max_peak: f32 = 0
+	for b in 0 ..< bins {
+		s0 := b * n / bins
+		s1 := max(s0 + 1, (b + 1) * n / bins)
+		if s1 > n {s1 = n}
+		pk: f32 = 0
+		for i in s0 ..< s1 {
+			v := max(abs(shaped[i].x), abs(shaped[i].y))
+			if v > pk {pk = v}
+		}
+		out[b] = pk
+		if pk > max_peak {max_peak = pk}
+	}
+	if max_peak > 1e-6 {
+		inv := 1.0 / max_peak
+		for &v in out {v *= inv}
+	}
+	return out, ""
+}
+
 // One compilation owns one view of each asset and one shared read budget.
 // IR spectra can be shared across tracks. State and gain never are.
 @(private)
@@ -169,6 +274,8 @@ Rack_Cache :: struct {
 	impulses: [model.MAX_CONVOLVERS]struct {
 		id:     string,
 		delay:  int,
+		shape:  Convolver_Shape,
+		raw:    [][2]f32,
 		ir:     [][2]f32,
 		kernel: ^dsp.Convolver_Kernel,
 	},
@@ -202,34 +309,49 @@ rack_kernel :: proc(
 	cache: ^Rack_Cache,
 	root, id: string,
 	rate, delay: int,
+	shape: Convolver_Shape,
 	dry: bool,
 ) -> (
 	^dsp.Convolver_Kernel,
 	string,
 ) {
-	ir: [][2]f32
+	raw: [][2]f32
 	for entry in cache.impulses[:cache.count] {
 		if entry.id != id {continue}
-		ir = entry.ir
-		if entry.delay == delay && entry.kernel != nil && !dry {
+		raw = entry.raw
+		if entry.delay == delay && entry.shape == shape && entry.kernel != nil && !dry {
 			return entry.kernel, ""
 		}
 	}
 	if cache.count == len(cache.impulses) {return nil, "too many convolvers"}
-	if ir == nil {
+	if raw == nil {
 		err: string
 		{
 			context.allocator = cache.temp
-			ir, err = rack_impulse(cache, root, id, rate)
+			raw, err = rack_impulse(cache, root, id, rate)
 		}
 		if err != "" {return nil, strings.clone(err)}
+	}
+	ir: [][2]f32
+	is_default :=
+		shape.ir_start == 0.0 &&
+		shape.ir_end == 1.0 &&
+		shape.fade_in_ms == 0.0 &&
+		shape.fade_out_ms == 0.0 &&
+		!shape.reverse
+	if is_default {
+		ir = raw
+	} else {
+		serr: string
+		ir, serr = shape_impulse(raw, rate, shape, cache.temp)
+		if serr != "" {return nil, strings.clone(serr)}
 	}
 	if len(ir) + delay > dsp.CONVOLVER_MAX_IR {
 		return nil, "impulse response exceeds 480000 frames including pre-delay"
 	}
 	entry := &cache.impulses[cache.count]
 	cache.count += 1
-	entry.id, entry.delay, entry.ir = id, delay, ir
+	entry.id, entry.delay, entry.shape, entry.raw, entry.ir = id, delay, shape, raw, ir
 	if dry {return nil, ""}
 	kernel, err := dsp.convolver_kernel_init(ir, delay)
 	entry.kernel = kernel
@@ -342,6 +464,26 @@ compile_owner :: proc(
 			stage.tail = lat
 			seen_limiter = true
 
+		case "eq":
+			if fx.asset != "" {return nil, "eq does not accept an asset"}
+			stage.kind = .EQ
+			stage.eq = dsp.EQ_Params {
+				high_pass_hz = model.effect_value(&fx, "high_pass_hz"),
+				band1_freq   = model.effect_value(&fx, "band1_freq"),
+				band1_gain   = model.effect_value(&fx, "band1_gain"),
+				band2_freq   = model.effect_value(&fx, "band2_freq"),
+				band2_gain   = model.effect_value(&fx, "band2_gain"),
+				band2_q      = model.effect_value(&fx, "band2_q"),
+				band3_freq   = model.effect_value(&fx, "band3_freq"),
+				band3_gain   = model.effect_value(&fx, "band3_gain"),
+				band3_q      = model.effect_value(&fx, "band3_q"),
+				band4_freq   = model.effect_value(&fx, "band4_freq"),
+				band4_gain   = model.effect_value(&fx, "band4_gain"),
+				output_db    = model.effect_value(&fx, "output_db"),
+			}
+			stage.latency = 0
+			stage.tail = 0
+
 		case "convolver":
 			convolver_count += 1
 			if convolver_count > model.MAX_CONVOLVERS {
@@ -355,12 +497,19 @@ compile_owner :: proc(
 			gain_db := model.effect_value(&fx, "gain_db")
 			pre_delay_ms := model.effect_value(&fx, "pre_delay_ms")
 			pre_delay := max(0, int(math.round(pre_delay_ms * f64(rate) / 1000.0)))
+			shape := Convolver_Shape {
+				ir_start    = model.effect_value(&fx, "ir_start"),
+				ir_end      = model.effect_value(&fx, "ir_end"),
+				fade_in_ms  = model.effect_value(&fx, "fade_in_ms"),
+				fade_out_ms = model.effect_value(&fx, "fade_out_ms"),
+				reverse     = model.effect_value(&fx, "reverse") >= 0.5,
+			}
 			stage.convolver = dsp.Convolver_Params {
 				wet  = wet,
 				gain = f32(math.pow(10.0, gain_db / 20.0)),
 			}
 
-			kernel, kerr := rack_kernel(cache, root, fx.asset, rate, pre_delay, wet == 0)
+			kernel, kerr := rack_kernel(cache, root, fx.asset, rate, pre_delay, shape, wet == 0)
 			if kerr != "" {return nil, kerr}
 			if kernel != nil {
 				stage.kernel = kernel
@@ -406,6 +555,10 @@ new_rack_state :: proc(r: ^Rack, allocator := context.allocator) -> (^Rack_State
 			cs, cerr := dsp.convolver_state_init(stg.kernel, allocator)
 			if cerr != "" {return nil, cerr}
 			st.convolvers[i] = cs
+		case .EQ:
+			if !dsp.eq_init(&st.eqs[i], r.rate, stg.eq) {
+				return nil, "cannot initialize EQ state"
+			}
 		}
 	}
 	return st, ""
@@ -430,6 +583,8 @@ rack_reset_stages :: proc "contextless" (state: ^Rack_State, reset_limiter: bool
 			if reset_limiter {dsp.limiter_reset(state.limiters[i])}
 		case .Convolver:
 			dsp.convolver_reset(state.convolvers[i])
+		case .EQ:
+			dsp.eq_reset(&state.eqs[i])
 		}
 		state.gain_reduction_db[i] = 0.0
 	}
@@ -460,6 +615,9 @@ rack_process :: proc "contextless" (state: ^Rack_State, buf: [][2]f32) {
 				// A static dry mix retains the output gain, with no reverb tail.
 				for &s in buf {s *= stg.convolver.gain}
 			}
+			state.gain_reduction_db[i] = 0.0
+		case .EQ:
+			dsp.eq_process(&state.eqs[i], buf)
 			state.gain_reduction_db[i] = 0.0
 		}
 	}

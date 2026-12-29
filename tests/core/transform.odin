@@ -1033,9 +1033,9 @@ transform_validation_atomicity_undo_and_budget :: proc(t: ^testing.T) {
 		"",
 	)
 
-	// 64 * 4096 == 262,144 == 8 * MAX_NOTES -> succeeds!
-	exact := make([]session.Command, 64)
-	for i in 0 ..< 64 {
+	exact_n := session.MAX_NOTE_SCANS / session.MAX_TRANSFORM_IDS
+	exact := make([]session.Command, exact_n)
+	for i in 0 ..< exact_n {
 		exact[i] = session.Note_Transform {
 			pattern = "p0",
 			ids     = ids,
@@ -1049,10 +1049,9 @@ transform_validation_atomicity_undo_and_budget :: proc(t: ^testing.T) {
 		"",
 	)
 
-	// Combining 64 transforms (262,144) + 1 Note_Quantize (4096) exceeds 8 * MAX_NOTES -> rejected!
-	over := make([]session.Command, 65)
-	copy(over[:64], exact)
-	over[64] = session.Note_Quantize {
+	over := make([]session.Command, exact_n + 1)
+	copy(over[:exact_n], exact)
+	over[exact_n] = session.Note_Quantize {
 		pattern   = "p0",
 		sample    = "keys",
 		from_tick = 0,
@@ -1061,8 +1060,7 @@ transform_validation_atomicity_undo_and_budget :: proc(t: ^testing.T) {
 		strength  = 100,
 	}
 	testing.expect(t, session.apply(&big, session.Batch{origin = "over", commands = over}) != "")
-	// Also 64 transforms + 1 tiny transform (1 ID -> 262,145 > 262,144) -> rejected!
-	over[64] = session.Note_Transform {
+	over[exact_n] = session.Note_Transform {
 		pattern = "p0",
 		ids     = ids[:1],
 		mode    = "velocity",

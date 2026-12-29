@@ -14,14 +14,14 @@ Mark_Range :: struct {
 }
 Mark_Projection :: struct {
 	spans:               []Mark_Range,
-	offset:              [129]u16,
+	offset:              [129]u32,
 	rows, width, length: int,
 }
 Arrangement_Marks :: struct {
 	patterns: [][MARK_WIDTHS]Mark_Projection,
 	storage:  []Mark_Range,
 }
-#assert(model.MAX_NOTES <= max(u16))
+#assert(model.MAX_NOTES <= max(u32))
 
 // Every present, including undo, external reload and a same-revision
 // project switch, invalidates the geometry. Reuse bounded backing storage.
@@ -85,14 +85,14 @@ project_marks :: proc(entry: ^Mark_Projection, p: ^model.Pattern, width: int) {
 		line := entry.spans[entry.offset[row]:entry.offset[row + 1]]
 		if unsorted[row] {slice.sort_by(line, proc(a, b: Mark_Range) -> bool {return a.left < b.left})}
 		first := written
-		entry.offset[row] = u16(written)
+		entry.offset[row] = u32(written)
 		for span in line {
 			if written > first && span.left <= entry.spans[written - 1].right {
 				entry.spans[written - 1].right = max(entry.spans[written - 1].right, span.right)
 			} else {entry.spans[written] = span; written += 1}
 		}
 	}
-	entry.offset[entry.rows] = u16(written)
+	entry.offset[entry.rows] = u32(written)
 }
 
 @(private = "file")

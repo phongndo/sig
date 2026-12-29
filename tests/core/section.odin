@@ -365,7 +365,8 @@ repeat_section_validation_and_limits :: proc(t: ^testing.T) {
 	{
 		d := draft_from_state(&s)
 		clear(&d.clips)
-		for i in 0 ..< 32 {
+		// Use 128 source clips so 64 copies -> 128 + 128*64 = 8320 > MAX_CLIPS (8192).
+		for i in 0 ..< 128 {
 			append(
 				&d.clips,
 				model.Clip {
@@ -376,27 +377,24 @@ repeat_section_validation_and_limits :: proc(t: ^testing.T) {
 				},
 			)
 		}
-		// 64 copies -> 32 + 32*64 = 2080 > 2048 -> rejected atomically.
 		testing.expect(
 			t,
 			session.repeat_section(
 				&d,
-				session.Arrangement_Repeat{start_tick = 0, end_tick = 32 * bar, copies = 64},
+				session.Arrangement_Repeat{start_tick = 0, end_tick = 128 * bar, copies = 64},
 			) !=
 			"",
 		)
-		testing.expect_value(t, len(d.clips), 32)
-		// 63 copies -> 32 + 32*63 = 2048 == MAX_CLIPS -> succeeds!
+		testing.expect_value(t, len(d.clips), 128)
 		testing.expect_value(
 			t,
 			session.repeat_section(
 				&d,
-				session.Arrangement_Repeat{start_tick = 0, end_tick = 32 * bar, copies = 63},
+				session.Arrangement_Repeat{start_tick = 0, end_tick = 128 * bar, copies = 63},
 			),
 			"",
 		)
 		testing.expect_value(t, len(d.clips), model.MAX_CLIPS)
-		// One more copy -> 2049 > 2048 -> rejected!
 		testing.expect(
 			t,
 			session.repeat_section(

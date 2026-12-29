@@ -6,7 +6,7 @@ import "../model"
 import "core:fmt"
 import "core:slice"
 
-SCHEMA :: 18
+SCHEMA :: 19
 MAX_HISTORY :: 16
 MAX_COMMANDS :: 4096
 MAX_NOTE_SCANS :: 8 * model.MAX_NOTES
@@ -195,7 +195,11 @@ Command :: union {
 	Track_Create,
 	Track_Rename,
 	Track_MIDI_Channel,
+	Track_Delay,
+	Track_CC_Fanout,
 	Track_Remove,
+	Articulation_Set,
+	Articulation_Remove,
 	Pattern_Create,
 	Pattern_Clone,
 	Pattern_Rename,
@@ -208,6 +212,7 @@ Command :: union {
 	Note_Insert,
 	Note_Update,
 	Note_Patch,
+	Note_Articulation,
 	Note_Replace_Sample,
 	Note_Quantize,
 	Note_Transform,
@@ -247,7 +252,18 @@ Command :: union {
 	Effect_Remove,
 	Effect_Bypass,
 	Effect_Move,
+	Effect_Asset,
 	Parameter_Set,
+	Macro_Set,
+	Macro_Remove,
+	Macro_Link,
+	Macro_Unlink,
+	Macro_Value,
+	Plugin_Slot_Insert,
+	Plugin_Slot_Remove,
+	Plugin_Slot_Bypass,
+	Plugin_Slot_Param,
+	Plugin_Slot_Preset,
 	Tempo,
 	Tempo_Set,
 	Tempo_Remove,
@@ -352,6 +368,11 @@ Draft :: struct {
 	freezes:              [dynamic]model.Frozen_Lane,
 	blends:               [dynamic]model.Blend,
 	prints:               [dynamic]model.Channel_Print,
+	track_delays:         [dynamic]model.Track_Delay,
+	articulations:        [dynamic]model.Articulation,
+	cc_fanout:            [dynamic]model.CC_Fanout,
+	macros:               [dynamic]model.Macro,
+	plugin_slots:         [dynamic]model.Plugin_Slot,
 	submitted_points:     int,
 	curve_buffers:        map[Curve_Key][]model.Automation_Point,
 	lanes:                map[string]^Lane,
@@ -404,6 +425,11 @@ apply :: proc(
 		freezes        = slice.clone_to_dynamic(p.freezes),
 		blends         = slice.clone_to_dynamic(p.blends),
 		prints         = slice.clone_to_dynamic(p.prints),
+		track_delays   = slice.clone_to_dynamic(p.track_delays),
+		articulations  = slice.clone_to_dynamic(p.articulations),
+		cc_fanout      = slice.clone_to_dynamic(p.cc_fanout),
+		macros         = slice.clone_to_dynamic(p.macros),
+		plugin_slots   = slice.clone_to_dynamic(p.plugin_slots),
 		lanes          = make(map[string]^Lane),
 		lookup         = lookup,
 		audio          = make(map[string]model.Audio_Clip, len(p.audio_clips)),
@@ -467,6 +493,11 @@ apply :: proc(
 		d.prints[:],
 		d.tempo.points,
 		d.meters.points,
+		d.track_delays[:],
+		d.articulations[:],
+		d.cc_fanout[:],
+		d.macros[:],
+		d.plugin_slots[:],
 	}
 	// Dropping a lane's last placement cannot strand an unselectable
 	// print. Compact only the draft, once after all moves and inserts.
@@ -550,11 +581,34 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 			return "expected MIDI channel 1..16 or 0 to clear"
 		}
 		d.tracks[i].midi_channel = c.channel
+	case Track_Delay:
+		return edit_track_delay(d, c)
+	case Track_CC_Fanout:
+		return edit_track_cc_fanout(d, c)
+	case Articulation_Set:
+		return edit_articulation_set(d, c)
+	case Articulation_Remove:
+		return edit_articulation_remove(d, c)
 	case Track_Remove:
 		i := model.index(d.tracks[:], c.id)
 		if i < 0 {return "unknown track"}
 		ordered_remove(&d.tracks, i)
 		for &p in d.plugin_presets {if p.track == c.id {p.track = ""}}
+		for k := len(d.plugin_slots) - 1; k >= 0; k -= 1 {
+			if d.plugin_slots[k].track == c.id {ordered_remove(&d.plugin_slots, k)}
+		}
+		for k := len(d.macros) - 1; k >= 0; k -= 1 {
+			if d.macros[k].track == c.id {ordered_remove(&d.macros, k)}
+		}
+		for k := len(d.track_delays) - 1; k >= 0; k -= 1 {
+			if d.track_delays[k].track == c.id {ordered_remove(&d.track_delays, k)}
+		}
+		for k := len(d.articulations) - 1; k >= 0; k -= 1 {
+			if d.articulations[k].track == c.id {ordered_remove(&d.articulations, k)}
+		}
+		for k := len(d.cc_fanout) - 1; k >= 0; k -= 1 {
+			if d.cc_fanout[k].track == c.id {ordered_remove(&d.cc_fanout, k)}
+		}
 	case Mixer_Set:
 		i := model.index(d.tracks[:], c.track)
 		if i < 0 {return "unknown track"}
@@ -598,8 +652,30 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		return edit_effect_bypass(d, c)
 	case Effect_Move:
 		return edit_effect_move(d, c)
+	case Effect_Asset:
+		return edit_effect_asset(d, c)
 	case Parameter_Set:
 		return edit_parameter_set(d, c)
+	case Macro_Set:
+		return edit_macro_set(d, c)
+	case Macro_Remove:
+		return edit_macro_remove(d, c)
+	case Macro_Link:
+		return edit_macro_link(d, c)
+	case Macro_Unlink:
+		return edit_macro_unlink(d, c)
+	case Macro_Value:
+		return edit_macro_value(d, c)
+	case Plugin_Slot_Insert:
+		return edit_plugin_slot_insert(d, c)
+	case Plugin_Slot_Remove:
+		return edit_plugin_slot_remove(d, c)
+	case Plugin_Slot_Bypass:
+		return edit_plugin_slot_bypass(d, c)
+	case Plugin_Slot_Param:
+		return edit_plugin_slot_param(d, c)
+	case Plugin_Slot_Preset:
+		return edit_plugin_slot_preset(d, c)
 	case Pattern_Create:
 		bar := model.bar_ticks(d.meters.base)
 		if bar <= 0 || c.bars < 1 || c.bars > model.MAX_TICK / bar {return "invalid bar count"}
@@ -654,7 +730,8 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		i, exists := l.by_id[n.id]
 		duration, explicit := n.duration.?
 		if !insert && exists && !explicit {duration = l.notes[i].duration}
-		note := model.Note{n.id, n.sample, n.tick, n.key, n.velocity, duration}
+		articulation := l.notes[i].articulation if (!insert && exists) else ""
+		note := model.Note{n.id, n.sample, n.tick, n.key, n.velocity, duration, articulation}
 		if insert {
 			if exists {return "duplicate note"}
 			if d.allocated_notes >= NOTE_BUDGET {return "note budget exceeded"}
@@ -685,6 +762,8 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		if v, ok := c.key.?; ok {n.key = v}
 		if v, ok := c.velocity.?; ok {n.velocity = v}
 		if v, ok := c.duration.?; ok {n.duration = v}
+	case Note_Articulation:
+		return edit_note_articulation(d, c)
 	case Note_Replace_Sample:
 		lane := d.lanes[c.pattern]
 		if lane == nil {return "unknown pattern"}

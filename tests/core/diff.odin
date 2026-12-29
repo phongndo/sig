@@ -22,7 +22,7 @@ large_note_diff :: proc(t: ^testing.T) {
 	if !testing.expect_value(t, store.create(root, "Many"), "") {return}
 	notes := make([]model.Note, model.MAX_NOTES)
 	for &n, i in notes {
-		n = {fmt.aprintf("n%d", i), "hit", 7, 60, 100, 120}
+		n = {fmt.aprintf("n%d", i), "hit", 7, 60, 100, 120, ""}
 	}
 	s := session.create("Many")
 	s.project.samples = []model.Sample{{id = "hit", name = "Hit"}}
@@ -33,9 +33,14 @@ large_note_diff :: proc(t: ^testing.T) {
 	s.undo = []session.Snapshot{{prev, "cli", "first"}}
 	if !testing.expect_value(t, store.save(root, &s), "") {return}
 
-	// An early insertion shifts 32,767 positions. The diff should need
+	// An early insertion shifts MAX_NOTES-1 positions. The diff should need
 	// just one row. A full-lane quantization still returns one small page.
-	for body, i in ([2]string{`{"expected_revision":42,"undo":1}`, `{"offset":32765,"limit":4,"edits":{"version":1,"commands":[{"op":"note.quantize","sample":"hit","pattern":"p","from_tick":0,"to_tick":3840,"grid":240,"strength":100}]}}`}) {
+	expected_total := model.MAX_NOTES - 1
+	qbody := fmt.aprintf(
+		`{{"offset":%d,"limit":4,"edits":{{"version":1,"commands":[{{"op":"note.quantize","sample":"hit","pattern":"p","from_tick":0,"to_tick":3840,"grid":240,"strength":100}}]}}}}`,
+		expected_total - 2,
+	)
+	for body, i in ([2]string{`{"expected_revision":42,"undo":1}`, qbody}) {
 		request: vm.Arena
 		defer vm.arena_destroy(&request)
 		context.allocator = vm.arena_allocator(&request)
@@ -54,9 +59,10 @@ large_note_diff :: proc(t: ^testing.T) {
 			_, absent := row["before"].(json.Null)
 			testing.expect(t, absent && row["after_index"].(i64) == 0)
 		} else {
-			if !testing.expect(t, len(items) == 2 && obj["total"].(i64) == 32767) {return}
+			if !testing.expect(t, len(items) == 2 && obj["total"].(i64) == i64(expected_total)) {return}
 			row := items[1].(json.Object)
-			testing.expect(t, row["id"].(string) == "n32767" && row["pattern"].(string) == "p")
+			last_id := fmt.aprintf("n%d", expected_total)
+			testing.expect(t, row["id"].(string) == last_id && row["pattern"].(string) == "p")
 			testing.expect(
 				t,
 				row["before"].(json.Object)["tick"].(i64) == 7 &&

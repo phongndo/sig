@@ -2,9 +2,9 @@ package model
 
 import "core:unicode/utf8"
 
-MAX_NOTES :: 32768
-MAX_ITEMS :: 128
-MAX_CLIPS :: 2048
+MAX_NOTES :: 65536
+MAX_ITEMS :: 256
+MAX_CLIPS :: 8192
 
 valid_id :: proc(id: string) -> bool {
 	if len(id) < 1 || len(id) > 64 {return false}
@@ -123,6 +123,7 @@ validate :: proc(p: ^Project) -> string {
 			if n.duration < 0 ||
 			   n.duration > pattern.length - n.tick {return "note duration outside pattern"}
 			if n.sample not_in sample_ids {return "note refers to missing sample"}
+			if n.articulation != "" && !valid_id(n.articulation) {return "invalid note articulation ID"}
 		}
 	}
 	if len(p.audio_clips) > len(p.clips) {return "too many audio clips"}
@@ -166,6 +167,21 @@ validate :: proc(p: ^Project) -> string {
 	}
 	if len(p.effects) > 0 {
 		if err := validate_effects(p.tracks, p.samples, p.effects); err != "" {return err}
+	}
+	if len(p.track_delays) > 0 {
+		if err := validate_track_delays(p.tracks, p.track_delays); err != "" {return err}
+	}
+	if len(p.articulations) > 0 {
+		if err := validate_articulations(p.tracks, p.articulations); err != "" {return err}
+	}
+	if len(p.cc_fanout) > 0 {
+		if err := validate_cc_fanout(p.tracks, p.cc_fanout); err != "" {return err}
+	}
+	if len(p.plugin_slots) > 0 {
+		if err := validate_plugin_slots(p); err != "" {return err}
+	}
+	if len(p.macros) > 0 {
+		if err := validate_macros(p); err != "" {return err}
 	}
 	return ""
 }

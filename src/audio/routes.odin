@@ -1,6 +1,6 @@
 package audio
 
-MAX_ROUTE_EDGES :: 256
+MAX_ROUTE_EDGES :: 1024
 ROUTE_STACK_TILE :: 8
 
 @(private)

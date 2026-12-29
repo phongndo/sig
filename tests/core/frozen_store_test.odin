@@ -16,7 +16,7 @@ import "core:testing"
 // Schema 14 and earlier lack the required head and history field.
 pre_freeze_fixture :: proc(data: []byte) -> []byte {
 	text, _ := strings.replace_all(string(data), `,"freezes":[],"blends":[]`, "")
-	text, _ = strings.replace(text, `"schema":18`, `"schema":14`, 1)
+	text, _ = strings.replace(text, `"schema":19`, `"schema":14`, 1)
 	return transmute([]byte)text
 }
 
@@ -64,7 +64,7 @@ frozen_manifest_history :: proc(t: ^testing.T) {
 	canonical, marshal_err := json.marshal(disk, {})
 	testing.expect(t, ok && marshal_err == nil && slice.equal(data, canonical))
 	invalid := [][2]string {
-		{`"schema":18`, `"schema":14`},
+		{`"schema":19`, `"schema":14`},
 		{`,"freezes":[]`, ``},
 		{`"freezes":[]`, `"freezes":[],"freezes":[]`},
 		{`"freezes":[]`, `"freezes":null`},
@@ -248,7 +248,7 @@ frozen_unmute_respects_plan_budget :: proc(t: ^testing.T) {
 			id = "a",
 			name = "Phrase",
 			length = 960,
-			notes = []model.Note{{"n", "m", 0, 60, 90, 240}},
+			notes = []model.Note{{"n", "m", 0, 60, 90, 240, ""}},
 		},
 	}
 	p.tracks = make([]model.Track, 4)

@@ -184,36 +184,44 @@ automation_draft_and_storage_limits :: proc(t: ^testing.T) {
 	defer vm.arena_destroy(&arena)
 	context.allocator = vm.arena_allocator(&arena)
 	s := session.create("Limits")
-	s.project.tracks = []model.Track{{id = "a", name = "A"}, {id = "b", name = "B"}}
+	// A malicious history must be rejected in the token walk before
+	// allocating decoded arrays, or in preflight if supplied as structs.
+	// Note: with MAX_AUTOMATION_POINTS = 16384 (8 * MAX_LANE_POINTS),
+	// build 8 full lanes + 1 point to exceed the project budget cleanly.
+	eight_tracks := make([]model.Track, 5)
+	for &tr, i in eight_tracks {tr = {id = fmt.aprintf("t%d", i), name = "T"}}
+	s.project.tracks = eight_tracks
 	full := curve(model.MAX_LANE_POINTS)
-	set := session.Automation_Set{"a", "pan", full, nil}
-	commands := []session.Command {
-		session.Automation_Set{"a", "gain_db", full, nil},
-		set,
-		set,
-		set,
-		set,
+	fill_cmds := make([dynamic]session.Command, 0, 9)
+	for i in 0 ..< 4 {
+		append(&fill_cmds, session.Automation_Set{eight_tracks[i].id, "gain_db", full, nil})
+		append(&fill_cmds, session.Automation_Set{eight_tracks[i].id, "pan", full, nil})
 	}
-	if !testing.expect_value(t, session.apply(&s, {commands = commands[:4]}), "") {return}
-	testing.expect_value(t, len(s.project.automation), 2)
-	testing.expect(t, session.apply(&s, {commands = commands}) != "")
+	if !testing.expect_value(t, session.apply(&s, {commands = fill_cmds[:]}), "") {return}
+	testing.expect_value(t, len(s.project.automation), 8)
+	append(&fill_cmds, session.Automation_Set{eight_tracks[4].id, "pan", curve(1), nil})
+	testing.expect(t, session.apply(&s, {commands = fill_cmds[:]}) != "")
 	testing.expect(
 		t,
 		session.apply(
 			&s,
-			{commands = []session.Command{session.Automation_Set{"b", "pan", curve(1), nil}}},
+			{commands = []session.Command{session.Automation_Set{eight_tracks[4].id, "pan", curve(1), nil}}},
 		) !=
 		"",
 	)
 	testing.expect_value(t, s.revision, 1)
-	testing.expect_value(t, len(s.project.automation), 2)
+	testing.expect_value(t, len(s.project.automation), 8)
 
-	// A malicious history must be rejected in the token walk before
-	// allocating decoded arrays, or in preflight if supplied as structs.
+	over_total := make([]model.Automation_Lane, 9)
+	for i in 0 ..< 4 {
+		over_total[2 * i] = {eight_tracks[i].id, "gain_db", false, full}
+		over_total[2 * i + 1] = {eight_tracks[i].id, "pan", false, full}
+	}
+	over_total[8] = {eight_tracks[4].id, "pan", false, curve(1)}
 	bad := [][]model.Automation_Lane {
-		{{"a", "pan", true, curve(model.MAX_LANE_POINTS + 1)}},
-		{{"a", "gain_db", false, full}, {"a", "pan", false, full}, {"b", "pan", false, curve(1)}},
-		make([]model.Automation_Lane, 2 * model.MAX_ITEMS + 1),
+		{{eight_tracks[0].id, "pan", true, curve(model.MAX_LANE_POINTS + 1)}},
+		over_total,
+		make([]model.Automation_Lane, model.MAX_AUTOMATION_LANES + 1),
 	}
 	for lanes in bad {
 		disk := store.compress(&s)
@@ -256,7 +264,7 @@ automation_manifest_schema_and_order :: proc(t: ^testing.T) {
 		{`"shape":"linear"`, `"mode":"linear"`},
 		{`"bypassed":true,`, ``},
 		{`,"automation":[]`, ``},
-		{`"schema":18`, `"schema":10`},
+		{`"schema":19`, `"schema":10`},
 	}
 	for tc in bad {
 		changed, replaced := strings.replace(string(data), tc[0], tc[1], 1)

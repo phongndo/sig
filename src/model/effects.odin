@@ -4,12 +4,10 @@ package model
 
 import "core:math"
 
-MAX_EFFECTS :: 16
-MAX_TRACK_EFFECTS :: 4
-MAX_CONVOLVERS :: 2
-
-@(private = "file")
-MAX_EFFECT_PARAMS :: 8
+MAX_EFFECTS :: 256
+MAX_TRACK_EFFECTS :: 16
+MAX_CONVOLVERS :: 16
+MAX_EFFECT_PARAMS :: 16
 
 Effect :: struct {
 	id, track, kind, asset: string,
@@ -51,10 +49,31 @@ LIMITER_PARAM_INFO := [5]Parameter_Info {
 }
 
 @(private = "file", rodata)
-CONVOLVER_PARAM_INFO := [3]Parameter_Info {
+CONVOLVER_PARAM_INFO := [8]Parameter_Info {
+	{name = "fade_in_ms", unit = "ms", minimum = 0.0, maximum = 2000.0, initial = 0.0},
+	{name = "fade_out_ms", unit = "ms", minimum = 0.0, maximum = 5000.0, initial = 0.0},
 	{name = "gain_db", unit = "dB", minimum = -24.0, maximum = 12.0, initial = 0.0},
+	{name = "ir_end", unit = "0..1", minimum = 0.05, maximum = 1.0, initial = 1.0},
+	{name = "ir_start", unit = "0..1", minimum = 0.0, maximum = 0.95, initial = 0.0},
 	{name = "pre_delay_ms", unit = "ms", minimum = 0.0, maximum = 250.0, initial = 0.0},
+	{name = "reverse", unit = "bool", minimum = 0.0, maximum = 1.0, initial = 0.0},
 	{name = "wet", unit = "0..1", minimum = 0.0, maximum = 1.0, initial = 0.25},
+}
+
+@(private = "file", rodata)
+EQ_PARAM_INFO := [12]Parameter_Info {
+	{name = "band1_freq", unit = "Hz", minimum = 20.0, maximum = 500.0, initial = 80.0},
+	{name = "band1_gain", unit = "dB", minimum = -18.0, maximum = 18.0, initial = 0.0},
+	{name = "band2_freq", unit = "Hz", minimum = 60.0, maximum = 2000.0, initial = 320.0},
+	{name = "band2_gain", unit = "dB", minimum = -18.0, maximum = 18.0, initial = 0.0},
+	{name = "band2_q", unit = "Q", minimum = 0.3, maximum = 10.0, initial = 1.0},
+	{name = "band3_freq", unit = "Hz", minimum = 300.0, maximum = 8000.0, initial = 1800.0},
+	{name = "band3_gain", unit = "dB", minimum = -18.0, maximum = 18.0, initial = 0.0},
+	{name = "band3_q", unit = "Q", minimum = 0.3, maximum = 10.0, initial = 1.0},
+	{name = "band4_freq", unit = "Hz", minimum = 1500.0, maximum = 20000.0, initial = 8000.0},
+	{name = "band4_gain", unit = "dB", minimum = -18.0, maximum = 18.0, initial = 0.0},
+	{name = "high_pass_hz", unit = "Hz", minimum = 0.0, maximum = 500.0, initial = 0.0},
+	{name = "output_db", unit = "dB", minimum = -24.0, maximum = 24.0, initial = 0.0},
 }
 
 // Return the static read-only parameter table for a known effect kind, or nil.
@@ -66,6 +85,8 @@ effect_parameters :: proc(kind: string) -> []Parameter_Info {
 		return LIMITER_PARAM_INFO[:]
 	case "convolver":
 		return CONVOLVER_PARAM_INFO[:]
+	case "eq":
+		return EQ_PARAM_INFO[:]
 	}
 	return nil
 }
@@ -91,6 +112,9 @@ effect_valid_value :: proc(kind: string, spec: Parameter_Info, value: f64) -> bo
 		return value == 0.0 || value == 1.0
 	}
 	if kind == "compressor" && spec.name == "detector_hp" {
+		return value == 0.0 || value >= 20.0
+	}
+	if kind == "eq" && spec.name == "high_pass_hz" {
 		return value == 0.0 || value >= 20.0
 	}
 	return true
@@ -222,6 +246,8 @@ validate_effects :: proc(tracks: []Track, samples: []Sample, effects: []Effect) 
 			if fx.asset != "" {return "limiter does not accept an asset"}
 		case "compressor":
 			if fx.asset != "" {return "compressor does not accept an asset"}
+		case "eq":
+			if fx.asset != "" {return "eq does not accept an asset"}
 		case "convolver":
 			convolver_count += 1
 			if convolver_count > MAX_CONVOLVERS {return "too many convolvers"}
@@ -232,6 +258,10 @@ validate_effects :: proc(tracks: []Track, samples: []Sample, effects: []Effect) 
 					return "convolver refers to missing sample or unknown built-in IR"
 				}
 				if samples[si].kind != "" {return "convolver requires a WAV or built-in IR"}
+			}
+			tmp := fx
+			if effect_value(&tmp, "ir_end") - effect_value(&tmp, "ir_start") < 0.009999 {
+				return "convolver ir_end must exceed ir_start"
 			}
 		}
 

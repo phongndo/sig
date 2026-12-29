@@ -16,7 +16,7 @@ h_notes :: proc(prefix: string, n: int) -> []model.Note {
 	out := make([]model.Note, n)
 	for i in 0 ..< n {
 		id := fmt.aprintf("%s%d", prefix, i)
-		out[i] = {id, "kick", i % model.BAR, 48 + i % 24, 60 + i % 60, 120 if i % 3 == 0 else 0}
+		out[i] = {id, "kick", i % model.BAR, 48 + i % 24, 60 + i % 60, 120 if i % 3 == 0 else 0, ""}
 	}
 	return out
 }
@@ -212,9 +212,9 @@ history_codec_invalid_and_amplification :: proc(t: ^testing.T) {
 	m_head := h_proj(h_pat("p1", full[:half]), h_pat("p2", full[:half]))
 	m_snap := h_snap(h_proj(h_pat("p1", nil), h_pat("p2", one)), {"p1", half, 0}, {"p2", half, 0})
 	ch_u := h_snaps(
-		h_snap(h_proj(h_pat("p", chunk)), {"p", 32000, 0}),
-		h_snap(h_proj(h_pat("p", chunk)), {"p", 31000, 0}),
-		h_snap(h_proj(h_pat("p", chunk)), {"p", 30000, 0}),
+		h_snap(h_proj(h_pat("p", chunk)), {"p", model.MAX_NOTES - 768, 0}),
+		h_snap(h_proj(h_pat("p", chunk)), {"p", model.MAX_NOTES - 1768, 0}),
+		h_snap(h_proj(h_pat("p", chunk)), {"p", model.MAX_NOTES - 2768, 0}),
 	)
 	raw_over := h_proj(h_pat("p", make([]model.Note, model.MAX_NOTES + 1)))
 	pat_over := model.Project {
@@ -240,7 +240,7 @@ history_codec_invalid_and_amplification :: proc(t: ^testing.T) {
 		{"huge reuse slice", h_disk(head, h_snaps({ep, "", "", huge_r}))},
 		{"single >MAX_NOTES", h_disk(h_full, s_over)},
 		{"multi >MAX_NOTES", h_disk(m_head, h_snaps(m_snap))},
-		{"chained >MAX_NOTES", h_disk(h_proj(h_pat("p", full[:30000])), ch_u)},
+		{"chained >MAX_NOTES", h_disk(h_proj(h_pat("p", full[:model.MAX_NOTES - 2768])), ch_u)},
 		{"undo >MAX_HISTORY", h_disk(h_full, over_h)},
 		{"redo >MAX_HISTORY", h_disk(h_full, nil, over_h)},
 		{"undo+redo >MAX_HISTORY", h_disk(h_full, over_h[:9], over_h[:8])},

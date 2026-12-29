@@ -34,6 +34,7 @@ Plan :: struct {
 	meter_id:                                  u64,
 	beat_ticks, bar_ticks:                     int,
 	rate, tempo_milli, frames, length, voices: int,
+	lead:                                      int, // automatic pre-delay lead frames for negative track/articulation delays
 	lanes:                                     [MAX_VOICES][]Event,
 	tracks:                                    int,
 	balances:                                  [METER_TRACKS][2]f32,
@@ -315,7 +316,7 @@ process :: proc "contextless" (plan: ^Plan, cursor: ^Cursor, output: [][2]f32, l
 	run_plan(plan, cursor, output, loop, false, nil, false)
 }
 
-METER_TRACKS :: 128
+METER_TRACKS :: 256
 TILE :: 64
 
 @(private)

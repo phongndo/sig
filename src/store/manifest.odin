@@ -12,7 +12,7 @@ import "core:reflect"
 // allocating arrays. Intersect the versions allowed by each object so
 // schema may appear anywhere and a mixed head/history cannot pass.
 manifest :: proc(data: []byte) -> bool {
-	#assert(session.SCHEMA == 18)
+	#assert(session.SCHEMA == 19)
 	if !wire.safe(data) {return false}
 	t := json.make_tokenizer(string(data), .JSON, true)
 	ms := Manifest_State {
@@ -61,7 +61,13 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 			if elem == model.Blend && count > model.MAX_BLENDS {return false}
 			if elem == model.Frozen_Lane && count > model.MAX_FREEZES {return false}
 			if elem == model.Plugin_Preset && count > model.MAX_PLUGIN_PRESETS {return false}
-			if elem == model.Automation_Lane && count > 2 * model.MAX_ITEMS {return false}
+			if elem == model.Macro && count > model.MAX_MACROS {return false}
+			if elem == model.Macro_Target && count > model.MAX_MACRO_TARGETS {return false}
+			if elem == model.Plugin_Slot && count > model.MAX_PLUGIN_SLOTS {return false}
+			if elem == model.Track_Delay && count > model.MAX_ITEMS {return false}
+			if elem == model.Articulation && count > model.MAX_ARTICULATIONS {return false}
+			if elem == model.CC_Fanout && count > model.MAX_CC_FANOUT {return false}
+			if elem == model.Automation_Lane && count > model.MAX_AUTOMATION_LANES {return false}
 			if elem == model.Expression_Event {
 				ms.expression_events += 1
 				if ms.expression_events > model.MAX_EXPRESSION_EVENTS {return false}
@@ -138,6 +144,8 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 					ms.schema = 17
 				case "18":
 					ms.schema = 18
+				case "19":
+					ms.schema = 19
 				case:
 					return false
 				}
@@ -146,10 +154,14 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 				// Apply the constraint to every snapshot, in any key order.
 				if val.kind != .Integer {return false}
 				if val.text[0] == '-' && val.text != "-0" {ms.oldest = max(ms.oldest, 15)}
-			} else if id == model.Plugin_Preset && name == "class_id" {
+			} else if (id == model.Plugin_Preset || id == model.Plugin_Slot) && name == "class_id" {
 				// CLAP IDs can exceed normal name limits. Allow JSON escapes
 				// here and check the decoded UTF-8 byte length in the model.
 				if val.kind != .String || len(val.text) > 2 + 6 * model.MAX_PLUGIN_CLASS_BYTES {
+					return false
+				}
+			} else if id == model.Plugin_Slot && name == "module_path" {
+				if val.kind != .String || len(val.text) > 2 + 6 * 4096 {
 					return false
 				}
 			} else if !matches(t, val, types[idx].id, ms) {
@@ -172,9 +184,16 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 	if id == model.Project {
 		// A declared optional array, even empty, needs its feature version.
 		for name, i in names {
-			if name != "prints" && name != "tempo_points" && name != "meter_points" {continue}
+			if name != "prints" &&
+			   name != "tempo_points" &&
+			   name != "meter_points" &&
+			   name != "track_delays" &&
+			   name != "articulations" &&
+			   name != "cc_fanout" &&
+			   name != "macros" &&
+			   name != "plugin_slots" {continue}
 			bit := u64(1) << uint(i)
-			since := 18 if name == "meter_points" else 17 if name == "tempo_points" else 16
+			since := 19 if (name == "track_delays" || name == "articulations" || name == "cc_fanout" || name == "macros" || name == "plugin_slots") else 18 if name == "meter_points" else 17 if name == "tempo_points" else 16
 			if seen & bit != 0 {ms.oldest = max(ms.oldest, since)}
 			seen &~= bit
 			all &~= bit
@@ -312,6 +331,15 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 		}
 		since = 3
 	case model.Note:
+		for name, i in names {
+			if name != "articulation" {continue}
+			bit := u64(1) << uint(i)
+			if seen & bit != 0 {
+				ms.oldest = max(ms.oldest, 19)
+				return seen == all
+			}
+			all &~= bit
+		}
 		since = 3
 	case Disk_Snapshot:
 		since = 4

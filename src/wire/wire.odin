@@ -41,7 +41,7 @@ safe :: proc(data: []byte) -> bool {
 		case .Open_Brace, .Open_Bracket:
 			depth += 1
 			containers += 1
-			if depth > 32 || containers > 140_000 {return false}
+			if depth > 32 || containers > 320_000 {return false}
 		case .Close_Brace, .Close_Bracket:
 			depth -= 1
 			if depth < 0 {return false}

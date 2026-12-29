@@ -280,7 +280,7 @@ wave_editor_step_boundary :: proc(t: ^testing.T) {
 		tracks      = []model.Track{{id = "channel"}},
 		clips       = []model.Clip{{"c", "channel", "p", 0, false}},
 		patterns    = []model.Pattern {
-			{id = "p", length = model.BAR, notes = []model.Note{{"n", "loop", 0, 60, 127, 0}}},
+			{id = "p", length = model.BAR, notes = []model.Note{{"n", "loop", 0, 60, 127, 0, ""}}},
 		},
 		samples     = []model.Sample{{id = "loop"}},
 	}

@@ -116,7 +116,7 @@ live_input_matches_recorded_signal :: proc(t: ^testing.T) {
 			parameters = []model.Parameter{{"true_peak", 1}, {"ceiling_db", -8}},
 		},
 	}
-	notes := []model.Note{{"n", "pulse", 0, 60, 127, 0}, {"l", "live", 0, 60, 127, 0}}
+	notes := []model.Note{{"n", "pulse", 0, 60, 127, 0, ""}, {"l", "live", 0, 60, 127, 0, ""}}
 	for playing in ([2]bool{false, true}) {
 		p.patterns[0].notes = notes[:1] if playing else nil
 		p.patterns[0].length = 100

@@ -26,7 +26,7 @@ effect_project :: proc(t: ^testing.T) -> (model.Project, string, []byte) {
 	p.patterns = slice.clone(
 		[]model.Pattern{p.patterns[0], {id = "b", name = "Take", length = 32}},
 	)
-	p.patterns[1].notes = slice.clone([]model.Note{{"n2", "take", 0, 60, 127, 0}})
+	p.patterns[1].notes = slice.clone([]model.Note{{"n2", "take", 0, 60, 127, 0, ""}})
 	p.clips = slice.clone([]model.Clip{p.clips[0], p.clips[1], {"rec", "t", "b", 0, false}})
 	dir := files.subdir(root, "assets")
 	defer files.close(dir)

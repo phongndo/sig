@@ -141,18 +141,11 @@ rack_empty_filtering_and_validation :: proc(t: ^testing.T) {
 		48000,
 	)
 	testing.expect(t, err != "")
-	_, err = audio.compile_rack(
-		[]model.Effect {
-			{id = "c1", track = "", kind = "compressor"},
-			{id = "c2", track = "", kind = "compressor"},
-			{id = "c3", track = "", kind = "compressor"},
-			{id = "c4", track = "", kind = "compressor"},
-			{id = "c5", track = "", kind = "compressor"},
-		},
-		"",
-		root,
-		48000,
-	)
+	too_many := make([]model.Effect, model.MAX_TRACK_EFFECTS + 1)
+	for &fx, i in too_many {
+		fx = {id = fmt.aprintf("c%d", i), track = "", kind = "compressor"}
+	}
+	_, err = audio.compile_rack(too_many, "", root, 48000)
 	testing.expect(t, err != "")
 }
 
@@ -1193,7 +1186,7 @@ rack_listen_filters_before_asset_load_and_voice_limit :: proc(t: ^testing.T) {
 	p.clips = []model.Clip{{"a", "left", "pattern", 0, false}, {"b", "right", "pattern", 0, false}}
 	p.patterns[0].notes = make([]model.Note, 66)
 	for &note, i in p.patterns[0].notes {
-		note = {fmt.aprintf("n%d", i), "offline" if i > 0 else "pulse", 0, 60, 127, 0}
+		note = {fmt.aprintf("n%d", i), "offline" if i > 0 else "pulse", 0, 60, 127, 0, ""}
 	}
 	lanes := []audio.Lane_ID{{"left", "pulse"}, {"right", "pulse"}}
 	filter := audio.Listen {

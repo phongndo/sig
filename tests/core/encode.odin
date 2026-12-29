@@ -64,12 +64,12 @@ encode_differential_empty_and_all_fields :: proc(t: ^testing.T) {
 	}
 	long_id := strings.repeat("x", 96)
 	notes := []model.Note {
-		{"n0", "s0", 0, 0, 1, 0},
-		{"n1", "s1", model.BAR - 1, 127, 127, 1},
-		{"n2", "s0", 960, 60, 100, 1_000_000_000},
-		{"n_neg", "s1", -1, -128, min(int), max(int)},
-		{long_id, "s0", 240, 64, 90, 480},
-		{`esc"id\n`, "s\t\x01\u0300\xff", 480, 67, 80, 120},
+		{"n0", "s0", 0, 0, 1, 0, ""},
+		{"n1", "s1", model.BAR - 1, 127, 127, 1, "legato"},
+		{"n2", "s0", 960, 60, 100, 1_000_000_000, ""},
+		{"n_neg", "s1", -1, -128, min(int), max(int), ""},
+		{long_id, "s0", 240, 64, 90, 480, ""},
+		{`esc"id\n`, "s\t\x01\u0300\xff", 480, 67, 80, 120, ""},
 	}
 	head_proj := model.Project {
 		tempo_points = {{tick = 960, tempo_milli = 76321, elapsed = 1 << 63}},
@@ -139,6 +139,7 @@ encode_differential_10k_compressed :: proc(t: ^testing.T) {
 			48 + i % 24,
 			60 + i % 60,
 			120 if i % 3 == 0 else 0,
+			"",
 		}
 	}
 	s := session.State {

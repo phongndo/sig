@@ -87,7 +87,7 @@ tempo_manifest_history_and_detach :: proc(t: ^testing.T) {
 	data, ok := store.encode(store.compress(&s))
 	if !testing.expect(t, ok && store.manifest(data)) {return}
 	testing.expect(t, !strings.contains(string(data), "elapsed"))
-	for pair in ([][2]string{{`"schema":18`, `"schema":16`}, {`"tick":960`, `"tick":0`}, {`"tick":960`, `"tick":960,"elapsed":1`}, {`"tick":960`, `"tick":960.0`}, {`"tick":960`, `"tick":960,"tick":1`}, {`"tempo_milli":60000`, `"tempo_milli":60000},{"tick":960,"tempo_milli":20000`}, {`"tempo_milli":60000`, `"tempo_milli":400001`}}) {
+	for pair in ([][2]string{{`"schema":19`, `"schema":16`}, {`"tick":960`, `"tick":0`}, {`"tick":960`, `"tick":960,"elapsed":1`}, {`"tick":960`, `"tick":960.0`}, {`"tick":960`, `"tick":960,"tick":1`}, {`"tempo_milli":60000`, `"tempo_milli":60000},{"tick":960,"tempo_milli":20000`}, {`"tempo_milli":60000`, `"tempo_milli":400001`}}) {
 		bad, _ := strings.replace(string(data), pair[0], pair[1], 1)
 		if !testing.expect(t, bad != string(data)) {return}
 		if !testing.expect(t, os.write_entire_file(path, transmute([]byte)bad) == nil) {return}

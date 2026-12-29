@@ -18,6 +18,11 @@ Project :: struct {
 	prints:         []Channel_Print `json:",omitempty"`,
 	tempo_points:   []Tempo_Point `json:",omitempty"`,
 	meter_points:   []Meter_Point `json:",omitempty"`,
+	track_delays:   []Track_Delay `json:",omitempty"`,
+	articulations:  []Articulation `json:",omitempty"`,
+	cc_fanout:      []CC_Fanout `json:",omitempty"`,
+	macros:         []Macro `json:",omitempty"`,
+	plugin_slots:   []Plugin_Slot `json:",omitempty"`,
 }
 
 Track :: struct {
@@ -51,7 +56,7 @@ Expression_Event :: struct {
 	tick, value:     int,
 }
 
-MAX_EXPRESSION_EVENTS :: 4096
+MAX_EXPRESSION_EVENTS :: 16384
 
 // Interleave with note-offs (1) and note-ons (3). At adjacent clip
 // boundaries finish the earlier placement before starting the next.
@@ -80,6 +85,7 @@ valid_expression :: proc(e: Expression_Event) -> bool {
 	case "sustain", "mod", "pressure":
 		return e.value <= 127
 	}
+	if _, ok := parse_cc_kind(e.kind); ok {return e.value <= 127}
 	return false
 }
 
@@ -87,6 +93,7 @@ Note :: struct {
 	id, sample:          string,
 	tick, key, velocity: int,
 	duration:            int, // ticks, zero plays the entire sample once
+	articulation:        string `json:",omitempty"`,
 }
 Clip :: struct {
 	id, track, pattern: string,

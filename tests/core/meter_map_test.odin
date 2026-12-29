@@ -156,7 +156,7 @@ meter_map_history_on_disk :: proc(t: ^testing.T) {
 	data, ok := store.encode(store.compress(&s))
 	if !testing.expect(t, ok && store.manifest(data)) {return}
 	testing.expect(t, !strings.contains(string(data), `"bar":`))
-	for pair in ([][2]string{{`"schema":18`, `"schema":17`}, {`"tick":960`, `"tick":0`}, {`"tick":960`, `"tick":960,"bar":2`}, {`"tick":960`, `"tick":960.0`}, {`"tick":960`, `"tick":960,"tick":1`}, {`"denominator":8`, `"denominator":3`}, {`"denominator":8`, `"denominator":8},{"tick":960,"numerator":4,"denominator":4`}}) {
+	for pair in ([][2]string{{`"schema":19`, `"schema":17`}, {`"tick":960`, `"tick":0`}, {`"tick":960`, `"tick":960,"bar":2`}, {`"tick":960`, `"tick":960.0`}, {`"tick":960`, `"tick":960,"tick":1`}, {`"denominator":8`, `"denominator":3`}, {`"denominator":8`, `"denominator":8},{"tick":960,"numerator":4,"denominator":4`}}) {
 		bad, _ := strings.replace(string(data), pair[0], pair[1], 1)
 		if !testing.expect(
 			t,

@@ -33,7 +33,7 @@ project :: proc(t: ^testing.T, pcm: []byte) -> (p: model.Project, root: string) 
 		length = 100,
 		notes  = make([]model.Note, 1),
 	}
-	p.patterns[0].notes[0] = {"n", "pulse", 0, 60, 127, 0}
+	p.patterns[0].notes[0] = {"n", "pulse", 0, 60, 127, 0, ""}
 	return p, dir
 }
 
@@ -51,9 +51,9 @@ exact_onsets_mix_export :: proc(t: ^testing.T) {
 	defer os.remove_all(root)
 	p.tracks[0].pan = -1
 	p.patterns[0].notes = []model.Note {
-		{"a", "pulse", 1, 60, 127, 0},
-		{"b", "pulse", 1, 60, 127, 0},
-		{"c", "pulse", 1, 60, 127, 0},
+		{"a", "pulse", 1, 60, 127, 0, ""},
+		{"b", "pulse", 1, 60, 127, 0, ""},
+		{"c", "pulse", 1, 60, 127, 0, ""},
 	}
 	p.clips = []model.Clip {
 		{"c", "source", "pattern", 2, false},
@@ -105,9 +105,9 @@ block_and_seek_equivalence :: proc(t: ^testing.T) {
 	defer os.remove_all(root)
 	p.tempo_milli = 137991
 	p.patterns[0].notes = []model.Note {
-		{"a", "pulse", 95, 79, 127, 0},
-		{"b", "pulse", 20, 53, 91, 0},
-		{"c", "pulse", 20, 59, 90, 0},
+		{"a", "pulse", 95, 79, 127, 0, ""},
+		{"b", "pulse", 20, 53, 91, 0, ""},
+		{"c", "pulse", 20, 59, 90, 0, ""},
 	}
 	p.clips = []model.Clip {
 		{"later", "source", "pattern", 100, false},
@@ -174,7 +174,7 @@ malformed_and_resource_bounds :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(err, "262144"))
 	p.patterns[0].notes = p.patterns[0].notes[:audio.MAX_VOICES + 1]
 	for &note, i in p.patterns[0].notes {
-		note = {fmt.aprintf("n%d", i), "pulse", 0, 60, 127, 0}
+		note = {fmt.aprintf("n%d", i), "pulse", 0, 60, 127, 0, ""}
 	}
 	_, err = audio.compile(&p, root, 48000)
 	testing.expect(t, strings.contains(err, fmt.tprintf("%d overlapping", audio.MAX_VOICES)))
@@ -286,13 +286,13 @@ mute_and_solo_routing :: proc(t: ^testing.T) {
 			id = "short",
 			name = "Short",
 			length = 100,
-			notes = []model.Note{{"n0", "pulse", 0, 60, 127, 0}},
+			notes = []model.Note{{"n0", "pulse", 0, 60, 127, 0, ""}},
 		},
 		{
 			id = "long",
 			name = "Long",
 			length = 200,
-			notes = []model.Note{{"n1", "pulse", 0, 60, 127, 0}},
+			notes = []model.Note{{"n1", "pulse", 0, 60, 127, 0, ""}},
 		},
 	}
 	p.clips = []model.Clip {
@@ -398,7 +398,7 @@ mute_and_solo_routing :: proc(t: ^testing.T) {
 	p.tracks[0].muted = true
 	heavy := make([]model.Note, audio.MAX_VOICES)
 	for &note, i in heavy {
-		note = {fmt.aprintf("h%d", i), "pulse", 0, 60, 127, 0}
+		note = {fmt.aprintf("h%d", i), "pulse", 0, 60, 127, 0, ""}
 	}
 	p.patterns = []model.Pattern {
 		{id = "heavy", name = "Heavy", length = 100, notes = heavy},
@@ -406,7 +406,7 @@ mute_and_solo_routing :: proc(t: ^testing.T) {
 			id = "one",
 			name = "One",
 			length = 100,
-			notes = []model.Note{{"o0", "pulse", 0, 60, 127, 0}},
+			notes = []model.Note{{"o0", "pulse", 0, 60, 127, 0, ""}},
 		},
 	}
 	p.clips = []model.Clip {

@@ -41,7 +41,7 @@ print_song :: proc() -> model.Project {
 		},
 	)
 	p.patterns[0].notes = slice.clone(
-		[]model.Note{{"d", "drum", 0, 60, 100, 60}, {"k", "keys", 0, 72, 90, 60}},
+		[]model.Note{{"d", "drum", 0, 60, 100, 60, ""}, {"k", "keys", 0, 72, 90, 60, ""}},
 	)
 	p.patterns[0].expression = slice.clone(
 		[]model.Expression_Event {
@@ -50,8 +50,8 @@ print_song :: proc() -> model.Project {
 			{"bar", "mod", "after", 8, 9},
 		},
 	)
-	p.patterns[1].notes = slice.clone([]model.Note{{"m", "m", 8, 50, 90, 40}})
-	p.patterns[2].notes = slice.clone([]model.Note{{"x", "other", 0, 60, 90, 0}})
+	p.patterns[1].notes = slice.clone([]model.Note{{"m", "m", 8, 50, 90, 40, ""}})
+	p.patterns[2].notes = slice.clone([]model.Note{{"x", "other", 0, 60, 90, 0, ""}})
 	p.clips = slice.clone(
 		[]model.Clip {
 			{"a", "a", "main", 0, false},
@@ -171,7 +171,7 @@ channel_print_recording :: proc(t: ^testing.T) {
 	defer vm.arena_destroy(&arena)
 	context.allocator = vm.arena_allocator(&arena)
 	p := print_song()
-	p.patterns[0].notes = []model.Note{{"d", "drum", 0, 60, 100, 0}}
+	p.patterns[0].notes = []model.Note{{"d", "drum", 0, 60, 100, 0, ""}}
 	p.patterns[0].expression = nil
 	p.clips = []model.Clip{{"a", "a", "main", 1, false}, {"b", "b", "other", 1, false}}
 	p.audio_clips = []model.Audio_Clip {
@@ -359,7 +359,7 @@ channel_print_linked :: proc(t: ^testing.T) {
 	p := print_song()
 	p.patterns = p.patterns[:1]
 	p.patterns[0].notes = make([]model.Note, 128)
-	for &n, i in p.patterns[0].notes {n = {fmt.aprintf("n%d", i), "keys", i / 2, 50 + i % 16, 80, 2}}
+	for &n, i in p.patterns[0].notes {n = {fmt.aprintf("n%d", i), "keys", i / 2, 50 + i % 16, 80, 2, ""}}
 	p.clips = make([]model.Clip, model.MAX_CLIPS)
 	for &c, i in p.clips {c = {fmt.aprintf("c%d", i), "a", "main", i * 96, false}}
 	testing.expect_value(t, model.validate(&p), "")

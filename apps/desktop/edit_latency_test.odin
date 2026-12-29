@@ -23,7 +23,7 @@ depth_fixture :: proc(e: ^Editor) {
 	// initial state so the first user edit starts with an empty undo stack.
 	disk := e.current.validated.disk
 	notes := make([]model.Note, 10000)
-	for &n, i in notes {n = {fmt.aprintf("n%d", i), "pulse", (i / 16) * 96, 60, 80, 0}}
+	for &n, i in notes {n = {fmt.aprintf("n%d", i), "pulse", (i / 16) * 96, 60, 80, 0, ""}}
 	disk.project.tracks = []model.Track{{id = "main", name = "Main", gain_db = -24}}
 	disk.project.patterns = []model.Pattern{{"lane", "Lane", len(notes) * 6, notes, nil}}
 	disk.project.clips = []model.Clip{{"clip", "main", "lane", 0, false}}

@@ -1,7 +1,8 @@
 package model
 
 MAX_LANE_POINTS :: 2048
-MAX_AUTOMATION_POINTS :: 4096
+MAX_AUTOMATION_POINTS :: 16384
+MAX_AUTOMATION_LANES :: 4 * MAX_ITEMS
 
 // A lane controls one track fader in arrangement time. Use the static mix
 // before the first point and throughout bypass. Hold the last value.
@@ -18,7 +19,11 @@ Automation_Point :: struct {
 }
 
 valid_automation_parameter :: proc(parameter: string) -> bool {
-	return parameter == "gain_db" || parameter == "pan"
+	if parameter == "gain_db" || parameter == "pan" {return true}
+	if len(parameter) > 6 && parameter[:6] == "macro:" {
+		return valid_id(parameter[6:])
+	}
+	return false
 }
 
 @(private = "file")
@@ -55,7 +60,7 @@ point_lower_bound :: proc(points: []Automation_Point, tick: int) -> int {
 validate_automation_points :: proc(parameter: string, points: []Automation_Point) -> string {
 	if !valid_automation_parameter(
 		parameter,
-	) {return "automation parameter must be gain_db or pan"}
+	) {return "automation parameter must be gain_db, pan or macro:<id>"}
 	if len(points) < 1 ||
 	   len(points) > MAX_LANE_POINTS {return "expected 1..2048 automation points per lane"}
 	previous := -1
@@ -69,8 +74,12 @@ validate_automation_points :: proc(parameter: string, points: []Automation_Point
 		if parameter == "gain_db" {
 			if !(point.value >= -120 &&
 				   point.value <= 12) {return "automation gain must be -120..12 dB"}
-		} else if !(point.value >= -1 && point.value <= 1) {
-			return "automation pan must be -1..1"
+		} else if parameter == "pan" {
+			if !(point.value >= -1 && point.value <= 1) {
+				return "automation pan must be -1..1"
+			}
+		} else if !(point.value >= 0 && point.value <= 1) {
+			return "macro automation value must be 0..1"
 		}
 	}
 	return ""
@@ -84,7 +93,7 @@ automation_bounds :: proc(
 	lanes: []Automation_Lane,
 	gains: ^[MAX_ITEMS]f64 = nil,
 ) -> string {
-	if len(tracks) > MAX_ITEMS || len(lanes) > 2 * len(tracks) {return "too many automation lanes"}
+	if len(tracks) > MAX_ITEMS || len(lanes) > MAX_AUTOMATION_LANES {return "too many automation lanes"}
 	total := 0
 	for &lane, i in lanes {
 		if i > 0 && !precedes(lanes[i - 1], lane.track, lane.parameter) {

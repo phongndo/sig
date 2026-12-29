@@ -36,7 +36,7 @@ freeze_project :: proc() -> model.Project {
 		[]model.Sample{{id = "m", name = "Midi", kind = model.SOUND_MIDI, preset = "p"}},
 	)
 	p.patterns = slice.clone([]model.Pattern{{id = "a", name = "Phrase", length = 32}})
-	p.patterns[0].notes = slice.clone([]model.Note{{"n", "m", 0, 60, 95, 15}})
+	p.patterns[0].notes = slice.clone([]model.Note{{"n", "m", 0, 60, 95, 15, ""}})
 	p.patterns[0].expression = slice.clone(
 		[]model.Expression_Event{{"b", "bend", "attack", 8, 8900}},
 	)
@@ -325,7 +325,7 @@ frozen_rehearsal_replaces_one_lane :: proc(t: ^testing.T) {
 	}
 	p.patterns = []model.Pattern {
 		p.patterns[0],
-		{id = "b", name = "B", length = 32, notes = []model.Note{{"j", "k", 0, 70, 70, 0}}},
+		{id = "b", name = "B", length = 32, notes = []model.Note{{"j", "k", 0, 70, 70, 0, ""}}},
 	}
 	p.clips = []model.Clip {
 		p.clips[0],
@@ -407,7 +407,7 @@ frozen_routing_matches_pcm_source :: proc(t: ^testing.T) {
 	q.freezes = nil
 	q.samples = []model.Sample{{id = "take", name = "Print"}}
 	q.patterns = []model.Pattern {
-		{id = "a", name = "WAV", length = 64, notes = []model.Note{{"n", "take", 0, 60, 127, 0}}},
+		{id = "a", name = "WAV", length = 64, notes = []model.Note{{"n", "take", 0, 60, 127, 0, ""}}},
 	}
 	q.clips = q.clips[:1]
 	for rate in ([3]int{44100, 48000, 96000}) {
@@ -440,7 +440,7 @@ frozen_benchmark :: proc(t: ^testing.T) {
 	p.patterns[0].length = 150
 	p.patterns[0].notes = make([]model.Note, 256)
 	for &n, i in p.patterns[0].notes {
-		n = {fmt.aprintf("n%d", i), "m", i / 2, 60 + i % 16, 60, 2}
+		n = {fmt.aprintf("n%d", i), "m", i / 2, 60 + i % 16, 60, 2, ""}
 	}
 	for &c, i in p.clips {c = {fmt.aprintf("c%d", i), "t", "a", 150 * i, false}}
 	f := &p.freezes[0]

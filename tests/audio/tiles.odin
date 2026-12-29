@@ -176,7 +176,7 @@ metered_peak_oracle_and_gated_loop :: proc(t: ^testing.T) {
 	}
 	p.tracks = tracks
 	p.samples = []model.Sample{{id = "pulse", name = "Pulse", loop_start = 100, loop_end = 500}}
-	notes := []model.Note{{"n0", "pulse", 0, 60, 120, 48}, {"n1", "pulse", 12, 67, 90, 36}}
+	notes := []model.Note{{"n0", "pulse", 0, 60, 120, 48, ""}, {"n1", "pulse", 12, 67, 90, 36, ""}}
 	p.patterns = []model.Pattern{{id = "pattern", length = 60, notes = notes}}
 	p.clips = []model.Clip{{"c0", "t5", "pattern", 0, false}, {"c1", "t120", "pattern", 12, false}}
 	plan, err := audio.compile(&p, root, 48000)

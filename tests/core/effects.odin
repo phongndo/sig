@@ -45,9 +45,11 @@ effects_parameter_schemas_static_and_defaults :: proc(t: ^testing.T) {
 	comp := model.effect_parameters("compressor")
 	lim := model.effect_parameters("limiter")
 	conv := model.effect_parameters("convolver")
+	eq := model.effect_parameters("eq")
 	testing.expect_value(t, len(comp), 8)
 	testing.expect_value(t, len(lim), 5)
-	testing.expect_value(t, len(conv), 3)
+	testing.expect_value(t, len(conv), 8)
+	testing.expect_value(t, len(eq), 12)
 	testing.expect(t, model.effect_parameters("unknown") == nil)
 	testing.expect(t, model.effect_parameters("") == nil)
 
@@ -55,9 +57,10 @@ effects_parameter_schemas_static_and_defaults :: proc(t: ^testing.T) {
 	testing.expect(t, raw_data(comp) == raw_data(model.effect_parameters("compressor")))
 	testing.expect(t, raw_data(lim) == raw_data(model.effect_parameters("limiter")))
 	testing.expect(t, raw_data(conv) == raw_data(model.effect_parameters("convolver")))
+	testing.expect(t, raw_data(eq) == raw_data(model.effect_parameters("eq")))
 
 	// Verify sorted names, non-empty units, and defaults inside [minimum, maximum].
-	for list in ([3][]model.Parameter_Info{comp, lim, conv}) {
+	for list in ([4][]model.Parameter_Info{comp, lim, conv, eq}) {
 		for s, i in list {
 			testing.expect(t, len(s.name) > 0 && len(s.unit) > 0)
 			testing.expect(t, s.minimum <= s.initial && s.initial <= s.maximum)
@@ -331,66 +334,64 @@ effects_validate_placement_limiter_assets_and_caps :: proc(t: ^testing.T) {
 		model.validate_effects(
 			tracks,
 			samples,
-			[]model.Effect{{id = "c1", track = "", kind = "eq"}},
+			[]model.Effect{{id = "c1", track = "", kind = "flanger"}},
 		) !=
 		"",
 	)
 
-	// Cap: MAX_CONVOLVERS = 2 (even if one is bypassed).
-	testing.expect(
-		t,
-		model.validate_effects(
-			tracks,
-			samples,
-			[]model.Effect {
-				{id = "v1", track = "drums", kind = "convolver", asset = ":studio"},
-				{id = "v2", track = "bass", kind = "convolver", asset = ":hall"},
-				{id = "v3", track = "", kind = "convolver", asset = ":plate", bypassed = true},
-			},
-		) !=
-		"",
-	)
+	// Cap: MAX_CONVOLVERS (even if one is bypassed).
+	over_conv := make([]model.Effect, model.MAX_CONVOLVERS + 1)
+	for &fx, i in over_conv {
+		fx = {
+			id       = fmt.aprintf("v%d", i),
+			track    = "drums" if i % 2 == 0 else "bass",
+			kind     = "convolver",
+			asset    = ":studio" if i % 3 == 0 else ":hall" if i % 3 == 1 else ":plate",
+			bypassed = i == model.MAX_CONVOLVERS,
+		}
+	}
+	testing.expect(t, model.validate_effects(tracks, samples, over_conv) != "")
 
-	// Cap: MAX_TRACK_EFFECTS = 4 per track and per master.
-	five_on_track := make([]model.Effect, 5)
-	for &fx, i in five_on_track {
+	// Cap: MAX_TRACK_EFFECTS per track and per master.
+	over_track := make([]model.Effect, model.MAX_TRACK_EFFECTS + 1)
+	for &fx, i in over_track {
 		fx = {
 			id    = fmt.aprintf("t%d", i),
 			track = "drums",
 			kind  = "compressor",
 		}
 	}
-	testing.expect_value(t, model.validate_effects(tracks, samples, five_on_track[:4]), "")
-	testing.expect(t, model.validate_effects(tracks, samples, five_on_track) != "")
+	testing.expect_value(t, model.validate_effects(tracks, samples, over_track[:model.MAX_TRACK_EFFECTS]), "")
+	testing.expect(t, model.validate_effects(tracks, samples, over_track) != "")
 
-	five_on_master := make([]model.Effect, 5)
-	for &fx, i in five_on_master {
+	over_master := make([]model.Effect, model.MAX_TRACK_EFFECTS + 1)
+	for &fx, i in over_master {
 		fx = {
 			id    = fmt.aprintf("m%d", i),
 			track = "",
 			kind  = "compressor",
 		}
 	}
-	testing.expect_value(t, model.validate_effects(tracks, samples, five_on_master[:4]), "")
-	testing.expect(t, model.validate_effects(tracks, samples, five_on_master) != "")
+	testing.expect_value(t, model.validate_effects(tracks, samples, over_master[:model.MAX_TRACK_EFFECTS]), "")
+	testing.expect(t, model.validate_effects(tracks, samples, over_master) != "")
 
-	// Cap: MAX_EFFECTS = 16 across tracks + master.
-	five_tracks := make([]model.Track, 5)
-	for &tr, i in five_tracks {tr = {
+	// Cap: MAX_EFFECTS across tracks + master.
+	many_tracks := make([]model.Track, model.MAX_EFFECTS / model.MAX_TRACK_EFFECTS + 1)
+	for &tr, i in many_tracks {tr = {
 			id   = fmt.aprintf("tr%d", i),
 			name = "Track",
 		}}
-	seventeen := make([]model.Effect, 17)
-	for &fx, i in seventeen {
-		tr := "" if i < 4 else fmt.aprintf("tr%d", (i - 4) / 4)
+	over_total := make([]model.Effect, model.MAX_EFFECTS + 1)
+	for &fx, i in over_total {
+		tr := "" if i < model.MAX_TRACK_EFFECTS else fmt.aprintf("tr%d", (i - model.MAX_TRACK_EFFECTS) / model.MAX_TRACK_EFFECTS)
 		fx = {
 			id    = fmt.aprintf("fx%d", i),
 			track = tr,
 			kind  = "compressor",
 		}
 	}
-	testing.expect_value(t, model.validate_effects(five_tracks, samples, seventeen[:16]), "")
-	testing.expect(t, model.validate_effects(five_tracks, samples, seventeen) != "")
+	testing.expect_value(t, model.validate_effects(many_tracks, samples, over_total[:model.MAX_EFFECTS]), "")
+	testing.expect(t, model.validate_effects(many_tracks, samples, over_total) != "")
 }
 
 @(test)
@@ -778,8 +779,11 @@ session_effects_transactions_reordering_and_history :: proc(t: ^testing.T) {
 		{session.Effect_Insert{"c_bad", "bus", "compressor", ":studio"}},
 		{session.Effect_Insert{"v_bad", "bus", "convolver", ""}},
 		{session.Effect_Insert{"v_bad2", "bus", "convolver", "missing_ir"}},
-		// Third convolver exceeds MAX_CONVOLVERS.
-		{session.Effect_Insert{"v3", "bus", "convolver", ":plate"}},
+		// Invalid convolver trim bounds (ir_start >= ir_end).
+		{
+			session.Parameter_Set{"v1", "ir_start", 0.9},
+			session.Parameter_Set{"v1", "ir_end", 0.8},
+		},
 		// Out-of-range move index.
 		{session.Effect_Move{"d1", -1}},
 		{session.Effect_Move{"d1", 3}},
@@ -794,7 +798,7 @@ session_effects_transactions_reordering_and_history :: proc(t: ^testing.T) {
 		{session.Parameter_Set{"m2", "true_peak", 0.5}},
 		{session.Effect_Insert{"d1", "bus", "compressor", ""}},
 		{session.Effect_Insert{"x1", "ghost", "compressor", ""}},
-		{session.Effect_Insert{"x2", "bus", "eq", ""}},
+		{session.Effect_Insert{"x2", "bus", "flanger", ""}},
 		// Removing a track still owning effects fails atomically.
 		{session.Track_Remove{"drums"}},
 	}
@@ -1028,7 +1032,7 @@ store_effect_roundtrip_detach_and_migrations :: proc(t: ^testing.T) {
 	_, exp_err1 := store.expand(&d_over_fx)
 	testing.expect(t, exp_err1 != "")
 
-	over_params := make([]model.Parameter, 9)
+	over_params := make([]model.Parameter, model.MAX_EFFECT_PARAMS + 1)
 	d_over_p := store.Disk_State {
 		schema = session.SCHEMA,
 		project = {

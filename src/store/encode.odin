@@ -10,12 +10,12 @@ import "core:encoding/json"
 import "core:io"
 
 MAX_ENCODE_BYTES :: 16 << 20
-MAX_ENCODE_CONTAINERS :: 140_000
+MAX_ENCODE_CONTAINERS :: 320_000
 
-#assert(session.SCHEMA == 18)
+#assert(session.SCHEMA == 19)
 #assert(intrinsics.type_struct_field_count(Disk_State) == 7)
 #assert(intrinsics.type_struct_field_count(Disk_Snapshot) == 4)
-#assert(intrinsics.type_struct_field_count(model.Project) == 17)
+#assert(intrinsics.type_struct_field_count(model.Project) == 22)
 #assert(intrinsics.type_struct_field_count(model.Tempo_Point) == 3)
 #assert(intrinsics.type_struct_field_count(model.Channel_Print) == 7)
 #assert(intrinsics.type_struct_field_count(model.Blend) == 5)
@@ -30,7 +30,7 @@ MAX_ENCODE_CONTAINERS :: 140_000
 #assert(offset_of(model.Automation_Point, tick) < offset_of(model.Automation_Point, value))
 #assert(offset_of(model.Automation_Point, value) < offset_of(model.Automation_Point, shape))
 #assert(intrinsics.type_struct_field_count(model.Pattern) == 5)
-#assert(intrinsics.type_struct_field_count(model.Note) == 6)
+#assert(intrinsics.type_struct_field_count(model.Note) == 7)
 #assert(intrinsics.type_struct_field_count(model.Effect) == 6)
 #assert(intrinsics.type_struct_field_count(model.Parameter) == 2)
 #assert(offset_of(model.Note, id) < offset_of(model.Note, sample))
@@ -89,6 +89,37 @@ preflight_project :: proc(p: ^model.Project, containers, min_bytes, est: ^int) -
 		if n > model.MAX_METER_POINTS ||
 		   !add_cap(containers, n + 1, MAX_ENCODE_CONTAINERS) {return false}
 		add_clamped(est, 18 + n * 56)
+	}
+	if len(p.track_delays) > 0 {
+		if len(p.track_delays) > model.MAX_ITEMS ||
+		   !add_cap(containers, 1 + len(p.track_delays), MAX_ENCODE_CONTAINERS) {return false}
+		add_clamped(est, 20 + len(p.track_delays) * 48)
+	}
+	if len(p.articulations) > 0 {
+		if len(p.articulations) > model.MAX_ARTICULATIONS ||
+		   !add_cap(containers, 1 + len(p.articulations), MAX_ENCODE_CONTAINERS) {return false}
+		add_clamped(est, 20 + len(p.articulations) * 112)
+	}
+	if len(p.cc_fanout) > 0 {
+		if len(p.cc_fanout) > model.MAX_CC_FANOUT ||
+		   !add_cap(containers, 1 + len(p.cc_fanout), MAX_ENCODE_CONTAINERS) {return false}
+		add_clamped(est, 16 + len(p.cc_fanout) * 32)
+	}
+	if len(p.macros) > 0 {
+		if len(p.macros) > model.MAX_MACROS ||
+		   !add_cap(containers, 1 + 2 * len(p.macros), MAX_ENCODE_CONTAINERS) {return false}
+		for &m in p.macros {
+			if !add_cap(containers, len(m.targets), MAX_ENCODE_CONTAINERS) {return false}
+			add_clamped(est, 96 + len(m.id) + len(m.name) + len(m.track) + len(m.targets) * 128)
+		}
+	}
+	if len(p.plugin_slots) > 0 {
+		if len(p.plugin_slots) > model.MAX_PLUGIN_SLOTS ||
+		   !add_cap(containers, 1 + 2 * len(p.plugin_slots), MAX_ENCODE_CONTAINERS) {return false}
+		for &slot in p.plugin_slots {
+			if !add_cap(containers, len(slot.parameters), MAX_ENCODE_CONTAINERS) {return false}
+			add_clamped(est, 160 + len(slot.module_path) + len(slot.class_id) + len(slot.parameters) * 48)
+		}
 	}
 	if len(p.tempo_points) > 0 {
 		n := len(p.tempo_points)
@@ -158,7 +189,7 @@ preflight_project :: proc(p: ^model.Project, containers, min_bytes, est: ^int) -
 	add_clamped(est, len(p.audio_clips) * 240)
 	if !add_cap(containers, len(p.tracks), MAX_ENCODE_CONTAINERS) {return false}
 	// Schema 14 writes a channel even on unassigned tracks.
-	add_clamped(est, len(p.tracks) * 18)
+	add_clamped(est, len(p.tracks) * 32)
 	if !add_cap(containers, len(p.clips), MAX_ENCODE_CONTAINERS) {return false}
 	if !add_cap(containers, len(p.samples), MAX_ENCODE_CONTAINERS) {return false}
 	for &s in p.samples {
@@ -479,18 +510,25 @@ write_project :: proc(e: ^Encoder, p: ^model.Project) {
 		}
 		write_raw(e, "]")
 	}
+	if len(p.track_delays) > 0 {write_raw(e, `,"track_delays":`); write_json(e, p.track_delays)}
+	if len(p.articulations) > 0 {write_raw(e, `,"articulations":`); write_json(e, p.articulations)}
+	if len(p.cc_fanout) > 0 {write_raw(e, `,"cc_fanout":`); write_json(e, p.cc_fanout)}
+	if len(p.macros) > 0 {write_raw(e, `,"macros":`); write_json(e, p.macros)}
+	if len(p.plugin_slots) > 0 {write_raw(e, `,"plugin_slots":`); write_json(e, p.plugin_slots)}
 	write_byte(e, '}')
 }
 
 @(private = "file")
 write_notes :: proc(e: ^Encoder, notes: []model.Note) {
 	write_byte(e, '[')
-	buf: [320]byte
+	buf: [448]byte
 	for &n, i in notes {
 		if len(n.id) <= 64 &&
 		   len(n.sample) <= 64 &&
+		   len(n.articulation) <= 64 &&
 		   is_plain_ascii(n.id) &&
-		   is_plain_ascii(n.sample) {
+		   is_plain_ascii(n.sample) &&
+		   is_plain_ascii(n.articulation) {
 			pos := 0
 			if i > 0 {buf[pos] = ','; pos += 1}
 			pos += copy(buf[pos:], `{"id":"`)
@@ -505,6 +543,12 @@ write_notes :: proc(e: ^Encoder, notes: []model.Note) {
 			pos += format_int(buf[pos:], n.velocity)
 			pos += copy(buf[pos:], `,"duration":`)
 			pos += format_int(buf[pos:], n.duration)
+			if n.articulation != "" {
+				pos += copy(buf[pos:], `,"articulation":"`)
+				pos += copy(buf[pos:], n.articulation)
+				buf[pos] = '"'
+				pos += 1
+			}
 			buf[pos] = '}'
 			pos += 1
 			if !write_bytes(e, buf[:pos]) {return}
@@ -522,6 +566,10 @@ write_notes :: proc(e: ^Encoder, notes: []model.Note) {
 			write_int(e, n.velocity)
 			write_raw(e, `,"duration":`)
 			write_int(e, n.duration)
+			if n.articulation != "" {
+				write_raw(e, `,"articulation":`)
+				write_str(e, n.articulation)
+			}
 			write_byte(e, '}')
 			if !e.ok {return}
 		}

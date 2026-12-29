@@ -16,6 +16,9 @@ Effect_Move :: struct {
 	id:    string,
 	index: int,
 }
+Effect_Asset :: struct {
+	id, asset: string,
+}
 Parameter_Set :: struct {
 	effect, name: string,
 	value:        f64,
@@ -36,6 +39,15 @@ edit_effect_remove :: proc(d: ^Draft, c: Effect_Remove) -> string {
 	i := model.index(d.effects[:], c.id)
 	if i < 0 {return "unknown effect"}
 	ordered_remove(&d.effects, i)
+	for &m in d.macros {
+		if len(m.targets) == 0 {continue}
+		kept := make([dynamic]model.Macro_Target, 0, len(m.targets))
+		for tgt in m.targets {
+			if tgt.kind == "effect.param" && tgt.target == c.id {continue}
+			append(&kept, tgt)
+		}
+		m.targets = kept[:] if len(kept) > 0 else nil
+	}
 	return ""
 }
 
@@ -73,6 +85,16 @@ edit_effect_move :: proc(d: ^Draft, c: Effect_Move) -> string {
 		}
 	}
 	d.effects[slots[c.index]] = moved
+	return ""
+}
+
+@(private)
+edit_effect_asset :: proc(d: ^Draft, c: Effect_Asset) -> string {
+	i := model.index(d.effects[:], c.id)
+	if i < 0 {return "unknown effect"}
+	if d.effects[i].kind != "convolver" {return "only convolver supports switching impulse assets"}
+	if c.asset == "" {return "convolver requires an impulse asset"}
+	d.effects[i].asset = c.asset
 	return ""
 }
 

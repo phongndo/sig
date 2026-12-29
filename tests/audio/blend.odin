@@ -58,7 +58,7 @@ blend_project :: proc(
 		p.samples[i].id = id
 		p.tracks[i].id = id
 		n := make([]model.Note, 1)
-		n[0] = {id, id, 0, 60, 127, 0}
+		n[0] = {id, id, 0, 60, 127, 0, ""}
 		p.patterns[i] = {
 			id     = id,
 			length = 480,

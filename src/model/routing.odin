@@ -4,7 +4,7 @@ package model
 
 import "core:math"
 
-MAX_ROUTES :: 256
+MAX_ROUTES :: 1024
 MAX_PATH_GAIN_DB :: 48.0 // Caps coherent single-track-to-master DAG amplification (~251x).
 
 Route :: struct {
@@ -65,7 +65,7 @@ compile_routing :: proc(
 
 	// Validate routes and build adjacency before applying mute/solo.
 	all_edges: [MAX_ROUTES]Route_Edge
-	seen: [MAX_ITEMS][2]u64
+	seen: [MAX_ITEMS][MAX_ITEMS / 64]u64
 	has_main: [MAX_ITEMS]bool
 	indegree: [MAX_ITEMS]int
 	for r, ri in routes {

@@ -35,14 +35,14 @@ phrase_matches_explicit_targets_in_every_mode :: proc(t: ^testing.T) {
 	// Only low, high, last match. The earlier gate overlaps the range.
 	s := phrase_state(
 		[]model.Note {
-			{"early", "a", 98, 64, 90, 800},
-			{"low", "a", 100, 60, 80, 90},
-			{"other", "b", 100, 65, 90, 90},
-			{"quiet", "a", 100, 64, 79, 90},
-			{"high", "a", 100, 70, 100, 90},
-			{"outside", "a", 200, 71, 90, 40},
-			{"last", "a", 300, 62, 95, 800},
-			{"after", "a", 400, 62, 95, 0},
+			{"early", "a", 98, 64, 90, 800, ""},
+			{"low", "a", 100, 60, 80, 90, ""},
+			{"other", "b", 100, 65, 90, 90, ""},
+			{"quiet", "a", 100, 64, 79, 90, ""},
+			{"high", "a", 100, 70, 100, 90, ""},
+			{"outside", "a", 200, 71, 90, 40, ""},
+			{"last", "a", 300, 62, 95, 800, ""},
+			{"after", "a", 400, 62, 95, 0, ""},
 		},
 	)
 	for mode in session.transform_modes() {
@@ -93,8 +93,8 @@ phrase_uses_current_draft_and_patch_is_partial :: proc(t: ^testing.T) {
 	defer vm.arena_destroy(&a)
 	context.allocator = vm.arena_allocator(&a)
 
-	first := model.Note{"x", "a", 50, 67, 88, 100}
-	s := phrase_state([]model.Note{first, {"y", "b", 4, 65, 77, 80}})
+	first := model.Note{"x", "a", 50, 67, 88, 100, ""}
+	s := phrase_state([]model.Note{first, {"y", "b", 4, 65, 77, 80, ""}})
 	op := session.Note_Phrase {
 		pattern  = "p",
 		mode     = "transpose",
@@ -113,7 +113,7 @@ phrase_uses_current_draft_and_patch_is_partial :: proc(t: ^testing.T) {
 		),
 		"",
 	)
-	after := []model.Note{{"x", "b", 0, 70, 88, 0}, {"y", "b", 5, 3, 100, 20}}
+	after := []model.Note{{"x", "b", 0, 70, 88, 0, ""}, {"y", "b", 5, 3, 100, 20, ""}}
 	for n, i in after {testing.expect_value(t, s.project.patterns[0].notes[i], n)}
 	testing.expect_value(t, session.travel(&s, false, s.revision, "undo"), "")
 	testing.expect_value(t, s.project.patterns[0].notes[0], first)
@@ -164,8 +164,10 @@ phrase_uses_current_draft_and_patch_is_partial :: proc(t: ^testing.T) {
 @(private = "file")
 dense_phrase :: proc() -> session.State {
 	notes := make([]model.Note, model.MAX_NOTES)
-	for &n, i in notes {n = {fmt.aprintf("n%d", i), "a", i, 60, 80, 60}}
-	return phrase_state(notes)
+	for &n, i in notes {n = {fmt.aprintf("n%d", i), "a", i, 60, 80, 60, ""}}
+	s := phrase_state(notes)
+	s.project.patterns[0].length = model.MAX_NOTES + 128
+	return s
 }
 
 @(test)

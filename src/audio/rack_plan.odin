@@ -3,9 +3,10 @@ package audio
 import "../dsp"
 import "../model"
 
-// Bound the longest serial path even when every available insert is a
-// lookahead limiter. Delay storage is shared across all sends on each row.
-MAX_COMPENSATION_FRAMES :: model.MAX_EFFECTS * (MAX_RATE * 5 / 1000 + dsp.LIM_TP_DELAY)
+// Bound the longest serial lookahead path even when a project has hundreds
+// of tracks and effects. Delay storage is shared across all sends on each row.
+MAX_SERIAL_LIMITERS :: 16
+MAX_COMPENSATION_FRAMES :: MAX_SERIAL_LIMITERS * (MAX_RATE * 5 / 1000 + dsp.LIM_TP_DELAY)
 
 @(private)
 Alignment :: struct {

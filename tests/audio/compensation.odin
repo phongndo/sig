@@ -304,8 +304,8 @@ parallel_maximum :: proc(t: ^testing.T) {
 	p.patterns[0].length = 300
 	p.tracks = make([]model.Track, model.MAX_ITEMS)
 	p.clips = make([]model.Clip, model.MAX_ITEMS)
-	p.effects = make([]model.Effect, model.MAX_EFFECTS)
-	p.routes = make([]model.Route, model.MAX_EFFECTS - 1)
+	p.effects = make([]model.Effect, audio.MAX_SERIAL_LIMITERS)
+	p.routes = make([]model.Route, audio.MAX_SERIAL_LIMITERS - 1)
 	params := []model.Parameter{{"lookahead_ms", 5}, {"true_peak", 1}}
 	for &track, i in p.tracks {
 		id := fmt.aprintf("lane-%d", i)
@@ -332,7 +332,7 @@ parallel_maximum :: proc(t: ^testing.T) {
 	for rate in ([2]int{48000, 192000}) {
 		plan, why := audio.compile(&p, root, rate)
 		if !testing.expect_value(t, why, "") {return}
-		expected := model.MAX_EFFECTS * (rate * 5 / 1000 + dsp.LIM_TP_DELAY)
+		expected := audio.MAX_SERIAL_LIMITERS * (rate * 5 / 1000 + dsp.LIM_TP_DELAY)
 		testing.expect_value(t, plan.latency, expected)
 		if rate == 192000 {testing.expect_value(t, plan.latency, audio.MAX_COMPENSATION_FRAMES)}
 		tr: mem.Tracking_Allocator

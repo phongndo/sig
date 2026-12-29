@@ -41,6 +41,33 @@ derivation runs `just check` and installs both binaries. On Darwin it also
 installs an ad hoc signed `Applications/Sig.app` using pinned rcodesign. No source download
 is required inside the build.
 
+## Check playback handoffs on Linux x64
+
+ThreadSanitizer can print a race even when the Odin test runner reports
+success. Set `halt_on_error` so the first race stops the run with status
+66. This focused check covers worker wakeup, retirement, seeks, rolling
+edits, live monitoring, end of playback and count-in. It uses synthetic
+audio and no physical devices.
+
+```sh
+(
+  set -eu
+  mkdir -p build
+  export TSAN_OPTIONS=halt_on_error=1:exitcode=66
+  tests=main.primed_transport,main.primed_roll,main.primed_live,main.primed_retirement
+  tests=$tests,main.primed_once,main.primed_count_boundary,main.primed_wake
+  tests=$tests,main.count_in_clock,main.count_in_cancel,main.count_in_placement
+  odin test apps/desktop -debug -vet -sanitize:thread -thread-count:4 \
+    -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES="$tests" \
+    -keep-executable -out:build/handoff-tests
+  for i in $(seq 2 20); do build/handoff-tests; done
+)
+```
+
+For a separate AddressSanitizer run use `-sanitize:address` and set
+`ASAN_OPTIONS` in place of `TSAN_OPTIONS`. Run the optimized
+[handoff benchmark](audio-effects.md#desktop-handoff) separately for timing.
+
 ## Watch changes
 
 Use `just watch` for the development project under `build/live/`, or

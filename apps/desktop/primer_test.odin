@@ -629,6 +629,6 @@ primed_wake :: proc(t: ^testing.T) {
 			transport_pause(&rt)
 			device_output(&rt, out[:])
 		}
-		testing.expect(t, s.borrows == 1 && rt.primer.status == .Idle)
+		testing.expect(t, s.borrows == 1 && sync.atomic_load(&rt.primer.status) == .Idle)
 	}
 }

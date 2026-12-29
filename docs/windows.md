@@ -65,9 +65,14 @@ here. The workflow does not publish a release. Optionally stage the
 standalone `tests/files` executable with its own asset ID and SHA-256 to
 exercise NTFS directory handles and writer exclusion on the same machine.
 Build that test-only `build/windows-x64/files.exe` separately with
-`nix develop .#windows -c python3 tools/windows.py link-files`. Verify both
-digests against your local files. Remove the test executable from the
-draft before publishing the end-user archives.
+`nix develop .#windows -c python3 tools/windows.py link-files`.
+For native plug-in validation, run
+`nix develop .#windows -c python3 tools/windows.py link-fixtures` and stage
+`build/windows-x64/fixtures.zip` with its own asset ID and SHA-256. The
+runner loads both modules in Sig's workers, saves and recalls instrument
+state and checks every sample through a 512-frame latency change at startup.
+Verify each digest against your local files. Remove both test assets from
+the draft before publishing the end-user archives.
 
 ## Build locally with MSVC
 

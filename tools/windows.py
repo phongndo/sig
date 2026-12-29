@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import wave
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -268,7 +269,12 @@ def link_fixtures(zig, destination=FIXTURES):
                 raise SystemExit(f"Missing {kind} fixture export")
             (destination / relative).parent.mkdir(parents=True, exist_ok=True)
             dll.replace(destination / relative)
-    print(f"Cross-linked test modules in {destination}")
+        bundle = destination.with_suffix(".zip")
+        with zipfile.ZipFile(stage / bundle.name, "w") as archive:
+            for relative in MODULES.values():
+                archive.writestr(relative.as_posix(), (destination / relative).read_bytes())
+        (stage / bundle.name).replace(bundle)
+    print(f"Cross-linked test modules in {destination} and {bundle}")
 
 
 def portable_lua(zig, stage):
@@ -519,6 +525,9 @@ def smoke_in(root, launcher, cli, editor, env, fixtures=None, version=None):
                 state,
                 "--notes",
                 "60:127:0:100",
+                # At this rate the fixtures learn their real timing on the first block.
+                "--rate",
+                "44001",
                 "--output",
                 dry,
                 "--json",
@@ -531,11 +540,25 @@ def smoke_in(root, launcher, cli, editor, env, fixtures=None, version=None):
                 or synth["id"] != tone
                 or synth["peak"] != 0.25
                 or effect["peak"] != 0.125
-                or synth["rendered_frames"] != 4800
-                or effect["rendered_frames"] != 4800
             ):
                 raise SystemExit(f"Unexpected {kind} state or render result")
-            print(f"{kind} native state, instrument and effect passed")
+            for path, result, amplitude, silence in ((dry, synth, 8192, 3), (wet, effect, 4096, 6)):
+                expected = struct.pack("<hh", amplitude, -amplitude // 2) * 4400 + bytes(
+                    4 * silence
+                )
+                with wave.open(str(root / path), "rb") as wav:
+                    if (
+                        result["latency_frames"] != 512
+                        or result["tail_frames"] != 3
+                        or result["rendered_frames"] != 4400 + silence
+                        or wav.getframerate() != 44001
+                        or wav.getnframes() != 4400 + silence
+                        or wav.getnchannels() != 2
+                        or wav.getsampwidth() != 2
+                        or wav.readframes(4400 + silence) != expected
+                    ):
+                        raise SystemExit(f"Incorrect {kind} timing or samples in {path}")
+            print(f"{kind} native state, instrument, effect and latency compensation passed")
 
 
 def smoke(folder, wine=None, font=None, fixtures=None, version=None):

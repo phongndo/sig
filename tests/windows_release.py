@@ -4,12 +4,45 @@ import hashlib
 import subprocess
 import sys
 import tempfile
+import warnings
 import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import release_windows as release
 import windows
+
+
+def test_fixtures():
+    names = [m.as_posix() for m in windows.MODULES.values()]
+    with tempfile.TemporaryDirectory() as temp:
+        source = Path(temp) / "fixtures.zip"
+        target = Path(temp) / "fixtures"
+        with zipfile.ZipFile(source, "w") as archive:
+            for name in names:
+                archive.writestr(name, name.encode())
+        release.unpack_fixtures(source, target)
+        for name in names:
+            assert (target / name).read_text() == name
+        for members, size, method in (
+            (names[:-1], 1, zipfile.ZIP_STORED),
+            ([*names, "../unexpected"], 1, zipfile.ZIP_STORED),
+            ([*names, names[0]], 1, zipfile.ZIP_STORED),
+            (names, 1, zipfile.ZIP_DEFLATED),
+            (names, 0, zipfile.ZIP_STORED),
+            (names, 16 * 1024 * 1024 + 1, zipfile.ZIP_STORED),
+        ):
+            with warnings.catch_warnings(), zipfile.ZipFile(source, "w", method) as archive:
+                warnings.filterwarnings("ignore", "Duplicate name:")
+                for i, name in enumerate(members):
+                    archive.writestr(name, bytes(size if i == 0 else 1))
+            try:
+                release.unpack_fixtures(source, Path(temp) / "bad")
+            except SystemExit:
+                assert not (Path(temp) / "bad").exists()
+            else:
+                raise AssertionError(f"Unexpectedly accepted {members!r}, {size}, {method}")
+    print("Plug-in fixture archive checks passed")
 
 
 def test(path):
@@ -40,4 +73,5 @@ def test(path):
 
 
 if __name__ == "__main__":
+    test_fixtures()
     test(Path(sys.argv[1]))

@@ -23,6 +23,14 @@ on:
         description: Expected SHA-256 of the optional file test executable
         type: string
         required: false
+      fixtures_asset_id:
+        description: Optional draft asset ID for the CLAP and VST3 test modules ZIP
+        type: string
+        required: false
+      fixtures_sha256:
+        description: SHA-256 of the optional test modules ZIP
+        type: string
+        required: false
 
 permissions: {}
 
@@ -41,6 +49,7 @@ jobs:
         env:
           ASSET_ID: ${{ inputs.asset_id }}
           FILES_ID: ${{ inputs.files_asset_id }}
+          FIXTURES_ID: ${{ inputs.fixtures_asset_id }}
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -53,6 +62,7 @@ jobs:
           }
           Get-Asset $env:ASSET_ID candidate/archive.zip
           if ($env:FILES_ID) { Get-Asset $env:FILES_ID candidate/files.exe }
+          if ($env:FIXTURES_ID) { Get-Asset $env:FIXTURES_ID candidate/fixtures.zip }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-candidate
@@ -97,6 +107,8 @@ jobs:
         shell: pwsh
         env:
           PYTHONUTF8: "1"
+          FIXTURES_ID: ${{ inputs.fixtures_asset_id }}
+          FIXTURES_EXPECTED: ${{ inputs.fixtures_sha256 }}
         run: |
           $ErrorActionPreference = 'Stop'
           $repo = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
@@ -108,7 +120,15 @@ jobs:
           if ($LASTEXITCODE) { throw 'Cannot fetch verification scripts' }
           git checkout --quiet FETCH_HEAD -- tools/windows.py tools/release_windows.py tests/windows_desktop.py tests/release_contract.py
           if ($LASTEXITCODE) { throw 'Missing verification scripts' }
-          python -B tools/release_windows.py --verify $zip
+          if ($env:FIXTURES_ID) {
+            if ($env:FIXTURES_EXPECTED -cnotmatch '\A[0-9a-fA-F]{64}\z') { throw 'Expected fixture SHA-256' }
+            if ((Get-FileHash fixtures.zip -Algorithm SHA256).Hash -ne $env:FIXTURES_EXPECTED) {
+              throw 'Fixture checksum mismatch'
+            }
+            python -B tools/release_windows.py --verify $zip --fixtures fixtures.zip
+          } else {
+            python -B tools/release_windows.py --verify $zip
+          }
           if ($LASTEXITCODE) { throw 'Archive smoke test failed' }
           python -B tests/windows_desktop.py $zip
 

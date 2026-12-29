@@ -528,9 +528,14 @@ plugin_process :: proc "c" (
 	}
 	// Reserved rates for the 7/8 integration scores. The fractional
 	// pickup has exactly 30 frames per tick and starts at tick 1824.
+	from_track := s.sample_rate == 44008
 	fractional := s.sample_rate == 31728
 	probe :=
-		fractional || s.sample_rate == 32766 || s.sample_rate == 32768 || s.sample_rate == 32770
+		from_track ||
+		fractional ||
+		s.sample_rate == 32766 ||
+		s.sample_rate == 32768 ||
+		s.sample_rate == 32770
 	if probe && proc_data.transport == nil {return .Error}
 	if clock := proc_data.transport; clock != nil {
 		if clock.flags & 31 != 31 ||
@@ -542,7 +547,10 @@ plugin_process :: proc "c" (
 			bar := 3.5 if probe else 4.0
 			beat := 20.0 + f64(proc_data.steady_time) * tempo / (60 * s.sample_rate)
 			origin := i64(20 * 60 * s.sample_rate / tempo + 0.5)
-			if fractional {
+			if from_track {
+				tempo, origin = 100, 0
+				beat = f64(proc_data.steady_time) * tempo / (60 * s.sample_rate)
+			} else if fractional {
 				tempo, origin = 66.1, 1824 * 30
 				beat = f64(origin + proc_data.steady_time) / 28800
 			}

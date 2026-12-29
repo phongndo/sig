@@ -16,6 +16,9 @@ Request :: struct {
 	format, path, id: string,
 	source, output:   string,
 	score:            string,
+	project:          ^model.Project,
+	root, track:      string,
+	revision:         int,
 	rate:             int,
 	settings:         []Setting,
 	notes:            []Note,
@@ -26,6 +29,8 @@ Report :: struct {
 	format, id, source, output:                                              string,
 	sample_rate, input_frames, latency_frames, tail_frames, rendered_frames: int,
 	tail_capped:                                                             bool,
+	track:                                                                   string `json:",omitempty"`,
+	tap:                                                                     string `json:",omitempty"`,
 	clip, sample:                                                            string,
 	revision:                                                                int,
 	whole_pattern:                                                           bool,
@@ -69,12 +74,25 @@ sort_events :: proc(events: []Event) {
 	})
 }
 
-// Validate user input before executing any native code. Publish atomically
-// only after every output sample and every write has succeeded.
-bounce :: proc(req: Request) -> (Report, string) {
-	if req.output == "" {return {}, "an output WAV path is required"}
+// Validate input before entering native code. The caller supplies an empty
+// writer and must discard it on every exit. Publication follows teardown and
+// any project revision checks, outside the native module's lifetime.
+stage_bounce :: proc(req: Request, writer: ^files.Writer) -> (Report, string) {
+	if writer == nil || req.output == "" {return {}, "an output WAV path is required"}
 	src: audio.PCM
-	if req.source != "" {
+	stream: ^audio.Track_Stream
+	if req.project != nil || req.track != "" {
+		if req.source != "" || len(req.notes) != 0 || req.score != "" {
+			return {}, "choose one track, WAV, score or note source"
+		}
+		src.rate = req.rate if req.rate != 0 else 48000
+		if src.rate < audio.MIN_RATE ||
+		   src.rate > audio.MAX_RATE {return {}, "invalid track sample rate"}
+		why: string
+		stream, why = audio.open_track_stream(req.project, req.root, req.track, src.rate)
+		if why != "" {return {}, why}
+		src.frames = stream.frames
+	} else if req.source != "" {
 		if req.rate != 0 ||
 		   len(req.notes) != 0 ||
 		   req.score != "" {return {}, "use WAV input or notes"}
@@ -105,7 +123,7 @@ bounce :: proc(req: Request) -> (Report, string) {
 	inst, why := open(req.format, req.path, req.id, req.state)
 	if why != "" {return {}, why}
 	defer close(inst)
-	if req.source != "" &&
+	if (req.source != "" || stream != nil) &&
 	   !inst.info.has_audio_input {return {}, "plug-in has no stereo audio input"}
 	if len(events) != 0 &&
 	   !inst.info.has_note_input {return {}, "plug-in has no supported note input"}
@@ -124,14 +142,20 @@ bounce :: proc(req: Request) -> (Report, string) {
 		sample_rate   = src.rate,
 		input_frames  = frames,
 	}
-	writer, begin_err := files.begin(req.output)
+	begin_err: string
+	writer^, begin_err = files.begin(req.output)
 	if begin_err != "" {return {}, begin_err}
-	defer files.discard(&writer)
 
 	in_buf, out_buf: [2][BLOCK_FRAMES]f32
 	pcm: [BLOCK_FRAMES * 4]byte
 	stride := src.width * src.channels
 	origin := score_position(&score, src.rate)
+	if stream != nil {
+		report.track, report.tap, report.revision = req.track, "post-fader", req.revision
+		origin.tempo_milli = req.project.tempo_milli
+		origin.tempo = f64(origin.tempo_milli) / 1000
+		origin.meter = req.project.meter
+	}
 	// Some processors discover their timing on the first nonempty block.
 	// Process the actual input once, with its controls, events and clock.
 	// Only schedule padding and write the header once that block returns.
@@ -139,7 +163,13 @@ bounce :: proc(req: Request) -> (Report, string) {
 	for pos := 0; pos < total; {
 		n := min(BLOCK_FRAMES, total - pos)
 		input: [2][]f32
-		if inst.info.has_audio_input {
+		if stream != nil {
+			input = {in_buf[0][:n], in_buf[1][:n]}
+			if !audio.read_track_stream(
+				stream,
+				input,
+			) {return {}, "track produced non-finite samples"}
+		} else if inst.info.has_audio_input {
 			for i in 0 ..< n {
 				f := pos + i
 				if f < src.frames {
@@ -182,7 +212,7 @@ bounce :: proc(req: Request) -> (Report, string) {
 			   src.rate * 600 {return {}, "render with tail exceeds 10 minutes"}
 			total = report.rendered_frames + latency
 			header := audio.header(src.rate, 2, report.rendered_frames)
-			if !files.write(&writer, header[:]) {return {}, "cannot write WAV header"}
+			if !files.write(writer, header[:]) {return {}, "cannot write WAV header"}
 		} else if latency != inst.latency {
 			return {}, "plug-in latency changed after the first block"
 		} else if tail != inst.tail {
@@ -204,9 +234,8 @@ bounce :: proc(req: Request) -> (Report, string) {
 			if clipped {report.clipped_frames += 1}
 		}
 		if n > skip &&
-		   !files.write(&writer, pcm[:(n - skip) * 4]) {return {}, "cannot write WAV samples"}
+		   !files.write(writer, pcm[:(n - skip) * 4]) {return {}, "cannot write WAV samples"}
 		pos += n
 	}
-	if commit_err := files.commit(&writer); commit_err != "" {return {}, commit_err}
 	return report, ""
 }

@@ -48,6 +48,19 @@ Stem_Report :: struct {
 	manifest:             ^Stem_Manifest,
 }
 
+// Bypass Master on a private copy before computing tails and latency.
+// Track and bus lookahead still needs its full compensation.
+@(private)
+pre_master_view :: proc(p: ^model.Project) -> (model.Project, string) {
+	if why := model.validate_effects(p.tracks, p.samples, p.effects); why != "" {return {}, why}
+	view := p^
+	view.effects = slice.clone(p.effects)
+	for &fx in view.effects {
+		if fx.track == "" {fx.bypassed = true}
+	}
+	return view, ""
+}
+
 // Render one stereo 16-bit WAV stem per source or master feed into a newly created
 // output directory. All stems share one compiled plan, preserving voice order,
 // gain, pan, mute/solo/clip-mute state, and exact common frame count (full mix
@@ -102,15 +115,8 @@ stems :: proc(
 		context.allocator = temp
 		view := p^
 		if tap == .Pre_Master {
-			// Bypass on a private copy before computing tails and latency.
-			// Track and bus lookahead still needs its full compensation.
-			if why := model.validate_effects(p.tracks, p.samples, p.effects); why != "" {
-				return {}, why
-			}
-			view.effects = slice.clone(p.effects)
-			for &fx in view.effects {
-				if fx.track == "" {fx.bypassed = true}
-			}
+			view, err = pre_master_view(p)
+			if err != "" {return {}, err}
 		}
 		plan, err = compile(&view, root, rate)
 	}

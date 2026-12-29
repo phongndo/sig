@@ -145,6 +145,28 @@ def exercise(sig, work, module, param, value, original, effect=False):
         positions = (0, frames - 1)
         impulses(pulse, frames, positions)
         bounce("short")
+        # The same signal on a project track must arrive intact. Include
+        # adjacent final impulses and recall the effect from that project.
+        frames, positions = 500, (0, 124, 498, 499)
+        impulses(pulse, frames, positions)
+        direct = bounce("dry-file")
+        recalled = bounce("preset-file", *preset)
+        run(
+            "audio",
+            "import",
+            pulse,
+            "--project",
+            project,
+            "--id",
+            "src",
+            "--expected-revision",
+            "1",
+        )
+        before = (project / "project.json").read_bytes()
+        source = ["--project", project, "--track", "src", "--expected-revision", "2"]
+        assert direct == bounce("track")
+        assert recalled == bounce("preset-track", "--preset", "tone")
+        assert (project / "project.json").read_bytes() == before
     return plain, sound
 
 

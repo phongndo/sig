@@ -231,6 +231,44 @@ On macOS, use `sig au list`, `sig au inspect MFR SUB` and
 `sig au bounce MFR SUB dry.wav --output wet.wav` for stereo Audio Unit
 effects. Use the manufacturer and subtype from the registry listing.
 
+### Print a track or bus through an effect
+
+Choose a saved mixer row by ID and name a trusted stereo effect. Use the
+revision reported by `inspect`. This command renders a new WAV without
+editing, soloing or replacing any part of the project.
+
+```sh
+sig --project Song.sigproj inspect --json
+sig clap bounce ./Effect.clap --project Song.sigproj --track drums --expected-revision 3 --output drums.wav
+sig vst3 bounce ./Effect.vst3 --project Song.sigproj --track room --expected-revision 3 --preset wide --output room.wav --json
+```
+
+The post-fader signal includes the row’s own clips, incoming buses and
+sends, native inserts and automated gain and pan. Delay compensation keeps
+parallel paths aligned. The tap comes before the selected row’s output
+levels, downstream processing and master effects. A return can carry audio
+even with no clips of its own. Saved mute and solo settings apply. A silent
+connected row is valid. A muted row or one without an active path to Master
+is rejected.
+
+Sig streams stereo floats directly into the effect, preserving headroom
+until the final PCM16 conversion. Choose `--rate HZ` or use the 48 kHz
+default. Processing starts at frame zero with the project tempo and meter.
+The input spans the full pre-master mix, including natural tails. The
+external effect adds its own tail. The same ten-minute output limit
+applies. The 16 MiB source WAV limit applies only to direct WAV input.
+Use the [project’s normal media limits](audio.md#files-analysis-and-limits)
+for track sources.
+
+`--track` requires both `--project` and `--expected-revision`. It replaces
+the WAV, score or note input. You can still use `--plugin-id`, `--set` and
+one of `--state` or `--preset`. Sig reads the preset and track from the
+same revision. It checks the manifest again before publishing. If the
+project changed, refresh the revision and review your selection before
+retrying. JSON adds `track`, `tap` (`post-fader`) and the source `revision`.
+`latency_frames` and `tail_frames` describe the external effect. This local
+command does not grant MCP clients permission to run plug-ins.
+
 ### Save and restore an instance
 
 Substitute your plug-in's real parameter IDs. Each export creates a new
@@ -440,5 +478,7 @@ export and project recall at 48 kHz. On Apple silicon, Dexed 1.0.1 produced
 identical PCM across its CLAP and VST3 builds before and after a cutoff
 change. Nebula De-Esser 3.4.0 VST3 reported 512 frames of latency after its
 first block. The test checks both ends of the compensated main output,
-including a 511-frame input. Nebula’s Filter Solo mode can bypass the delay
-while still reporting it.
+including a 511-frame input. A second check compares four impulses in a
+500-frame WAV and a post-fader track, both with and without a project
+preset. Nebula’s Filter Solo mode can bypass the delay while still
+reporting it.

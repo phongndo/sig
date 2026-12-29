@@ -270,7 +270,11 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 	   data.transport.continuous_frame != data.transport.project_frame {return 1}
 	clock := data.transport
 	fractional := mode == v.OFFLINE && rate == 31728
-	probe := fractional || mode == v.OFFLINE && (rate == 32766 || rate == 32768 || rate == 32770)
+	from_track := mode == v.OFFLINE && rate == 44008
+	probe :=
+		from_track ||
+		fractional ||
+		mode == v.OFFLINE && (rate == 32766 || rate == 32768 || rate == 32770)
 	clock_fields :: 1 << 1 | 1 << 17 | 1 << 9 | 1 << 10 | 1 << 11 | 1 << 13
 	if clock.flags & clock_fields != clock_fields ||
 	   clock.numerator != (7 if probe else 4) ||
@@ -282,6 +286,8 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 		if frame == 0 {live_origin = clock.project_frame}
 		origin = live_origin
 		beat = f64(origin) * clock.tempo / (60 * rate)
+	} else if from_track {
+		if clock.tempo != 100 {return 1}
 	} else if fractional {
 		if clock.tempo != 66.1 {return 1}
 		origin = 1824 * 30

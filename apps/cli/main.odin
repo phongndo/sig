@@ -36,6 +36,8 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
             save-state PLUGIN --output FILE.sigstate [--set ID=VALUE,...]
             bounce PLUGIN [SOURCE.wav] --output OUT.wav [--set ID=VALUE,...]
                    [--notes KEY:VELOCITY:START_MS:DURATION_MS,... | --score FILE] [--rate HZ]
+            bounce PLUGIN --project DIR.sigproj --track ID --expected-revision N
+                   --output OUT.wav [--rate HZ] [--set ID=VALUE,...]
             All three accept [--plugin-id ID] and one trusted state source
               --state FILE | --project DIR.sigproj --preset ID [--expected-revision N]
   au list | inspect MFR SUB | bounce MFR SUB SRC.wav --output DST.wav [--set K=V,...]

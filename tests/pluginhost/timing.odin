@@ -1,5 +1,10 @@
 package fixture_entry
 
+import "base:runtime"
+import "core:fmt"
+import "core:os"
+import "core:time"
+
 // Reserved sample rates let both fixtures simulate a plug-in that first
 // learns its actual latency and tail while processing the first samples.
 Timing :: struct {
@@ -13,13 +18,23 @@ timing_setup :: proc "contextless" (t: ^Timing, rate: f64) {
 		rate = int(rate),
 	}
 	if t.rate == 44002 {t.latency, t.tail = 512, 3}
+	// Test-only rendezvous in setup, before any audio processing. Give
+	// the CLI test a bounded opportunity to replace the manifest on disk.
+	if t.rate == 44009 {
+		context = runtime.default_context()
+		fmt.eprintln("Track fixture ready")
+		for _ in 0 ..< 500 {
+			if !os.exists("fixture-wait") {break}
+			time.sleep(10 * time.Millisecond)
+		}
+	}
 }
 
 timing_process :: proc "contextless" (t: ^Timing, left, right: [^]f32, n: int) -> bool {
 	before := t.latency
 	t.blocks += 1
 	switch t.rate {
-	case 44001:
+	case 44001, 44008:
 		t.latency, t.tail = 512, 3
 	case 44002:
 		t.latency, t.tail = 0, 0

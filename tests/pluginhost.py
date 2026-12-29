@@ -8,6 +8,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import wave
 import zlib
 from pathlib import Path
@@ -135,6 +136,204 @@ def initial_timing(root, kind, path, tone_id):
     assert read(out, 44001, 1455) == [(0, 0)] * 44 + [(8192, -4096)] * 1408 + [(0, 0)] * 3
 
 
+def track_print(root, kind, path, tone_id):
+    folder = root / f"Track {kind}"
+    folder.mkdir()
+    project = folder / "Song.sigproj"
+    p = ["--project", project]
+    run("new", project)
+    manifest = project / "project.json"
+    source = folder / "dry.wav"
+    with wave.open(str(source), "wb") as wav:
+        wav.setparams((2, 2, 48000, 24001, "NONE", ""))
+        wav.writeframes(struct.pack("<hh", 24577, -15001) * 24001)
+    run(*p, "sample", "import", source, "--id", "note")
+
+    def edit(*commands):
+        edits = folder / "edit.json"
+        edits.write_text(json.dumps(dict(version=1, commands=commands)))
+        return run(*p, "apply", edits)["revision"]
+
+    rev = edit(
+        dict(op="track.create", id="src", name="Source"),
+        dict(op="mixer.set", track="src", gain_db=6.020599913279624, pan=0),
+        dict(op="pattern.create", id="pat", name="Pulse", bars=1),
+        dict(op="note.insert", id="n", pattern="pat", tick=0, key=60, velocity=127, sample="note"),
+        dict(op="clip.insert", id="clip", track="src", pattern="pat", tick=0),
+    )
+    state = folder / "Half.sigstate"
+    run(kind, "save-state", path, "--set", "1=0.5", "--output", state)
+    rev = run(*p, "preset", "import", state, "--id", "half")["revision"]
+
+    def bounce(track, dest, *flags, code=0, module=path):
+        before = manifest.read_bytes()
+        result = run(
+            kind,
+            "bounce",
+            module,
+            *p,
+            "--track",
+            track,
+            "--expected-revision",
+            str(rev),
+            "--output",
+            folder / dest,
+            *flags,
+            code=code,
+        )
+        assert manifest.read_bytes() == before
+        if code == 0:
+            assert (
+                result["revision"] == rev
+                and result["track"] == track
+                and result["tap"] == "post-fader"
+            )
+        else:
+            assert not (folder / dest).exists()
+        return result
+
+    # The source peaks above +1.0. A PCM16 intermediate would clip and lose
+    # odd sample values before the external gain brings it back below unity.
+    dry = bounce("src", "half.wav", "--preset", "half")
+    assert dry["input_frames"] == dry["rendered_frames"] == 96000 and dry["clipped_frames"] == 0
+    assert read(folder / "half.wav", 48000, 96000) == [(24577, -15001)] * 24001 + [(0, 0)] * 71999
+    bounce("src", "state.wav", "--state", state)
+    assert (folder / "state.wav").read_bytes() == (folder / "half.wav").read_bytes()
+    loud = bounce("src", "loud.wav", "--preset", "half", "--set", "1=1")
+    assert loud["clipped_frames"] == 24001 and loud["peak"] == 24577 / 16384
+    before = source.read_bytes()
+    args = [kind, "bounce", path, *p, "--track", "src", "--output", source]
+    pin = ["--expected-revision", str(rev)]
+    run(*args, code=2)
+    run(*args, *pin, code=1)
+    run(*args, *pin, source, code=2)
+    run(*args, *pin, "--notes", "60:127:0:100", code=2)
+    run(*args, *pin, "--score", source, code=2)
+    run(*args, *pin, "--state", state, "--preset", "half", code=2)
+    run(kind, "inspect", path, *p, "--track", "src", *pin, code=2)
+    assert source.read_bytes() == before
+    absent = folder / f"absent.{kind}"
+    error = run(
+        kind,
+        "bounce",
+        absent,
+        *p,
+        "--track",
+        "src",
+        "--expected-revision",
+        "0",
+        "--output",
+        source,
+        code=3,
+    )
+    assert error["error"]["code"] == "conflict" and error["revision"] == rev
+    assert (
+        bounce("src", "wrong.wav", "--plugin-id", tone_id, code=1)["error"]["message"]
+        == "plug-in has no stereo audio input"
+    )
+    assert (
+        bounce("missing", "none.wav", code=1, module=absent)["error"]["message"] == "unknown track"
+    )
+
+    # Same length and same revision, but an external editor changed the
+    # document after the snapshot. The writer must discard its staged file.
+    before = manifest.read_bytes()
+    replacement = before.replace(b'"Song"', b'"song"', 1)
+    assert before != replacement and len(before) == len(replacement)
+    wait = folder / "fixture-wait"
+    wait.touch()
+    log = folder / "fixture.log"
+    command = [sig, *args[:-1], folder / "stale.wav", *pin, "--rate", "44009", "--json"]
+    with log.open("wb") as stderr:
+        child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=stderr, cwd=folder)
+        try:
+            deadline = time.monotonic() + 5
+            while b"Track fixture ready" not in log.read_bytes():
+                assert child.poll() is None and time.monotonic() < deadline
+                time.sleep(0.01)
+            manifest.write_bytes(replacement)
+            wait.unlink()
+            stdout, _ = child.communicate(timeout=10)
+            assert child.returncode == 3 and json.loads(stdout)["error"]["code"] == "conflict"
+            assert not (folder / "stale.wav").exists() and manifest.read_bytes() == replacement
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+            manifest.write_bytes(before)
+
+    rev = edit(
+        dict(op="project.tempo", tempo_milli=100000),
+        *[dict(op="track.create", id=x, name=x) for x in ("bus", "space", "empty")],
+        dict(op="mixer.route", track="src", output="bus"),
+        dict(op="mixer.output_gain", track="src", gain_db=-12),
+        dict(op="mixer.send", track="src", output="space", gain_db=-9),
+        dict(op="mixer.send", track="bus", output="space", gain_db=-12),
+        dict(
+            op="automation.set",
+            track="src",
+            parameter="pan",
+            points=[dict(tick=0, value=-1, shape="linear"), dict(tick=960, value=1, shape="step")],
+        ),
+        dict(
+            op="automation.set",
+            track="bus",
+            parameter="gain_db",
+            points=[
+                dict(tick=0, value=-18, shape="linear"),
+                dict(tick=480, value=-4, shape="step"),
+            ],
+        ),
+        dict(op="effect.insert", track="bus", id="look", kind="limiter", asset=""),
+        dict(op="parameter.set", effect="look", name="lookahead_ms", value=2),
+        dict(op="effect.insert", track="space", id="room", kind="convolver", asset=":studio"),
+        dict(op="parameter.set", effect="room", name="wet", value=1),
+        dict(op="effect.insert", track="", id="master", kind="convolver", asset=":studio"),
+    )
+    # A routed track is available before its independent primary trim.
+    source_report = bounce("src", "row.wav", "--set", "1=0.5")
+    row = read(folder / "row.wav", 48000, source_report["rendered_frames"])
+    assert row[0] == (24577, 0) and row[14400] == (24577, -15001) and row[21600] == (12289, -15001)
+    assert not any(x or y for x, y in row[24001:])
+    assert bounce("empty", "silent.wav")["peak"] == 0
+    # The fixtures check absolute clock, 100 BPM and 7/8 throughout.
+    # A delayed bus runs in parallel with a direct send to the same return.
+    rev = edit(
+        dict(op="project.meter", numerator=7, denominator=8),
+        dict(
+            op="note.insert",
+            id="last",
+            pattern="pat",
+            tick=3800,
+            key=60,
+            velocity=127,
+            sample="note",
+        ),
+    )
+    stems = folder / "feeds"
+    report = run(*p, "export", "stems", "--tap", "pre-master", "--rate", "44008", "--output", stems)
+    for row_id in ("bus", "space"):
+        out = bounce(row_id, row_id + ".wav", "--rate", "44008", "--set", "1=1")
+        n = report["frames"]
+        assert n > round((3800 / 960 * 0.6 + 24001 / 48000) * 44008)
+        assert out["input_frames"] == n and out["latency_frames"] == 512 and out["tail_frames"] == 3
+        expected = read(stems / (row_id + ".wav"), 44008, n)
+        assert out["peak"] > 0
+        assert read(folder / (row_id + ".wav"), 44008, n + 3) == expected + [(0, 0)] * 3
+    rev = run(*p, "mixer", "solo", "space", "on")["revision"]
+    bounce("bus", "upstream.wav", "--rate", "44008")
+    assert "excluded" in bounce("empty", "excluded.wav", code=1, module=absent)["error"]["message"]
+    rev = run(*p, "mixer", "mute", "space", "on")["revision"]
+    assert "muted" in bounce("space", "muted.wav", code=1, module=absent)["error"]["message"]
+    assert "no active path" in bounce("src", "dead.wav", code=1, module=absent)["error"]["message"]
+    rev = edit(
+        dict(op="mixer.mute", track="space", value=False),
+        dict(op="clip.insert", id="far", track="src", pattern="pat", tick=1000000),
+    )
+    too_long = bounce("src", "long.wav", code=1, module=absent)
+    assert too_long["error"]["message"] == "track render exceeds 10 minutes"
+
+
 def exercise(root, kind, path):
     info = run(kind, "inspect", path)
     assert info["format"] == kind and info["has_audio_input"] and not info["has_note_input"]
@@ -223,6 +422,7 @@ def exercise(root, kind, path):
         assert "non-finite" in error["error"]["message"]
     assert not bad.exists() and not list(root.glob(".sig-render-*"))
     state_roundtrip(root, kind, path, info, source)
+    track_print(root, kind, path, tone_id)
     initial_timing(root, kind, path, tone_id)
     project_preset(root, kind, path, info)
     freeze(root, kind, path, tone_id)
@@ -384,7 +584,9 @@ def project_preset(root, kind, path, info):
     match = tone.lower() if kind == "vst3" else tone
     loaded = run(*inspect, *pinned, "--plugin-id", match)
     assert loaded == run(*inspect, "--state", native) and loaded["id"] == tone
-    assert any("--preset" in f for f in run("help", kind)["flags"])
+    help_flags = run("help", kind)["flags"]
+    assert any("--preset" in f for f in help_flags)
+    assert any("--track" in f for f in help_flags)
 
     bounce = root / f"Preset {kind}.wav"
     saved = root / f"Edited {kind}.sigstate"

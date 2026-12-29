@@ -3,6 +3,7 @@
 package main
 
 import "../../src/api"
+import "../../src/files"
 import host "../../src/pluginhost"
 import "core:encoding/json"
 import "core:fmt"
@@ -32,11 +33,30 @@ plugin_command :: proc(
 	inspect := args[0] == "inspect"
 	save := args[0] == "save-state"
 	preset, selected := options["preset"].(string)
-	if selected !=
-	   (root != "") {return usage(machine, "use --preset ID with --project DIR.sigproj")}
+	track, printing := options["track"].(string)
+	if printing {
+		if inspect ||
+		   save ||
+		   track == "" ||
+		   len(args) != 2 ||
+		   "notes" in options ||
+		   "score" in options {
+			return usage(machine, "--track ID is a separate bounce input")
+		}
+		if root == "" || "expected-revision" not_in options {
+			return usage(
+				machine,
+				"--track requires --project DIR.sigproj and --expected-revision N",
+			)
+		}
+	} else if selected != (root != "") {
+		return usage(machine, "use --preset ID with --project DIR.sigproj")
+	}
+	if selected && preset == "" {return usage(machine, "expected a preset ID")}
 	if selected && "state" in options {return usage(machine, "choose either --preset or --state")}
 	for key in options {
-		if selected && (key == "preset" || key == "expected-revision") {continue}
+		if (selected || printing) && key == "expected-revision" {continue}
+		if selected && key == "preset" || printing && key == "track" {continue}
 		if key == "plugin-id" || key == "state" {continue}
 		if !inspect && (key == "set" || key == "output") {continue}
 		if !inspect && !save && (key == "notes" || key == "score" || key == "rate") {continue}
@@ -45,16 +65,20 @@ plugin_command :: proc(
 	req := host.Request {
 		format = format,
 		path   = args[1],
+		track  = track,
 	}
 	req.id, _ = options["plugin-id"].(string)
-	if selected {
+	keep: api.Validated
+	if selected || printing {
 		expected: Maybe(int)
 		if rev, guarded := options["expected-revision"].(i64); guarded {
 			if rev < 0 {return usage(machine, "expected a nonnegative revision")}
 			expected = int(rev)
 		}
-		if code := plugin_preset(&req, root, preset, expected, machine); code != 0 {return code}
-	} else if state, ok := options["state"].(string); ok {
+		if code := plugin_project(&req, root, preset, expected, machine, &keep);
+		   code != 0 {return code}
+	}
+	if state, ok := options["state"].(string); ok {
 		req.state = state
 	}
 	if inspect {
@@ -103,7 +127,7 @@ plugin_command :: proc(
 	} else if "score" in options {
 		if "notes" in options {return usage(machine, "choose --score or --notes")}
 		req.score, _ = options["score"].(string)
-	} else {
+	} else if !printing {
 		raw, _ := options["notes"].(string)
 		parts := strings.split_n(raw, ",", host.MAX_NOTES + 1)
 		if len(parts) == 0 ||
@@ -162,9 +186,13 @@ plugin_command :: proc(
 		)
 		return 0
 	}
-	rep, err := host.bounce(req)
-	if err != "" {return plugin_failure(machine, err)}
+	writer: files.Writer
+	defer files.discard(&writer)
+	rep, err := host.stage_bounce(req, &writer)
+	if err != "" {return plugin_failure(machine, err, "audio", req.revision if printing else -1)}
+	if code := publish_bounce(&writer, root, keep.manifest, machine); code != 0 {return code}
 	if machine {return plugin_json(rep)}
+	if printing {fmt.printf("Track %s · post-fader · revision %d\n", rep.track, rep.revision)}
 	fmt.printf(
 		"Bounced %s via %s · %d Hz · %d frames · latency %d · tail %d%s · peak %.4f · %d clipped\n",
 		rep.output,
@@ -180,23 +208,55 @@ plugin_command :: proc(
 	return 0
 }
 
+// The render never holds the project lock. At publication compare the
+// captured manifest bytes as well as the revision, including manual edits.
+@(private = "file")
+publish_bounce :: proc(
+	writer: ^files.Writer,
+	root: string,
+	manifest: []byte,
+	machine: bool,
+) -> int {
+	fd := files.INVALID
+	defer files.close(fd)
+	if len(manifest) != 0 {
+		why: string
+		fd, why = files.acquire(root)
+		if why ==
+		   "busy" {return plugin_failure(machine, "another writer holds the project lock, retry", "busy")}
+		if why != "" {return plugin_failure(machine, why, "project")}
+		current, issue := files.read_leaf(fd, "project.json", len(manifest))
+		if issue != "" || string(current) != string(manifest) {
+			return plugin_failure(machine, "project changed during track bounce", "conflict")
+		}
+	}
+	if why := files.commit(writer); why != "" {return plugin_failure(machine, why, "io")}
+	return 0
+}
+
 // Capture one immutable record at the requested revision. Only the local
 // user supplies a binary path. The host checks the requested class and
 // format against the captured bytes before entering any native module.
 @(private = "file")
-plugin_preset :: proc(
+plugin_project :: proc(
 	req: ^host.Request,
 	root, id: string,
 	expected: Maybe(int),
 	machine: bool,
+	keep: ^api.Validated,
 ) -> int {
-	project, revision, err := api.snapshot(root)
+	head, err := api.head(root, keep if req.track != "" else nil)
+	revision := head.revision
 	if err != "" {return plugin_failure(machine, err, "project")}
 	if wanted, guarded := expected.?; guarded && wanted != revision {
 		msg := fmt.aprintf("expected revision %d, found %d", wanted, revision)
 		return plugin_failure(machine, msg, "conflict", revision)
 	}
-	for preset in project.plugin_presets {
+	if req.track != "" {
+		req.root, req.project, req.revision = root, head.project, revision
+		if id == "" {return 0}
+	}
+	for preset in head.project.plugin_presets {
 		if preset.id != id {continue}
 		data, why := api.read_preset(root, preset)
 		if why != "" {return plugin_failure(machine, why, "asset", revision)}

@@ -74,12 +74,22 @@ split_audio :: proc(e: ^Editor) {
 		return
 	}
 	right := fresh_id(p.clips, "clip", revision)
-	edit(e, encode(struct {
+	edit_after(e, encode(struct {
 			op, id, right_id: string,
 			frame:            int,
-		}{"clip.split", a.id, right, frame}))
-	if e.current.revision == revision {return}
-	if index := model.index(e.current.project.clips, right); index >= 0 {
+		}{"clip.split", a.id, right, frame}), Split_Result{mix_id(right), frame}, split_done)
+}
+
+@(private)
+Split_Result :: struct {
+	right: Mixer_Id,
+	frame: int,
+}
+
+@(private)
+split_done :: proc(e: ^Editor, result: Split_Result) {
+	frame, right := result.frame, result.right
+	if index := model.index(e.current.project.clips, listen_id(&right)); index >= 0 {
 		select_clip(e, index)
 	}
 	notice(e, fmt.tprintf("Split recording   ·   Source frame %d", frame))

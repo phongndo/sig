@@ -233,13 +233,14 @@ press :: proc(
 		note := g.rows[a.row][a.col].top
 		v := a.op == .Velocity
 		d.stroke = {
-			active   = true,
-			row      = a.row,
-			pattern  = g.pattern,
-			page     = g.page,
-			revision = e.current.revision,
-			erase    = right || (!v && note != nil),
-			velocity = v,
+			active       = true,
+			row          = a.row,
+			pattern      = g.pattern,
+			page         = g.page,
+			revision     = e.current.revision,
+			forced_erase = right,
+			erase        = right || (!v && note != nil),
+			velocity     = v,
 		}
 		if !v && !right && mod & (s.KMOD_SHIFT | s.KMOD_ALT) != {} {
 			if note == nil || mod & (s.KMOD_GUI | s.KMOD_CTRL) != {} {return}
@@ -400,13 +401,25 @@ release :: proc(e: ^Editor) {
 	case .NoteLevel:
 		if !active_roll(e) || d.row < 0 || d.row >= len(e.grid.pattern.notes) {return}
 		n := e.grid.pattern.notes[d.row]
+		if edit_busy(e) {
+			q := step_intent(e, {op = .NoteLevel, row = e.grid.row, delta = d.value})
+			q.note = mix_id(n.id)
+			queue_edit(e, q)
+			return
+		}
 		if n.velocity != d.value {
-			rev, selection, focused := e.current.revision, e.roll.selection, e.roll.focused
-			edit(e, encode(struct {
+			edit_after(e, encode(struct {
 					op, id, pattern, sample: string,
 					tick, key, velocity:     int,
-				}{"note.update", n.id, e.grid.pattern.id, n.sample, n.tick, n.key, d.value}))
-			if e.current.revision != rev {e.roll.selection = selection; e.roll.focused = focused}
+				} {
+					"note.update",
+					n.id,
+					e.grid.pattern.id,
+					n.sample,
+					n.tick,
+					n.key,
+					d.value,
+				}), Roll_Result{selection = e.roll.selection, focused = e.roll.focused}, roll_done)
 		}
 	case .Toggle, .Velocity:
 		if !current_stroke(e, &d.stroke) {return}
@@ -422,11 +435,18 @@ release :: proc(e: ^Editor) {
 			}
 			value := phrase_note(n^)
 			value.tick = d.value
-			edit(e, note_cmd("note.update", n.id, g.pattern.id, n.sample, value))
-			if e.current.revision !=
-			   d.stroke.revision {g.column = step_column(value.tick, g.pattern.length, bar_ticks(e))}
+			edit_after(
+				e,
+				note_cmd("note.update", n.id, g.pattern.id, n.sample, value),
+				value.tick,
+				step_moved,
+			)
 		} else {
-			edit(e, stroke_commands(&e.grid, e.current, d.stroke))
+			if edit_busy(e) {
+				q := step_intent(e, d.action)
+				q.stroke, q.erase, q.paint = true, d.stroke.forced_erase, d.stroke.values
+				queue_edit(e, q)
+			} else {edit(e, stroke_commands(&e.grid, e.current, d.stroke))}
 		}
 	case .Pitch, .ResizeNote:
 		finish_note(e, d)
@@ -441,7 +461,7 @@ release :: proc(e: ^Editor) {
 		}
 		before := e.current
 		dispatch(e, {op = d.action.op, row = d.row, delta = d.value})
-		if before == e.current {sync.atomic_store(&before.mix_row, 0)}
+		if before == e.current && !edit_busy(e) {sync.atomic_store(&before.mix_row, 0)}
 	}
 }
 
@@ -456,6 +476,11 @@ wheel :: proc(c: ^Canvas, e: ^Editor, direction: int) {
 	   e.view == .Mixer {dispatch(e, {op = .TrackPage, delta = -direction}); return}
 	if e.view == .Roll {dispatch(e, {op = .Octave, delta = direction}); return}
 	dispatch(e, {op = .Row, delta = -direction})
+}
+
+@(private)
+step_moved :: proc(e: ^Editor, tick: int) {
+	e.grid.column = step_column(tick, e.grid.pattern.length, bar_ticks(e))
 }
 
 automation_touch_hint :: proc(e: ^Editor, a: Action) -> string {

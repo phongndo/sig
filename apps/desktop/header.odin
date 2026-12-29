@@ -225,9 +225,9 @@ header :: proc(c: ^Canvas, e: ^Editor, a: ^Action) {
 		case 0:
 			on = e.job.worker == nil && len(p.clips) > 0
 		case 2:
-			on = e.current.redo_depth > 0
+			on = history_enabled(e, true)
 		case 3:
-			on = e.current.undo_depth > 0
+			on = history_enabled(e, false)
 		}
 		g := glyph
 		if i == 0 && e.job.worker != nil {g = .Clock}

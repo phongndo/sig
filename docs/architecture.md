@@ -75,8 +75,9 @@ final block. The CLI exits after one request. MCP resets request memory
 each frame. The editor uses thirteen slots. It retains the saved mix and an
 audition through a crossfade. Two reservations let a pending publication
 and a [mixer preparation worker](audio-effects.md#parallel-path-compensation)
-hold older plans until both readers retire. The instrument monitor and take placement
-workers can each pin an input and a result until joined. A background
+hold older plans until both readers retire. The instrument monitor and the project writer
+can each pin an input and a result until joined. Ordinary gestures and
+take placement never claim that writer reservation simultaneously. A background
 [loudness scan](loudness.md) may retain one older revision until the UI
 joins the worker, even after cancellation. Proposals pass
 through the same session validator as persistent commits.

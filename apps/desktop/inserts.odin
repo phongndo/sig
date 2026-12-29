@@ -166,12 +166,13 @@ mix_add :: proc(e: ^Editor, ch: ^Mixer_Channel, kind, asset: string) {
 			break
 		}
 	}
-	before := e.current.revision
-	edit(e, cmd)
-	if e.current.revision != before {
-		mix_page(&e.mix, .Effect)
-		e.mix.effect = mix_id(id)
-	}
+	edit_after(e, cmd, mix_id(id), mix_add_done)
+}
+
+@(private)
+mix_add_done :: proc(e: ^Editor, id: Mixer_Id) {
+	mix_page(&e.mix, .Effect)
+	e.mix.effect = id
 }
 
 @(private)

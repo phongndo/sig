@@ -129,12 +129,12 @@ command_item :: proc(
 		item.action = {
 			op = .Undo,
 		}
-		item.enabled = e.current.undo_depth > 0
+		item.enabled = history_enabled(e, false)
 	case .EditRedo:
 		item.action = {
 			op = .Redo,
 		}
-		item.enabled = e.current.redo_depth > 0
+		item.enabled = history_enabled(e, true)
 	case .NotesSelectVisible:
 		item.action = {
 			op    = .RollAction,

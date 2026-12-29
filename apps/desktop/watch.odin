@@ -169,6 +169,7 @@ watch_can_switch :: proc(e: ^Editor, protocol: string) -> bool {
 	   e.drag.action.op != .None ||
 	   e.rename.active ||
 	   e.job.worker != nil ||
+	   edit_busy(e) ||
 	   record_busy(e) ||
 	   transport_running(&e.rt) ||
 	   e.nav.pinching ||

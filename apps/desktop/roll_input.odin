@@ -139,20 +139,30 @@ finish_note :: proc(e: ^Editor, d: Drag) {
 		}
 		r.focused = false
 	case .Write:
-		items := [1]Phrase_Note{{0, d.row, default_velocity(e), drag.duration}}
-		if paste_phrase(e, items[:], drag.anchor) {
-			show_cursor(e, drag.anchor, d.row, false)
-			remember_length(e, drag.duration)
+		if edit_busy(e) {
+			q := step_intent(e, {op = .Pitch, row = e.grid.row})
+			q.pitch = {drag.anchor, d.row, default_velocity(e), drag.duration}
+			queue_edit(e, q)
+			return
 		}
+		items := [1]Phrase_Note{{0, d.row, default_velocity(e), drag.duration}}
+		paste_phrase(
+			e,
+			items[:],
+			drag.anchor,
+			{
+				cursor = true,
+				tick = drag.anchor,
+				key = d.row,
+				fixed_pitch = true,
+				length = drag.duration,
+			},
+		)
 	case .Resize:
 		n := p.notes[d.action.delta]
 		if d.moved {
-			revision := e.current.revision
-			roll_mutation(e, drag)
-			if e.current.revision == revision {return}
-			n = e.grid.pattern.notes[d.action.delta]
-		}
-		remember_length(e, n.duration)
+			roll_mutation(e, drag, follow = {length = transformed(n, drag, p.length).duration})
+		} else {remember_length(e, n.duration)}
 	case .Copy, .Move:
 		n := p.notes[d.action.delta]
 		if !d.moved {
@@ -161,10 +171,16 @@ finish_note :: proc(e: ^Editor, d: Drag) {
 			return
 		}
 		if drag.dt == 0 && drag.dk == 0 {return}
-		revision := e.current.revision
-		roll_mutation(e, drag)
-		if e.current.revision !=
-		   revision {show_cursor(e, n.tick + drag.dt, n.key + drag.dk, false)}
+		roll_mutation(
+			e,
+			drag,
+			follow = {
+				cursor = true,
+				tick = n.tick + drag.dt,
+				key = n.key + drag.dk,
+				fixed_pitch = true,
+			},
+		)
 	}
 }
 
@@ -207,12 +223,15 @@ set_wave_loop :: proc(e: ^Editor, from, to: int) {
 	if len(e.grid.rows) == 0 {return}
 	sample := e.current.project.samples[e.grid.row]
 	if sample.loop_start == from && sample.loop_end == to {return}
-	rev := e.current.revision
-	edit(e, encode(struct {
+	edit_after(e, encode(struct {
 			op, sample:           string,
 			loop_start, loop_end: int,
-		}{"sample.loop", sample.id, from, to}))
-	if e.current.revision != rev && to > 0 {
+		}{"sample.loop", sample.id, from, to}), to, loop_done)
+}
+
+@(private)
+loop_done :: proc(e: ^Editor, to: int) {
+	if to > 0 {
 		e.hold = true
 		notice(e, "Sustain loop saved   ·   Play with Keys or draw a held note")
 	}

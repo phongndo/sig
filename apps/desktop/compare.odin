@@ -29,6 +29,7 @@ swap_action :: proc(op: Operation) -> bool {
 }
 
 begin_swap :: proc(e: ^Editor) {
+	if edit_busy(e) {edit_refuse(e, "Wait for the edit before comparing sounds"); return}
 	if record_busy(e) || e.swap.active || e.drag.action.op != .None || e.rename.active {return}
 	g := &e.grid
 	p := e.current.project
@@ -135,15 +136,21 @@ end_swap :: proc(e: ^Editor, restore: bool) {
 keep_swap :: proc(e: ^Editor) {
 	state := e.swap
 	if !state.active || state.variant == nil || !state.hearing_b {return}
-	before := e.current.revision
 	raw, err := json.unparse(swap_command(e, state.target), {}, context.temp_allocator)
 	if err != nil {notice(e, "Cannot encode sound change", true); return}
 	end_swap(e, false)
-	edit(e, raw)
-	if before == e.current.revision {
-		publish(&e.rt, e.current)
-		return
-	}
+	if !edit(e, raw) {publish(&e.rt, e.current); return}
+	if edit_busy(e) {e.writes.feedback.restore_audio = true}
+	on_edited(e, Swap_Result{state.target, state.count}, finish_swap)
+}
+
+@(private)
+Swap_Result :: struct {
+	target, count: int,
+}
+
+@(private)
+finish_swap :: proc(e: ^Editor, state: Swap_Result) {
 	e.grid.row = state.target
 	e.first_sound = min(e.first_sound, state.target)
 	if e.view == .Roll {focus_pitch(e)}

@@ -165,11 +165,13 @@ finish_clip :: proc(e: ^Editor, d: Drag) {
 	if d.value >
 	   model.MAX_TICK - g.length {notice(e, "Clip would exceed the timeline", true); return}
 	commands, index := arrangement_commands(p, d, g.revision)
-	edit(e, commands)
-	if e.current.revision != g.revision {
-		if e.grid.clip_index != index {select_clip(e, index)}
-		if e.space.geometry.visible[.Arrangement] {choose_view(e, .Arrangement)}
-	}
+	edit_after(e, commands, index, clip_done)
+}
+
+@(private)
+clip_done :: proc(e: ^Editor, index: int) {
+	if e.grid.clip_index != index {select_clip(e, index)}
+	if e.space.geometry.visible[.Arrangement] {choose_view(e, .Arrangement)}
 }
 
 clip_feedback :: proc(d: ^Drag, meter: model.Meter) -> string {

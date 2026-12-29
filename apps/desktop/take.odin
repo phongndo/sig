@@ -342,13 +342,23 @@ keep_take :: proc(e: ^Editor) {
 	rev := e.current.revision
 	commands, count, err := take_batch(&e.take, e.current.project, rev, 1 << uint(e.take_size))
 	if err != "" {notice(e, err, true); return}
-	edit(e, commands)
-	if e.current.revision == rev {return}
+	edit_after(e, commands, Kept_Take{count, e.take.next_seq, e.take.started}, take_done)
+}
+
+@(private)
+Kept_Take :: struct {
+	count:        int,
+	seq, started: u64,
+}
+
+@(private)
+take_done :: proc(e: ^Editor, result: Kept_Take) {
+	count := result.count
 	select_clip(e, len(e.current.project.clips) - 1)
 	reveal_track(e, len(e.current.project.tracks) - 1)
 	timeline_to(e, e.grid.clip.tick / bar_ticks(e) * bar_ticks(e))
 	e.view = .Roll
-	e.take = {}
+	if e.take.next_seq == result.seq && e.take.started == result.started {e.take = {}}
 	notice(e, fmt.tprintf("Kept %d notes in a separate track   ·   Undo to remove", count))
 }
 

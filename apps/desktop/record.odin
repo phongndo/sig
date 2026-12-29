@@ -37,7 +37,7 @@ Placement :: struct {
 record_busy :: proc(e: ^Editor) -> bool {return e.recorder.base != nil}
 
 record_enabled :: proc(e: ^Editor) -> bool {
-	if !record_busy(e) {return !e.swap.active && !e.starter.active}
+	if !record_busy(e) {return !edit_busy(e) && !e.swap.active && !e.starter.active}
 	return e.recorder.input.job != nil && capture_poll(&e.recorder.input).active
 }
 
@@ -104,6 +104,7 @@ record_prepare :: proc(e: ^Editor) -> (clock: Capture_Clock, why: string) {
 
 record_toggle :: proc(e: ^Editor) {
 	if record_busy(e) {record_stop(e); return}
+	if edit_busy(e) {edit_refuse(e, "Wait for the edit before recording"); return}
 	if !record_enabled(e) {return}
 	clock, why := record_prepare(e)
 	if why != "" {notice(e, why, true); return}
@@ -254,6 +255,7 @@ placement_finish :: proc(e: ^Editor, closing: bool) -> bool {
 }
 
 import_audio :: proc(e: ^Editor, path: string, tick: int) {
+	if edit_busy(e) {defer_file(e, path, .AudioTrack, tick); return}
 	if record_busy(e) {notice(e, "Finish the current take or audio import first", true); return}
 	record_retain(e)
 	placement_start(e, path, tick = tick)

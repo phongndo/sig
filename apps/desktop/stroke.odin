@@ -5,11 +5,11 @@ import "core:fmt"
 import "core:strings"
 
 Stroke :: struct {
-	active, erase, velocity, timing: bool,
-	pattern:                         ^model.Pattern,
-	page, revision:                  int,
-	row:                             int,
-	values:                          [model.MAX_BAR_STEPS]int,
+	active, erase, velocity, timing, forced_erase: bool,
+	pattern:                                       ^model.Pattern,
+	page, revision:                                int,
+	row:                                           int,
+	values:                                        [model.MAX_BAR_STEPS]int,
 }
 
 #assert(len(Stroke{}.values) == model.MAX_BAR_STEPS)

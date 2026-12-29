@@ -67,6 +67,10 @@ prepare_snapshot :: proc(
 // Read metadata before loading. A replacement during this read is seen at
 // the next poll, including if it occurs after snapshot() and before compile().
 refresh :: proc(e: ^Editor, force: bool, stop := false) -> bool {
+	if edit_busy(e) {
+		if force {edit_refuse(e, "Save in progress   ·   Reload after completion")}
+		return false
+	}
 	info, stat_err := os.lstat(e.manifest, context.temp_allocator)
 	if !force &&
 	   stat_err == nil &&
@@ -127,6 +131,7 @@ present :: proc(e: ^Editor, slot: ^Snapshot, force: bool) {
 
 close_editor :: proc(e: ^Editor) {
 	// Must follow device_uninit, which joins the consumer.
+	finish_edits(e)
 	measurement_close(e)
 	stop_primer(&e.rt)
 	record_close(e)
@@ -200,33 +205,6 @@ invoke :: proc(
 	return ok
 }
 
-// Keep the successful command arena until its playback slot is retired.
-// Reindex only after restoring the UI allocator so grid storage survives.
-commit :: proc(e: ^Editor, method, args: string, grants: api.Grants = {}) -> bool {
-	slot := snapshot_slot(e)
-	vm.arena_free_all(&slot.arena)
-	receipt: api.Commit
-	{
-		context.allocator = vm.arena_allocator(&slot.arena)
-		prior := &e.current.validated if e.current != nil else nil
-		if !invoke(
-			e.root,
-			&e.report,
-			method,
-			strings.clone(args),
-			&receipt,
-			prior,
-			grants,
-		) {return false}
-		slot.validated = receipt.validated
-		assert(receipt.state.project != nil)
-		compile_snapshot(e.root, slot, receipt.state, &e.listen)
-	}
-	e.modified, e.inode = receipt.modified, receipt.inode
-	present(e, slot, true)
-	return true
-}
-
 // One bounded export. The worker has its own arena and never reads a UI
 // snapshot. The immutable project path is valid until the worker is joined.
 Export_Job :: struct {
@@ -277,46 +255,48 @@ finish_export :: proc(e: ^Editor, wait: bool) {
 	e.job = {}
 }
 
-edit :: proc(e: ^Editor, commands: string) {
-	if commands == "" {return}
-	args := fmt.tprint(
-		`{"version":1,"expected_revision":`,
-		e.current.revision,
-		`,"commands":[`,
-		commands,
-		`]}`,
-		sep = "",
-	)
-	commit(e, "apply", args)
-}
-
 drop :: proc(e: ^Editor, path: string) {
 	lower := strings.to_lower(path, context.temp_allocator)
 	if strings.has_suffix(lower, ".mid") || strings.has_suffix(lower, ".midi") {
 		import_score(e, path)
 		return
 	}
+	if edit_busy(e) {defer_file(e, path, .Sample); return}
 	id := fresh_id(e.current.project.samples, "sample", e.current.revision)
 	args := encode(struct {
 		path, id:          string,
 		expected_revision: int,
 	}{path, id, e.current.revision})
-	if commit(e, "import", args) {
-		e.grid.row = max(0, len(e.grid.rows) - 1)
-		e.first_sound = e.grid.row
+	if submit_edit(e, "import", args) {
+		on_edited(e, mix_id(id), sample_added)
 	}
+}
+
+@(private)
+sample_added :: proc(e: ^Editor, id: Mixer_Id) {
+	target := id
+	e.grid.row = max(0, model.index(e.current.project.samples, listen_id(&target)))
+	e.first_sound = e.grid.row
 }
 
 import_score :: proc(e: ^Editor, path: string) {
 	if len(e.grid.rows) ==
 	   0 {notice(e, "Import a WAV first and select its sound for the MIDI notes", true); return}
 	p := e.current.project
+	if edit_busy(e) {defer_file(e, path, .Midi); return}
 	first, track := len(p.clips), len(p.tracks)
 	args := encode(struct {
 		path, sample:      string,
 		expected_revision: int,
 	}{path, p.samples[e.grid.row].id, e.current.revision})
-	if !commit(e, "midi_import", args) {return}
+	if submit_edit(e, "midi_import", args) {
+		on_edited(e, [2]int{first, track}, score_added)
+	}
+}
+
+@(private)
+score_added :: proc(e: ^Editor, start: [2]int) {
+	first, track := start[0], start[1]
 	e.view = .Roll
 	e.roll.zoom = 2
 	e.first_track = max(0, track - 2)
@@ -331,9 +311,21 @@ import_score :: proc(e: ^Editor, path: string) {
 	)
 }
 
+@(private)
+variation_done :: proc(e: ^Editor, index: int) {
+	select_clip(e, index)
+	if g := &e.grid; g.clip != nil {
+		first, last := visible_ticks(timeline_window(e))
+		if g.clip.tick < first ||
+		   g.clip.tick >= last {timeline_to(e, g.clip.tick / bar_ticks(e) * bar_ticks(e))}
+		reveal_track(e, model.index(e.current.project.tracks, g.clip.track))
+	}
+}
+
 dispatch :: proc(e: ^Editor, a: Action) {
 	if a.op != .Menu {e.menu = false}
 	if e.swap.active && !swap_action(a.op) {return}
+	if edit_busy(e) && defer_action(e, a) {return}
 	s := e.current
 	g := &e.grid
 	p := s.project
@@ -512,17 +504,7 @@ dispatch :: proc(e: ^Editor, a: Action) {
 	case .Variation:
 		commands, index, err := variation_commands(p, g.clip_index, s.revision, Variation(a.delta))
 		if err != "" {notice(e, err, true); return}
-		previous := s.revision
-		edit(e, commands)
-		if e.current.revision != previous {
-			select_clip(e, index)
-			if g.clip != nil {
-				first, last := visible_ticks(timeline_window(e))
-				if g.clip.tick < first ||
-				   g.clip.tick >= last {timeline_to(e, g.clip.tick / bar_ticks(e) * bar_ticks(e))}
-				reveal_track(e, model.index(e.current.project.tracks, g.clip.track))
-			}
-		}
+		edit_after(e, commands, index, variation_done)
 	case .FitTime:
 		if fit_timeline(e, a.delta != 0) &&
 		   e.space.ready &&
@@ -559,10 +541,12 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		if s.plan.length == 0 {notice(e, "Create a clip before starting playback", true); return}
 		if transport_running(&e.rt) {transport_pause(&e.rt)} else {transport_play(&e.rt)}
 	case .Reload:
+		if edit_busy(e) {edit_refuse(e, "Finish saving edits before reloading"); return}
 		forget_keys(&e.rt.keys)
 		clear_waves(e)
 		refresh(e, true)
 	case .Export, .ExportMidi, .ExportArea:
+		if edit_busy(e) {edit_refuse(e, "Finish saving edits before exporting"); return}
 		e.menu = false
 		if e.job.worker != nil {return}
 		if a.op == .ExportArea && selection(&e.rt).last == 0 {return}
@@ -577,7 +561,7 @@ dispatch :: proc(e: ^Editor, a: Action) {
 	case .Undo, .Redo:
 		if (a.op == .Undo && s.undo_depth == 0) || (a.op == .Redo && s.redo_depth == 0) {return}
 		method := "undo" if a.op == .Undo else "redo"
-		commit(e, method, encode(struct {
+		submit_edit(e, method, encode(struct {
 				expected_revision: int,
 			}{s.revision}))
 	case .Signature:
@@ -791,6 +775,7 @@ preview :: proc(e: ^Editor, key: int) {
 // Only transfer ownership once the new manifest is valid. An active export
 // holds the previous path until the worker joins.
 switch_project :: proc(e: ^Editor, path: string, create: bool) {
+	if edit_busy(e) {edit_refuse(e, "Finish saving edits before changing projects"); return}
 	if record_busy(
 		e,
 	) {notice(e, "Finish the current recording or audio import before changing projects", true); return}

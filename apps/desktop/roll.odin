@@ -292,7 +292,12 @@ transformed :: proc(n: model.Note, d: Roll_Drag, limit: int) -> Phrase_Note {
 
 // New notes are appended in source order. IDs are allocated once in the
 // request arena, with a deterministic fallback for user-chosen collisions.
-paste_phrase :: proc(e: ^Editor, notes: []Phrase_Note, tick: int) -> bool {
+paste_phrase :: proc(
+	e: ^Editor,
+	notes: []Phrase_Note,
+	tick: int,
+	follow := Roll_Follow{},
+) -> bool {
 	if !active_roll(e) || len(notes) == 0 {return false}
 	if len(notes) >
 	   ROLL_LIMIT {notice(e, "Select at most 4096 notes per edit", true); return false}
@@ -323,9 +328,14 @@ paste_phrase :: proc(e: ^Editor, notes: []Phrase_Note, tick: int) -> bool {
 		if i > 0 {strings.write_byte(&batch, ',')}
 		strings.write_string(&batch, note_cmd("note.insert", id, p.id, sample, n))
 	}
-	edit(e, strings.to_string(batch))
-	if e.current.revision == revision {return false}
-	for i in 0 ..< len(notes) {mark_note(&e.roll.selection, existing + i)}
+	if !edit(e, strings.to_string(batch)) {return false}
+	change := Roll_Result {
+		follow = follow,
+	}
+	if !follow.toggle {
+		for i in 0 ..< len(notes) {mark_note(&change.selection, existing + i)}
+	}
+	on_edited(e, change, roll_done)
 	return true
 }
 
@@ -366,10 +376,17 @@ repeat_selection :: proc(e: ^Editor) {
 	notes, first, last := selected_notes(e)
 	if len(notes) == 0 {return}
 	next := snap_advance(roll_snap(e), first, last)
-	if paste_phrase(e, notes, next) {show_cursor(e, next, notes[0].key)}
+	paste_phrase(e, notes, next, {cursor = true, tick = next, key = notes[0].key})
 }
 
-roll_mutation :: proc(e: ^Editor, d: Roll_Drag, remove := false, velocity := 0, to_shot := false) {
+roll_mutation :: proc(
+	e: ^Editor,
+	d: Roll_Drag,
+	remove := false,
+	velocity := 0,
+	to_shot := false,
+	follow := Roll_Follow{},
+) {
 	if !active_roll(e) {return}
 	selection := e.roll.selection
 	if selection.count == 0 {return}
@@ -378,7 +395,13 @@ roll_mutation :: proc(e: ^Editor, d: Roll_Drag, remove := false, velocity := 0, 
 		notes, first, _ := selected_notes(e)
 		if len(notes) == 0 {return}
 		for &n in notes {n.key += d.dk}
-		if paste_phrase(e, notes, first + d.dt) {show_cursor(e, first + d.dt, notes[0].key)}
+		target := follow
+		if !target.cursor {target = {
+				cursor = true,
+				tick   = first + d.dt,
+				key    = notes[0].key,
+			}}
+		paste_phrase(e, notes, first + d.dt, target)
 		return
 	}
 	p := e.grid.pattern
@@ -408,12 +431,49 @@ roll_mutation :: proc(e: ^Editor, d: Roll_Drag, remove := false, velocity := 0, 
 		if strings.builder_len(batch) > 0 {strings.write_byte(&batch, ',')}
 		strings.write_string(&batch, cmd)
 	}
-	prev, focused := e.current.revision, e.roll.focused
-	edit(e, strings.to_string(batch))
-	if e.current.revision != prev {
-		if !remove {e.roll.selection = selection}
-		e.roll.focused = focused
+	change := Roll_Result {
+		focused = e.roll.focused,
+		follow  = follow,
 	}
+	if !remove {change.selection = selection}
+	edit_after(e, strings.to_string(batch), change, roll_done)
+}
+
+@(private)
+Roll_Result :: struct {
+	selection:          Note_Set,
+	focused, transpose: bool,
+	follow:             Roll_Follow,
+}
+
+@(private)
+Roll_Follow :: struct {
+	tick, key, length:                    int,
+	cursor, fixed_pitch, toggle, preview: bool,
+	first, resize:                        bool,
+}
+
+// The session keeps transform/update indices stable and appends inserts.
+// Never update the cursor, audition a pitch or change the preferred length
+// in anticipation of an edit that may still be rejected.
+@(private)
+roll_done :: proc(e: ^Editor, result: Roll_Result) {
+	e.roll.selection = result.selection
+	e.roll.focused = result.focused
+	if result.transpose {focus_pitch(e)}
+	f := result.follow
+	if f.first {
+		for n, i in e.grid.pattern.notes {
+			if has_note(&e.roll.selection, i) {
+				f.cursor, f.tick, f.key = true, n.tick, n.key
+				if f.resize {remember_length(e, n.duration)}
+				break
+			}
+		}
+	}
+	if f.cursor {show_cursor(e, f.tick, f.key, !f.fixed_pitch)}
+	if f.length > 0 {remember_length(e, f.length)}
+	if f.preview && e.device {preview(e, f.key)}
 }
 
 show_cursor :: proc(e: ^Editor, tick, key: int, reveal_pitch := true) {
@@ -472,23 +532,26 @@ roll_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 		case s.K_V:
 			if !event.repeat && len(r.clipboard) > 0 {
 				tick := r.cursor if r.focused else first
-				if paste_phrase(e, r.clipboard, tick) {
-					grid := roll_snap(e)
-					end := tick
-					for n in r.clipboard {
-						start := tick + n.tick
-						end = max(
-							end,
-							start + (n.duration if n.duration > 0 else snap_width(grid, start)),
-						)
-					}
-					next := snap_advance(grid, tick, end)
-					show_cursor(
-						e,
-						next if next < e.grid.pattern.length else tick,
-						r.clipboard[0].key,
+				grid := roll_snap(e)
+				end := tick
+				for n in r.clipboard {
+					start := tick + n.tick
+					end = max(
+						end,
+						start + (n.duration if n.duration > 0 else snap_width(grid, start)),
 					)
 				}
+				next := snap_advance(grid, tick, end)
+				paste_phrase(
+					e,
+					r.clipboard,
+					tick,
+					{
+						cursor = true,
+						tick = next if next < e.grid.pattern.length else tick,
+						key = r.clipboard[0].key,
+					},
+				)
 			}
 			return true
 		case s.K_B:
@@ -513,6 +576,18 @@ roll_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 		return true
 	case s.K_RETURN:
 		if event.repeat || r.selection.count > 1 {return true}
+		if edit_busy(e) {
+			q := step_intent(e, {op = .Pitch, row = e.grid.row})
+			q.pitch = {
+				r.cursor,
+				r.pitch,
+				default_velocity(e),
+				min(length_ticks(e, r.cursor), p.length - r.cursor),
+			}
+			q.toggle = true
+			queue_edit(e, q)
+			return true
+		}
 		r.selection = {}
 		sample := e.current.project.samples[e.grid.row].id
 		for n, i in p.notes {
@@ -520,7 +595,13 @@ roll_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 			   n.tick == r.cursor &&
 			   n.key == r.pitch {mark_note(&r.selection, i); break}
 		}
-		if r.selection.count > 0 {roll_mutation(e, {}, true)} else {
+		follow := Roll_Follow {
+			cursor = true,
+			tick   = r.cursor,
+			key    = r.pitch,
+			toggle = true,
+		}
+		if r.selection.count > 0 {roll_mutation(e, {}, true, follow = follow)} else {
 			n := [1]Phrase_Note {
 				{
 					0,
@@ -529,10 +610,9 @@ roll_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 					min(length_ticks(e, r.cursor), p.length - r.cursor),
 				},
 			}
-			if paste_phrase(e, n[:], r.cursor) && e.device {preview(e, r.pitch)}
+			follow.preview = true
+			paste_phrase(e, n[:], r.cursor, follow)
 		}
-		r.selection = {}
-		show_cursor(e, r.cursor, r.pitch)
 		return true
 	case s.K_LEFT, s.K_RIGHT, s.K_UP, s.K_DOWN:
 		dt, dk := 0, 0
@@ -573,18 +653,11 @@ roll_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 			}
 			if shift && dt != 0 {d.mode = .Resize; d.dd = dt; d.dt = 0}
 			constrain(e, &d)
-			prev := e.current.revision
-			roll_mutation(e, d)
-			if e.current.revision != prev {
-				for n, i in e.grid.pattern.notes {
-					if has_note(&r.selection, i) {
-						show_cursor(e, n.tick, n.key)
-						if d.mode == .Resize {remember_length(e, n.duration)}
-						if dk != 0 && e.device {preview(e, n.key)}
-						break
-					}
-				}
-			}
+			roll_mutation(
+				e,
+				d,
+				follow = {first = true, resize = d.mode == .Resize, preview = dk != 0},
+			)
 		}
 		return true
 	}

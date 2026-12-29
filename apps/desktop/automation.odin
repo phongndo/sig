@@ -133,9 +133,7 @@ automation_committed :: proc(e: ^Editor, selection: Automation_Selection) {
 
 automation_edit :: proc(e: ^Editor, commands: string, tick: int) {
 	selection := Automation_Selection{e.automation.track, e.automation.pan, tick}
-	rev := e.current.revision
-	edit(e, commands)
-	if rev != e.current.revision {automation_committed(e, selection)}
+	edit_after(e, commands, selection, automation_committed)
 }
 
 automation_commit :: proc(

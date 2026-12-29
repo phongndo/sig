@@ -118,23 +118,18 @@ phrase_tool :: proc(e: ^Editor, mode: string, amount: int) {
 	}
 
 	pat_id := strings.clone(p.id, context.temp_allocator)
-	prev_rev := e.current.revision
 	prev_focused := e.roll.focused
 	cmd := encode(struct {
 		op, pattern, mode: string,
 		ids:               []string,
 		amount:            int,
 	}{"note.transform", pat_id, mode, ids[:], amount})
-	edit(e, cmd)
-	if e.current.revision == prev_rev {return}
-
-	if had_selection && e.grid.pattern != nil && e.grid.pattern.id == pat_id {
-		wanted := make(map[string]struct{}, len(ids), context.temp_allocator)
-		for id in ids {wanted[id] = {}}
-		for n, i in e.grid.pattern.notes {
-			if n.id in wanted {mark_note(&e.roll.selection, i)}
-		}
-		e.roll.focused = prev_focused
+	result := Roll_Result {
+		transpose = mode == "transpose",
 	}
-	if mode == "transpose" {focus_pitch(e)}
+	if had_selection {
+		result.focused = prev_focused
+		result.selection = e.roll.selection
+	}
+	edit_after(e, cmd, result, roll_done)
 }

@@ -243,16 +243,22 @@ Scrub the curve to listen or use **Go to peak** to find a transient.
 
 ## Ownership and concurrency
 
-The UI thread handles SDL input, gestures, and rendering. It submits a
-single guarded command batch per gesture. The returned project view and
-the manifest identity are captured under the writer lock. The UI retains
-this arena and compiles from that view, avoiding a second disk read.
-A 250 ms poll detects CLI and MCP commits. Polling defers during drags
-and inline edits. A conflict leaves the external edit intact. Compilation,
-sample loading, native project actions and saves still run synchronously.
-One background worker can export a revision-checked independent snapshot.
-Switching projects waits for export to finish by declining the switch.
-Exiting joins the worker.
+The UI thread handles SDL input, gestures and drawing. A worker saves
+each ordinary edit, undo, redo, sample drop or MIDI import and prepares
+playback from the committed view. During **Saving…**, navigation, search
+and transport stay available. Up to 16 well-defined follow-up gestures
+(such as step toggles, fader moves or undo) can wait, followed by one file
+drop. The editor resolves their targets by ID after each save. If a target
+disappears or a revision conflicts, it cancels dependent edits and reports
+the reason. A change that depends on an ambiguous selection must be retried.
+
+The UI checks the receipt against the current manifest before publishing
+the new plan. It polls for external changes every 250 ms outside drags,
+inline edits and pending writes. External reload, project switches,
+sample-library imports and plug-in imports can still involve synchronous
+work. A separate worker exports an independent revision-checked snapshot.
+Finish saving or exporting before switching projects. Quitting drains
+accepted edits and joins workers.
 
 Miniaudio requests stereo float32 at 48 kHz, converting to the native
 device rate as needed. The requested period defaults to 256 frames and

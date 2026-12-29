@@ -130,7 +130,7 @@ mix_route :: proc(e: ^Editor, ch: ^Mixer_Channel, dst: int, op: Mix_Op) {
 		return
 	}
 	p := e.current.project
-	old := e.current.revision
+	accepted := false
 	target := p.tracks[dst].id if dst >= 0 else ""
 	Main :: struct {
 		op, track, output: string,
@@ -145,10 +145,10 @@ mix_route :: proc(e: ^Editor, ch: ^Mixer_Channel, dst: int, op: Mix_Op) {
 	}
 	if op == .Set_Output {
 		if ch.output == dst {return}
-		edit(e, encode(Main{"mixer.route", ch.id, target}))
+		accepted = edit(e, encode(Main{"mixer.route", ch.id, target}))
 	} else if dst < 0 {
 		feed := Send{"mixer.send", ch.id, p.tracks[ch.output].id, p.tracks[ch.row].output_gain_db}
-		edit(
+		accepted = edit(
 			e,
 			fmt.tprint(
 				encode(Main{"mixer.route", ch.id, ""}),
@@ -158,14 +158,16 @@ mix_route :: proc(e: ^Editor, ch: ^Mixer_Channel, dst: int, op: Mix_Op) {
 			),
 		)
 	} else if mix_send_index(p, ch, dst) >= 0 {
-		edit(e, encode(Main{"mixer.remove_send", ch.id, target}))
+		accepted = edit(e, encode(Main{"mixer.remove_send", ch.id, target}))
 	} else {
-		edit(
+		accepted = edit(
 			e,
 			encode(Send{"mixer.send", ch.id, target, SEND_INFO.initial if op == .Set_Send else 0}),
 		)
 	}
-	if old != e.current.revision && op == .Set_Send {mix_page(&e.mix, .Channel)}
+	if accepted &&
+	   op ==
+		   .Set_Send {on_edited(e, Mixer_Page.Channel, proc(e: ^Editor, page: Mixer_Page) {mix_page(&e.mix, page)})}
 }
 
 @(private)
@@ -186,11 +188,14 @@ mix_new_bus :: proc(e: ^Editor, ch: ^Mixer_Channel) {
 			data, why = api.bus_batch(p, e.current.revision, ch.id, id, name)
 		}
 		if why != "" {notice(e, why, true); return}
-		if commit(e, "apply", string(data)) {
-			mix_focus(e, len(e.current.project.tracks) - 1)
-			if !e.mix.wide {e.mix.open = false}
-			notice(e, fmt.tprintf("Routed through %s", name))
-		}
+		if submit_edit(e, "apply", string(data)) {on_edited(e, len(p.tracks), bus_done)}
 		return
 	}
+}
+
+@(private)
+bus_done :: proc(e: ^Editor, index: int) {
+	mix_focus(e, index)
+	if !e.mix.wide {e.mix.open = false}
+	notice(e, fmt.tprintf("Routed through %s", e.current.project.tracks[index].name))
 }

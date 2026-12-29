@@ -10,6 +10,7 @@ import "core:time"
 import s "vendor:sdl3"
 
 Editor :: struct {
+	writes:                                      Editor_Writes,
 	automation:                                  Automation,
 	assets:                                      audio.Asset_Cache,
 	starter:                                     Starter,
@@ -494,7 +495,7 @@ draw :: proc(c: ^Canvas, e: ^Editor) -> Action {
 	label(
 		c,
 		{c.w - 412, c.h - FOOT, 108, FOOT},
-		fmt.tprintf("Saved   r%d", e.current.revision),
+		"Saving…" if edit_busy(e) else fmt.tprintf("Saved   r%d", e.current.revision),
 		c.theme.soft,
 		.Small,
 		true,

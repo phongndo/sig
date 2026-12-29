@@ -166,6 +166,7 @@ run :: proc(
 
 	c.unified = unified_chrome(&c)
 	e.window = c.window
+	e.writes.enabled = true
 	when WATCH_BUILD {watch_restore(&e)}
 	midi_init(&e)
 	remote: Remote
@@ -190,8 +191,9 @@ run :: proc(
 		button := 0
 		double_click := false
 		event: s.Event
+		if edit_busy(&e) && e.drag.action.op == .None && !e.rename.active {wait = min(wait, 1)}
 		has_event := s.WaitEventTimeout(&event, wait)
-		redraw := animate || has_event || wait == 0
+		redraw := edit_poll(&e) || animate || has_event || wait == 0
 		for count := 0; has_event && count < 128; count += 1 {
 			when WATCH_BUILD {
 				if event.type == .KEY_DOWN ||
@@ -321,7 +323,7 @@ run :: proc(
 					   now - last_input > 4200 &&
 					   watch_handoff(&e) {return WATCH_RELOAD}}
 				slot := e.current
-				if e.recorder.job == nil {refresh(&e, false)}
+				if e.recorder.job == nil && !edit_busy(&e) {refresh(&e, false)}
 				redraw = sync_settings(&c, &e) || redraw || slot != e.current
 				poll = now + 250
 			}

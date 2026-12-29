@@ -44,13 +44,27 @@ select_section :: proc(e: ^Editor, first, last: int) -> bool {
 repeat_range :: proc(e: ^Editor) {
 	cut := selection(&e.rt)
 	if cut.last <= cut.first {return}
-	rev := e.current.revision
-	count := len(e.current.project.clips)
-	edit(e, encode(struct {
+	edit_after(e, encode(struct {
 			op:                           string,
 			start_tick, end_tick, copies: int,
-		}{"arrangement.repeat", cut.first, cut.last, 1}))
-	if e.current.revision == rev {return}
+		} {
+			"arrangement.repeat",
+			cut.first,
+			cut.last,
+			1,
+		}), Repeat_Result{cut, len(e.current.project.clips)}, repeat_done)
+}
+
+@(private)
+Repeat_Result :: struct {
+	cut:   Section,
+	count: int,
+}
+
+@(private)
+repeat_done :: proc(e: ^Editor, result: Repeat_Result) {
+	cut, count := result.cut, result.count
+	if selection(&e.rt) != cut {return}
 	// Select the corresponding clip in the copy if one was active.
 	next := count
 	span := cut.last - cut.first

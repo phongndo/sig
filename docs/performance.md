@@ -275,6 +275,29 @@ or suffix can still hit the byte and token limits. Seven trials give
 little information about the tail. These timings include the atomic save
 and exclude device latency. No other workstation was measured.
 
+### UI occupancy during a save
+
+`just bench-depth` also runs `editor_publication` in the optimized desktop
+test binary. On 29 December 2026, Apple M4 Max, macOS 27.2.1, Odin
+dev-2026-12, `-o:speed`, 48 kHz, one 10,000-note pattern and one sample,
+the benchmark restored the exact document before each iteration. Each
+trial changes a note velocity, commits and compiles, then checks that the
+new plan is pending. Two warm-ups and 31 timed trials per cell. Values
+are median / p95. The worker column includes 1 ms SDL event waits.
+The last column counts the longest UI poll in each worker trial.
+
+| Undo depth | Synchronous ms | Worker ms | Worker submit µs | UI poll µs |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 2.51 / 2.73 | 2.55 / 3.80 | 15.7 / 19.1 | 17.1 / 26.0 |
+| 8 | 3.33 / 3.66 | 3.58 / 3.83 | 18.6 / 26.8 | 18.7 / 23.4 |
+| 16 | 3.64 / 3.92 | 4.40 / 5.06 | 19.1 / 23.2 | 20.0 / 24.0 |
+
+The extra time to publication buys UI availability during I/O and plan
+preparation. The longest UI call in these 93 worker trials took 37.25 µs.
+This uses SDL events only. It excludes painting, display latency and
+consumption of the plan by a physical audio device. The final metadata
+check still calls the filesystem on the UI thread.
+
 ### Metered short loops
 
 `just bench-tiles` uses 128 tracks, one rendering thread and 48 kHz.

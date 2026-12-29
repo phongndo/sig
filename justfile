@@ -93,6 +93,7 @@ bench-recording:
 bench-depth:
     mkdir -p build
     odin run benchmarks -o:speed -out:build/sig-depth -define:SIG_BENCH_DEPTH=true
+    odin test apps/desktop -out:build/edit-latency -o:speed -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_TRACK_MEMORY=false -define:SIG_EDIT_BENCH=true -define:ODIN_TEST_NAMES=main.editor_publication
 
 # Isolate the cost of mixing and track meters on sparse and dense loops.
 bench-tiles:
@@ -101,7 +102,7 @@ bench-tiles:
 
 clean:
     # Build outputs only. The live workspace and other projects survive.
-    rm -f build/sig build/sig-editor build/*-tests build/sig-bench build/sig-depth build/sig-tiles build/sig-effects build/sig-spectrum build/sig-recording build/frame-bench
+    rm -f build/sig build/sig-editor build/*-tests build/sig-bench build/sig-depth build/edit-latency build/sig-tiles build/sig-effects build/sig-spectrum build/sig-recording build/frame-bench
     rm -rf build/Sig.app
 
 # Create a fresh starter bundle and render a short reference signal.

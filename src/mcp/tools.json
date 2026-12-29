@@ -1,7 +1,7 @@
 [
   {
     "name": "sig_query",
-    "description": "Filter and page entities. Discover columns via sig_schema. In tracks, midi_channel is 0 (unassigned) or 1–16. In samples, kind is keys-v1, midi or the empty string for a WAV. Request preset for the linked project preset ID or an empty string. Use clips for the arrangement and notes for a pattern. Use tempos for base BPM at tick zero and each change. Tempo rows include tempo_milli and frame_48k. Tick ranges match tempo events. Clip and blend ranges test overlap in arrangement ticks. Blends identify a pair of recording clips by from and to, with milliseconds per edge. Search either clip ID. Note and expression ranges use pattern ticks. Expression includes phase, value and insertion index. Inclusive key or velocity filters require notes and a pattern. Automation ranges test individual points in arrangement ticks. Frozen lanes and channel prints report source freshness independently of bypass. Search prints by track or preset ID. Presets contain metadata only, with no paths or state blobs. The end is exclusive.",
+    "description": "Filter and page entities. Discover columns via sig_schema. In tracks, midi_channel is 0 (unassigned) or 1–16. In samples, kind is keys-v1, midi or the empty string for a WAV. Request preset for the linked project preset ID or an empty string. Use clips for the arrangement and notes for a pattern. Use tempos for base BPM at tick zero and each change. Tempo rows include tempo_milli and frame_48k. Use meters for opening and later time signatures with one-based bar, numerator, denominator, nominal bar_ticks, beat_ticks and frame_48k. Tick ranges match changes. Clip and blend ranges test overlap in arrangement ticks. Blends identify a pair of recording clips by from and to, with milliseconds per edge. Search either clip ID. Note and expression ranges use pattern ticks. Expression includes phase, value and insertion index. Inclusive key or velocity filters require notes and a pattern. Automation ranges test individual points in arrangement ticks. Frozen lanes and channel prints report source freshness independently of bypass. Search prints by track or preset ID. Presets contain metadata only, with no paths or state blobs. The end is exclusive.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -21,7 +21,8 @@
             "presets",
             "freezes",
             "prints",
-            "tempos"
+            "tempos",
+            "meters"
           ]
         },
         "fields": {
@@ -86,7 +87,8 @@
             "presets",
             "freezes",
             "prints",
-            "tempos"
+            "tempos",
+            "meters"
           ]
         },
         "fields": {"type": "array", "items": {"type": "string"}},
@@ -101,7 +103,7 @@
   },
   {
     "name": "sig_inspect",
-    "description": "Read project revision, tempo_milli (initial BPM × 1000), tempo_changes (count excluding the initial value), ppq, meter, bar_ticks, beat_ticks, duration_ticks, tracks, patterns, samples, take blends, channel print status, automation lane summaries and missing assets. Pages cover clips, or notes within a supplied pattern. Each clip page includes blends touching either clip in a pair. Check has_more and guard against revision changes while paging.",
+    "description": "Read project revision, tempo_milli (initial BPM × 1000), tempo_changes and meter_changes (counts excluding initial values), ppq, opening meter, bar_ticks, beat_ticks, duration_ticks, tracks, patterns, samples, take blends, channel print status, automation lane summaries and missing assets. Pages cover clips, or notes within a supplied pattern. Each clip page includes blends touching either clip in a pair. Check has_more and guard against revision changes while paging.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -126,6 +128,7 @@
         "name": {"type": "string"},
         "tempo_milli": {"type": "integer", "minimum": 0},
         "tempo_changes": {"type": "integer", "minimum": 0, "maximum": 4096},
+        "meter_changes": {"type": "integer", "minimum": 0, "maximum": 4096},
         "ppq": {"type": "integer", "minimum": 0},
         "meter": {
           "type": "object",
@@ -450,7 +453,7 @@
   },
   {
     "name": "sig_midi_export",
-    "description": "Write all arranged notes and expression, including muted parts, as a new Standard MIDI file in renders. Projects with recording clips require notes_only. Track MIDI channels apply to every part. Unassigned tracks export on channel 1. One-shot length defaults to a sixteenth. Reports resolved overlaps and tempo_changes. The conductor includes all project tempo changes.",
+    "description": "Write all arranged notes and expression, including muted parts, as a new Standard MIDI file in renders. Projects with recording clips require notes_only. Track MIDI channels apply to every part. Unassigned tracks export on channel 1. One-shot length defaults to a sixteenth. Reports resolved overlaps, tempo_changes and meter_changes. The conductor includes all project tempo and time signature changes.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -469,7 +472,7 @@
   },
   {
     "name": "sig_midi_import",
-    "description": "Import the notes of a .mid file from the host's MIDI directory. Choose sample for an existing ID or instrument to create one sound for the whole file and return its sample ID. Set adopt_tempo and adopt_meter independently to change the whole project. Adopting a map with changes requires tick zero and replaces the entire map. Returns source_tempo_milli, source_tempo_changes, source_meter, source_ppq, source_end_tick in Sig ticks, source_parts count and parts with source track, channel, note count, name and destination IDs. New tracks inherit the source channel. Existing tracks keep their assignment. Each part reports export_channel and channel_mismatch. Dry-run returns the same IDs for an unchanged source and project revision.",
+    "description": "Import the notes of a .mid file from the host's MIDI directory. Choose sample for an existing ID or instrument to create one sound for the whole file and return its sample ID. Set adopt_tempo and adopt_meter independently to change the whole project. Adopting a map with changes requires tick zero and replaces the entire map. Returns source_tempo_milli, source_tempo_changes, source_meter, source_meter_changes, source_ppq, source_end_tick in Sig ticks, source_parts count and parts with source track, channel, note count, name and destination IDs. New tracks inherit the source channel. Existing tracks keep their assignment. Each part reports export_channel and channel_mismatch. Dry-run returns the same IDs for an unchanged source and project revision.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -535,6 +538,7 @@
         },
         "source_tempo_milli": {"type": "integer", "minimum": 20000, "maximum": 400000},
         "source_tempo_changes": {"type": "integer", "minimum": 0, "maximum": 4096},
+        "source_meter_changes": {"type": "integer", "minimum": 0, "maximum": 4096},
         "source_meter": {"type": "object"},
         "parts": {
           "type": "array",
@@ -584,6 +588,7 @@
           "source_end_tick",
           "source_tempo_milli",
           "source_tempo_changes",
+          "source_meter_changes",
           "source_meter",
           "parts"
         ]

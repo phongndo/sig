@@ -136,7 +136,7 @@ template_setup :: proc(p: ^model.Project) {
 			model.Pattern {
 				id = id,
 				name = track.name,
-				length = SKETCH_BARS * model.bar_ticks(p.meter),
+				length = model.bar_number(model.meter_map(p), SKETCH_BARS + 1).start,
 			},
 		)
 		append(
@@ -302,10 +302,23 @@ template_source :: proc(config, name: string) -> (files.Directory, string) {
 }
 
 Template_Info :: struct {
-	name, path, error:                                                                    string,
-	tempo_milli, tempo_changes, tracks, patterns, clips, notes, samples, routes, effects: int,
-	plugin_presets, freezes, prints:                                                      int,
-	meter:                                                                                model.Meter,
+	name,
+	path,
+	error:                                                                                   string,
+	tempo_milli,
+	tempo_changes,
+	meter_changes,
+	tracks,
+	patterns,
+	clips,
+	notes,
+	samples,
+	routes,
+	effects: int,
+	plugin_presets,
+	freezes,
+	prints:                                                                     int,
+	meter:                                                                                               model.Meter,
 }
 
 // Each catalog item has its own temporary arena. A broken template is
@@ -326,6 +339,7 @@ template_info :: proc(config, name: string) -> (info: Template_Info) {
 	p := &state.project
 	info.tempo_milli = p.tempo_milli
 	info.tempo_changes = len(p.tempo_points)
+	info.meter_changes = len(p.meter_points)
 	info.meter = model.resolved_meter(p.meter)
 	info.tracks, info.patterns, info.clips = len(p.tracks), len(p.patterns), len(p.clips)
 	info.samples, info.routes, info.effects = len(p.samples), len(p.routes), len(p.effects)

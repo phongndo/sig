@@ -23,7 +23,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
           [--offset N] [--limit N]                     (default 64, max 512)
   watch [--after N] [--after-id HEX] [--limit N] [--timeout-ms MS]
                                  Report the current or next committed revisions
-  query tracks|patterns|clips|blends|notes|expression|samples|routes|effects|automation|presets|freezes|prints|tempos
+  query tracks|patterns|clips|blends|notes|expression|samples|routes|effects|automation|presets|freezes|prints|tempos|meters
         [--fields LIST] [--search TEXT] [--parameter gain_db|pan]
         [--pattern ID] [--track ID] [--sample ID] [--start-tick N] [--end-tick N]
         [--min-key N] [--max-key N] [--min-velocity N] [--max-velocity N]
@@ -69,7 +69,9 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   library list [--search TEXT] [--offset N] [--limit N]
           add FILE [--as REL] | save ID [--as REL] | use REL --id ID
   track remove ID                Remove an unused track
-  meter N/D           Set the time signature without moving notes or recordings
+  meter N/D [--tick N]     Set the opening signature or start a new bar here
+  meter list               Show signatures, one-based bars and exact ticks
+  meter remove --tick N    Remove a signature change, preserving absolute ticks
   tempo BPM [--tick N]     Set base tempo or a change (20..400 BPM, up to 3 decimals)
   tempo list               Show tempo events and their exact frame at 48 kHz
   tempo remove --tick N    Remove a change, preserving the base tempo
@@ -147,7 +149,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
 
 Run inside a .sigproj or specify --project. Edits save immediately.
 Use IDs of 1..64 lowercase letters, digits, hyphens or underscores.
-Time starts at tick zero. Each quarter note is 960 ticks. See inspect for the meter.
+Time starts at tick zero. Each quarter note is 960 ticks. See meter list for bar boundaries.
 Exit 0 success, 1 project/audio failure, 2 invalid input, 3 busy or stale, 4 watch timeout.
 `
 
@@ -422,8 +424,8 @@ run :: proc(args: []string) -> int {
 		if n != 1 {return usage(machine, "unexpected arguments after watch")}
 		return watch_command(root, options, machine)
 	}
-	if cmd == "tempo" && n == 2 && pos[1] == "list" {
-		cmd, pos[1] = "query", "tempos"
+	if (cmd == "tempo" || cmd == "meter") && n == 2 && pos[1] == "list" {
+		cmd, pos[1] = "query", ("tempos" if cmd == "tempo" else "meters")
 	}
 	sub := ""
 	if n >= 2 {sub = pos[1]}
@@ -764,26 +766,26 @@ run :: proc(args: []string) -> int {
 	case "meter", "tempo":
 		batch := edit_batch(&options)
 		tick, at_tick := options["tick"]
-		if cmd == "tempo" {delete_key(&options, "tick")}
+		delete_key(&options, "tick")
 		if n != 2 || len(options) != 0 {
 			return usage(
 				machine,
-				"use sig meter 7/8, sig tempo 120.5 [--tick N] or sig tempo remove --tick N",
+				"use sig meter 7/8 [--tick N], sig tempo 120.5 [--tick N], or remove --tick N",
 			)
 		}
-		if cmd == "meter" {
+		if sub == "remove" {
+			if !at_tick {return usage(machine, "supply --tick N for the change to remove")}
+			options = json.Object {
+				"op"   = "meter.remove" if cmd == "meter" else "tempo.remove",
+				"tick" = tick,
+			}
+		} else if cmd == "meter" {
 			a, b, ok := parse_meter(sub)
 			if !ok {return usage(machine, "use sig meter N/D, for example sig meter 7/8")}
 			options = json.Object {
 				"op"          = "project.meter",
 				"numerator"   = i64(a),
 				"denominator" = i64(b),
-			}
-		} else if sub == "remove" {
-			if !at_tick {return usage(machine, "use sig tempo remove --tick N")}
-			options = json.Object {
-				"op"   = "tempo.remove",
-				"tick" = tick,
 			}
 		} else {
 			milli := api.parse_tempo_milli(sub)
@@ -793,10 +795,10 @@ run :: proc(args: []string) -> int {
 				"op"          = "project.tempo",
 				"tempo_milli" = i64(milli),
 			}
-			if at_tick && tick.(i64) != 0 {
-				options["op"] = "tempo.set"
-				options["tick"] = tick
-			}
+		}
+		if sub != "remove" && at_tick && tick.(i64) != 0 {
+			options["op"] = "meter.set" if cmd == "meter" else "tempo.set"
+			options["tick"] = tick
 		}
 		batch["commands"] = json.Array{options}
 		options, method = batch, "apply"
@@ -1208,6 +1210,10 @@ show_project :: proc(obj: json.Object, data: []byte) {
 		overview.meter.numerator,
 		overview.meter.denominator,
 	)
+	if overview.meter_changes > 0 {
+		word := "change" if overview.meter_changes == 1 else "changes"
+		fmt.printf("Time signatures · %d %s · sig meter list\n", overview.meter_changes, word)
+	}
 	if overview.tempo_changes > 0 {
 		word := "change" if overview.tempo_changes == 1 else "changes"
 		fmt.printf("Tempo map · %d %s · sig tempo list\n", overview.tempo_changes, word)

@@ -123,6 +123,8 @@ def main():
         ("tempo.set", "tempo"),
         ("tempo.remove", "tempo"),
         ("project.meter", "meter"),
+        ("meter.set", "meter"),
+        ("meter.remove", "meter"),
         ("track.midi_channel", "track"),
         ("expression.update", "expression"),
         ("parameter.set", "effect"),
@@ -137,7 +139,7 @@ def main():
         assert any("--freeze" in flag for flag in topics[plugin]["flags"])
         assert any("--freeze" in line for line in topics[plugin]["examples"])
     assert "freezes" in topics["query"]["usage"]
-    assert set(topics["meter"]["operations"]) == {"project.meter"}
+    assert set(topics["meter"]["operations"]) == {"project.meter", "meter.set", "meter.remove"}
     assert set(topics["tempo"]["operations"]) == {"project.tempo", "tempo.set", "tempo.remove"}
     for topic in (
         "history",

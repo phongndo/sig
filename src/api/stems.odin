@@ -32,7 +32,7 @@ write_stems :: proc(
 	if rate < 8000 || rate > 192000 {
 		return failure("invalid", "rate must be 8000..192000 Hz", revision)
 	}
-	start, end, range_err := timeline_range(p.meter, obj)
+	start, end, range_err := timeline_range(model.meter_map(p), obj)
 	if range_err != "" {return failure("invalid", range_err, revision)}
 
 	dir := files.INVALID

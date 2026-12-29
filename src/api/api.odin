@@ -815,28 +815,28 @@ Pattern_Info :: struct {
 	length, notes: int,
 }
 Overview :: struct {
-	ok:                              bool,
-	revision:                        int,
-	name:                            string,
-	tempo_milli, tempo_changes, ppq: int,
-	meter:                           model.Meter,
-	bar_ticks, beat_ticks:           int,
-	tracks:                          []model.Track,
-	automation:                      []Lane_Info,
-	plugin_presets:                  []model.Plugin_Preset,
-	missing_presets:                 []string,
-	freezes:                         []Freeze_Info,
-	prints:                          []Print_Info,
-	patterns:                        []Pattern_Info,
-	samples:                         []model.Sample,
-	clips:                           []model.Clip,
-	clip_count:                      int,
-	duration_ticks:                  int,
-	offset, limit, returned:         int,
-	has_more:                        bool,
-	audio_clips:                     []model.Audio_Clip,
-	blends:                          []model.Blend,
-	missing:                         []string,
+	ok:                                             bool,
+	revision:                                       int,
+	name:                                           string,
+	tempo_milli, tempo_changes, meter_changes, ppq: int,
+	meter:                                          model.Meter,
+	bar_ticks, beat_ticks:                          int,
+	tracks:                                         []model.Track,
+	automation:                                     []Lane_Info,
+	plugin_presets:                                 []model.Plugin_Preset,
+	missing_presets:                                []string,
+	freezes:                                        []Freeze_Info,
+	prints:                                         []Print_Info,
+	patterns:                                       []Pattern_Info,
+	samples:                                        []model.Sample,
+	clips:                                          []model.Clip,
+	clip_count:                                     int,
+	duration_ticks:                                 int,
+	offset, limit, returned:                        int,
+	has_more:                                       bool,
+	audio_clips:                                    []model.Audio_Clip,
+	blends:                                         []model.Blend,
+	missing:                                        []string,
 }
 
 inspect :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([]byte, bool) {
@@ -865,6 +865,7 @@ inspect :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([
 		name            = p.name,
 		tempo_milli     = p.tempo_milli,
 		tempo_changes   = len(p.tempo_points),
+		meter_changes   = len(p.meter_points),
 		ppq             = model.PPQ,
 		meter           = model.resolved_meter(p.meter),
 		bar_ticks       = model.bar_ticks(p.meter),
@@ -936,7 +937,7 @@ bounce :: proc(
 	bool,
 ) {
 	rate := number(obj, "rate", 48000)
-	start, end, range_err := timeline_range(p.meter, obj)
+	start, end, range_err := timeline_range(model.meter_map(p), obj)
 	if range_err != "" {return failure("invalid", range_err, r)}
 	output, _ := obj["output"].(string)
 	preview := origin == "mcp" && method == "render"

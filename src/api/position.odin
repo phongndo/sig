@@ -5,7 +5,7 @@ import "core:encoding/json"
 
 // Human timeline notation BAR[:BEAT[:TICK]]. Positions are absolute and
 // use the same bar/beat numbering as the ruler. -1 indicates invalid input.
-timeline_tick :: proc "contextless" (text: string, meter := model.Meter{}) -> int {
+timeline_tick :: proc "contextless" (text: string, meter := model.Meter_Map{}) -> int {
 	parts := [3]int{0, 1, 0}
 	field, number := 0, 0
 	digit := false
@@ -27,13 +27,19 @@ timeline_tick :: proc "contextless" (text: string, meter := model.Meter{}) -> in
 	}
 	if !digit {return -1}
 	parts[field] = number
-	return model.position(parts[0], parts[1], parts[2], meter)
+	return model.grid_tick(meter, parts[0], parts[1], parts[2])
 }
 
 // Resolve bar notation against the same immutable snapshot as the DSP,
 // including any proposed meter change in an audition.
 @(private)
-timeline_range :: proc(meter: model.Meter, obj: json.Object) -> (start, end: int, why: string) {
+timeline_range :: proc(
+	meter: model.Meter_Map,
+	obj: json.Object,
+) -> (
+	start, end: int,
+	why: string,
+) {
 	if "from" in obj || "to" in obj {
 		if "start_tick" in obj ||
 		   "end_tick" in obj {return 0, 0, "choose musical positions or ticks"}

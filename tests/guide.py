@@ -51,6 +51,10 @@ def main():
         "fixture",
         "inspect",
         "query",
+        "history",
+        "diff",
+        "meter",
+        "tempo",
         "schema",
         "capabilities",
         "track",
@@ -73,6 +77,7 @@ def main():
 
     # 2. Every command supports both `sig help CMD` and `sig CMD --help` (human + --json).
     live_schema = run_json("schema")["commands"]
+    topics = {}
     for cmd in by_name:
         h1, _ = run_text("help", cmd)
         h2, _ = run_text(cmd, "--help")
@@ -81,6 +86,7 @@ def main():
         assert "%!(" not in h1, (cmd, h1)
 
         j1 = run_json("help", cmd)
+        topics[cmd] = j1
         j2 = run_json(cmd, "--help")
         assert j1 == j2 and j1["command"] == cmd and j1["usage"] and j1["examples"]
         assert j1["common_flags"] and j1["schema_hint"] == "sig schema --json"
@@ -103,9 +109,63 @@ def main():
     assert ex == run_json("export", "stems", "--help") == run_json("help", "stems")
     assert "stems" in ex["usage"]
 
-    # Dotted canonical op names resolve cleanly (`note.transform` -> `note`, `project.tempo` -> `apply`).
-    assert run_json("help", "note.transform")["command"] == "note"
-    assert run_json("help", "project.tempo")["command"] == "apply"
+    # Every registered operation belongs to a contextual topic, even when
+    # the CLI verb differs from its canonical name.
+    catalog = {}
+    for doc in topics.values():
+        catalog.update(doc["operations"])
+    assert catalog == live_schema
+    for op, topic in (
+        ("project.tempo", "tempo"),
+        ("project.meter", "meter"),
+        ("parameter.set", "effect"),
+        ("note.transform", "note"),
+        ("clip.fade", "clip"),
+    ):
+        assert run_json("help", op) == topics[topic]
+        assert topics[topic]["operations"][op] == live_schema[op]
+    for topic in ("tempo", "meter"):
+        assert set(topics[topic]["operations"]) == {"project." + topic}
+    for topic in (
+        "history",
+        "diff",
+        "query",
+        "inspect",
+        "undo",
+        "redo",
+        "midi",
+        "tempo",
+        "meter",
+        "track",
+        "pattern",
+        "note",
+        "clip",
+    ):
+        assert any("--expected-revision" in f for f in topics[topic]["flags"]), topic
+    for topic in ("tempo", "meter", "track", "pattern", "note", "clip"):
+        assert any("--dry-run" in f for f in topics[topic]["flags"]), topic
+    assert "loudness" in by_name["analyze"]["usage"]
+    assert topics["analyze"] == run_json("analyze", "loudness", "--help")
+    for arg in ("--edits", "--offset", "--limit"):
+        assert any(arg in f for f in topics["diff"]["flags"]), arg
+    assert run_json("--style", "hyperhouse", "studio", "--help") == topics["studio"]
+    assert (
+        run_json(
+            "--from",
+            "1",
+            "--to",
+            "2",
+            "--listen-bus",
+            "kit",
+            "--solo-lanes",
+            "kit/kick",
+            "--mute-lanes",
+            "kit/snare",
+            "analyze",
+            "--help",
+        )
+        == topics["analyze"]
+    )
 
     # --project before command still routes `--help` cleanly without touching disk.
     assert run_json("--project", "/nonexistent/Demo.sigproj", "render", "--help") == rn
@@ -133,6 +193,19 @@ def main():
     with tempfile.TemporaryDirectory(prefix="sig-guide-") as tmp:
         proj = Path(tmp) / "Afterglow.sigproj"
         run_json("studio", proj)
+        manifest = proj / "project.json"
+        initial = manifest.read_bytes()
+        rev = str(json.loads(initial)["revision"])
+        for cmd, arg in (("meter", "7/8"), ("tempo", "123.456")):
+            run_json("--project", proj, cmd, arg, "--dry-run", "--expected-revision", rev)
+        assert run_json("--project", proj, "history", "--expected-revision", rev)["undo"]
+        diff = run_json(
+            "--project", proj, "diff", "undo", "--expected-revision", rev, "--limit", "1"
+        )
+        assert diff["returned"] == 1 and diff["has_more"]
+        measured = run_json("--project", proj, "analyze", "loudness", "--from", "1", "--to", "3")
+        assert measured["integrated_lufs"] is not None
+        assert manifest.read_bytes() == initial
         ex = ap["examples"][0]
         payload = ex.split("'", 2)[1].encode()
         proc = subprocess.run(

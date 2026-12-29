@@ -1,0 +1,141 @@
+# Edit a recording by source frame
+
+Start a [recording project](reference.md) or add a recording to an existing
+project. The returned `rate` and `frames` describe the WAV inside the project.
+At 48 kHz, frame 48000 is exactly one second in. A stereo frame contains both
+channels.
+
+## Add a track
+
+Drop a WAV, FLAC or MP3 on the Arrangement timeline, or place the playhead
+and press **Cmd/Ctrl+Alt+I**. To record a new performance directly into
+the arrangement, use [Record](inputs.md).
+
+Read the current revision with `inspect`. For example, to add a vocal on
+the second bar of a project at revision 3, run
+
+```sh
+sig --project Song.sigproj audio import "Voice.wav" --expected-revision 3 \
+  --start-tick 3840 --name "Lead vocal" --id lead --json
+```
+
+The local CLI accepts WAV, FLAC and MP3. The import preserves the project
+tempo and plays the recording at its original speed. Omit `--start-tick` to
+start at zero. Omit `--name` to use the filename. Omit `--id` to generate a
+free ID. An explicit ID must be available for the sample, track, pattern,
+clip and WAV in `assets/`.
+
+One edit creates all four entities and a full-length audio clip with
+independent source edges. The result includes `sample`, `track`, `pattern`,
+`clip`, `revision`, `start_tick`, `rate` and `frames`. The original file can
+then move or disappear. Undo removes the new track and keeps the internal
+WAV for redo. A stale revision leaves the project untouched. The source
+must span at least one tick and fit the ten-minute limit and the remaining
+[768 MiB project audio budget](recording-capacity.md), including a
+256 MiB limit per asset.
+
+## Desktop
+
+Select the clip by its header in the Arrangement. Click the ruler to place
+the playhead inside the recording. Use **Cmd/Ctrl+Shift+X**, the scissors
+button or **Split audio at playhead** in the command palette. Sig selects
+the right half. Click its header to move the clip, or drag the playhead
+to make another cut.
+
+- Drag either vertical grip at the side of the waveform to trim. Drag
+  outward to restore audio from the project WAV. The header offset shows
+  where the clip starts in that file.
+- Drag the small squares along the top of the waveform inward to add fades.
+  Drag back to the edge to remove one. Zoom in if a narrow clip hides the
+  handles.
+- Hold **Cmd/Ctrl** when starting a drag for one source frame per point.
+  The waveform previews the edit and the status bar shows frames and
+  milliseconds. **Esc** cancels. Release to save one undoable edit.
+
+When a trim would cut through a fade, the editor shortens the fades to fit
+in the same transaction, preserving the opposite fade where possible.
+Splitting preserves the sound of an existing ramp. Editing a fragment's
+edges afterward anchors its visible ramps to the fragment.
+
+## Command line
+
+For a recording at least three seconds long at 48 kHz, this example cuts
+after the first second, keeps the next two seconds, and fades the last
+10 ms. The whole edit takes one undo step.
+
+```sh
+sig --project Listening.sigproj apply --stdin <<'JSON'
+{
+  "version": 1,
+  "expected_revision": 1,
+  "commands": [
+    {"op":"clip.split","id":"reference","right_id":"second","frame":48000},
+    {"op":"clip.trim","id":"second","start_frame":48000,"end_frame":144000},
+    {"op":"clip.fade","id":"second","fade_in":0,"fade_out":480}
+  ]
+}
+JSON
+sig --project Listening.sigproj inspect --json
+sig --project Listening.sigproj render --rate 48000 --output cut.wav
+```
+
+The [command API](commands.md) and `sig_apply` over MCP accept the same
+batch. Use the current revision from `inspect` when editing an existing
+session. Preview with `render` or `analyze` and their `edits` argument.
+A dry run checks the requested ranges against the project WAV.
+
+## Edges and placement
+
+- **Split** at an integer source frame strictly inside the clip. The left
+  half keeps its ID. The right half gets the new ID, same track, pattern
+  and mute state. Playback continues at the original interpolation phase
+  even across a cut inside an existing fade. No automatic taper is added.
+- **Trim** to `[start_frame, end_frame)` in the original WAV. Include the
+  start frame and exclude the end frame. Leave at least one frame. Trimming
+  keeps surviving audio at its original time, so removing an intro leaves
+  space before the new start. Extend either edge back into the file while
+  staying inside the timeline. Trimming resets the fade positions to the
+  new edges and requires both fade lengths to fit.
+- **Fade** sets both lengths in source frames. Use zero to disable an
+  edge. The two nonnegative lengths may span the clip but cannot overlap.
+  The curves use smoothstep, reaching silence on the first or last
+  rendered frame of each nonempty ramp.
+- **Move** places the first retained frame at the specified project tick.
+  To close the gap after trimming an intro, include
+  `{"op":"clip.move","id":"reference","track":"reference","tick":0}`.
+  A tempo change moves the original placement tick in time. The recording
+  plays at normal speed and the split points stay aligned to the audio.
+
+To rejoin adjacent untouched halves, remove the right clip and extend the
+left clip to the original end in one batch. Undo restores both halves.
+Only the project manifest changes. The project WAV and import source stay
+untouched. Full templates copy the edits. Setup-only templates clear them.
+
+## Timing and storage
+
+A first edit requires one ungated key-60 note at tick zero in a pattern
+whose length matches the recording in whole ticks. This includes earlier
+`sig reference` projects at their original tempo. Each edited occurrence
+keeps its own source range, even when the pattern is shared. Duplicates
+copy the range and fades. Removing a clip removes its range. The underlying
+note must continue to reference the same sample at its original pitch and
+position. Linked velocity edits still affect all occurrences. Use
+`clip.trim` for audio lengths. Instrument scores, freezing and MIDI export
+cannot represent these recording edits.
+
+Schema 9 adds `project.audio_clips` to each snapshot. This sparse array
+is sorted by clip `id`. Each entry records the `sample`, source `rate`
+and `frames`, the mapping from `origin_frame` to `origin_tick`, the
+retained `start_frame` and `end_frame`, and the `fade_in` and `fade_out`
+lengths anchored at `fade_start` and `fade_end`. Anchors can extend beyond
+a fragment when a split divides a ramp. Older schemas default to an
+empty array. `inspect` includes entries for the current page of clips.
+
+The musical timeline shows the last tick reached at each edge, with a
+minimum visible length of one tick. `query clips` uses those bounds.
+Rendering evaluates exact source boundaries using the playback rate.
+A tiny cut may contain zero output frames when downsampling. A tick range
+can end before a fractional tail, so render the full project to include
+every last frame. Each referenced sample is charged once per plan.
+The desktop reuses immutable PCM while a matching snapshot is live. Changed source rates or frame counts invalidate
+edited playback until the matching media is restored.

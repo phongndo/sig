@@ -1,0 +1,286 @@
+package main
+
+import "../../src/api"
+import "../../src/audio"
+import "core:fmt"
+import vm "core:mem/virtual"
+import "core:os"
+import "core:strings"
+import "core:sync"
+import "core:thread"
+
+// One input or pending placement at a time. The original snapshot remains
+// borrowed until the transaction finishes, including while permission is
+// pending. A revision number alone cannot identify a replaced bundle.
+Recorder :: struct {
+	input:      Capture,
+	view:       Capture_View,
+	base:       ^Snapshot,
+	tick:       int,
+	next_meter: u64,
+	job:        ^Placement,
+}
+
+Placement :: struct {
+	worker:       ^thread.Thread,
+	root, path:   string,
+	base, result: ^Snapshot,
+	listen:       Listen_State,
+	tick:         int,
+	from_device:  bool,
+	receipt:      api.Commit,
+	status:       Report,
+}
+
+record_busy :: proc(e: ^Editor) -> bool {return e.recorder.base != nil}
+
+record_enabled :: proc(e: ^Editor) -> bool {
+	if !record_busy(e) {return !e.swap.active && !e.starter.active}
+	return e.recorder.input.job != nil && capture_poll(&e.recorder.input).active
+}
+
+@(private)
+record_retain :: proc(e: ^Editor, tick: int) {
+	r := &e.recorder
+	assert(r.base == nil && e.current != nil)
+	sync.atomic_add(&e.current.borrows, 1)
+	r.base, r.tick = e.current, tick
+	r.view = capture_poll(&r.input)
+	notice(e, "")
+}
+
+@(private)
+record_release :: proc(e: ^Editor) {
+	r := &e.recorder
+	click_record_stop(&e.rt)
+	if r.base != nil {sync.atomic_sub(&r.base.borrows, 1)}
+	r^ = {}
+}
+
+record_stop :: proc(e: ^Editor) {
+	r := &e.recorder
+	if r.input.job == nil {return}
+	capture_stop(&r.input)
+	click_record_stop(&e.rt)
+	r.view = capture_poll(&r.input)
+}
+
+record_toggle :: proc(e: ^Editor) {
+	if record_busy(e) {record_stop(e); return}
+	if !record_enabled(e) {return}
+	clock := Capture_Clock {
+		frame  = &e.rt.frame,
+		anchor = &e.rt.click.anchor,
+		before = sync.atomic_load(&e.rt.click.anchor),
+		tempo  = e.current.project.tempo_milli,
+	}
+	if why := capture_begin(&e.recorder.input, e.root, e.settings.capture.choice, clock);
+	   why != "" {notice(e, why, true); return}
+	record_retain(e, frame_to_tick(display_frame(e), e.current.project.tempo_milli))
+}
+
+@(private)
+placement_worker :: proc(j: ^Placement) {
+	s := j.result
+	vm.arena_free_all(&s.arena)
+	context.allocator = vm.arena_allocator(&s.arena)
+	name := fmt.aprintf("Take %d", j.base.revision + 1) if j.from_device else ""
+	args := encode(struct {
+		path:                          string,
+		name:                          string `json:",omitempty"`,
+		start_tick, expected_revision: int,
+	}{j.path, name, j.tick, j.base.revision})
+	if !invoke(
+		j.root,
+		&j.status,
+		"audio_import",
+		strings.clone(args),
+		&j.receipt,
+		&j.base.validated,
+	) {return}
+	s.validated = j.receipt.validated
+	compile_snapshot(j.root, s, j.receipt.state, &j.listen)
+}
+
+@(private)
+placement_notice :: proc(e: ^Editor, why, path: string) {
+	if path == "" {notice(e, why, true); return}
+	_, leaf := os.split_path(path)
+	notice(e, fmt.tprintf("Saved in recordings/%s   ·   %s", leaf, why), true)
+}
+
+// The worker exclusively owns the result arena up to join. No mutable
+// editor state is accessed by the worker. Keep all paths in the UI heap.
+@(private)
+placement_start :: proc(e: ^Editor, path: string, from_device: bool) {
+	r := &e.recorder
+	j := new(Placement)
+	j.root, j.path = e.root, strings.clone(path)
+	j.base, j.tick, j.from_device = r.base, r.tick, from_device
+	j.result = snapshot_slot(e)
+	sync.atomic_add(&j.result.borrows, 1)
+	j.listen.bus = e.listen.bus
+	if len(e.listen.lanes) != 0 {
+		j.listen.lanes = make([dynamic]Listen_Row, len(e.listen.lanes))
+		copy(j.listen.lanes[:], e.listen.lanes[:])
+	}
+	r.job = j
+	j.worker = thread.create_and_start_with_poly_data(j, placement_worker)
+	if j.worker == nil {
+		placement_notice(e, "Cannot start audio import", path if from_device else "")
+		placement_release(e, false)
+	}
+}
+
+@(private)
+placement_release :: proc(e: ^Editor, published: bool) {
+	j := e.recorder.job
+	if !published {audio.release_assets(&j.result.assets)}
+	sync.atomic_sub(&j.result.borrows, 1)
+	delete(j.path)
+	delete(j.listen.lanes)
+	free(j)
+	record_release(e)
+}
+
+@(private)
+placement_finish :: proc(e: ^Editor, closing: bool) -> bool {
+	j := e.recorder.job
+	if j == nil {return false}
+	if !closing &&
+	   (!thread.is_done(j.worker) || e.drag.action.op != .None || e.rename.active) {return false}
+	thread.join(j.worker)
+	thread.destroy(j.worker)
+	published := false
+	defer {placement_release(e, published)}
+	if closing {return false}
+	if s := &j.status; s.error {
+		placement_notice(e, string(s.hint[:s.hint_size]), j.path if j.from_device else "")
+		return true
+	}
+
+	// A different writer can win between the disk commit and plan
+	// publication. Never replace a newer display with an older receipt.
+	info, why := os.lstat(e.manifest, context.temp_allocator)
+	if why != nil ||
+	   e.current != j.base ||
+	   info.inode != j.receipt.inode ||
+	   info.modification_time != j.receipt.modified {
+		if refresh(e, true) {notice(e, "Audio added   ·   Project refreshed")}
+		return true
+	}
+	e.modified, e.inode = j.receipt.modified, j.receipt.inode
+	present(e, j.result, true)
+	published = true
+	p := j.result.project
+	select_clip(e, len(p.clips) - 1)
+	e.first_track = max(0, len(p.tracks) - 1)
+	e.first_sound = e.grid.row
+	reveal_panel(e, .Arrangement)
+	if v := timeline_window(e); f64(j.tick) < v.first || f64(j.tick) >= v.first + v.span {
+		timeline_to(e, max(0, j.tick - int(v.span / 8)))
+	}
+	if len(p.clips) == 1 {fit_timeline(e, false)}
+	notice(
+		e,
+		fmt.tprintf(
+			"Added %s   ·   Undo removes the track and keeps the source",
+			p.tracks[len(p.tracks) - 1].name,
+		),
+	)
+	return true
+}
+
+import_audio :: proc(e: ^Editor, path: string, tick: int) {
+	if record_busy(e) {notice(e, "Finish the current take or audio import first", true); return}
+	record_retain(e, tick)
+	placement_start(e, path, false)
+}
+
+// A file over the time axis creates its own lane. Elsewhere keep the
+// existing instrument drop and New from recording workflows.
+drop_on_timeline :: proc(e: ^Editor, path: string, x, y: int) -> bool {
+	g := &e.space.geometry
+	if !g.visible[.Arrangement] {return false}
+	b := g.panel_rects[.Arrangement]
+	width := b.w - GUTTER - PAD
+	if width <= 0 ||
+	   x < b.x + GUTTER ||
+	   x >= b.x + b.w - PAD ||
+	   y < b.y + TABS ||
+	   y >= b.y + b.h {return false}
+	lower := strings.to_lower(path, context.temp_allocator)
+	if !strings.has_suffix(lower, ".wav") &&
+	   !strings.has_suffix(lower, ".mp3") &&
+	   !strings.has_suffix(lower, ".flac") {return false}
+	tick := int(time_at(timeline_window(e), x - b.x - GUTTER, width) + 0.5)
+	import_audio(e, path, tick)
+	return true
+}
+
+record_poll :: proc(e: ^Editor, now: u64, closing := false) -> bool {
+	r := &e.recorder
+	if r.job != nil {return placement_finish(e, closing)}
+	if r.input.job == nil {return false}
+	v := capture_poll(&r.input)
+	if j := r.input.job; v.frames > 0 && j.clock.frame != nil {r.tick = j.start_tick}
+	if v.done {
+		click_record_stop(&e.rt)
+		if v.problem != "" || v.path == "" {
+			placement_notice(e, v.problem, v.path)
+			capture_close(&r.input)
+			record_release(e)
+		} else {
+			// Start a placement only after capture has published a complete RIFF.
+			path := strings.clone(v.path, context.temp_allocator)
+			capture_close(&r.input)
+			r.view = {}
+			placement_start(e, path, true)
+			if closing && r.job != nil {placement_finish(e, true)}
+		}
+		return true
+	}
+	if v.ready == r.view.ready &&
+	   v.finishing == r.view.finishing &&
+	   now < r.next_meter {return false}
+	r.view = v
+	r.next_meter = now + 24
+	return true
+}
+
+record_close :: proc(e: ^Editor) {
+	r := &e.recorder
+	if r.input.job != nil {
+		record_stop(e)
+		thread.join(r.input.worker)
+		thread.destroy(r.input.worker)
+		r.input.worker = nil
+	}
+	if record_busy(e) {record_poll(e, 0, true)}
+}
+
+// Reserve fixed positions so transients never shift the readout.
+record_footer :: proc(c: ^Canvas, e: ^Editor) {
+	r := &e.recorder
+	y := c.h - FOOT
+	if r.job != nil {
+		icon(c, {6, y, 26, FOOT}, .Clock, c.theme.accent)
+		label(c, {36, y, 350, FOOT}, "Adding audio track…", c.theme.fg, .Caption)
+		return
+	}
+	v := r.view
+	color := c.theme.warn if v.ready else c.theme.accent
+	icon(c, {6, y, 24, FOOT}, .Record, color)
+	state := "Recording" if v.ready else "Saving take" if v.finishing else "Opening input"
+	label(c, {33, y, 98, FOOT}, state, color, .Bold)
+	ms := v.frames * 1000 / RATE
+	figures(
+		c,
+		{134, y, 86, FOOT},
+		fmt.tprintf("%02d:%02d.%03d", ms / 60000, ms / 1000 % 60, ms % 1000),
+		c.theme.fg,
+		.Body,
+	)
+	meter(c, {236, y + FOOT / 2 - 2, 130, 5}, v.peak)
+	label(c, {384, y, 223, FOOT}, "Stop to finish the take", c.theme.dim, .Caption)
+}

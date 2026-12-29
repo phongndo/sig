@@ -1,0 +1,309 @@
+# Native editor
+
+Run `just studio` from the development shell. The first run creates
+`Afterglow.sigproj` in this checkout, with eight synthesized sounds, four
+tracks and an eight-bar arrangement. Later runs reopen it. On macOS use
+`just app` and open `build/Sig.app` in Finder. Launching without a path
+creates or reopens a separate example under `~/Music/Sig/Afterglow.sigproj`.
+The project name opens the file menu. Choose a project **folder** to open.
+
+## Try a writing session
+
+1. Play with Space. Click the bass clip and open Piano roll. Play the keys
+   on its left, or choose a different sound in Samples. Click a pitch to
+   write a note. Drag it to another beat or pitch. Right click to erase.
+2. Click Repeat to append another instance. Edits affect both clips.
+   Unlink the new clip, change a note and listen for the difference.
+   Clone appends an independent copy directly.
+3. Choose Glass Keys in Samples, enable Keys with K, and play Z, C and B
+   together. Try the row beginning with Q one octave higher. Use −/+ by
+   Keys to transpose the keyboard. Choose one, two or four bars, then
+   Keep take. A separate track appears. Turn off Keys with K.
+4. Try Cmd/Ctrl Shift U on the take for half-strength quantization, or
+   Quantize for full strength. Undo once to hear the original timing.
+5. Double click a track label to rename it. Adjust gain and pan in Mixer,
+   then Export. Every successful transaction saves. The WAV goes to a new
+   file under the project's `renders/` directory.
+
+**New with these sounds** starts an independent project from this one's samples,
+tempo, track names, order, gain and pan. Each track gets a blank two-bar
+pattern. Mute and solo reset. Only the new destination is written. A
+missing or invalid WAV blocks creation. See the [design evidence](decisions/002-workflows.md).
+
+| Control | Action |
+| --- | --- |
+| Cmd/Ctrl N, O, I, E | New, open, import WAV, export stereo WAV |
+| Shift Cmd/Ctrl N, S | [Start from a template or save one](templates.md) |
+| Shift Cmd/Ctrl O | [Create a project from a recording](reference.md) |
+| Shift Cmd/Ctrl I, E | Import MIDI using the selected sound, export the full MIDI score |
+| Drop .mid or .midi | Add a track per imported part, keeping the project tempo |
+| Drop a WAV, MP3 or FLAC on the timeline | Add an [audio track](linear.md) at the drop position |
+| Drop audio outside the timeline | Add a sampler sound for PCM WAV up to 16 MiB. Otherwise open New from recording |
+| Drop a .sigproj | Open that project |
+| Cmd/Ctrl Alt I | Add an audio track at the playhead |
+| Cmd/Ctrl R | [Record a take](inputs.md). Press again or use Stop to finish |
+| Cmd/Ctrl Shift C | [Metronome](click.md). Drag vertically for level or right-click to reset |
+| Cmd/Ctrl Shift X | [Split the selected audio clip](linear.md) at the playhead |
+| Space, Shift Space, Home | Play or pause, stop and rewind, rewind |
+| L, loop button | Switch between looping (section or whole song) and one pass |
+| Click or drag the ruler, playhead or empty lane | Seek freely. Step numbers seek to sixteenths |
+| Drag ruler with Cmd/Ctrl, Shift, Alt or Shift+Alt | Loop by bars, beats, sixteenths or individual ticks respectively. Right-click to clear |
+| Cmd/Ctrl L | Loop the selected clip |
+| M or right-click on clip | Mute or restore one occurrence |
+| S or Swap | Loop this clip and compare sounds on the selected pattern lane |
+| Drag BPM vertically or wheel | Change tempo in 1 BPM increments |
+| 1, 2, 3 | Sequencer, Piano roll, Mixer |
+| Double-click an empty track lane | Create an empty one-bar clip in the bar you clicked |
+| Shift-drag empty space in a track | Draw a new independent clip in either direction |
+| Click or drag a clip | Select the clip or move it in time and across tracks. Double-click to open Piano roll |
+| Alt/Option-drag a clip | Copy it independently. Add Shift to link the copy to the same pattern |
+| Drag the right handle of a clip | Resize this occurrence. Shared clips detach automatically. A warning prevents cutting off notes |
+| Hold Cmd/Ctrl as you start a clip drag | Bypass clip snapping. Set the normal grid in Settings. Esc cancels the preview and release saves one undoable edit |
+| Cmd/Ctrl D, add Shift | Repeat the selected section or linked clip. Shift clones a clip independently |
+| Export area | Save the selected tick range as a stereo WAV in `renders/` |
+| Delete or Backspace | Remove the selected clip in Arrangement, or selected notes when Piano roll has focus |
+| Timeline arrows and −/+ | Pan half a view or zoom from one bar to at least 64 bars |
+| Cmd/Ctrl 0 or the Fit icon | Show the whole arrangement, including songs longer than 64 bars |
+| Shift Cmd/Ctrl 0 or Shift-click Fit | Zoom to the active loop, otherwise the selected clip |
+| Pinch or Cmd/Ctrl + wheel | Zoom horizontally at the pointer in Arrangement or Piano roll |
+| Horizontal scroll or Shift + wheel | Pan through time |
+| Vertical scroll | Scroll tracks or pitches, including during diagonal two-finger scrolling |
+| Arrows and Enter | Move the step cursor and toggle a hit |
+| Brackets or bar arrows | Change the visible bar of the selected pattern |
+| Step pads | Paint from empty, erase from filled, right drag to erase |
+| Shift-click a hit | Select the displayed note in the piano roll |
+| Alt/Option-drag a hit horizontally | Move it one tick per pixel within its bar. Escape cancels |
+| Velocity | Draw across existing steps or drag individual piano note handles |
+| K | Toggle the computer keyboard as a two-row chromatic instrument |
+| Guides | Toggle noninteractive notes from other parts in arrangement time |
+| Wheel over piano or pitch −/+ | Scroll pitches or shift an octave |
+| Cmd/Ctrl U, add Shift | Quantize selected sound on the visible pattern bars by 100% or 50% |
+| M, S buttons | Mute or solo a track. Mute wins |
+| Drag fader or pan | Hear the adjustment immediately. Release to commit once, Esc to restore. Right-click resets |
+| Cmd/Ctrl Z, add Shift | Undo or redo a transaction |
+| Escape, R | Cancel gesture or rename, reload project and media |
+
+### Navigating by mouse or trackpad
+
+Point at a beat before zooming. The beat stays under the pointer until
+the view reaches an edge. A pinch uses the pointer position at the start
+of the gesture on systems that supply SDL pinch events. Wheel zoom
+works with a mouse or trackpad. Fractional horizontal movement pans
+continuously. Vertical movement accumulates into whole tracks or keys.
+
+The command palette follows precise trackpad motion. On macOS, Sig enables
+[native momentum](https://wiki.libsdl.org/SDL3/SDL_HINT_MAC_SCROLL_MOMENTUM)
+before video startup. Your gesture and its momentum stay in the original
+panel. A key, click or pinch cancels the glide. A click on a moving command
+uses its last displayed position. Precise scrolling over BPM leaves the
+tempo alone. Drag the BPM number to change it. In a list, each mouse wheel
+detent moves one row and carries forward the velocity from the previous detent. Drag the scrollbar or click
+its rail for a longer jump. Page Up, Page Down, Home and End move the
+active selection. Scrolling alone never runs a command or loads a plug-in.
+Samples, library results, settings, plug-ins and templates use the same
+scroll model.
+
+Piano roll zoom ranges from one beat to four bars, capped by the pattern's
+bar count. The span menu restores a whole-bar preset. Snapping stays
+aligned to the pattern and quantization still covers entire visible bars,
+including partially visible ones. Navigation leaves playback and selection
+alone. A drag owns the view until release or Escape.
+
+### Following a recording
+
+A project created with `sig reference` opens as an ordinary clip. In
+Arrangement, the upper waveform is the left channel and the lower one is
+the right. When you open a single-track recording of eight bars or more,
+the editor expands the lane. Drag through either channel to seek, or use
+the ruler modifiers above to loop a passage. Drag the clip header to move
+it and use the grip on the right edge to resize it. With enough height the
+lower scale shows elapsed project time. Duration shows source length.
+Adding another clip or track restores the ordinary clip gestures.
+Zoom or pan to inspect the source peaks. They stay at the same scale
+when you change the visible time range, track level or inserts.
+
+The waveform appears when a pattern starts with a single ungated note
+at its original pitch (MIDI 60) and the loaded sample lasts at least one
+second. Other patterns keep their note previews. A source muted before
+loading can show a note until you first unmute it. Use R after replacing
+media on disk to rebuild the cached peaks.
+
+### Compare sounds in context
+
+Select the lane to change and click Swap or press S. The selected clip
+loops against the other tracks. Choose a sample in the sidebar or use
+Up and Down. A returns to the original. B replays the candidate in its
+place. Enter or Keep B commits one undoable edit. Escape exits without
+writing. An external revision closes the comparison and protects the
+other edit. Use Unlink first if the change should affect only this clip.
+Keeping a sound already used on another lane combines their notes. The
+sample browser and A/B controls remain available during comparison.
+
+### Piano roll
+
+Use Expand for the full height. Choose one, two or four bars, a straight
+or triplet Snap, then a Length. Grid follows Snap, Last follows the most
+recent note you touched and One-shot plays to the end of the sample.
+Click to enter a note. Drag empty space to draw a longer gate. Drag the
+right edge to set a duration and the body to change pitch or time. Hold
+Alt for free timing. Every linked instance hears the edit.
+
+| Gesture | Result |
+| --- | --- |
+| Cmd/Ctrl click or drag a box | Toggle a note or select a group |
+| Shift drag from a note or empty space | Copy notes or add to the selection |
+| Cmd/Ctrl A, add Shift | Select this sound in view or across the pattern |
+| Cmd/Ctrl B | Repeat the selection after its end, rounded to grid length |
+| Cmd/Ctrl X, C, V | Cut, copy and paste onto the current sound |
+| Arrows and Return | Focus the cursor, navigate and toggle |
+| Arrows with notes selected | Move by a grid division or semitone |
+| Shift left/right, Cmd/Ctrl up/down | Change lengths or transpose an octave |
+| Alt + arrows with notes selected | Move one tick or adjust velocity |
+| Escape | Cancel gesture, clear selection, hide cursor or leave expanded mode |
+
+Edits stop at the pattern boundary. A conflicting pitch and onset on the
+same sound blocks the move or paste. One gesture can edit up to 4,096
+notes. Clipboard values survive project changes for copying phrases.
+
+### Playing and keeping takes
+
+Keys mode takes precedence over unmodified mapped shortcuts, including 2,
+3, L, R and brackets. Z starts at MIDI 60, Q at 72. Choose Hold keys in
+the sample inspector for key-up durations. Drag on the large waveform
+to sustain a section of the source and enable Hold keys. Right click to
+clear the sample loop. One-shots always ignore it. Each new note starts in
+the first callback that sees it. Its captured time comes from the last
+published transport frame, or the monotonic clock since the first hit
+when stopped. Device and event latency are uncompensated.
+
+Only successful instrument triggers while Keys is enabled enter the local
+256-note memory. No microphone, other applications or general typing are
+recorded. Keep take ends its window on the bar containing the last hit.
+A new note after a change of playback mode, tempo or backward playhead
+movement starts a new phrase. Keep before wrapping the loop. Switching
+projects and quitting discard the uncommitted buffer.
+
+The sequencer shows each hit at the nearest available sixteenth in its
+own bar. Halfway hits appear on the later step. A short mark at the top
+left means early, and one at the top right means late. Hover for the
+pitch, exact tick offset, velocity and note ID. Drawing velocity keeps
+the original onset and gate.
+
+A number on a pad counts stacked hits. A narrow pad shows + if the
+number won't fit. The last note in pattern order is on top. Erasing
+reveals the next one. Timing and velocity edits affect only the top
+note. Timing stops at the bar edge or where the gate would run past
+the pattern. As in the piano roll, another note of the same sound and
+pitch at the destination blocks the move.
+
+The piano roll displays exact timing, pitch and duration. A triangular
+end marks a one-shot. Very dense simultaneous onsets can overlap.
+Mixing changes commit on release, so listening reflects the saved
+value after the gesture.
+
+## Set up the desk
+
+Open **Settings** with Cmd/Ctrl-comma. Choose an output and buffer in
+Audio, connect a [MIDI controller](control.md#play-a-midi-keyboard), or
+change editing defaults, shortcuts, colors, workspace and library folders.
+See the [settings rationale](decisions/004-settings.md).
+
+For parallel processing, open Mixer, select a channel and press **O**.
+Use **New bus** to insert a bus before the current destination. Choose
+**+ Feed** on another destination, then drag the level for that feed.
+See [outputs and buses](audio-effects.md#outputs-and-buses) for routing,
+level limits and keyboard controls. The same transaction is available
+from [the command API](commands.md#route-a-track-to-multiple-outputs).
+
+## Ownership and concurrency
+
+The UI thread handles SDL input, gestures, and rendering. It submits a
+single guarded command batch per gesture. The returned project view and
+the manifest identity are captured under the writer lock. The UI retains
+this arena and compiles from that view, avoiding a second disk read.
+A 250 ms poll detects CLI and MCP commits. Polling defers during drags
+and inline edits. A conflict leaves the external edit intact. Compilation,
+sample loading, native project actions and saves still run synchronously.
+One background worker can export a revision-checked independent snapshot.
+Switching projects waits for export to finish by declining the switch.
+Exiting joins the worker.
+
+Miniaudio requests stereo float32 at 48 kHz, converting to the native
+device rate as needed. The requested period defaults to 256 frames and
+can range from 64 to 1,024 frames in powers of two. The backend determines
+the actual period. Pause transport to change output. The UI joins the
+previous stream before starting another and attempts to restore the
+previous device if opening the new one fails. A disconnect pauses transport
+and leaves editing and offline export available.
+
+Track meters measure the post-pan sum on each track before the plan
+crossfade. Master meters include the crossfade, live keyboard and preview.
+The UI coalesces block peaks with a 36 dB/s release. The spectrum reads
+the latest 2,048 stereo frames through a triple buffer. Only the UI runs
+the FFT. The display holds band peaks for 550 ms and releases them at
+24 dB/s. Each 160 ms readout retains the strongest measured frequency
+and its matching level. After a full window of digital silence the
+callback skips further copies until sound resumes. Use offline analysis
+for signal measurements.
+
+- The UI builds immutable plans in ten arena slots. Live instrument setup
+  and recording placement may each borrow a base and a destination.
+  A sequentially
+  consistent atomic exchange publishes one pending pointer. Superseding
+  an unconsumed plan retires it on the producer. Every commit persists.
+- When presenting a plan, the UI copies stereo peaks into a cache shared
+  by linked clips. The finest level stores a minimum and maximum per
+  channel every 32 source frames. Coarser levels combine adjacent pairs.
+  The peak arrays occupy about one byte per source frame, up to roughly
+  96 MiB at the [sample budget](recording-capacity.md). Drawing reads only the visible
+  peak bins. The cache holds no pointers into the plan.
+- Play, pause and a pending seek travel together in one atomic 64-bit
+  word. A 16-bit generation counter advances with each control change.
+  The consumer clears a seek or stops at EOF with one compare-exchange
+  against the version it observed. A newer play request wins. This assumes
+  fewer than 65,536 transport changes during a single callback.
+- At block entry the single consumer exchanges pending for nil and owns
+  the cursor. It seeks to the corresponding musical position at the new
+  tempo and blends the previous signal over at most 128 frames. The loop
+  boundary cuts tails. A separate four-slot mailbox handles sample preview.
+  Retrigger replaces the previous preview.
+- Old and new plans can overlap during a fade and a third may be pending.
+  The UI pins the original and a variant for instant A/B switching, leaving
+  at least one slot free. Each pending or active reference holds one atomic
+  borrow. Republishing an active plan is safe. Only the UI reclaims an
+  unpinned slot after observing zero borrows or joining the device.
+- Keys uses four sample banks of up to 32 MiB decoded each. The UI
+  precomputes the 128 pitch increments for each. It publishes a voice
+  by setting an atomic active flag after initialization. The callback
+  reads up to 16 voices, adds them to the master using the same scalar
+  sampler, and clears each flag after its last read. A bank is reusable
+  only when none of its voices are active. Overload rejects a new trigger
+  with a visible notice. Preview and live keys are monitoring signals.
+  Export includes only committed music.
+
+## Backend and verification
+
+Odin supplies miniaudio, SDL3 and SDL_ttf bindings. SDL chooses the
+platform renderer. Text uses Inter from Nix at physical pixel sizes.
+Revisit direct CoreAudio and Metal after measuring native latency and
+frame costs. See [audio](audio.md) for numerical contracts and
+[performance](performance.md) for benchmark methodology.
+
+`just check` uses a null device, actual bundles, live plan swaps and a
+hidden software surface. Capture a project with no audio device or visible
+window, using a fresh output path.
+
+```sh
+build/sig-editor Afterglow.sigproj --snapshot build/steps.png
+build/sig-editor Afterglow.sigproj --snapshot build/keys.png roll air-0
+build/sig-editor Afterglow.sigproj --snapshot build/four-bars.png compose air-0
+build/sig-editor Afterglow.sigproj --snapshot build/mixer.png mixer main-0 6290
+```
+
+Optional arguments select a clip ID, absolute playback tick and a replacement
+sample ID to view an A/B comparison without opening a device or writing edits.
+With a tick, the real callback runs offline over the preceding 100 ms to
+measure the meters. No transport state is written. Physical audio latency, real
+speaker output, native panel interaction and GPU presentation remain
+unverified by these tests. See the [silent hardware probe](performance.md) for
+separate measurements on the default device.

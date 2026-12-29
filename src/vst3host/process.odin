@@ -1,0 +1,213 @@
+package vst3host
+
+import "base:intrinsics"
+
+MAX_LIVE_SETTINGS :: 64
+
+@(private)
+// Reload, bus layout, latency, parameter flags/steps, or ID mapping changed.
+REOPEN_FLAGS :: (1 << 0) | (1 << 1) | (1 << 3) | (1 << 4) | (1 << 11)
+
+Setting :: struct {
+	id:    u32,
+	value: f64,
+}
+
+@(private)
+select_buses :: proc(inst: ^Instance) -> string {
+	c, p := inst.component, inst.processor
+	layout: [2][MAX_BUSES]u64
+	counts: [2]i32
+	for dir in i32(0) ..< 2 {
+		n := c.v.bus_count(c, 0, dir)
+		if n < 0 || n > MAX_BUSES || (dir == 1 && n == 0) {return "invalid VST3 bus layout"}
+		counts[dir] = n
+		for i in i32(0) ..< n {
+			if p.v.get_bus(p, dir, i, &layout[dir][i]) !=
+			   0 {return "cannot inspect VST3 bus arrangement"}
+		}
+		if n > 0 && (dir == 1 || inst.audio_input) {layout[dir][0] = STEREO}
+	}
+	// A rejected request may still leave a usable arrangement. Recheck the
+	// actual sizes after negotiation, including all inactive auxiliary buses.
+	_ = p.v.set_buses(p, raw_data(layout[0][:]), counts[0], raw_data(layout[1][:]), counts[1])
+	for dir in i32(0) ..< 2 {
+		n := c.v.bus_count(c, 0, dir)
+		if n != counts[dir] {return "VST3 bus count changed during setup"}
+		inst.buses[dir] = make([]Audio_Bus, n)
+		for i in i32(0) ..< n {
+			b: Bus_Info
+			if c.v.bus_info(c, 0, dir, i, &b) != 0 ||
+			   b.channels < 0 ||
+			   b.channels > 64 {return "invalid VST3 channel count"}
+			use := i == 0 && (dir == 1 || inst.audio_input)
+			if use {
+				arr: u64
+				if b.kind != 0 ||
+				   b.channels != 2 ||
+				   p.v.get_bus(p, dir, i, &arr) != 0 ||
+				   arr != STEREO {
+					return "VST3 requires a stereo main bus"
+				}
+			}
+			// Inactive buses retain their full channel pointer array with nil
+			// sample addresses (IAudioProcessor::AudioBusBuffers).
+			channels := make([][^]f32, b.channels)
+			inst.buses[dir][i] = {
+				channels = b.channels,
+				buffers  = raw_data(channels),
+			}
+		}
+	}
+	return ""
+}
+
+@(private)
+activate_buses :: proc(inst: ^Instance) -> string {
+	c := inst.component
+	for kind in i32(0) ..< 2 {
+		for dir in i32(0) ..< 2 {
+			n := c.v.bus_count(c, kind, dir)
+			if n < 0 || n > MAX_BUSES {return "invalid VST3 bus count"}
+			for i in i32(0) ..< n {
+				activate :=
+					i == 0 &&
+					((kind == 0 && (dir == 1 || inst.audio_input)) ||
+							(kind == 1 && dir == 0 && inst.note_input))
+				status := c.v.activate_bus(c, kind, dir, i, activate)
+				if activate {
+					if status != 0 {return "cannot activate VST3 bus"}
+					inst.active_buses[kind][dir] = true
+				}
+			}
+		}
+	}
+	return ""
+}
+
+prepare :: proc(inst: ^Instance, rate, max_frames: int, settings: []Setting) -> string {
+	if inst == nil ||
+	   !inst.initialized ||
+	   inst.active ||
+	   rate < 8000 ||
+	   rate > 192000 ||
+	   max_frames < 1 ||
+	   max_frames > 16384 ||
+	   len(settings) > 512 {return "invalid VST3 setup"}
+	p, c := inst.processor, inst.component
+	if p.v.can_process(p, 0) != 0 {return "VST3 processor requires 32-bit float support"}
+	if err := select_buses(inst); err != "" {return err}
+	setup := Setup{inst.mode, 0, i32(max_frames), f64(rate)}
+	if p.v.setup(p, &setup) != 0 {return "cannot set up VST3 processing"}
+	if err := activate_buses(inst); err != "" {return err}
+	inst.changes.obj = {&changes_table, IID_CHANGES, 1}
+	inst.events.obj = {&event_table, IID_EVENTS, 1}
+	// Keep the first block's restored values until process. Reserve room
+	// for additional controls arriving alongside the very first notes.
+	extra := MAX_LIVE_SETTINGS if inst.mode == REALTIME else 0
+	inst.queue_storage = make([]Queue, len(settings) + extra)
+	for &q in inst.queue_storage {q.obj = {&queue_table, IID_QUEUE, 1}}
+	inst.changes.queues = inst.queue_storage[:len(settings)]
+	for s, i in settings {
+		t := inst.controller
+		if t == nil ||
+		   !normalized(s.value) ||
+		   t.v.set(t, s.id, s.value) != 0 {return "cannot set VST3 parameter"}
+		inst.changes.queues[i].id = s.id
+		inst.changes.queues[i].value = s.value
+	}
+	if c.v.set_active(c, true) != 0 {return "cannot activate VST3 component"}
+	inst.active = true
+	inst.latency = int(p.v.latency(p))
+	inst.tail = int(p.v.tail(p))
+	inst.max_frames = max_frames
+	// Standalone bounces default to 120 BPM in 4/4. Only claim valid
+	// fields that can be derived exactly from the output sample position.
+	inst.transport = {
+		flags       = 1 << 1 | 1 << 17 | 1 << 9 | 1 << 10 | 1 << 13,
+		rate        = f64(rate),
+		tempo       = 120,
+		numerator   = 4,
+		denominator = 4,
+	}
+	state := p.v.set_processing(p, true)
+	if state != 0 && state != NOT_IMPLEMENTED {return "cannot start VST3 processor"}
+	inst.processing = true
+	return ""
+}
+
+// Every input event is relative to this block and stays live until process
+// returns. Queued parameter changes are delivered once at the first sample.
+process :: proc(
+	inst: ^Instance,
+	input, output: [2][]f32,
+	events: []Event,
+	beat := -1.0,
+	settings: []Setting = nil,
+) -> bool {
+	if inst == nil ||
+	   !inst.processing ||
+	   len(settings) > MAX_LIVE_SETTINGS ||
+	   (len(settings) > 0 && inst.mode != REALTIME) ||
+	   len(events) > 512 ||
+	   (len(events) > 0 && !inst.note_input) {return false}
+	n := len(output[0])
+	if n < 1 || n > inst.max_frames || len(output[1]) != n {return false}
+	if inst.audio_input {
+		if len(input[0]) != n || len(input[1]) != n {return false}
+	} else if len(input[0]) != 0 || len(input[1]) != 0 {return false}
+	t := &inst.transport
+	beats_per_frame := t.tempo / (60 * t.rate)
+	t.beat = beat if beat >= 0 else f64(t.project_frame) * beats_per_frame
+	t.bar = f64(i64(t.beat / 4) * 4)
+	t.flags |= 1 << 11
+	for &e, i in events {
+		if e.offset < 0 ||
+		   int(e.offset) >= n ||
+		   (i > 0 && e.offset < events[i - 1].offset) {return false}
+		e.beat = t.beat + f64(e.offset) * beats_per_frame
+	}
+	if inst.mode == REALTIME &&
+	   intrinsics.atomic_load(&inst.handler.restart_flags) & REOPEN_FLAGS != 0 {return false}
+	// The DSP receives one queue per ID. A live edit on the first block
+	// replaces its prepared value. No controller/UI code runs here.
+	used := len(inst.changes.queues)
+	for s in settings {
+		if !normalized(s.value) {return false}
+		i := 0
+		for i < used && inst.queue_storage[i].id != s.id {i += 1}
+		if i == used {used += 1}
+		inst.queue_storage[i].id = s.id
+		inst.queue_storage[i].value = s.value
+	}
+	inst.changes.queues = inst.queue_storage[:used]
+	for row, dir in inst.buses {
+		for &bus, i in row {
+			bus.silent = 0
+			if i == 0 && (dir == 1 || inst.audio_input) {
+				for ch in 0 ..< 2 {
+					bus.buffers[ch] = raw_data(input[ch]) if dir == 0 else raw_data(output[ch])
+				}
+			}
+		}
+	}
+	inst.events.events = events
+	data := Process_Data {
+		mode      = inst.mode,
+		frames    = i32(n),
+		inputs    = i32(len(inst.buses[0])),
+		outputs   = i32(len(inst.buses[1])),
+		input     = raw_data(inst.buses[0]),
+		output    = raw_data(inst.buses[1]),
+		params_in = &inst.changes,
+		events_in = &inst.events,
+		transport = t,
+	}
+	p := inst.processor
+	status := p.v.process(p, &data)
+	inst.events.events = nil
+	inst.changes.queues = nil
+	t.project_frame += i64(n)
+	t.continuous_frame = t.project_frame
+	return status == 0
+}

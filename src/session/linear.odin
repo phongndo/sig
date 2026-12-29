@@ -1,0 +1,124 @@
+package session
+
+import "../model"
+
+Clip_Split :: struct {
+	id, right_id: string,
+	frame:        int,
+}
+Clip_Trim :: struct {
+	id:                     string,
+	start_frame, end_frame: int,
+}
+Clip_Fade :: struct {
+	id:                string,
+	fade_in, fade_out: int,
+}
+
+// Only the host supplies a recording lookup. Neither paths nor untrusted
+// duration claims enter a command. Look up assets lazily, in batch order.
+Recording_Lookup :: struct {
+	read: proc(data: rawptr, id: string) -> (rate, frames: int, err: string),
+	data: rawptr,
+}
+
+@(private)
+recording :: proc(d: ^Draft, c: model.Clip) -> (model.Audio_Clip, string) {
+	l := d.lanes[c.pattern]
+	if l == nil || len(l.by_id) != 1 {return {}, "expected a single recording note"}
+	// Tombstones may outnumber active notes in a long batch.
+	d.scanned_notes += len(l.notes)
+	if d.scanned_notes > 8 * model.MAX_NOTES {return {}, "note operation budget exceeded"}
+	pat := d.patterns[model.index(d.patterns[:], c.pattern)]
+	for _, i in l.by_id {pat.notes = l.notes[i:i + 1]}
+	id := pat.notes[0].sample
+	if !model.valid_id(id) || model.index(d.samples[:], id) < 0 {return {}, "unknown sample"}
+	if d.lookup.read == nil {return {}, "missing recording metadata"}
+	rate, frames, err := d.lookup.read(d.lookup.data, id)
+	if err != "" {return {}, err}
+	if a, ok := d.audio[c.id]; ok {
+		if a.rate != rate || a.frames != frames || !model.valid_audio_clip(a, c, pat, d.tempo) {
+			return {}, "recording or clip changed"
+		}
+		return a, ""
+	}
+	a, ok := model.initial_audio_clip(c, pat, d.tempo, rate, frames)
+	if !ok {return {}, "expected a full recording at its original pitch"}
+	return a, ""
+}
+
+@(private)
+edit_recording :: proc(d: ^Draft, id: string, cmd: Command) -> string {
+	i := model.index(d.clips[:], id)
+	if i < 0 {return "unknown clip"}
+	c := d.clips[i]
+	a, err := recording(d, c)
+	if err != "" {return err}
+	#partial switch op in cmd {
+	case Clip_Split:
+		if !model.valid_id(op.right_id) || model.index(d.clips[:], op.right_id) >= 0 {
+			return "invalid or duplicate right clip ID"
+		}
+		if len(d.clips) >= model.MAX_CLIPS {return "too many clips"}
+		if op.frame <= a.start_frame || op.frame >= a.end_frame {
+			return "split frame must be inside the clip"
+		}
+		right := a
+		right.id, right.start_frame = op.right_id, op.frame
+		a.end_frame = op.frame
+		// Keep any ramp intersecting the cut on both sides, but avoid
+		// carrying a distant fade on an unaffected edge.
+		in_end, out_start := a.fade_start + a.fade_in, a.fade_end - a.fade_out
+		if op.frame >= in_end {
+			right.fade_in = 0
+			right.fade_start = min(op.frame, out_start)
+		}
+		if op.frame <= out_start {
+			a.fade_out = 0
+			a.fade_end = max(op.frame, in_end)
+		}
+		c.id, c.tick = op.right_id, model.tick_at_source(a, d.tempo, op.frame)
+		append(&d.clips, c)
+		d.audio[right.id] = right
+	case Clip_Trim:
+		if op.start_frame < max(0, model.source_at_tick(a, d.tempo, 0)) ||
+		   op.end_frame <= op.start_frame ||
+		   op.end_frame > a.frames {
+			return "trim outside recording bounds"
+		}
+		a.start_frame, a.end_frame = op.start_frame, op.end_frame
+		d.clips[i].tick = model.tick_at_source(a, d.tempo, a.start_frame)
+		a.fade_start, a.fade_end = a.start_frame, a.end_frame
+		if a.fade_in + a.fade_out > a.end_frame - a.start_frame {
+			return "shorten the fades before trimming"
+		}
+	case Clip_Fade:
+		if op.fade_in < 0 ||
+		   op.fade_out < 0 ||
+		   op.fade_in > a.end_frame - a.start_frame - op.fade_out {
+			return "fades must fit inside the clip"
+		}
+		a.fade_start, a.fade_end = a.start_frame, a.end_frame
+		a.fade_in, a.fade_out = op.fade_in, op.fade_out
+	}
+	d.audio[id] = a
+	return ""
+}
+
+@(private)
+draft_length :: proc(d: ^Draft, c: model.Clip, length: int) -> int {
+	if a, ok := d.audio[c.id]; ok {
+		return max(1, model.tick_at_source(a, d.tempo, a.end_frame) - c.tick)
+	}
+	return length
+}
+
+@(private)
+copy_recording :: proc(d: ^Draft, src, dest: model.Clip) {
+	if a, ok := d.audio[src.id]; ok {
+		a.id = dest.id
+		if src.id == dest.id ||
+		   src.tick != dest.tick {a.origin_tick, a.origin_frame = dest.tick, a.start_frame}
+		d.audio[a.id] = a
+	}
+}

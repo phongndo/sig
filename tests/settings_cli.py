@@ -1,0 +1,160 @@
+"""User settings, isolated media roots and atomic failure behavior."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sig = Path(sys.argv[1]).resolve()
+
+
+def run(*args, code=0, **overrides):
+    proc = subprocess.run(
+        [sig, *args, "--json"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        env=dict(env, **overrides),
+    )
+    assert proc.returncode == code and not proc.stderr, (args, proc.stdout, proc.stderr)
+    data = json.loads(proc.stdout)
+    assert data["ok"] == (code == 0), data
+    return data
+
+
+with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
+    root = Path(tmp).resolve()
+    cfg, samples, plugs = root / "cfg", root / "Sounds", root / "Plug-ins"
+    env = dict(
+        os.environ,
+        SIG_CONFIG_HOME=str(cfg),
+        SIG_PLUGIN_DIR="",
+        SIG_SAMPLE_LIBRARY="",
+        HOME=str(root),
+        USERPROFILE=str(root),
+    )
+    first = run("settings", "show")
+    path = cfg / "settings.json"
+    assert Path(first["path"]) == path and not cfg.exists()
+    default = first["settings"]
+    assert default == dict(
+        version=1,
+        audio_output="",
+        buffer_frames=256,
+        midi_input="",
+        preview_gain_db=-6,
+        new_velocity=108,
+        clip_snap="beat",
+        show_guides=True,
+        follow_playhead=False,
+        sample_library="",
+        plugin_folder="",
+    )
+    assert Path(first["effective"]["sample_library"]) == root / "Music/Sig/Samples"
+    run("settings", "set", "new_velocity", "1", "clip_snap", "wrong", code=2)
+    assert not cfg.exists()
+
+    run("settings", "set", "sample_library", samples, "plugin_folder", plugs)
+    assert not samples.exists() and not plugs.exists()
+    # A disconnected library should not redirect to the default.
+    run("library", "list", code=1)
+    assert not samples.exists()
+    samples.mkdir()
+    plugs.mkdir()
+    run("settings", "set", "audio_output", "@offline", "buffer_frames", "128")
+    run(
+        "settings",
+        "set",
+        "midi_input",
+        "Keys 🎹",
+        "show_guides",
+        "false",
+        "follow_playhead",
+        "true",
+        "preview_gain_db",
+        "-12",
+        "new_velocity",
+        "127",
+    )
+    saved = run("settings", "show")
+    assert saved["sources"] == dict(sample_library="user", plugin_folder="user")
+    assert saved["settings"] == dict(
+        default,
+        sample_library=str(samples),
+        plugin_folder=str(plugs),
+        audio_output="@offline",
+        buffer_frames=128,
+        midi_input="Keys 🎹",
+        show_guides=False,
+        follow_playhead=True,
+        preview_gain_db=-12,
+        new_velocity=127,
+    )
+    assert json.loads(path.read_bytes()) == saved["settings"]
+    original = path.read_bytes()
+    for bad in (
+        ("set", "audio_output", "Wrong", "buffer_frames", "96"),
+        ("set", "clip_snap", "step", "clip_snap", "off"),
+        ("set", "sample_library", "../relative"),
+        ("set", "show_guides", "1"),
+        ("reset", "unknown"),
+        ("reset",),
+        ("set", "midi_input", ""),
+        ("show", "--project", root),
+    ):
+        run("settings", *bad, code=2)
+        assert path.read_bytes() == original
+    run("settings", "reset", "audio_output", "buffer_frames")
+    restored = run("settings", "show")["settings"]
+    assert restored == dict(saved["settings"], audio_output="", buffer_frames=256)
+
+    # Configuration changes do not authorize plug-ins or link samples into projects.
+    fixture = root / "Pulse.wav"
+    run("fixture", fixture)
+    run("library", "add", fixture)
+    assert (samples / fixture.name).read_bytes() == fixture.read_bytes()
+    project = root / "Test.sigproj"
+    run("new", project)
+    run("--project", project, "library", "use", fixture.name, "--id", "hit")
+    (samples / fixture.name).unlink()
+    assert (project / "assets/hit.wav").read_bytes() == fixture.read_bytes()
+    override = root / "Alternate"
+    override.mkdir()
+    run("library", "add", fixture, SIG_SAMPLE_LIBRARY=str(override))
+    assert run("library", "list")["total"] == 0
+    assert run("library", "list", SIG_SAMPLE_LIBRARY=str(override))["total"] == 1
+    settings = run(
+        "settings", "show", SIG_SAMPLE_LIBRARY=str(override), SIG_PLUGIN_DIR=str(override)
+    )
+    assert settings["sources"] == dict(
+        sample_library="SIG_SAMPLE_LIBRARY", plugin_folder="SIG_PLUGIN_DIR"
+    )
+    assert settings["settings"] == restored and settings["effective"]["plugin_folder"] == str(
+        override
+    )
+    # Never scan installed plug-ins. Use a temporary override or explicit path.
+    assert run("plugin", "list", SIG_PLUGIN_DIR=str(override))["roots"] == [str(override)]
+    assert run("plugin", "list", plugs, SIG_PLUGIN_DIR=str(override))["roots"] == [str(plugs)]
+    run("plugin", "list", code=1, SIG_PLUGIN_DIR="relative")
+
+    if os.name != "nt":
+        assert path.stat().st_mode & 0o077 == 0 and cfg.stat().st_mode & 0o077 == 0
+        moved = cfg / "held.json"
+        path.rename(moved)
+        path.symlink_to(moved)
+        run("settings", "show", code=1)
+        run("settings", "reset", "buffer_frames", code=1)
+        assert path.is_symlink() and json.loads(moved.read_bytes()) == restored
+        path.unlink()
+        moved.rename(path)
+        path.chmod(0o666)
+        run("settings", "show", code=1)
+        path.chmod(0o600)
+    path.write_bytes(b'{"version":2}')
+    run("settings", "set", "audio_output", "@offline", code=1)
+    assert path.read_bytes() == b'{"version":2}'
+    assert not list(cfg.glob(".sig-write-*"))
+
+print("Settings, atomic patches, folder overrides and portable import passed")

@@ -1,0 +1,138 @@
+package main
+
+import "../../src/model"
+import "core:fmt"
+import "core:sync"
+import s "vendor:sdl3"
+
+// Editor selection is in ticks. One atomic read gives the audio thread a
+// coherent pair even when the tempo and plan are also changing.
+Section :: struct {
+	first, last: int,
+}
+
+selection :: proc "contextless" (rt: ^Playback) -> Section {
+	value := sync.atomic_load(&rt.loop_ticks)
+	return {int(value >> 32), int(value & 0xffff_ffff)}
+}
+
+clear_section :: proc(rt: ^Playback) {
+	sync.atomic_store(&rt.loop_ticks, 0)
+}
+
+song_end :: proc(p: ^model.Project) -> int {
+	end := 0
+	for clip in p.clips {
+		if i := model.index(p.patterns, clip.pattern);
+		   i >= 0 {end = max(end, clip.tick + model.clip_length(p, clip, p.patterns[i].length))}
+	}
+	return end
+}
+
+select_section :: proc(e: ^Editor, first, last: int) -> bool {
+	if first < 0 || last <= first || last > song_end(e.current.project) {
+		notice(e, "Select a section inside the arrangement", true)
+		return false
+	}
+	sync.atomic_store(&e.rt.loop_ticks, u64(first) << 32 | u64(last))
+	sync.atomic_store(&e.rt.once, false)
+	transport_seek(&e.rt, model.frame(first, e.current.project.tempo_milli, RATE))
+	notice(e, "")
+	return true
+}
+
+repeat_range :: proc(e: ^Editor) {
+	cut := selection(&e.rt)
+	if cut.last <= cut.first {return}
+	rev := e.current.revision
+	count := len(e.current.project.clips)
+	edit(e, encode(struct {
+			op:                           string,
+			start_tick, end_tick, copies: int,
+		}{"arrangement.repeat", cut.first, cut.last, 1}))
+	if e.current.revision == rev {return}
+	// Select the corresponding clip in the copy if one was active.
+	next := count
+	span := cut.last - cut.first
+	if e.grid.clip != nil {
+		for clip, i in e.current.project.clips[count:] {
+			if clip.track == e.grid.clip.track &&
+			   clip.pattern == e.grid.clip.pattern &&
+			   clip.tick == e.grid.clip.tick + span {
+				next = count + i
+				break
+			}
+		}
+	}
+	select_clip(e, next)
+	select_section(e, cut.last, cut.last + span)
+	first, last := visible_ticks(timeline_window(e))
+	if cut.last < first || cut.last + span > last {
+		timeline_to(e, cut.last / model.BAR * model.BAR)
+	}
+	notice(
+		e,
+		fmt.tprintf(
+			"Repeated %d clips   ·   Patterns linked   ·   Unlink to edit one instance",
+			len(e.current.project.clips) - count,
+		),
+	)
+}
+
+ruler_tick :: proc(c: ^Canvas, e: ^Editor, x, step: int) -> int {
+	w := max(1, c.w - LEFT - PAD)
+	raw := time_at(timeline_window(e), x - LEFT, w)
+	return clamp(int(raw / f64(step) + 0.5) * step, 0, model.MAX_TICK)
+}
+
+ruler_press :: proc(c: ^Canvas, e: ^Editor, d: ^Drag, mod: s.Keymod) {
+	d.col = model.BAR
+	if mod & s.KMOD_SHIFT != {} {d.col = model.PPQ}
+	if mod & s.KMOD_ALT != {} {d.col = STEP}
+	if mod & s.KMOD_SHIFT != {} && mod & s.KMOD_ALT != {} {d.col = 1}
+	d.row = song_end(e.current.project)
+	d.initial = min(ruler_tick(c, e, c.mx, d.col), d.row)
+	d.value = d.initial
+}
+
+display_section :: proc(e: ^Editor) -> Section {
+	d := &e.drag
+	if d.action.op == .Ruler && d.moved {
+		return {min(d.initial, d.value), max(d.initial, d.value)}
+	}
+	return selection(&e.rt)
+}
+
+range_toolbar :: proc(c: ^Canvas, e: ^Editor, x, room: int, a: ^Action) {
+	at := x
+	for title, i in ([3]string{"Repeat area", "Export area", "Clear"}) {
+		op := [3]Operation{.RepeatArea, .ExportArea, .ClearArea}
+		glyph := [3]Icon{.Repeat, .Export, .Close}
+		if room < 318 {
+			if room < (i + 1) * 31 - 1 {return}
+			if tool(c, {x + i * 31, HEADER + 2, 30, 28}, glyph[i]) {a^ = {
+					op = op[i],
+				}}
+			continue
+		}
+		w := 118 if i < 2 else 82
+		b := Box{at, HEADER + 3, w, 28}
+		if over(c, b) {fill(c, b, c.theme.hover); a^ = {
+				op = op[i],
+			}}
+		icon(c, {at + 3, b.y, 24, 28}, glyph[i], c.theme.accent if i == 0 else c.theme.dim)
+		text_col: u32 = c.theme.fg if i == 0 else c.theme.dim
+		label(c, {at + 31, b.y, b.w - 33, 28}, title, text_col, .Caption)
+		at += w
+	}
+	if room >= 318 + 132 {
+		area := display_section(e)
+		ticks := area.last - area.first
+		title := fmt.tprintf("%d ticks", ticks)
+		if ticks % model.BAR ==
+		   0 {title = "1 bar" if ticks == model.BAR else fmt.tprintf("%d bars", ticks / model.BAR)}
+		if ticks % model.BAR != 0 &&
+		   ticks % model.PPQ == 0 {title = fmt.tprintf("%d beats", ticks / model.PPQ)}
+		label(c, {at + 16, HEADER + 3, 116, 28}, title, c.theme.accent, .Caption)
+	}
+}

@@ -1,0 +1,438 @@
+package main
+
+import "../../src/audio"
+import "../../src/model"
+import pref "../../src/preferences"
+import "core:sync"
+import s "vendor:sdl3"
+
+
+help :: proc(a: Action) -> string {
+	#partial switch a.op {
+	case .OpenLibrary, .BrowserAction:
+		return browser_help(a)
+	case .Listen:
+		return listen_help(a)
+	case .MixAction, .MixDrag:
+		return mixer_help(a)
+	case .DockTab:
+		return "Drag to dock    ·    Double click to maximize    ·    Right click to hide"
+	case .Split:
+		return "Drag to resize panels    ·    Esc to restore"
+	case .Workspace:
+		return "Change workspace, show panels or edit colors    ·    Cmd / Ctrl 1–4"
+	case .ClosePanel:
+		return "Hide panel   ·   Restore from Workspaces"
+	case .Colors:
+		return "Edit the color scheme    ·    Cmd / Ctrl ,"
+	case .Swap:
+		return "S   ·   Compare sounds in this pattern as it loops"
+	case .Quantize:
+		return(
+			"Snap this sound in this bar to sixteenths   ·   Cmd / Ctrl Shift U for half strength" \
+		)
+	case .NoteLevel:
+		return "Drag to edit this note’s velocity without moving its onset"
+	case .Sketch:
+		return "New project using this kit, tempo and mixer   ·   Leave the current song intact"
+	case .Typing:
+		return "K   Play the selected sound on two rows of your computer keyboard"
+	case .KeyRange:
+		return "Transpose the computer keyboard by one octave"
+	case .Keep:
+		return "Keep the last played bars as a new independent track with the original timing"
+	case .TakeSize:
+		return "Choose how many bars to keep, ending with the last note"
+	case .Track:
+		return "Double click to rename this track"
+	case .Guides:
+		return "Show or hide notes from other parts at this point in the arrangement"
+	case .Toggle:
+		return(
+			"Drag to paint or erase   ·   Shift-click for piano roll   ·   Alt-drag for timing" \
+		)
+	case .Velocity:
+		return "Drag to shape velocity across existing hits"
+	case .SplitAudio:
+		return "Split the selected recording at the playhead   ·   Cmd / Ctrl Shift X"
+	case .Move:
+		if a.audio_edge != .None {return audio_edge_help(a.audio_edge)}
+		if a.grip {return "Resize this clip   ·   Shared patterns detach   ·   Cmd / Ctrl for fine timing"}
+		if a.seek == .Line {return "Drag the playhead   ·   Double click for piano roll"}
+		return(
+			"Move   ·   Alt drag to copy   ·   Alt Shift to link   ·   Double click for roll   ·   Right click to mute" \
+		)
+	case .Ruler:
+		return(
+			"Drag to seek   ·   Loop by bar (Cmd/Ctrl), beat (Shift), step (Alt) or tick (Shift Alt)   ·   Right click clears" \
+		)
+	case .RepeatArea:
+		return "Repeat complete clips across tracks in one edit   ·   Cmd / Ctrl D"
+	case .ExportArea:
+		return "Export only the highlighted range to a new WAV"
+	case .ClearArea:
+		return "Clear the selection and return to the whole song"
+	case .Pitch:
+		return(
+			"Drag to draw   ·   Cmd drag selects   ·   Shift drag copies   ·   Right click erases   ·   Alt for free timing" \
+		)
+	case .ResizeNote:
+		return "Drag the end to set length   ·   Alt for free timing   ·   Right click erases"
+	case .WaveLoop:
+		return "Drag to select a sustain loop   ·   Right click clears   ·   Click to audition"
+	case .ClearLoop:
+		return "Disable loop and use the natural decay"
+	case .Hold:
+		return "Keys   ·   Switch between one-shot and held notes"
+	case .Expand:
+		return "Toggle the full-height piano roll"
+	case .ToShot:
+		return "Restore selected notes to one-shot playback"
+	case .DuplicateNotes:
+		return "Repeat the selected phrase   ·   Cmd / Ctrl B"
+	case .EraseNotes:
+		return "Delete the selection"
+	case .RollMenu:
+		return "Choose timing for the piano roll"
+	case .Preview, .Key:
+		return "Audition one shot   ·   Select this sample for editing"
+	case .Tempo:
+		return "Drag vertically or scroll to adjust tempo"
+	case .Record:
+		return "Record audio at the playhead   ·   Right click for input and channel"
+	case .Click:
+		return "Metronome   ·   Drag vertically for level   ·   Right click resets the level"
+	case .ImportAudio:
+		return "Add a WAV, MP3 or FLAC track at the playhead"
+	case .Zoom:
+		return "Pinch or Cmd / Ctrl wheel to zoom at the pointer"
+	case .FitTime:
+		return "Fit arrangement   ·   Shift-click to zoom to the loop or selected clip"
+	case .Scroll:
+		return "Pan by half a view   ·   Shift wheel for finer movement"
+	case .Seek:
+		if a.seek == .Piano {return "Drag to seek   ·   Pinch or Cmd / Ctrl wheel to zoom"}
+		if a.seek ==
+		   .Timeline {return "Drag to seek   ·   Shift drag to draw a clip   ·   Double click to add one bar"}
+		return "Drag to seek   ·   Esc restores position and loop"
+	case .Fader:
+		return "Drag to set gain   ·   Right click for unity"
+	case .Pan:
+		return "Drag to pan   ·   Right click to center"
+	case .Loop:
+		return "Toggle looping   ·   L     Select a clip with Cmd / Ctrl L"
+	case .Mute:
+		return "Mute track"
+	case .Solo:
+		return "Solo track"
+	case .Menu:
+		return "Open menu"
+	case .Commands:
+		return "Find an action or keyboard shortcut    ·    Cmd / Ctrl K"
+	case .ImportMidi:
+		return "Add tracks using the selected sound   ·   Keep project tempo"
+	case .ExportMidi:
+		return "Write the full score, including muted tracks, to the project’s renders folder"
+	case .Export:
+		return "Export stereo WAV to the project’s renders folder"
+	case .Variation:
+		tips := [5]string {
+			"Append a linked pattern",
+			"Append an independent copy",
+			"Add a track with a fresh pattern",
+			"Make this clip independent",
+			"Remove selected clip and keep its pattern",
+		}
+		return tips[a.delta]
+	}
+	return(
+		"Space   Play / pause      ·      1  2  3   Editors      ·      [  ]   Pattern bar      ·      Drop WAV or MIDI" \
+	)
+}
+
+press :: proc(
+	c: ^Canvas,
+	e: ^Editor,
+	a: Action,
+	right: bool,
+	mod: s.Keymod = {},
+	double := false,
+) {
+	if e.palette.active {
+		if !right && palette_press(c, &e.palette) {return}
+		if a.op == .None && over(c, palette_layout(c, PALETTE_VISIBLE_MAX).panel) {return}
+		close_commands(e)
+		if a.op != .None && !right {dispatch(e, a)}
+		return
+	}
+	if e.swap.active && !swap_action(a.op) {return}
+	if e.drag.action.op != .None {cancel_drag(e); return}
+	if right && a.op == .Record && !record_busy(e) {capture_settings(e); return}
+	if right &&
+	   a.op == .Click {click_set(&e.rt, click_view(&e.rt).enabled, CLICK_DEFAULT_DB); return}
+	g := &e.grid
+	if right &&
+	   a.op != .Ruler &&
+	   a.op != .Move &&
+	   a.op != .Toggle &&
+	   a.op != .Pitch &&
+	   a.op != .ResizeNote &&
+	   a.op != .WaveLoop &&
+	   a.op != .Fader &&
+	   a.op != .MixDrag &&
+	   a.op != .Pan {return}
+	d := Drag {
+		action = a,
+		x      = c.mx,
+		y      = c.my,
+		row    = a.row,
+		col    = a.col,
+		value  = a.delta,
+	}
+	#partial switch a.op {
+	case .FitTime:
+		if mod & s.KMOD_SHIFT != {} {d.action.delta = 1}
+		dispatch(e, d.action)
+		return
+	case .MixDrag:
+		if !mix_begin(c, e, &d, right) {return}
+	case .Ruler:
+		if right {clear_section(&e.rt); return}
+		if mod & (s.KMOD_CTRL | s.KMOD_GUI | s.KMOD_SHIFT | s.KMOD_ALT) == {} {
+			begin_scrub(c, e, a)
+			return
+		}
+		ruler_press(c, e, &d, mod)
+	case .Seek:
+		if begin_blank(c, e, &d, mod, double) {return}
+		begin_scrub(c, e, a)
+		return
+	case .NoteLevel:
+		d.value = a.delta
+	case .Toggle, .Velocity:
+		if g.pattern == nil ||
+		   a.row < 0 ||
+		   a.row >= len(g.rows) ||
+		   a.col < 0 ||
+		   a.col >= STEPS {return}
+		if g.row != a.row {reset_selection(e)}
+		g.row, g.column = a.row, a.col
+		note := g.rows[a.row][a.col].top
+		v := a.op == .Velocity
+		d.stroke = {
+			active   = true,
+			row      = a.row,
+			pattern  = g.pattern,
+			page     = g.page,
+			revision = e.current.revision,
+			erase    = right || (!v && note != nil),
+			velocity = v,
+		}
+		if !v && !right && mod & (s.KMOD_SHIFT | s.KMOD_ALT) != {} {
+			if note == nil || mod & (s.KMOD_GUI | s.KMOD_CTRL) != {} {return}
+			if mod & s.KMOD_SHIFT != {} {
+				dispatch(e, {op = .View, delta = int(View.Roll)})
+				mark_note(&e.roll.selection, model.index(g.pattern.notes, note.id))
+				show_cursor(e, note.tick, note.key)
+				g.column = a.col
+				return
+			}
+			d.stroke.timing, d.stroke.erase = true, false
+			d.initial, d.value = note.tick, note.tick
+		} else if !v || note != nil {
+			d.stroke.values[a.col] = a.delta if v else default_velocity(e)
+		}
+	case .Pitch, .ResizeNote:
+		begin_note(c, e, &d, right, mod)
+		return
+	case .WaveLoop:
+		if right {set_wave_loop(e, 0, 0); return}
+		d.initial = a.delta
+		d.value = a.delta
+	case .Move:
+		begin_clip(c, e, &d, right, mod, double)
+		return
+	case .Click:
+		if !a.grip {dispatch(e, a); return}
+		d.initial = click_view(&e.rt).db
+		d.value = d.initial
+	case .Tempo:
+		d.value = e.current.project.tempo_milli
+	case .Pan, .Fader:
+		if right {dispatch(e, {op = a.op, row = a.row}); return}
+		if !a.grip {monitor_mix(e, &d)}
+	case:
+		dispatch(e, a)
+		return
+	}
+	e.drag = d
+}
+
+// Gesture geometry is resolved against the original revision. No mutation,
+// undo checkpoint, or plan compilation until the corresponding button-up.
+motion :: proc(c: ^Canvas, e: ^Editor) {
+	d := &e.drag
+	if d.action.op == .None {return}
+	if d.action.op == .Seek {scrub_to(c, e); return}
+	dx, dy := c.mx - d.x, c.my - d.y
+	if d.stroke.active {
+		if !current_stroke(e, &d.stroke) {cancel_drag(e); return}
+		if d.stroke.timing {
+			note := e.grid.rows[d.row][d.col].top
+			d.value = step_nudge(note, e.grid.pattern.length, dx)
+			return
+		}
+	}
+	if abs(dx) + abs(dy) < 3 && !d.moved {return}
+	d.moved = true
+	l := layout(c, e)
+	span := max(1, c.w - LEFT - PAD)
+	col := clamp((c.mx - LEFT) * 16 / span, 0, 15)
+	#partial switch d.action.op {
+	case .Ruler:
+		d.value = min(ruler_tick(c, e, c.mx, d.col), d.row)
+	case .NoteLevel:
+		d.value = clamp((l.bottom - 11 - c.my) * 127 / max(1, l.bottom - l.velocity - 22), 1, 127)
+	case .Toggle, .Velocity:
+		st := &d.stroke
+		v := default_velocity(e)
+		if st.velocity {v = clamp((l.bottom - 11 - c.my) * 127 / (l.bottom - l.velocity - 22), 1, 127)}
+		for i in min(d.col, col) ..= max(d.col, col) {
+			if st.velocity && e.grid.rows[st.row][i].top == nil {continue}
+			if i == d.col && d.col != col {continue}
+			st.values[i] = v
+		}
+		e.grid.column = col
+		d.col = col
+	case .Pitch, .ResizeNote:
+		drag_note(c, e, l)
+	case .WaveLoop:
+		w := envelope(e, e.grid.row)
+		if w !=
+		   nil {d.value = clamp((c.mx - d.action.row) * w.frames / max(1, d.action.col), 0, w.frames)}
+	case .Move:
+		drag_clip(c, e, l)
+	case .Click:
+		d.value = clamp(d.initial - dy / 2, CLICK_MIN_DB, 0)
+		click_set(&e.rt, click_view(&e.rt).enabled, d.value)
+	case .Tempo:
+		d.value = clamp(e.current.project.tempo_milli - dy / 2 * 1000, 20000, 400000)
+	case .Fader, .Pan:
+		mixer_drag(e, c, l, d)
+	case .MixDrag:
+		mix_motion(c, e, d)
+	}
+}
+
+mix_value :: proc(t: model.Track, op: Operation, value: int) -> (f64, f64) {
+	if op == .Fader {return f64(value) / 10, t.pan}
+	return t.gain_db, f64(value) / 100
+}
+
+monitor_mix :: proc(e: ^Editor, d: ^Drag) {
+	s := e.current
+	gain, pan := mix_value(s.project.tracks[d.row], d.action.op, d.value)
+	target := audio.balance(gain, pan)
+	sync.atomic_store(&s.mix_balance[d.row], transmute(u64)target)
+	sync.atomic_store(&s.mix_row, i32(d.row + 1))
+}
+
+cancel_drag :: proc(e: ^Editor) {
+	d := e.drag
+	#partial switch d.action.op {
+	case .Click:
+		click_set(&e.rt, click_view(&e.rt).enabled, d.initial)
+	case .SettingsAction:
+		settings_set_value(e, Settings_Cmd(d.action.row), d.initial)
+	case .ColorsAction:
+		st := &e.space.colors
+		pref.color_at(&st.current, st.index)^ = u32(d.initial)
+	case .Split, .DockTab:
+		end_dock(e, d, true)
+	case .MixDrag:
+		mix_finish(e, d, true)
+	}
+	if e.drag.action.op == .Seek {finish_scrub(e, true)}
+	if e.drag.action.op == .Pan || e.drag.action.op == .Fader {
+		sync.atomic_store(&e.current.mix_row, 0)
+	}
+	e.drag = {}
+}
+
+release :: proc(e: ^Editor) {
+	if e.drag.action.op == .Seek {finish_scrub(e, false); return}
+	d := e.drag
+	e.drag = {}
+	#partial switch d.action.op {
+	case .Click:
+		if !d.moved {click_toggle(&e.rt)}
+	case .DockTab, .Split:
+		end_dock(e, d, false)
+	case .MixDrag:
+		mix_finish(e, d, false)
+	case .Ruler:
+		if d.moved && d.value != d.initial {
+			select_section(e, min(d.initial, d.value), max(d.initial, d.value))
+		} else {dispatch(e, {op = .Seek, delta = d.action.delta})}
+	case .Move:
+		finish_clip(e, d)
+	case .NoteLevel:
+		if !active_roll(e) || d.row < 0 || d.row >= len(e.grid.pattern.notes) {return}
+		n := e.grid.pattern.notes[d.row]
+		if n.velocity != d.value {
+			rev, selection, focused := e.current.revision, e.roll.selection, e.roll.focused
+			edit(e, encode(struct {
+					op, id, pattern, sample: string,
+					tick, key, velocity:     int,
+				}{"note.update", n.id, e.grid.pattern.id, n.sample, n.tick, n.key, d.value}))
+			if e.current.revision != rev {e.roll.selection = selection; e.roll.focused = focused}
+		}
+	case .Toggle, .Velocity:
+		if !current_stroke(e, &d.stroke) {return}
+		if d.stroke.timing {
+			if d.value == d.initial {return}
+			g := &e.grid
+			n := g.rows[d.row][d.col].top
+			for other in g.pattern.notes {
+				if other.tick == d.value && other.key == n.key && other.sample == n.sample {
+					notice(e, "Another note starts at this pitch and time", true)
+					return
+				}
+			}
+			value := phrase_note(n^)
+			value.tick = d.value
+			edit(e, note_cmd("note.update", n.id, g.pattern.id, n.sample, value))
+			if e.current.revision !=
+			   d.stroke.revision {g.column = step_column(value.tick, g.pattern.length)}
+		} else {
+			edit(e, stroke_commands(&e.grid, e.current, d.stroke))
+		}
+	case .Pitch, .ResizeNote:
+		finish_note(e, d)
+	case .WaveLoop:
+		if !d.moved {preview(e, 60)} else if abs(d.value - d.initial) < 32 {notice(e, "Drag over at least 32 source frames", true)} else {set_wave_loop(e, min(d.value, d.initial), max(d.value, d.initial))}
+	case .Tempo:
+		dispatch(e, {op = .Tempo, delta = (d.value - e.current.project.tempo_milli) / 1000})
+	case .Pan, .Fader:
+		if d.action.grip && d.value == d.action.delta {
+			sync.atomic_store(&e.current.mix_row, 0)
+			return
+		}
+		before := e.current
+		dispatch(e, {op = d.action.op, row = d.row, delta = d.value})
+		if before == e.current {sync.atomic_store(&before.mix_row, 0)}
+	}
+}
+
+wheel :: proc(c: ^Canvas, e: ^Editor, direction: int) {
+	if e.palette.active {palette_wheel(c, &e.palette, f64(direction), s.GetTicks()); return}
+	if e.menu {return}
+	l := layout(c, e)
+	if c.my <
+	   HEADER {if over(c, tempo_box()) {dispatch(e, {op = .Tempo, delta = direction})}; return}
+	if c.mx < SIDE {dispatch(e, {op = .SamplePage, delta = -direction}); return}
+	if c.my < l.split ||
+	   e.view == .Mixer {dispatch(e, {op = .TrackPage, delta = -direction}); return}
+	if e.view == .Roll {dispatch(e, {op = .Octave, delta = direction}); return}
+	dispatch(e, {op = .Row, delta = -direction})
+}

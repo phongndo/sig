@@ -1,0 +1,285 @@
+# Play and render through plug-ins
+
+Sig can render a WAV through a CLAP or VST3 effect, or send timed notes to
+an instrument. The resulting WAV is portable. Import it once and the project
+plays on machines without the plug-in.
+
+**Open only plug-ins you trust.** A plug-in runs native code with your
+permissions. Browsing, filtering, highlighting a file and opening a project
+never start that code. Opening a class, loading or saving state, previewing
+and rendering each start a fresh instance in the CLI process.
+A separate process can contain a crash
+but gives the plug-in no security restrictions. The local CLI can hang or
+crash if a plug-in misbehaves. These commands are unavailable through MCP.
+
+## In the editor
+
+1. For an effect, select the original sound in Samples. Open **Plug-ins**
+   from the command palette or press Cmd/Ctrl Alt P.
+2. Type part of a name or format. Select a file, verify its location, then
+   click **Open plug-in** or press Enter. The class arrows open other
+   processors in the same file. Switching classes discards the current
+   settings. The editor shows only CLAP and VST3 files.
+3. Filter the published parameters by name. Drag a slider or click its
+   number, type a value and press Enter. Right-click a parameter to restore
+   its default. For an instrument, choose **Note** to set a pitch and duration.
+4. Choose **Preview** to hear a temporary render without editing the project.
+   Preview requires an output device. **Add sample** renders again and
+   imports the result as a separate, selected sound. Undo removes it from
+   the project. The original media, patterns and clips stay unchanged.
+
+### Play an instrument live
+
+Select the destination track and open a trusted CLAP or VST3 instrument.
+Choose **Play live** or Cmd/Ctrl L. The output label names the selected
+track. The path includes that strip's mute, level and pan, sends, downstream
+buses, inserts and master. A blank project uses a temporary unity strip.
+
+Play a connected MIDI controller or use the two computer-keyboard rows
+starting at Z and Q. Cmd/Ctrl Up and Down move by octaves. Hold a note
+while changing a parameter, including during a slider drag. Space toggles
+the song. Backspace releases the notes and Esc stops the instrument.
+The live input is for monitoring. Use **Freeze clip** or **Add sample**
+to commit audio. A project change, rescan, class switch, state change or
+offline job disarms the current instance.
+
+A separate process runs one instrument at 48 kHz in blocks of 128 frames.
+The desktop sends up to 128 queued events per input and 512 queued
+parameter changes. Overflow releases the held notes. The bounded stereo
+ring holds 8,192 frames, with a shorter target based on the device period.
+Hardware MIDI and typing share 64 voices. MIDI 1.0 has no per-note ID for
+overlapping notes on the same channel and pitch. Changes are block-timed.
+The displayed plug-in delay excludes device and queue latency. An underrun
+ramps down the last sample, and a nonresponsive process is stopped.
+The editor does not execute plug-in code in its callback.
+System-exclusive messages, aftertouch, MIDI learn, live third-party effects
+and restoring live instances with the project remain future work.
+
+### Reuse a sound
+
+After adjusting the controls, choose **Save state** (Cmd/Ctrl S) and a new
+filename. The editor adds `.sigstate` if needed. Open the same plug-in and
+class and choose **Load state** (Cmd/Ctrl O) to recall it. The filename
+appears under the class name. A failed load keeps the previous controls.
+On success the editor keeps a private copy for subsequent renders, so an
+external change to the file cannot change your next take. Switching classes,
+rescanning or closing the panel discards this copy.
+
+**Load only state files you trust.** The plug-in interprets its own bytes
+and may use external resources. Keep its libraries installed. Sig does
+not package them or load a state file when you open a project. For a
+portable result, add the rendered sample or freeze the clip.
+
+### Freeze an instrument part
+
+Select an arrangement clip and a sound before opening Plug-ins. Choose an
+instrument and set its controls. **Lane** sends only the selected sound's
+notes in that clip. **Pattern** sends every note in the clip to the same
+instrument. Both include all pages of the pattern. A plug-in with stereo
+and note inputs can also process the selected **Sample**.
+
+Choose **Preview** to hear just the rendered part, before the track mixer
+and effects. Choose **Freeze clip** to keep that exact take. Changing the
+input, class, loaded state or a control discards the take. You can also freeze directly
+without previewing, even with no audio device.
+
+Freeze creates a project sample and an independent pattern. Only the
+selected clip switches to it. Its position, track, mute state and mixer
+routing stay intact. Lane freeze keeps the other lanes in the new pattern.
+A single note at tick zero plays the new WAV at its original pitch. The
+original pattern and linked copies remain editable. One Undo restores the
+clip and removes the sample and pattern from the project. Sig retains the
+audio for Redo. The frozen recording has a fixed duration if you change
+the project tempo later.
+
+| Keyboard | Action |
+| --- | --- |
+| Tab | Switch between files and controls |
+| Up / Down, Page Up / Down, Home / End | Move in the focused list |
+| Cmd/Ctrl Left / Right | Open previous or next class |
+| Cmd/Ctrl O / S | Load trusted state or save to a new file |
+| Left / Right | Move one step, or 1% for continuous parameters |
+| Shift Left / Right | Move a continuous parameter by 0.1% |
+| Enter | Open the selected file or edit the selected value |
+| Delete | Restore the parameter default |
+| Space | Preview from controls with an empty parameter filter |
+| Cmd/Ctrl 1, 2, 3, 4 | Choose Sample, Note, Lane or Pattern when available |
+| Cmd/Ctrl Enter | Add a new sample or freeze the selected clip |
+| Cmd/Ctrl R | Rescan the catalog and discard current controls |
+| Esc | Cancel the active edit or job, otherwise close |
+
+The editor looks for `sig` (`sig.exe` on Windows) beside the running editor
+executable, including inside a macOS bundle. Set `SIG_CLI` to an absolute path
+to select another trusted build. Add a folder to the system locations with
+`sig settings set plugin_folder /path/to/plug-ins` and refresh the list.
+To browse only one directory, set `SIG_PLUGIN_DIR` to its absolute path.
+An explicit directory in `sig plugin list DIRECTORY` takes precedence over
+both. See [User settings](commands.md#user-settings). Projects cannot change
+these locations or designate an executable.
+
+One background worker handles discovery or a child process. Inspection and
+state operations time out after 30 seconds, rendering after 120. The editor accepts
+up to 8 MiB of response JSON. It copies input from the project's assets
+directory into a temporary folder, validates the rendered WAV and checks the
+project revision before importing. A failed import or preview leaves the
+project unchanged. Temporary output is discarded after use or cancellation.
+
+## At the command line
+
+List filesystem entries without executing them. Use the actual path from the
+listing for inspection. An optional directory limits the search.
+
+```sh
+sig plugin list --json
+sig plugin list /path/to/plug-ins
+sig vst3 inspect /path/to/Effect.vst3 --json
+sig clap inspect /path/to/Synth.clap --json
+```
+
+Inspection defaults to the first audio class in a VST3 module or the first
+CLAP descriptor. The reply lists class IDs and the chosen class's input
+types and controls. Pass `--plugin-id ID` to inspect or render a particular
+class. VST3 IDs are 32 hexadecimal digits. CLAP IDs are case sensitive.
+
+For an effect, use a mono or stereo PCM WAV. Mono feeds both channels.
+Choose a new destination. Substitute the decimal parameter IDs and values
+reported by your plug-in for the example settings.
+
+```sh
+sig vst3 bounce /path/to/Effect.vst3 dry.wav --set 17=0.4,38=1 --output wet.wav
+sig sample import wet.wav --id processed --project Song.sigproj
+```
+
+VST3 controls are normalized from 0 to 1. CLAP controls use their published
+ranges. Inspect reports the current value, default, minimum, maximum,
+writability and step. A continuous control has a zero step. Submit up to 512
+distinct writable IDs in one comma-separated `--set` argument.
+
+For an instrument, supply up to 256 notes instead of a WAV. Each event uses
+`KEY:VELOCITY:START_MS:DURATION_MS` with integer fields, key 0–127, velocity
+1–127, start time from zero and positive duration. Times are absolute,
+rounded to the nearest frame. Notes use the first input port and MIDI
+channel 1. At a shared boundary note-offs precede note-ons. The default
+instrument rate is 48,000 Hz. WAV processing preserves the source rate.
+
+```sh
+sig clap bounce /path/to/Synth.clap --notes 60:100:0:400,67:80:400:350 --rate 48000 --output phrase.wav --json
+```
+
+Both formats accept `--json`. A successful bounce reports the class, sample
+rate, input and output lengths, compensated latency, tail length and cap
+status, peak level and clipped frame count. Output is stereo integer PCM16
+without dither. Sig rejects non-finite audio and never replaces an existing
+destination. It accepts 8,000–192,000 Hz, up to 16 MiB of input audio and
+10 minutes of rendered audio including tails. Reported latency above ten
+seconds is rejected. Reported tails are capped at ten seconds. Project
+samples and desktop previews are limited to 16 MiB even when a standalone
+CLI bounce is longer.
+
+On macOS, use `sig au list`, `sig au inspect MFR SUB` and
+`sig au bounce MFR SUB dry.wav --output wet.wav` for stereo Audio Unit
+effects. Use the manufacturer and subtype from the registry listing.
+
+### Save and restore an instance
+
+Substitute your plug-in's real parameter IDs. Each export creates a new
+file. You can derive a variation from a saved sound without changing it.
+
+```sh
+sig vst3 save-state /path/to/Effect.vst3 --set 17=0.4 --output soft.sigstate --json
+sig vst3 inspect /path/to/Effect.vst3 --state soft.sigstate
+sig vst3 save-state /path/to/Effect.vst3 --state soft.sigstate --set 17=0.8 --output bright.sigstate
+sig vst3 bounce /path/to/Effect.vst3 dry.wav --state bright.sigstate --output bright.wav
+```
+
+The same flags work with `sig clap`, including on instrument bounces with
+`--notes` or `--score`. You always choose the plug-in binary. The CLI uses
+the saved class if you omit `--plugin-id`. A conflicting class or format
+fails. Explicit `--set` values override saved controls. Sig validates up to
+512 combined writable controls against the restored instance.
+
+The binary `SIGINST1` container stores the class ID, controls and up to
+8 MiB of native state. A checksum detects accidental damage. The host
+captures inactive CLAP state or the VST3 component and optional controller
+state. It stores parameter changes separately so saving never needs an
+extra audio block. Inspect and save report `state_kind` and
+`state_controls` in JSON. Save also reports `component_bytes` and
+`controller_bytes`. If the plug-in lacks native state, `state_kind` is
+`parameters` and Sig saves all writable controls, up to 512. This fallback
+cannot preserve unpublished settings. A failed native save is an error.
+See Steinberg's [persistence sequence](https://steinbergmedia.github.io/vst3_dev_portal/pages/FAQ/Persistence.html)
+and [IBStream interface](https://steinbergmedia.github.io/vst3_doc/base/classSteinberg_1_1IBStream.html).
+
+### Freeze from the CLI
+
+This example starts with an unedited `sig studio Song` project. Substitute
+the trusted instrument path and use the revision returned by the score
+export. The commands keep the native module separate from project access.
+
+```sh
+sig --project Song.sigproj sample score call-5 --sample pluck --output part.json --json
+sig vst3 bounce /path/to/Synth.vst3 --score part.json --output part.wav --json
+sig --project Song.sigproj sample freeze call-5 part.wav --sample pluck --id take --expected-revision 1
+sig --project Song.sigproj undo
+```
+
+Replace `--sample pluck` with `--whole-pattern` in both project commands to
+render every lane. The version 1 JSON score contains `revision`, `clip`,
+`sample`, `whole_pattern`, `tempo_milli`, `start_tick`, `length` and `notes`. Each note
+has tick, duration, key and velocity. The score uses 960 ticks per quarter,
+1–256 notes and at most 64 KiB. It contains no paths or plug-in settings.
+One-shots get a 240-tick gate shortened at the pattern end. Held notes keep
+their original gates. Sig rounds absolute note boundaries to sample frames
+at the requested rate. Leading and trailing rests stay in the WAV.
+
+The local API methods `clip_score` and `clip_freeze` accept the same fields
+as the project commands, using `whole_pattern` and `expected_revision`.
+Pass `output` for export or `path` for the rendered WAV. Freeze requires a
+revision and an ID unused by samples and patterns. It accepts stereo PCM16
+covering the clip plus up to ten seconds of tail within 16 MiB. The caller
+chooses the WAV, so match the clip, lane and revision to the bounce report.
+The API checks the audio format and length, and cannot establish which
+instrument or notes produced it. Audio import and clip reassignment share
+one revision and history entry under the project writer lock. If the project
+has changed, export a fresh score before trying again.
+
+## Compatibility and verification
+
+- The native hosts process offline in blocks of up to 1,024 frames with
+  planar float32 stereo. A fresh instance starts from the plug-in's initial
+  state unless you explicitly restore a Sig snapshot. Sig sends control
+  values before processing or at sample zero. Native editor windows,
+  third-party preset files, parameter automation, live inserts and sidechain
+  routing are unsupported.
+- CLAP uses its native note dialect, one stereo output and zero or one stereo
+  input. MIDI-only note ports are unsupported. VST3 uses the first stereo
+  main output, optional main input and first event input. Other buses are
+  inactive. Both hosts send a 4/4 clock with the score tempo and position,
+  or 120 BPM from zero for standalone notes or a WAV. A plug-in requiring
+  additional host services, messages, UI or a loaded library may fail or
+  produce silence. Compatibility with Kontakt has not been tested.
+- macOS uses bundles. Linux and Windows support architecture-specific VST3
+  bundles and explicit shared libraries. The CLI type-checks for x86-64 Linux
+  and Windows. Local fixtures ran on Apple silicon macOS. The Windows x64
+  CLI also passed CLAP and VST3 state, note and effect tests in Wine 11.0
+  on x86-64 Linux. See the [Windows test procedure](windows.md#optional-plug-in-smoke-test).
+  Native Windows devices and installed third-party plug-ins remain unverified.
+- Run `python3 tests/pluginhost.py build/sig --desktop` in the development
+  environment to build temporary test modules and exercise inspection,
+  class selection, parameter changes, independent state snapshots,
+  corrupt files, exact stereo and note output,
+  publication failure, temporary preview, sample import, clip freeze,
+  stale edits, portable reload and undo. The clip test checks every sample
+  against the expected note gates at 106 BPM and 32 kHz.
+  The desktop test passes selected paths directly to the dialog handler.
+  `odin test tests/vst3host` checks layout, class ID byte order and stream bounds.
+- A separate local C++ probe used Steinberg's
+  [3.8.1 interfaces at 4f547e8](https://github.com/steinbergmedia/vst3_pluginterfaces/tree/4f547e8e102b47de4a8b8aaf343c73b700786372).
+  On arm64 macOS it verified structure sizes and offsets, and a test module
+  built against those headers passed class discovery, normalized parameter
+  delivery, a 2,051-frame stereo render and a 2,688-frame timed-note render.
+  The probe used a combined component and controller. The Odin fixture also
+  exercises a separate controller and inactive auxiliary audio output.
+  The SDK is unnecessary for the build. See
+  [Steinberg's licensing information](https://www.steinberg.net/developers/vstsdk/)
+  and the [MIT notice](../src/vst3host/LICENSE.txt).

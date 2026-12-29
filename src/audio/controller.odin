@@ -1,0 +1,561 @@
+package audio
+
+import vm "core:mem/virtual"
+import "core:strings"
+import "core:sync"
+
+CONTROLLER_VOICES :: 32
+CONTROLLER_BANKS :: 8
+CONTROLLER_EVENT_CAP :: 256
+CONTROLLER_CAPTURE_CAP :: 512
+CONTROLLER_BANK_BUSY :: "all controller sample banks are still sounding"
+CONTROLLER_GAIN :: f32(0.3162)
+
+// Audio-to-UI capture record for sounded live MIDI controller events.
+// velocity == 0 indicates release; key == -1 indicates global panic.
+Performance :: struct {
+	sample:                                     [64]byte,
+	size, key, channel, velocity, frame, clock: int,
+	playing, dropped:                           bool,
+	tempo_milli:                                int,
+}
+
+@(private = "file")
+Controller_Bank :: struct {
+	arena:                vm.Arena,
+	keys:                 ^Keyboard,
+	root, id:             string,
+	rate:                 int,
+	loop_start, loop_end: int,
+	sample:               [64]byte,
+	sample_len:           int,
+	borrows:              i32,
+}
+
+@(private = "file")
+Controller_Voice :: struct {
+	active:           bool,
+	held:             bool,
+	sustained:        bool,
+	capture_released: bool,
+	channel:          int,
+	key:              int,
+	order:            u64,
+	bank:             ^Controller_Bank,
+	voice:            Live_Voice,
+}
+
+// Read-only sentinel published to clear the active controller sample binding.
+@(private = "file")
+empty_controller_bank: Controller_Bank
+
+// Zero-value real-time MIDI controller player.
+// Thread ownership:
+//   - MIDI hardware thread (single writer): controller_push
+//   - Control/UI thread: bind_controller, controller_panic, next_performance, destroy_controller
+//   - Audio thread (single consumer/mixer): controller_mix
+Controller :: struct {
+	// Control-thread-owned sample banks (reused only when borrows == 0).
+	banks:         [CONTROLLER_BANKS]Controller_Bank,
+	bound_bank:    ^Controller_Bank,
+
+	// Control -> Audio atomic handoff.
+	pending:       ^Controller_Bank,
+	panic_flag:    bool,
+
+	// MIDI hardware thread -> Audio SPSC event ring (power-of-two capacity).
+	events:        [CONTROLLER_EVENT_CAP]u32,
+	event_write:   u32,
+	event_read:    u32,
+	overflow:      bool,
+
+	// Audio -> UI SPSC capture ring (power-of-two capacity).
+	perf:          [CONTROLLER_CAPTURE_CAP]Performance,
+	perf_write:    u32,
+	perf_read:     u32,
+
+	// Audio-thread-only playback state.
+	active:        ^Controller_Bank,
+	voices:        [CONTROLLER_VOICES]Controller_Voice,
+	active_voices: int,
+	sustain:       [16]bool,
+	next_order:    u64,
+	tempo_milli:   int,
+	clock:         int, // audio frame counter, published to UI at each block end
+}
+
+// Load and publish a prepared Keyboard on the control thread, or clear the
+// binding when id == "". No-op without reloading when the binding is unchanged.
+bind_controller :: proc(
+	p: ^Controller,
+	root, id: string,
+	rate, loop_start, loop_end: int,
+) -> string {
+	if p == nil {return "missing controller"}
+	if id == "" {
+		if p.bound_bank == nil {return ""}
+		publish_controller_bank(p, &empty_controller_bank)
+		p.bound_bank = nil
+		return ""
+	}
+	if b := p.bound_bank;
+	   b != nil &&
+	   b.id == id &&
+	   b.root == root &&
+	   b.rate == rate &&
+	   b.loop_start == loop_start &&
+	   b.loop_end == loop_end {
+		return ""
+	}
+
+	slot: ^Controller_Bank
+	for &b in p.banks {
+		if sync.atomic_load(&b.borrows) == 0 {
+			slot = &b
+			break
+		}
+	}
+	if slot == nil {
+		return CONTROLLER_BANK_BUSY
+	}
+
+	vm.arena_free_all(&slot.arena)
+	slot.keys = nil
+	slot.root = ""
+	slot.id = ""
+	slot.rate = 0
+	slot.loop_start = 0
+	slot.loop_end = 0
+	slot.sample = {}
+	slot.sample_len = 0
+
+	alloc := vm.arena_allocator(&slot.arena)
+	keys: ^Keyboard
+	err: string
+	{
+		context.allocator = alloc
+		keys, err = prepare_keyboard(root, id, rate, loop_start, loop_end)
+	}
+	if err != "" {
+		vm.arena_free_all(&slot.arena)
+		return err
+	}
+	slot.keys = keys
+	slot.root = strings.clone(root, alloc)
+	slot.id = strings.clone(id, alloc)
+	slot.rate = rate
+	slot.loop_start = loop_start
+	slot.loop_end = loop_end
+	slot.sample_len = copy(slot.sample[:], id)
+
+	publish_controller_bank(p, slot)
+	p.bound_bank = slot
+	return ""
+}
+
+@(private = "file")
+publish_controller_bank :: proc(p: ^Controller, bank: ^Controller_Bank) {
+	if bank != nil && bank != &empty_controller_bank {
+		sync.atomic_add(&bank.borrows, 1)
+	}
+	if stale := sync.atomic_exchange(&p.pending, bank);
+	   stale != nil && stale != &empty_controller_bank {
+		sync.atomic_sub(&stale.borrows, 1)
+	}
+}
+
+// Single-writer MIDI hardware thread entry point. PortMidi short message layout:
+// status in low byte, data1 << 8, data2/velocity << 16; msg == 0 triggers global panic.
+controller_push :: proc "contextless" (p: ^Controller, msg: u32) {
+	if p == nil {return}
+	w := sync.atomic_load(&p.event_write)
+	r := sync.atomic_load(&p.event_read)
+	if w - r >= CONTROLLER_EVENT_CAP {
+		sync.atomic_store(&p.overflow, true)
+		return
+	}
+	p.events[w & (CONTROLLER_EVENT_CAP - 1)] = msg
+	sync.atomic_store(&p.event_write, w + 1)
+}
+
+// Control-thread atomic panic request (processed at the next audio block boundary).
+controller_panic :: proc "contextless" (p: ^Controller) {
+	if p == nil {return}
+	sync.atomic_store(&p.panic_flag, true)
+}
+
+// Release all bank arenas after the audio callback and MIDI input have stopped.
+destroy_controller :: proc(p: ^Controller) {
+	if p == nil {return}
+	for &b in p.banks {
+		vm.arena_destroy(&b.arena)
+	}
+	p^ = {}
+}
+
+// UI-thread consumer for bounded audio-to-UI sounded performance capture.
+next_performance :: proc "contextless" (p: ^Controller) -> (Performance, bool) {
+	if p == nil {return {}, false}
+	r := sync.atomic_load(&p.perf_read)
+	w := sync.atomic_load(&p.perf_write)
+	if r == w {return {}, false}
+	ev := p.perf[r & (CONTROLLER_CAPTURE_CAP - 1)]
+	sync.atomic_store(&p.perf_read, r + 1)
+	return ev, true
+}
+
+// Audio-thread block mixer. Drains pending sample bindings, panic requests, and
+// MIDI events at the block boundary, then additively mixes sounding voices into out.
+// Returns true when at least one voice mixed into out.
+controller_mix :: proc "contextless" (
+	p: ^Controller,
+	out: [][2]f32,
+	frame: int,
+	playing: bool,
+	tempo_milli := 0,
+) -> bool {
+	if p == nil {return false}
+	clock := sync.atomic_load(&p.clock)
+	p.tempo_milli = tempo_milli
+
+	// 1. Apply pending sample binding (release prior sample's voices smoothly).
+	if sync.atomic_load(&p.pending) != nil {
+		if next := sync.atomic_exchange(&p.pending, nil); next != nil {
+			controller_release_all_voices(p, frame, clock, playing, true)
+			if p.active != nil {
+				sync.atomic_sub(&p.active.borrows, 1)
+				p.active = nil
+			}
+			if next != &empty_controller_bank {
+				p.active = next
+			}
+		}
+	}
+
+	// 2. Check overflow or control-thread panic before draining stale bursts.
+	overflowed := sync.atomic_load(&p.overflow) && sync.atomic_exchange(&p.overflow, false)
+	panicked := sync.atomic_load(&p.panic_flag) && sync.atomic_exchange(&p.panic_flag, false)
+	if overflowed || panicked {
+		w := sync.atomic_load(&p.event_write)
+		sync.atomic_store(&p.event_read, w)
+		controller_panic_all(p, frame, clock, playing, overflowed)
+	} else {
+		// Bounded drain of at most CONTROLLER_EVENT_CAP messages.
+		w := sync.atomic_load(&p.event_write)
+		r := sync.atomic_load(&p.event_read)
+		avail := w - r
+		if avail > CONTROLLER_EVENT_CAP {
+			sync.atomic_store(&p.event_read, w)
+			controller_panic_all(p, frame, clock, playing, true)
+		} else if avail > 0 {
+			for i := u32(0); i < avail; i += 1 {
+				msg := p.events[(r + i) & (CONTROLLER_EVENT_CAP - 1)]
+				controller_handle_msg(p, msg, frame, clock, playing)
+			}
+			sync.atomic_store(&p.event_read, r + avail)
+		}
+	}
+
+	// 3. Mix sounding voices additively into out.
+	heard := false
+	if len(out) > 0 && p.active_voices > 0 {
+		for &v in p.voices {
+			if !v.active {continue}
+			heard = true
+			start_offset := v.voice.offset
+			if !play_voice(&v.voice, out) {
+				if !v.capture_released {
+					played := max(0, v.voice.offset - start_offset)
+					end_frame := frame + played if playing else frame
+					controller_emit_release(p, &v, end_frame, clock + played, playing)
+				}
+				controller_retire_voice(p, &v)
+			}
+		}
+	}
+
+	sync.atomic_store(&p.clock, clock + len(out))
+	return heard
+}
+
+@(private = "file")
+controller_push_perf :: proc "contextless" (p: ^Controller, ev: Performance) {
+	w := sync.atomic_load(&p.perf_write)
+	r := sync.atomic_load(&p.perf_read)
+	if w - r >= CONTROLLER_CAPTURE_CAP {return}
+	// Reserve the last slot for a capture reset. If the UI stalls, no
+	// unpaired note-on can survive a dropped release. Audio keeps playing.
+	slot := &p.perf[w & (CONTROLLER_CAPTURE_CAP - 1)]
+	slot^ = ev
+	slot.tempo_milli = p.tempo_milli
+	if w - r == CONTROLLER_CAPTURE_CAP - 1 {
+		slot.key, slot.channel, slot.velocity, slot.dropped = -1, -1, 0, true
+	}
+	sync.atomic_store(&p.perf_write, w + 1)
+}
+
+@(private = "file")
+controller_emit_release :: proc "contextless" (
+	p: ^Controller,
+	v: ^Controller_Voice,
+	frame, clock: int,
+	playing: bool,
+) {
+	v.capture_released = true
+	ev := Performance {
+		key      = v.key,
+		channel  = v.channel,
+		velocity = 0,
+		frame    = frame,
+		clock    = clock,
+		playing  = playing,
+	}
+	if v.bank != nil {
+		ev.sample = v.bank.sample
+		ev.size = v.bank.sample_len
+	}
+	controller_push_perf(p, ev)
+}
+
+@(private = "file")
+controller_retire_voice :: proc "contextless" (p: ^Controller, v: ^Controller_Voice) {
+	if !v.active {return}
+	if v.bank != nil {
+		sync.atomic_sub(&v.bank.borrows, 1)
+	}
+	v^ = {}
+	p.active_voices -= 1
+}
+
+@(private = "file")
+controller_release_all_voices :: proc "contextless" (
+	p: ^Controller,
+	frame, clock: int,
+	playing: bool,
+	emit_releases: bool,
+) {
+	if p.active_voices == 0 {return}
+	for &v in p.voices {
+		if !v.active {continue}
+		v.held = false
+		v.sustained = false
+		release_voice(&v.voice)
+		if !v.capture_released {
+			if emit_releases {
+				controller_emit_release(p, &v, frame, clock, playing)
+			} else {
+				v.capture_released = true
+			}
+		}
+	}
+}
+
+@(private = "file")
+controller_panic_all :: proc "contextless" (
+	p: ^Controller,
+	frame, clock: int,
+	playing: bool,
+	dropped := false,
+) {
+	p.sustain = {}
+	controller_release_all_voices(p, frame, clock, playing, false)
+	ev := Performance {
+		key      = -1,
+		dropped  = dropped,
+		channel  = -1,
+		velocity = 0,
+		frame    = frame,
+		clock    = clock,
+		playing  = playing,
+	}
+	if p.active != nil {
+		ev.sample = p.active.sample
+		ev.size = p.active.sample_len
+	}
+	controller_push_perf(p, ev)
+}
+
+@(private = "file")
+controller_handle_msg :: proc "contextless" (
+	p: ^Controller,
+	msg: u32,
+	frame, clock: int,
+	playing: bool,
+) {
+	if msg == 0 {
+		controller_panic_all(p, frame, clock, playing)
+		return
+	}
+	status := u8(msg & 0xFF)
+	kind := status & 0xF0
+	ch := int(status & 0x0F)
+	data1 := int((msg >> 8) & 0xFF)
+	data2 := int((msg >> 16) & 0xFF)
+
+	switch kind {
+	case 0x90:
+		if data1 > 127 || data2 > 127 {return}
+		if data2 == 0 {
+			controller_note_off(p, ch, data1, frame, clock, playing)
+		} else {
+			controller_note_on(p, ch, data1, data2, frame, clock, playing)
+		}
+	case 0x80:
+		if data1 > 127 {return}
+		controller_note_off(p, ch, data1, frame, clock, playing)
+	case 0xB0:
+		if data1 > 127 || data2 > 127 {return}
+		switch data1 {
+		case 64:
+			if data2 >= 64 {
+				p.sustain[ch] = true
+			} else {
+				p.sustain[ch] = false
+				controller_release_sustained(p, ch, frame, clock, playing)
+			}
+		case 120, 123:
+			p.sustain[ch] = false
+			controller_release_channel(p, ch, frame, clock, playing)
+		case 121:
+			p.sustain[ch] = false
+			controller_release_sustained(p, ch, frame, clock, playing)
+		}
+	}
+}
+
+@(private = "file")
+controller_note_on :: proc "contextless" (
+	p: ^Controller,
+	ch, key, vel, frame, clock: int,
+	playing: bool,
+) {
+	bank := p.active
+	if bank == nil || bank.keys == nil {return}
+
+	// Re-triggering the same (channel, key) smoothly releases any prior held or
+	// sustained voice on that channel/key so capture pairs stay well-nested and
+	// repeated keys cannot hang or exhaust polyphony.
+	if p.active_voices > 0 {
+		for &v in p.voices {
+			if v.active && v.channel == ch && v.key == key && (v.held || v.sustained) {
+				v.held = false
+				v.sustained = false
+				release_voice(&v.voice)
+				if !v.capture_released {
+					controller_emit_release(p, &v, frame, clock, playing)
+				}
+			}
+		}
+	}
+
+	slot := controller_alloc_voice(p, frame, clock, playing)
+	sync.atomic_add(&bank.borrows, 1)
+	p.next_order += 1
+	gain := CONTROLLER_GAIN * f32(vel) / 127.0
+	slot^ = Controller_Voice {
+		active  = true,
+		held    = true,
+		channel = ch,
+		key     = key,
+		order   = p.next_order,
+		bank    = bank,
+		voice   = trigger(bank.keys, key, gain, true),
+	}
+	p.active_voices += 1
+
+	controller_push_perf(
+		p,
+		Performance {
+			sample = bank.sample,
+			size = bank.sample_len,
+			key = key,
+			channel = ch,
+			velocity = vel,
+			frame = frame,
+			clock = clock,
+			playing = playing,
+		},
+	)
+}
+
+@(private = "file")
+controller_alloc_voice :: proc "contextless" (
+	p: ^Controller,
+	frame, clock: int,
+	playing: bool,
+) -> ^Controller_Voice {
+	for &v in p.voices {
+		if !v.active {return &v}
+	}
+	// Steal priority: oldest releasing > oldest sustained > oldest held.
+	victim: ^Controller_Voice
+	victim_rank := 3
+	for &v in p.voices {
+		rank := 2 if v.held else (1 if v.sustained else 0)
+		if victim == nil || rank < victim_rank || (rank == victim_rank && v.order < victim.order) {
+			victim = &v
+			victim_rank = rank
+		}
+	}
+	if !victim.capture_released {
+		controller_emit_release(p, victim, frame, clock, playing)
+	}
+	controller_retire_voice(p, victim)
+	return victim
+}
+
+@(private = "file")
+controller_note_off :: proc "contextless" (
+	p: ^Controller,
+	ch, key, frame, clock: int,
+	playing: bool,
+) {
+	if p.active_voices == 0 {return}
+	for &v in p.voices {
+		if !v.active || v.channel != ch || v.key != key || !v.held {continue}
+		v.held = false
+		if p.sustain[ch] {
+			v.sustained = true
+		} else {
+			release_voice(&v.voice)
+			if !v.capture_released {
+				controller_emit_release(p, &v, frame, clock, playing)
+			}
+		}
+	}
+}
+
+@(private = "file")
+controller_release_sustained :: proc "contextless" (
+	p: ^Controller,
+	ch, frame, clock: int,
+	playing: bool,
+) {
+	if p.active_voices == 0 {return}
+	for &v in p.voices {
+		if !v.active || v.channel != ch || v.held || !v.sustained {continue}
+		v.sustained = false
+		release_voice(&v.voice)
+		if !v.capture_released {
+			controller_emit_release(p, &v, frame, clock, playing)
+		}
+	}
+}
+
+@(private = "file")
+controller_release_channel :: proc "contextless" (
+	p: ^Controller,
+	ch, frame, clock: int,
+	playing: bool,
+) {
+	if p.active_voices == 0 {return}
+	for &v in p.voices {
+		if !v.active || v.channel != ch {continue}
+		v.held = false
+		v.sustained = false
+		release_voice(&v.voice)
+		if !v.capture_released {
+			controller_emit_release(p, &v, frame, clock, playing)
+		}
+	}
+}

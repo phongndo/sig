@@ -1,0 +1,804 @@
+#+feature dynamic-literals
+// One request per arena. The local control plane owns all project IO.
+// Never call this API from an audio callback.
+package api
+
+import "../audio"
+import "../files"
+import "../library"
+import "../midi"
+import "../model"
+import "../session"
+import "../store"
+import "../wire"
+import "core:encoding/json"
+import "core:fmt"
+import vm "core:mem/virtual"
+import "core:os"
+import "core:strings"
+import "core:time"
+
+VERSION :: "0.3.0"
+
+Validated :: store.Validated
+
+// A single disk read backs the transport, edit revision and history controls.
+Head :: struct {
+	project:                          ^model.Project,
+	revision, undo_depth, redo_depth: int,
+	origin:                           string,
+}
+
+// An embedded client may retain this view in the request arena. Metadata is
+// sampled under the writer lock so later external saves remain detectable.
+Commit :: struct {
+	state:     Head,
+	validated: Validated,
+	inode:     u128,
+	modified:  time.Time,
+}
+
+as_head :: proc(s: ^session.State) -> Head {
+	return {&s.project, s.revision, len(s.undo), len(s.redo), s.origin}
+}
+
+head :: proc(root: string, keep: ^Validated = nil) -> (Head, string) {
+	s, err := store.load(root, keep = keep)
+	if err != "" {return {}, err}
+	return as_head(s), ""
+}
+
+snapshot :: proc(root: string) -> (^model.Project, int, string) {
+	state, err := head(root)
+	return state.project, state.revision, err
+}
+
+reply :: proc(v: any, ok := true) -> ([]byte, bool) {
+	data, err := json.marshal(v, {sort_maps_by_key = true})
+	if err != nil {
+		return transmute([]byte)string(
+				`{"ok":false,"error":{"code":"internal","message":"cannot encode response"}}`,
+			),
+			false
+	}
+	return data, ok
+}
+
+failure :: proc(code, message: string, revision := -1, request_id := "") -> ([]byte, bool) {
+	return reply(struct {
+			ok:         bool,
+			error:      struct {
+				code, message: string,
+			},
+			revision:   int,
+			request_id: string,
+		}{false, {code, message}, revision, request_id}, false)
+}
+
+// Reject unexpected options even when a misspelling would have a valid default.
+arguments :: proc(obj: json.Object, allowed: ..string) -> string {
+	for k, v in obj {
+		known := false
+		for name in allowed {if k == name {known = true; break}}
+		if !known {return fmt.aprintf("unexpected argument %q", k)}
+		valid: bool
+		switch k {
+		case "offset",
+		     "limit",
+		     "rate",
+		     "version",
+		     "expected_revision",
+		     "one_shot_ticks",
+		     "tick",
+		     "start_tick",
+		     "end_tick":
+			n, ok := v.(i64)
+			valid = ok && n >= 0
+		case "commands":
+			_, valid = v.(json.Array)
+		case "edits", "listen":
+			_, valid = v.(json.Object)
+		case "dry_run", "adopt_tempo", "whole_pattern":
+			_, valid = v.(bool)
+		case:
+			s, ok := v.(string)
+			valid = ok && s != "" && !strings.contains(s, "\x00")
+		}
+		if !valid {return fmt.aprintf("invalid %s", k)}
+	}
+	return ""
+}
+
+number :: proc(obj: json.Object, name: string, fallback: int) -> int {
+	if v, ok := obj[name].(i64); ok {return int(v)}
+	return fallback
+}
+
+// Supplied by the host at process startup, never decoded from tool arguments.
+Grants :: struct {
+	allow_new:   bool,
+	import_dir:  string,
+	midi_dir:    string,
+	library_dir: string,
+	transport:   bool,
+}
+
+parse_object :: proc(args: []byte) -> (json.Object, string) {
+	if len(args) > 2 << 20 ||
+	   !wire.safe(args) {return nil, "invalid JSON or request exceeds limits"}
+	value, err := json.parse(args, .JSON, true)
+	obj, ok := value.(json.Object)
+	if err != nil || !ok {return nil, "expected a strict JSON object"}
+	return obj, ""
+}
+
+call :: proc(
+	root, method: string,
+	args: []byte,
+	origin: string,
+	grants: Grants = {},
+	committed: ^Commit = nil,
+	previous: ^Validated = nil,
+) -> (
+	[]byte,
+	bool,
+) {
+	obj, parse_err := parse_object(args)
+	if parse_err != "" {return failure("invalid", parse_err)}
+	return call_object(root, method, obj, origin, grants, committed, previous)
+}
+
+// The MCP adapter has already parsed and bounded the whole JSON frame. Reuse
+// that value so numeric arguments keep their original integer or float type.
+call_object :: proc(
+	root, method: string,
+	obj: json.Object,
+	origin: string,
+	grants: Grants,
+	committed: ^Commit = nil,
+	previous: ^Validated = nil,
+) -> (
+	[]byte,
+	bool,
+) {
+	if origin == "mcp" {
+		switch method {
+		case "transport":
+			if !grants.transport {return failure("denied", "live transport disabled")}
+		case "library_list", "library_use":
+			if grants.library_dir == "" || !files.real_dir(grants.library_dir) {
+				return failure("denied", "library access disabled")
+			}
+			if method == "library_use" && "expected_revision" not_in obj {
+				return failure(
+					"invalid",
+					"expected_revision is required to import from the library",
+				)
+			}
+		case "new":
+			if !grants.allow_new || !strings.has_suffix(root, ".sigproj") {
+				return failure("denied", "project creation disabled")
+			}
+		case "import", "audio_import":
+			path, _ := obj["path"].(string)
+			if grants.import_dir == "" ||
+			   !files.real_dir(grants.import_dir) ||
+			   strings.contains_any(path, "/\\\x00") ||
+			   !strings.has_suffix(path, ".wav") {
+				return failure("denied", "expected a WAV basename in the authorized directory")
+			}
+		case "midi_import":
+			path, _ := obj["path"].(string)
+			if grants.midi_dir == "" ||
+			   !files.real_dir(grants.midi_dir) ||
+			   !strings.has_suffix(path, ".mid") ||
+			   strings.contains_any(path, "/\\\x00") {
+				return failure(
+					"denied",
+					"expected a .mid basename in the authorized MIDI directory",
+				)
+			}
+		case "fixture",
+		     "studio",
+		     "sketch",
+		     "stems",
+		     "library_add",
+		     "library_save",
+		     "clip_score",
+		     "clip_freeze":
+			return failure("denied", "local operation only")
+		}
+	}
+	why: string
+	switch method {
+	case "transport":
+		if strings.contains(root, "\x00") {return failure("invalid", "invalid project path")}
+		return transport(root, obj)
+	case "library_list":
+		why = arguments(obj, "search", "offset", "limit")
+	case "library_add":
+		why = arguments(obj, "path", "destination")
+	case "library_use", "library_save":
+		why = arguments(obj, "id", "path", "expected_revision")
+	case "inspect":
+		why = arguments(obj, "pattern", "offset", "limit")
+	case "query":
+		why = arguments(
+			obj,
+			"kind",
+			"fields",
+			"pattern",
+			"track",
+			"sample",
+			"search",
+			"start_tick",
+			"end_tick",
+			"offset",
+			"limit",
+		)
+	case "apply", "validate":
+		why = arguments(obj, "version", "expected_revision", "request_id", "dry_run", "commands")
+	case "undo", "redo":
+		why = arguments(obj, "expected_revision")
+	case "render":
+		why = arguments(
+			obj,
+			"output",
+			"rate",
+			"expected_revision",
+			"start_tick",
+			"end_tick",
+			"edits",
+			"listen",
+		)
+	case "midi_import":
+		why = arguments(
+			obj,
+			"path",
+			"sample",
+			"tick",
+			"expected_revision",
+			"dry_run",
+			"adopt_tempo",
+			"request_id",
+		)
+	case "midi_export":
+		why = arguments(obj, "output", "one_shot_ticks", "expected_revision")
+	case "stems":
+		why = arguments(
+			obj,
+			"output",
+			"tap",
+			"rate",
+			"expected_revision",
+			"start_tick",
+			"end_tick",
+		)
+	case "analyze":
+		why = arguments(
+			obj,
+			"rate",
+			"expected_revision",
+			"start_tick",
+			"end_tick",
+			"edits",
+			"listen",
+		)
+	case "clip_score":
+		why = arguments(obj, "clip", "sample", "whole_pattern", "output", "expected_revision")
+	case "clip_freeze":
+		why = arguments(obj, "clip", "sample", "whole_pattern", "path", "id", "expected_revision")
+		if "expected_revision" not_in
+		   obj {return failure("invalid", "expected_revision is required to freeze a clip")}
+	case "audio_import":
+		why = arguments(obj, "path", "id", "name", "start_tick", "expected_revision")
+		if "expected_revision" not_in
+		   obj {return failure("invalid", "expected_revision is required to import a recording")}
+	case "import":
+		why = arguments(obj, "path", "id", "expected_revision")
+	case "sketch":
+		why = arguments(obj, "name", "destination", "expected_revision")
+	case "new":
+		why = arguments(obj, "name")
+	case "studio":
+		why = arguments(obj, "name", "style")
+		if value, ok := obj["style"];
+		   ok {if style, valid := value.(string); !valid || (style != "hyperhouse" && style != "afterglow") {return failure("invalid", "expected style hyperhouse or afterglow")}}
+	case "fixture":
+		why = arguments(obj, "kind")
+	case "schema", "capabilities":
+		why = arguments(obj)
+	case:
+		return failure("invalid", "unknown method")
+	}
+	if why != "" {return failure("invalid", why)}
+	resolved := grants
+	switch method {
+	case "library_list", "library_add", "library_save", "library_use":
+		resolved.library_dir, why = library_root(grants)
+		if why != "" {return failure("io", why)}
+	}
+	switch method {
+	case "library_list":
+		return library_list(resolved.library_dir, obj)
+	case "library_add":
+		return library_add(resolved.library_dir, obj)
+	case "schema":
+		return reply(struct {
+			ok:                    bool,
+			version, max_commands: int,
+			commands:              Schemas,
+			effects:               Effect_Schema,
+			queries:               map[string]Query_Schema,
+		}{true, 1, session.MAX_COMMANDS, schemas(), effect_schema(), query_schema()})
+	case "capabilities":
+		methods := [dynamic]string {
+			"inspect",
+			"query",
+			"apply",
+			"undo",
+			"redo",
+			"render",
+			"analyze",
+			"schema",
+			"capabilities",
+			"midi_export",
+		}
+		if origin !=
+		   "mcp" {append(&methods, "sketch", "studio", "fixture", "stems", "clip_score", "clip_freeze")}
+		if origin != "mcp" || grants.allow_new {append(&methods, "new")}
+		if origin != "mcp" || grants.midi_dir != "" {append(&methods, "midi_import")}
+		if origin != "mcp" || grants.import_dir != "" {append(&methods, "import", "audio_import")}
+		if origin != "mcp" || grants.transport {append(&methods, "transport")}
+		if origin != "mcp" ||
+		   grants.library_dir != "" {append(&methods, "library_list", "library_use")}
+		if origin != "mcp" {append(&methods, "library_add", "library_save")}
+		return reply(struct {
+			ok:                  bool,
+			version:             string,
+			schema, ppq, voices: int,
+			methods:             []string,
+		}{true, VERSION, session.SCHEMA, model.PPQ, audio.MAX_VOICES, methods[:]})
+	}
+	if root == "" ||
+	   strings.contains(root, "\x00") {return failure("invalid", "supply --project PATH.sigproj")}
+	switch method {
+	case "sketch":
+		destination, _ := obj["destination"].(string)
+		name, _ := obj["name"].(string)
+		if err := sketch(root, destination, name, origin, number(obj, "expected_revision", -1));
+		   err != "" {
+			if strings.has_prefix(err, "expected revision") {return failure("conflict", err)}
+			return failure("project", err)
+		}
+		return reply(struct {
+			ok:       bool,
+			path:     string,
+			revision: int,
+		}{true, destination, 1})
+	case "new", "fixture", "studio":
+		rev := 0
+		if method != "fixture" {
+			name, _ := obj["name"].(string)
+			if !model.valid_name(name) {return failure("invalid", "a project name is required")}
+			if method == "studio" {
+				style, _ := obj["style"].(string)
+				if style ==
+				   "hyperhouse" {why = sugar(root, name, origin)} else {why = studio(root, name, origin)}
+				rev = 1
+			} else {why = store.create(root, name)}
+		} else {
+			kind, _ := obj["kind"].(string)
+			data, signal_err := audio.percussion(kind)
+			if signal_err != "" {return failure("invalid", signal_err)}
+			why = files.publish(root, data)
+		}
+		if why != "" {return failure("io", why)}
+		display_path := root
+		if origin == "mcp" {display_path = "."}
+		return reply(struct {
+			ok:       bool,
+			path:     string,
+			revision: int,
+		}{true, display_path, rev})
+	case "inspect", "query", "render", "analyze", "midi_export", "stems", "clip_score":
+		p, r, err := snapshot(root)
+		if err != "" {return failure("project", err)}
+		if method == "inspect" {return inspect(p, r, obj, root)}
+		if method == "query" {return query(p, r, obj)}
+		if number(obj, "expected_revision", r) !=
+		   r {return failure("conflict", "project changed before export", r)}
+		if method == "clip_score" {return write_score(p, r, obj)}
+		if method == "midi_export" {return write_midi(p, r, root, obj, origin)}
+		if method == "stems" {return write_stems(p, r, root, obj, origin)}
+		if edits, ok := obj["edits"].(json.Object); ok {
+			draft, code, message := audition(root, p, r, edits, origin)
+			if message != "" {return failure(code, message, r)}
+			p = draft
+		}
+		return bounce(p, r, root, method, obj, origin)
+	}
+	return mutate(root, method, obj, origin, resolved, committed, previous)
+}
+
+mutate :: proc(
+	root, method: string,
+	obj: json.Object,
+	origin: string,
+	grants: Grants,
+	committed: ^Commit,
+	previous: ^Validated,
+) -> (
+	[]byte,
+	bool,
+) {
+	b := session.Batch {
+		origin = origin,
+	}
+	request_id, _ := obj["request_id"].(string)
+	if method == "apply" || method == "validate" {
+		parsed, err := batch(obj, origin, method == "validate")
+		if err != "" {return failure("invalid", err, -1, request_id)}
+		b = parsed
+	}
+	if rev, ok := obj["expected_revision"].(i64); ok {b.expected_revision = int(rev)}
+	song: midi.Song
+	if method == "midi_import" {
+		var_err: string
+		song, var_err = read_midi(obj, origin, grants)
+		if var_err != "" {return failure("invalid", var_err, -1, request_id)}
+		b.dry_run, _ = obj["dry_run"].(bool)
+		b.request_id = request_id
+	}
+	fd, lock_err := files.acquire(root)
+	if lock_err ==
+	   "busy" {return failure("busy", "another writer holds the project lock, retry", -1, request_id)}
+	if lock_err != "" {return failure("project", lock_err, -1, request_id)}
+	defer files.close(fd)
+	// The desktop may be holding a preview across an external replacement
+	// of the bundle with a different project at the same revision.
+	current: Validated
+	check_snapshot :=
+		(method == "clip_freeze" || method == "audio_import") &&
+		previous != nil &&
+		len(previous.manifest) > 0
+	s, err := store.load(root, fd, previous, &current if check_snapshot else nil)
+	if err != "" {return failure("project", err, -1, request_id)}
+	r := s.revision
+	if check_snapshot && string(current.manifest) != string(previous.manifest) {
+		if method ==
+		   "audio_import" {return failure("conflict", "project changed before recording import", r)}
+		return failure("conflict", "project changed before freeze", r)
+	}
+	if conflict := session.precondition(s, b.expected_revision);
+	   conflict != "" {return failure("conflict", conflict, r, request_id)}
+	if method == "midi_import" {
+		b.commands, err = arrange_midi(s, song, obj)
+		if err != "" {return failure("invalid", err, r, request_id)}
+	}
+	count := 1
+	asset: string
+	assets := files.INVALID
+	defer files.close(assets)
+	data: []byte
+	take: Audio_Import
+	switch method {
+	case "audio_import":
+		assets = files.directory_child(fd, "assets")
+		if assets ==
+		   files.INVALID {return failure("io", "missing or symlinked assets directory", r)}
+		take, err = import_recording(s, b, obj, assets, grants)
+		if err == "" {
+			asset = fmt.aprintf("%s.wav", take.sample)
+			if !files.matches(assets, fmt.aprintf("%s/assets", root)) {
+				files.remove_leaf(assets, asset)
+				return failure("conflict", "project assets changed before import", r)
+			}
+		}
+	case "library_save":
+		return library_save(grants.library_dir, fd, &s.project, r, obj)
+	case "undo", "redo":
+		err = session.travel(s, method == "redo", b.expected_revision, origin)
+	case "import", "library_use", "clip_freeze":
+		id, _ := obj["id"].(string)
+		path, _ := obj["path"].(string)
+		_, name := os.split_path(path)
+		if method == "library_use" && !model.valid_name(name) {name = id}
+		score: model.Clip_Score
+		b.commands = []session.Command{session.Import{id, name}}
+		if method == "clip_freeze" {
+			b.commands, score, err = freeze_commands(s, obj, id, name)
+			if err != "" {return failure("invalid", err, r)}
+			count = len(b.commands)
+		}
+		err = session.apply(s, b)
+		if err == "" {
+			if method == "library_use" {
+				data, err = library.read(grants.library_dir, path)
+			} else if origin == "mcp" {
+				data, err = files.read_child(grants.import_dir, path, audio.MAX_FILE_BYTES)
+			} else {
+				data, err = files.read(path, audio.MAX_FILE_BYTES)
+			}
+			if err == "" && method == "import" {err = audio.validate(data)}
+			if err == "" && method == "clip_freeze" {err = validate_freeze(&score, data)}
+			assets = files.directory_child(fd, "assets")
+			if assets < 0 {err = "missing or symlinked assets directory"}
+			if err == "" {
+				asset = fmt.aprintf("%s.wav", id)
+				// Undo retains assets for redo. Reattach an identical file,
+				// but never overwrite media referenced by another snapshot.
+				if existing, read_err := files.read_leaf(assets, asset, audio.MAX_FILE_BYTES);
+				   read_err == "" {
+					asset = ""
+					if string(existing) !=
+					   string(data) {err = "sample ID reserved by different audio"}
+				} else {
+					err = files.publish_leaf(assets, asset, data)
+				}
+			}
+		}
+	case:
+		count = len(b.commands)
+		// Validate the actual final loop regions even on a dry run. Only this
+		// private draft sees the proposed project before the atomic save.
+		proposal, work := s^, b
+		work.dry_run = false
+		err = apply_edits(fd, &proposal, work)
+		if err == "" && !b.dry_run {s^ = proposal}
+	}
+	if err != "" {return failure("invalid", err, r, request_id)}
+	if !b.dry_run {
+		keep := &committed.validated if committed != nil else nil
+		if why := store.save(root, s, dir = fd, keep = keep); why != "" {
+			if asset != "" {files.remove_leaf(assets, asset)}
+			return failure("io", why, r, request_id)
+		}
+		if committed != nil {
+			info, _ := os.lstat(fmt.tprintf("%s/project.json", root), context.temp_allocator)
+			committed.state = as_head(s)
+			if files.matches(fd, root) {
+				committed.inode, committed.modified = info.inode, info.modification_time
+			}
+		}
+	}
+	if method == "audio_import" {return reply(take)}
+	if method == "midi_import" {
+		return reply(struct {
+			ok:                                bool,
+			revision, commands:                int,
+			dry_run:                           bool,
+			request_id, origin:                string,
+			tracks, notes, source_tempo_milli: int,
+		} {
+			true,
+			s.revision,
+			count,
+			b.dry_run,
+			request_id,
+			origin,
+			len(song.tracks),
+			song.total_notes,
+			song.tempo_milli,
+		})
+	}
+	return reply(struct {
+		ok:                 bool,
+		revision, commands: int,
+		dry_run:            bool,
+		request_id, origin: string,
+	}{true, s.revision, count, b.dry_run, request_id, origin})
+}
+
+// Inspect each affected file at most once. Missing unrelated samples
+// must never prevent editing. Disabling a loop needs no file access.
+@(private)
+validate_loops :: proc(
+	root: files.Directory,
+	project: ^model.Project,
+	commands: []session.Command,
+) -> string {
+	checked: [model.MAX_ITEMS]bool
+	scratch: vm.Arena
+	defer vm.arena_destroy(&scratch)
+	budget := 128 << 20
+	assets := files.INVALID
+	defer files.close(assets)
+	for cmd in commands {
+		op, ok := cmd.(session.Sample_Loop)
+		if !ok {continue}
+		i := model.index(project.samples, op.sample)
+		if i < 0 {return "unknown sample"}
+		sample := project.samples[i]
+		if checked[i] || sample.loop_end == 0 {continue}
+		checked[i] = true
+		vm.arena_free_all(&scratch)
+		frames: int
+		why: string
+		{
+			context.allocator = vm.arena_allocator(&scratch)
+			if assets < 0 {assets = files.directory_child(root, "assets")}
+			data, err := files.read_leaf(
+				assets,
+				fmt.aprintf("%s.wav", sample.id),
+				min(budget, audio.MAX_FILE_BYTES),
+			)
+			if err !=
+			   "" {return "cannot check loop, sample missing or over the 128 MiB validation budget"}
+			budget -= len(data)
+			frames, why = audio.source_frames(data)
+		}
+		if why != "" {return fmt.aprintf("sample %s: %s", sample.id, why)}
+		if sample.loop_end >
+		   frames {return fmt.aprintf("sample %s: loop ends past frame %d", sample.id, frames)}
+	}
+	return ""
+}
+
+Pattern_Info :: struct {
+	id, name:      string,
+	length, notes: int,
+}
+Overview :: struct {
+	ok:                      bool,
+	revision:                int,
+	name:                    string,
+	tempo_milli, ppq:        int,
+	tracks:                  []model.Track,
+	patterns:                []Pattern_Info,
+	samples:                 []model.Sample,
+	clips:                   []model.Clip,
+	clip_count:              int,
+	duration_ticks:          int,
+	offset, limit, returned: int,
+	has_more:                bool,
+	audio_clips:             []model.Audio_Clip,
+	missing:                 []string,
+}
+
+inspect :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([]byte, bool) {
+	pattern, _ := obj["pattern"].(string)
+	limit, offset := number(obj, "limit", QUERY_DEFAULT_LIMIT), number(obj, "offset", 0)
+	if limit < 1 || limit > QUERY_MAX_LIMIT {return failure("invalid", "limit must be 1..512", r)}
+	if pattern != "" {
+		i := model.index(p.patterns, pattern)
+		if i < 0 {return failure("invalid", "unknown pattern", r)}
+		pat := p.patterns[i]
+		n := len(pat.notes)
+		notes := pat.notes[min(offset, n):min(offset + limit, n)]
+		return reply(struct {
+			ok:                             bool,
+			revision:                       int,
+			pattern:                        string,
+			total, offset, limit, returned: int,
+			has_more:                       bool,
+			notes:                          []model.Note,
+		}{true, r, pattern, n, offset, limit, len(notes), offset + len(notes) < n, notes})
+	}
+	n := len(p.clips)
+	out := Overview {
+		ok          = true,
+		revision    = r,
+		name        = p.name,
+		tempo_milli = p.tempo_milli,
+		ppq         = model.PPQ,
+		tracks      = p.tracks,
+		samples     = p.samples,
+		patterns    = make([]Pattern_Info, len(p.patterns)),
+		clips       = p.clips[min(offset, n):min(offset + limit, n)],
+		clip_count  = n,
+		offset      = offset,
+		limit       = limit,
+	}
+	out.returned = len(out.clips)
+	out.has_more = offset + out.returned < n
+	if len(p.audio_clips) > 0 {
+		edits: [dynamic]model.Audio_Clip
+		for c in out.clips {
+			if a, ok := model.audio_clip(p, c.id); ok {append(&edits, a)}
+		}
+		out.audio_clips = edits[:]
+	}
+	lengths := make(map[string]int, len(p.patterns))
+	for pat, i in p.patterns {
+		out.patterns[i] = {pat.id, pat.name, pat.length, len(pat.notes)}
+		lengths[pat.id] = pat.length
+	}
+	// Include the entire arrangement even when the requested page is empty.
+	for c in p.clips {
+		end := c.tick + model.clip_length(p, c, lengths[c.pattern])
+		out.duration_ticks = max(out.duration_ticks, end)
+	}
+	missing: [dynamic]string
+	valid_dir := files.real_dir(fmt.aprintf("%s/assets", root))
+	for sample in p.samples {
+		if valid_dir {
+			file, err := os.lstat(
+				fmt.aprintf("%s/assets/%s.wav", root, sample.id),
+				context.allocator,
+			)
+			if err == nil && file.type == .Regular {continue}
+		}
+		append(&missing, sample.id)
+	}
+	out.missing = missing[:]
+	return reply(out)
+}
+
+bounce :: proc(
+	p: ^model.Project,
+	r: int,
+	root, method: string,
+	obj: json.Object,
+	origin: string,
+) -> (
+	[]byte,
+	bool,
+) {
+	rate := number(obj, "rate", 48000)
+	start, end := number(obj, "start_tick", 0), number(obj, "end_tick", 0)
+	if "start_tick" in obj || "end_tick" in obj {
+		if "start_tick" not_in obj || end <= start || end > model.MAX_TICK {
+			return failure(
+				"invalid",
+				"supply start_tick and a later end_tick within the arrangement",
+				r,
+			)
+		}
+	}
+	output, _ := obj["output"].(string)
+	preview := origin == "mcp" && method == "render"
+	if method == "render" && output == "" {return failure("invalid", "output is required", r)}
+	if rate < 8000 || rate > 192000 {return failure("invalid", "rate must be 8000..192000 Hz", r)}
+	listen, problem := parse_listen(p, obj)
+	if problem != "" {return failure("invalid", problem, r)}
+	stats: audio.Stats
+	err: string
+	if preview || origin == "desktop" && method == "render" {
+		dir := files.subdir(root, "renders")
+		defer files.close(dir)
+		if !strings.has_suffix(output, ".wav") ||
+		   !model.valid_id(strings.trim_suffix(output, ".wav")) ||
+		   dir < 0 {
+			return failure(
+				"denied",
+				"expected a lowercase file ID plus .wav in the project's renders directory",
+				r,
+			)
+		}
+		if preview {stats, err = audio.preview(p, root, output, rate, 30 * rate, dir, start, end, listen)} else {stats, err = audio.render(p, root, output, rate, dir, start, end, listen)}
+		output = fmt.aprintf("renders/%s", output)
+	} else {
+		stats, err = audio.render(
+			p,
+			root,
+			output,
+			rate,
+			start_tick = start,
+			end_tick = end,
+			listen = listen,
+		)
+	}
+	if err != "" {return failure("audio", err, r)}
+	return reply(struct {
+		ok:             bool,
+		revision:       int,
+		output:         string,
+		preview:        bool,
+		audition:       bool,
+		rate, frames:   int,
+		peak, rms:      f64,
+		clipped_frames: int,
+	} {
+		true,
+		r,
+		output,
+		preview,
+		"edits" in obj || "listen" in obj,
+		stats.rate,
+		stats.frames,
+		stats.peak,
+		stats.rms,
+		stats.clipped_frames,
+	})
+}

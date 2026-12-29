@@ -1,0 +1,414 @@
+"""Exercise the installed CLI using only synthetic, locally compiled modules."""
+
+import json
+import os
+import plistlib
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import wave
+import zlib
+from pathlib import Path
+
+sig = Path(sys.argv[1]).resolve()
+
+
+def run(*args, code=0):
+    proc = subprocess.run([sig, *args, "--json"], capture_output=True, timeout=15)
+    assert proc.returncode == code, (args, proc.returncode, proc.stdout, proc.stderr)
+    value = json.loads(proc.stdout)
+    assert value["ok"] == (code == 0), value
+    return value
+
+
+def build_fixture(root, kind):
+    suffix = {"darwin": "dylib", "win32": "dll"}.get(sys.platform, "so")
+    binary = root / f"{kind}-test.{suffix}"
+    subprocess.run(
+        ["odin", "build", f"tests/{kind}host/fixture", "-build-mode:shared", f"-out:{binary}"],
+        check=True,
+        timeout=60,
+    )
+    return binary
+
+
+def fixture(root, kind, binary):
+    plugin = root / f"Trusted {kind}.{kind}"
+    if sys.platform == "darwin":
+        contents = plugin / "Contents"
+        (contents / "MacOS").mkdir(parents=True)
+        plist = dict(
+            CFBundleExecutable="Fixture",
+            CFBundlePackageType="BNDL",
+            CFBundleIdentifier=f"dev.sig.fixture.{kind}",
+            CFBundleVersion="1",
+        )
+        (contents / "Info.plist").write_bytes(plistlib.dumps(plist))
+        shutil.copy2(binary, contents / "MacOS/Fixture")
+    elif kind == "vst3":
+        import platform
+
+        arm = platform.machine().lower() in ("arm64", "aarch64")
+        if sys.platform == "win32":
+            # The compiler may target x64 even when Python is native Arm.
+            with binary.open("rb") as dll:
+                dll.seek(60)
+                dll.seek(struct.unpack("<I", dll.read(4))[0] + 4)
+                machine = struct.unpack("<H", dll.read(2))[0]
+            arch = {0x8664: "x86_64-win", 0xAA64: "arm64-win"}[machine]
+            name = plugin.name
+        else:
+            arch = "aarch64-linux" if arm else "x86_64-linux"
+            name = f"{plugin.stem}.so"
+        destination = plugin / "Contents" / arch
+        destination.mkdir(parents=True)
+        shutil.copy2(binary, destination / name)
+    else:
+        shutil.copy2(binary, plugin)
+    return plugin
+
+
+def read(path, rate, frames):
+    with wave.open(str(path), "rb") as wav:
+        assert wav.getframerate() == rate and wav.getnframes() == frames
+        assert wav.getnchannels() == 2 and wav.getsampwidth() == 2
+        return list(struct.iter_unpack("<hh", wav.readframes(frames)))
+
+
+def exercise(root, kind, path):
+    info = run(kind, "inspect", path)
+    assert info["format"] == kind and info["has_audio_input"] and not info["has_note_input"]
+    assert info["parameter_count"] == len(info["parameters"]) == 1
+    gain = info["parameters"][0]
+    assert gain["id"] == 1 and gain["writable"] and gain["name"] == "Gain"
+    tone_id = info["classes"][1]["id"]
+    tone = run(kind, "inspect", path, "--plugin-id", tone_id)
+    assert tone["has_note_input"] and not tone["has_audio_input"]
+    assert tone["parameters"][0]["id"] == 10
+    run(kind, "inspect", path, "--plugin-id", "unknown", code=1)
+    run(kind, "inspect", path, "--set", "1=0.5", code=2)
+    run(kind, "inspect", path, "--project", root, code=2)
+    if sys.platform != "win32":
+        link = root / f"alias.{kind}"
+        link.symlink_to(path)
+        run(kind, "inspect", link, code=1)
+
+    source = root / "input.wav"
+    count = 2051
+    with wave.open(str(source), "wb") as wav:
+        wav.setparams((2, 2, 44100, count, "NONE", ""))
+        wav.writeframes(b"".join(struct.pack("<hh", 2 * i, -4 * i) for i in range(count)))
+    output = root / f"result-{kind}.wav"
+    fx = [kind, "bounce", path, source, "--output", output, "--set", "1=0.5"]
+    result = run(*fx)
+    assert result["input_frames"] == count and result["sample_rate"] == 44100
+    assert result["clipped_frames"] == 0 and result["peak"] == 4100 / 32768
+    assert read(output, 44100, count) == [(i, -2 * i) for i in range(count)]
+    before = output.read_bytes()
+    run(*fx[:-1], "1=0", code=1)
+    assert output.read_bytes() == before
+
+    notes = root / f"notes-{kind}.wav"
+    synth = [
+        kind,
+        "bounce",
+        path,
+        "--plugin-id",
+        tone_id,
+        "--rate",
+        "32000",
+        "--set",
+        "10=0.25",
+        "--output",
+        notes,
+        "--notes",
+    ]
+    result = run(*synth, "72:127:47:37,60:127:5:33")
+    assert result["input_frames"] == 84 * 32
+    assert read(notes, 32000, 84 * 32) == [
+        (8192, -4096) if 5 * 32 <= i < 38 * 32 or i >= 47 * 32 else (0, 0) for i in range(84 * 32)
+    ]
+    bad = root / "bad.wav"
+    bounce = [kind, "bounce", path, "--output", bad]
+    for arg in ("", "1=nan", "1=inf", "1=1,1=0", "2=", "1=1,", "4294967296=1"):
+        run(*bounce, source, "--set", arg, code=2)
+    for arg in ("1=-1", "1=3", "999=1"):
+        run(*bounce, source, "--set", arg, code=1)
+    run(*bounce, "--notes", "63:127:1:15", code=1)
+    run(*bounce, source, "--plugin-id", tone_id, code=1)
+    run(*bounce, source, "--rate", "48000", code=2)
+    run(*bounce, "--notes", "60:0:5:10", code=1)
+    run(*bounce, "--notes", "60:88:0:600001", code=1)
+    run(*bounce, "--notes", "60:99:0", code=2)
+    if kind == "clap":
+        delayed = root / "delayed.wav"
+        result = run(
+            kind,
+            "bounce",
+            path,
+            source,
+            "--output",
+            delayed,
+            "--set",
+            "1=0.5",
+            "--plugin-id",
+            "dev.sig.test.separate",
+        )
+        assert result["latency_frames"] == 1025 and result["tail_frames"] == 3
+        assert read(delayed, 44100, count + 3) == read(output, 44100, count) + [(0, 0)] * 3
+        run(kind, "inspect", path, "--plugin-id", "dev.sig.test.fail_init", code=1)
+    else:
+        run(kind, "inspect", path, "--plugin-id", info["classes"][2]["id"], code=1)
+        error = run(*bounce, source, "--plugin-id", info["classes"][3]["id"], code=1)
+        assert "non-finite" in error["error"]["message"]
+    assert not bad.exists() and not list(root.glob(".sig-render-*"))
+    state_roundtrip(root, kind, path, info, source)
+    freeze(root, kind, path, tone_id)
+    print(f"{kind} inspection, stereo WAV, timed notes, saved state and clip freeze passed")
+
+
+def state_roundtrip(root, kind, path, info, source):
+    save = [kind, "save-state", path]
+    first, second = [root / f"{kind}-{name}.sigstate" for name in ("first", "second")]
+    tone = info["classes"][1]["id"]
+    report = run(*save, "--output", first, "--plugin-id", tone, "--set", "10=0.25")
+    assert report["state_kind"] == "native" and report["state_controls"] == 1
+    assert report["component_bytes"] == (8 if kind == "vst3" else 12)
+    assert report["controller_bytes"] == (4 if kind == "vst3" else 0)
+    before = first.read_bytes()
+    assert str(path).encode() not in before
+    run(*save, "--state", first, "--output", second, "--set", "10=0.75")
+    run(*save, "--state", first, "--output", first, code=1)
+    assert first.read_bytes() == before
+    inspect = [kind, "inspect", path, "--state"]
+    for index, (state, level) in enumerate(((first, 0.25), (second, 0.75), (first, 0.25))):
+        loaded = run(*inspect, state)
+        assert loaded["id"] == tone and loaded["parameters"][0]["value"] == level
+        assert loaded["state_kind"] == "native"
+        result = run(
+            kind,
+            "bounce",
+            path,
+            "--notes",
+            "59:127:0:8",
+            "--state",
+            state,
+            "--output",
+            root / f"roundtrip-{kind}-{index}.wav",
+        )
+        assert result["peak"] == level
+    result = run(
+        kind,
+        "bounce",
+        path,
+        "--notes",
+        "59:127:0:8",
+        "--state",
+        second,
+        "--set",
+        "10=0.125",
+        "--output",
+        root / f"override-{kind}.wav",
+    )
+    assert result["peak"] == 0.125
+    assert run(*inspect, second)["parameters"][0]["value"] == 0.75
+    run(*inspect, first, "--plugin-id", info["id"], code=1)
+    other = "clap" if kind == "vst3" else "vst3"
+    wrong = run(other, "inspect", path, "--state", first, code=1)
+    assert "format" in wrong["error"]["message"]
+    bad = root / f"bad-{kind}.sigstate"
+    run(*save, "--output", bad, "--set", "999=0", code=1)
+    run(*save, source, "--output", bad, code=2)
+    run(*save, "--rate", "48000", "--output", bad, code=2)
+    assert not bad.exists()
+    for raw in (b"", before[:20], before[:-1], before + b"!", bytes(29) + before[29:]):
+        bad.write_bytes(raw)
+        run(*inspect, bad, code=1)
+
+    def write_checked():
+        struct.pack_into("<I", raw, len(raw) - 4, zlib.crc32(raw[:-4]))
+        bad.write_bytes(raw)
+
+    # Even with a correct checksum, refuse malformed lengths, classes and controls.
+    control = 28 + len(tone.encode())
+    for offset, data in [
+        (9, b"\x02"),
+        (10, b"\x01"),
+        (28, b"\x00"),
+        (control, struct.pack("<I", 999)),
+        (control + 4, struct.pack("<d", float("nan"))),
+        (control + 4, struct.pack("<d", 1e30)),
+    ]:
+        raw = bytearray(before)
+        raw[offset : offset + len(data)] = data
+        write_checked()
+        run(*inspect, bad, code=1)
+    raw = bytearray(before[:control] + before[control : control + 12] + before[control:])
+    struct.pack_into("<I", raw, 16, 2)
+    write_checked()
+    run(*inspect, bad, code=1)
+
+    # Independently modify our fixture's native bytes with no host-level
+    # overrides. Only correct component restore and re-query can expose 0.5.
+    clean = root / f"{kind}-clean.sigstate"
+    original = run(*save, "--output", clean)
+    assert original["state_controls"] == 0
+    raw = bytearray(clean.read_bytes())
+    offset = 28 + struct.unpack_from("<I", raw, 12)[0]
+    assert raw[offset : offset + 4] == (b"CLP1" if kind == "clap" else b"VST1")
+    assert struct.unpack_from("<I", raw, len(raw) - 4)[0] == zlib.crc32(raw[:-4])
+
+    struct.pack_into("<d" if kind == "clap" else "<f", raw, offset + 4, 0.5)
+    write_checked()
+    assert run(*inspect, bad)["parameters"][0]["value"] == 0.5
+    wet = root / f"{kind}-restored.wav"
+    run(kind, "bounce", path, source, "--state", bad, "--output", wet)
+    assert read(wet, 44100, 2051) == [(i, -2 * i) for i in range(2051)]
+    raw[offset] ^= 1
+    write_checked()
+    run(*inspect, bad, code=1)
+    raw[offset] ^= 1
+    if kind == "vst3":
+        raw[offset + 8] ^= 1
+        write_checked()
+        run(*inspect, bad, code=1)
+    struct.pack_into("<I", raw, 20, 0xFFFFFFFF)
+    write_checked()
+    run(*inspect, bad, code=1)
+    if kind == "clap":
+        fallback = root / "controls-only.sigstate"
+        report = run(
+            *save, "--plugin-id", "dev.sig.test.separate", "--set", "1=0.375", "--output", fallback
+        )
+        assert report["state_kind"] == "parameters" and report["component_bytes"] == 0
+        assert run(*inspect, fallback)["parameters"][0]["value"] == 0.375
+
+
+def freeze(root, kind, path, tone_id):
+    project = root / f"{kind}.sigproj"
+    run("studio", project)
+    score = root / f"{kind}-part.json"
+    output = root / f"{kind}-part.wav"
+    cmd = ["--project", project, "sample"]
+    export = [*cmd, "score", "call-5", "--sample", "pluck", "--output", score]
+    run(*export, "--expected-revision", "0", code=3)
+    assert not score.exists()
+    run(*export, "--expected-revision", "1")
+    part = json.loads(score.read_bytes())
+    assert part["revision"] == 1 and part["tempo_milli"] == 106000
+    assert part["start_tick"] == 19200 and part["length"] == 3840 and len(part["notes"]) == 5
+    synth = [
+        kind,
+        "bounce",
+        path,
+        "--plugin-id",
+        tone_id,
+        "--rate",
+        "32000",
+        "--state",
+        root / f"{kind}-first.sigstate",
+        "--output",
+        output,
+        "--score",
+    ]
+    bad = root / "malformed.json"
+    for bad_data in [
+        b"[]",
+        b"[" * 128,
+        b"",
+        b"0" * 65537,
+        json.dumps(dict(part, path="x")).encode(),
+        json.dumps(dict(part, start_tick=10**9)).encode(),
+        json.dumps(dict(part, notes=part["notes"] * 52)).encode(),
+    ]:
+        bad.write_bytes(bad_data)
+        run(*synth, bad, code=1)
+        assert not output.exists()
+    run(*synth, score, "--notes", "60:127:0:100", code=2)
+    report = run(*synth, score)
+    assert report["clip"] == "call-5" and report["sample"] == "pluck" and report["revision"] == 1
+
+    def frame(tick):
+        return (tick * 32000 * 60 + 106 * 480) // (106 * 960)
+
+    start = frame(19200)
+    pcm = read(output, 32000, frame(19200 + 3840) - start)
+    active = [False] * len(pcm)
+    for tick in (480, 1200, 1920, 2640, 3360):
+        for i in range(frame(19200 + tick) - start, frame(19200 + tick + 480) - start):
+            active[i] = True
+    assert all(
+        (left > 0 and right < 0) if on else (left == right == 0)
+        for (left, right), on in zip(pcm, active)
+    )
+    edit = [*cmd, "freeze", "call-5", output, "--id", "take", "--sample", "pluck"]
+    asset = project / "assets/take.wav"
+    run(*edit, code=2)
+    run(*edit, "--expected-revision", "0", code=3)
+    assert not asset.exists()
+    receipt = run(*edit, "--expected-revision", "1")
+    assert receipt["origin"] == "cli" and receipt["revision"] == 2
+    assert asset.read_bytes() == output.read_bytes()
+    copy = root / f"Portable-{kind}.sigproj"
+    shutil.copytree(project, copy)
+    output.unlink()
+    score.unlink()
+    clips = {c["id"]: c for c in run("--project", copy, "inspect")["clips"]}
+    assert clips["call-5"]["pattern"] == "take" and clips["call-1"]["pattern"] == "call"
+    run("--project", copy, "analyze", "peaks")
+    run("--project", copy, "undo")
+    assert not any(s["id"] == "take" for s in run("--project", copy, "inspect")["samples"])
+    run("--project", copy, "redo")
+    assert any(s["id"] == "take" for s in run("--project", copy, "inspect")["samples"])
+
+
+def desktop(root, clap, vst):
+    exe = ".exe" if sys.platform == "win32" else ""
+    flags = ["-define:ODIN_TEST_THREADS=1", "-define:ODIN_TEST_FANCY=false"]
+    if sys.platform == "win32":
+        flags.append("-extra-linker-flags:/STACK:16777216")
+        # The hidden editor test runs outside the installation folder.
+        for dll in ("SDL3.dll", "SDL3_ttf.dll"):
+            shutil.copy2(sig.parent / dll, root)
+    env = dict(
+        os.environ,
+        SIG_CLI=str(sig),
+        SIG_PLUGIN_DIR=str(root),
+        SIG_CONFIG_HOME=str(root / "cfg"),
+        SIG_SAMPLE_LIBRARY=str(root / "Samples"),
+        SIG_CLAP_FIXTURE=str(clap),
+        SIG_VST3_FIXTURE=str(vst),
+    )
+    subprocess.run(
+        ["odin", "test", "tests/claphost", *flags, f"-out:{root}/clap-tests{exe}"],
+        check=True,
+        timeout=120,
+        env=env,
+    )
+    subprocess.run(
+        [
+            "odin",
+            "test",
+            "apps/desktop",
+            *flags,
+            "-define:SIG_PLUGIN_TEST=true",
+            "-define:ODIN_TEST_NAMES=main.plugin_desktop",
+            f"-out:{root}/desktop-tests{exe}",
+        ],
+        check=True,
+        timeout=120,
+        env=env,
+    )
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        clap = build_fixture(root, "clap")
+        vst = build_fixture(root, "vst3")
+        for kind, binary in [("clap", clap), ("vst3", vst)]:
+            exercise(root, kind, fixture(root, kind, binary))
+        if "--desktop" in sys.argv[2:]:
+            desktop(root, clap, root / "Trusted vst3.vst3")

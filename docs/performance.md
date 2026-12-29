@@ -1,0 +1,410 @@
+# Reference measurements
+
+Run `just bench` in the pinned shell. Numbers below are a local baseline on
+an Apple M4 Max with 64 GiB, macOS 27.2.1, Odin dev-2026-12, arm64,
+`-o:speed`. Times are wall-clock durations from a monotonic clock on one
+thread. No CPU pinning. Re-run before drawing conclusions on other systems.
+
+| Workload | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: |
+| Insert 1 into 100 notes | 6.50 µs | 7.63 µs | 7.67 µs | 7.67 µs |
+| Insert 1 into 1,000 | 56.5 µs | 62.6 µs | 69.4 µs | 69.4 µs |
+| Insert 1 into 10,000 | 483 µs | 556 µs | 571 µs | 571 µs |
+| Insert 1,000 into 10,000 | 511 µs | 554 µs | 603 µs | 603 µs |
+| Save 10,000 with sync | 6.15 ms | 6.39 ms | 6.64 ms | 6.64 ms |
+| Load and validate 10,000 | 7.31 ms | 7.53 ms | 7.54 ms | 7.54 ms |
+| Compile 10,000 with sample load | 256 µs | 272 µs | 303 µs | 303 µs |
+| Mix 64 frames | 0.709 µs | 0.917 µs | 0.958 µs | 7.83 µs |
+| Mix 128 frames | 1.50 µs | 1.88 µs | 1.96 µs | 7.21 µs |
+| Mix 256 frames | 2.96 µs | 3.71 µs | 3.83 µs | 13.46 µs |
+
+The first seven rows use 51 observations after five warmups. Nearest rank
+p99 is the maximum at that sample size. Insertion includes validation,
+copying and recording an undo step, excluding JSON and persistence.
+Storage uses the same local path, warm caches, one track and no history.
+Loading and saving already cost more than the 8.33 ms frame budget combined.
+Measure the whole edit including history before optimizing individual kernels.
+
+The last three rows use 10,000 calls each after 200 warmups. Sixteen
+simultaneous mono 50 ms bursts play continuously at unity speed through
+a stereo master at 48 kHz. No block exceeded its nominal duration. This
+isolates the scalar mixer, excluding the OS, driver, plan swaps, competing
+work and physical I/O. A single 1,500,000-frame export including compilation,
+metering, PCM conversion and file publication took 27 ms. No comparative
+DAW speedup is claimed. See [desktop](desktop.md) for the software frame test.
+
+## Workstation measurements, 28 December 2026
+
+Same host and release flags. These are separate workloads from the table
+above. The software renderer drew a 1440 × 900 window with one track,
+four sample rows, seven hits and a moving playhead. The 1,000 timed frames
+after 20 warmups include SDL software presentation. Median 0.388 ms, p95
+0.423 ms, p99 0.450 ms and maximum 0.503 ms. This excludes input waiting,
+audio, physical display, GPU and composition.
+
+The desktop transaction benchmark toggles one hit, synchronously saves,
+compiles and publishes a replacement plan. It uses the eight-sound example
+after an edit sequence and 10 warmups to fill the history. Each run has
+50 timed iterations on a local filesystem, with no active device or
+rendering. The original implementation parsed the saved manifest again.
+Reusing the validated commit view removes that read. The test is in
+`apps/desktop/workstation_test.odin` and runs via `just bench`.
+
+| Path | Median | p95 | Maximum |
+| --- | ---: | ---: | ---: |
+| Reload after save | 8.68 ms | 9.11 ms | 9.28 ms |
+| Retain committed snapshot | 6.05 ms | 6.26 ms | 6.31 ms |
+
+With the metering integration, a later run measured 6.16 ms median,
+6.37 ms p95 and 6.50 ms maximum on the same editing workload.
+
+This is still a substantial fraction of an 8.33 ms frame, without any
+time for a busy input queue or a large sample set. The next experiment
+should measure gesture-to-audio latency with 10,000 notes and deep history.
+Do not infer hardware playback performance from these results.
+
+## Workspace drawing with a live mix
+
+Run the following in the pinned shell. The test generates a temporary
+24-bar Sugar Voltage demo, uses SDL dummy video and software rendering,
+and removes the project on exit. It opens no audio device.
+
+```sh
+odin test apps/desktop -o:speed -out:build/draw-bench \
+  -define:SIG_DRAW_PROBE=true -define:SIG_FONT="$SIG_FONT" \
+  -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_TRACK_MEMORY=false \
+  -define:ODIN_TEST_NAMES=main.software_canvas
+```
+
+The M4 Max ran 20 warmups and 240 measured frames per layout and scale
+at 1,440 × 900 logical points. The session had eight tracks, 19 patterns,
+417 notes, 50 clips and three inserts. Each frame advances the playhead
+in whole 256-frame audio blocks to the next simulated 120 Hz refresh.
+The pointer crosses the editor, or drags a channel fader in Mix. Studio
+and Mix each ran one spectrum transform per frame. The last row omits
+the spectrum panel contents while leaving its layout and capture intact.
+
+Times include `draw` and the SDL software flush. The change removes
+redundant fills behind the workspace and spectrum. Deterministic captures
+matched byte for byte in all four layouts at 1×, 2× and 3×.
+
+| Workspace | 1× median before | 1× median after | 2× median before | 2× median after | 2× p99 after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Studio | 0.840 ms | 0.664 ms | 2.380 ms | 1.774 ms | 2.141 ms |
+| Compose | 0.674 ms | 0.466 ms | 2.026 ms | 1.481 ms | 1.857 ms |
+| Mix | 1.071 ms | 0.839 ms | 3.051 ms | 2.654 ms | 3.106 ms |
+| Arrange | 0.738 ms | 0.523 ms | 2.100 ms | 1.803 ms | 2.423 ms |
+| Mix with plot hidden | 0.766 ms | 0.560 ms | 2.048 ms | 1.818 ms | 2.271 ms |
+
+Separately, arranging the panel tree took 75–139 ns median across these
+cases, measured in batches of 32. Audio generation, gesture dispatch,
+project creation, presentation and the independent layout and fill probes
+are outside the draw interval. The test runs serially and excludes native
+driver timing, GPU, compositor and physical display latency.
+
+## Dense arrangement previews
+
+The arrangement draws notes as short solid marks inside clips. The editor
+now groups marks by pitch or sample and combines overlapping intervals in
+each row. Repeated clips share those intervals. A binary search skips marks
+to the left of the viewport. Moving, selecting and muting a clip still use
+the live position and color. Each project replacement invalidates the
+geometry, including undo and external reloads.
+
+The editor keeps three widths per pattern to accommodate rounding at the
+viewport edges. On a 64-bit build the two arrays together use at most
+1.62 MiB across all 128 patterns and 32,768 notes. Resizing reuses them.
+
+```sh
+odin test apps/desktop -o:speed -out:build/marks-bench \
+  -define:SIG_MARK_BENCH=true -define:SIG_FONT="$SIG_FONT" \
+  -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_TRACK_MEMORY=false \
+  -define:ODIN_TEST_NAMES=main.software_canvas
+```
+
+On the same M4 Max, the hidden 1,440 × 900 software renderer timed
+arrangement drawing and SDL flush with a moving pointer and playhead.
+The first case shows eight tracks over 32 bars. Each track repeats a
+512-note, four-bar drum pattern eight times, giving 32,768 visible events.
+The second case shows two bars of a 256-bar melodic pattern with 32,768
+notes. Both are synthetic, validated projects. The test excludes project
+I/O, audio, presentation and other panels.
+
+| Case | Median before | Median after | p99 before | p99 after | Median with rebuild |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Repeated clips | 2.631 ms | 0.956 ms | 4.428 ms | 1.062 ms | 1.017 ms |
+| Two visible bars | 0.130 ms | 0.083 ms | 0.164 ms | 0.098 ms | 0.189 ms |
+
+Steady-state figures cover 240 frames after 20 warmups. Rebuild figures
+cover 16 frames with invalidation before each draw and storage already
+reserved. Rebuilding a long pattern can cost more than the original scan
+for one frame. The software test compares the new output pixel by pixel
+against direct note drawing at 1×, 1.5×, 2× and 3×.
+
+## Cost of track metering
+
+The same 16 voices feed a single stereo track. Each row represents 10,000
+calls after 200 warmups. The metered path includes clearing, summing and
+scanning the touched bus in tiles of at most 64 frames. It excludes preview,
+device callback handoff and UI publication. No call overran its block budget.
+
+| Frames | Reference p50 | Metered p50 | Metered p95 | Metered p99 | Metered max |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 0.708 µs | 0.875 µs | 1.041 µs | 1.125 µs | 11.25 µs |
+| 128 | 1.500 µs | 1.750 µs | 1.916 µs | 2.167 µs | 15.79 µs |
+| 256 | 2.917 µs | 3.417 µs | 3.792 µs | 4.500 µs | 20.46 µs |
+
+Next measurements should cover history growth, peak memory, pathological
+short loops, full callback times including plan transitions, and physical
+device underruns under edit pressure. Increasing the 32,768-note document
+limit needs a new storage benchmark and a more compact history design.
+
+## Spectrum capture and idle cost
+
+On the same M4 Max in an optimized build, a synthetic ten seconds of
+stopped transport produced 1,868 spectrum publications and 1,196 FFTs
+before silence detection. Both counts fell to zero with silence detection
+across the same 1,875 calls at 256 frames and 1,200 simulated UI updates.
+Muted playback also skips publication once the last signal leaves the
+2,048-frame window.
+
+| 256 frames at 48 kHz | Median | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Stopped callback before silence detection | 308 ns | 325 ns | 326 ns |
+| Stopped callback after silence detection | 49 ns | 62 ns | 63 ns |
+| Stopped callback with spectrum detached | 49 ns | 62 ns | 63 ns |
+| Capture only, continuous stereo signal | 234 ns | 266 ns | 291 ns |
+
+Each percentile covers 1,024 batches of 32 calls, divided by the batch
+size. This measures processing in memory and excludes hardware scheduling,
+conversion and rendering. Separately, the 2,048-frame FFT and 128 log bands
+took 12.96 µs median and 16.33 µs p99 over 2,000 windows. The reference
+and cached kernels agreed on all measured frequency bins and band levels.
+
+```sh
+odin test apps/desktop -o:speed -define:SIG_SCOPE_BENCH=true -define:ODIN_TEST_NAMES=main.probe_spectrum
+odin run benchmarks/spectrum -o:speed
+```
+
+## Silent CoreAudio probe, 28 December 2026
+
+Run the following on a Mac with an available output device. Use an
+unmodified example created by `sig studio Afterglow` for this comparison.
+The command opens the default output and a hidden native window.
+The device receives only silence. No microphone is opened.
+
+```sh
+just editor
+for period in 64 128 256; do
+  build/sig-editor Afterglow.sigproj --probe "$period"
+done
+```
+
+The M4 Max delivered the requested frame count at 48 kHz in all three
+runs. This measured the real callback processing an eight-sample,
+four-track arrangement into private scratch, including track meters and
+silencing the hardware output. The bounds-checked release build uses
+`-o:speed`. The diagnostic stores up to 4,096 durations and actual frame
+counts in preallocated memory. It reads and sorts them only after teardown.
+
+| Frames | Calls | Median | p95 | p99 | Maximum | Above block duration |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 1,748 | 1.83 µs | 3.25 µs | 4.25 µs | 13.79 µs | 0 |
+| 128 | 780 | 2.88 µs | 4.50 µs | 5.50 µs | 6.75 µs | 0 |
+| 256 | 404 | 4.79 µs | 7.00 µs | 8.79 µs | 11.88 µs | 0 |
+
+In each run SDL used Metal, 1440 × 900 logical points at 2×. The main
+thread submitted 60 frames per editor with 8 ms sleep between frames.
+The measurements include the first draw, waveform reads, text shaping and
+view changes. Sleep is excluded. During the 64-frame run, median frame
+submission was 2.08 ms, p95 5.15 ms, p99 8.45 ms and maximum 49.79 ms.
+During the next two runs medians were 0.645 and 0.672 ms, and maxima
+41.63 and 39.75 ms. Investigate first draw and view changes with a trace.
+
+These short runs cover just the beginning of playback. A callback's
+elapsed time cannot reveal whether it started late. There is no driver
+underrun count, input-to-speaker measurement, visible presentation timing,
+external baseline or long-run reliability result here.
+
+## Where the time goes, 29 December 2026
+
+The same silent probe now separates event polling, resize, drawing and
+presentation. It stores callback start times in preallocated memory and
+compares each interval to the preceding block's nominal duration. The
+first callback pair can be back-to-back on startup. Counts include those
+early starts. Long gaps are useful diagnostic signals, not direct measures
+of a driver underrun.
+
+During development the first 64-frame run's 37.11 ms worst frame consisted
+of 19.01 ms in event polling and 18.08 ms in drawing. First switches to
+Roll and Mixer took 1.18 and 1.71 ms. A separate 128-frame run measured
+47.64 ms on the first frame (30.66 ms events, 16.92 ms draw), then 7.35
+and 9.40 ms on switches. Renderer and machine state matter. The first
+event pump belongs in startup measurements. Do not subtract it to claim
+an improvement.
+
+`just bench-depth` runs one 10,000-note edit, sync, and compile on a fresh
+copy of the same starting bytes for every repetition. One warmup and seven
+timed runs per depth. The initial snapshot format on this system at
+`mrkvumyq` gave the following release medians.
+
+| Requested undo depth | Stored before → after | Before bytes | Edit + publish + compile | Compile only |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 0 → 1 | 807,406 | 24.12 ms | 0.30 ms |
+| 8 | 8 → 9 | 7,266,301 | 157.91 ms | 0.34 ms |
+| 16 | 10 → 10 | 8,881,025 | 270.14 ms | 0.29 ms |
+
+The deepest starting file already lost six entries to the token budget.
+Adding another entry forced a second encode. This benchmark excludes
+rendering the UI, waiting for the next callback and speaker latency.
+
+### Same workload with compact history
+
+The first schema 4 run on the same M4 Max, release flags and fixture
+kept the current project fully readable and stored unchanged prefixes
+and suffixes as counts in each history entry.
+
+| Requested depth | Undo before → after | Input bytes | Median edit including compile | Median compile |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 0 → 1 | 807,406 | 16.99 ms | 0.34 ms |
+| 8 | 8 → 9 | 811,437 | 19.80 ms | 0.36 ms |
+| 16 | 16 → 16 | 815,470 | 21.57 ms | 0.31 ms |
+
+This measures a one-note change. Broad changes with little shared prefix
+or suffix can still hit the byte and token limits. Seven trials give
+little information about the tail. These timings include the atomic save
+and exclude device latency. No other workstation was measured.
+
+### Metered short loops
+
+`just bench-tiles` uses 128 tracks, one rendering thread and 48 kHz.
+Each trial has 200 warmups and 2,000 calls. On the M4 Max with bounds
+checks and `-o:speed`, 64 active tracks with one voice per track
+looping every eight frames took 6.71 µs median and 8.25 µs p99 for
+64-frame output blocks. At 128 frames it took 11.96 µs median, 14.04 µs
+p99 and 28.92 µs maximum. The 2,400-frame loop with the same voice
+count took 5.46 µs and 8.50 µs median respectively. No timed call
+exceeded its nominal block length. This measures the kernel in isolation.
+
+With a live monitor and an unchanged fader, the same 128-frame eight-frame
+loop test measured 12.38 µs median and 17.96 µs p99. The first implementation
+measured 22.13 µs median on that workload. Specializing the steady path
+removed most of that overhead. Alternating a fader between two targets on
+every block measured 24.08 µs median, 30.75 µs p99 and 41.42 µs maximum
+on the eight-frame loop. At the ordinary 2,400-frame loop length, active
+drag measured 8.38 µs median and 10.58 µs p99. No timed call exceeded
+the 2.67 ms period in this run. These measurements exclude CoreAudio,
+UI control publication, file operations and plan crossfades.
+
+### Encoding dense patterns
+
+Schema 5 added a per-clip mute flag. On the 10,000-note fixture with this
+schema, the specialized manifest writer measured 11.43, 13.90 and 16.11 ms
+median for an edit plus compile at depths 0, 8 and 16 respectively. The
+16-entry input is 815,708 bytes. The writer specializes the note loop,
+delegates float, string escape and secondary entity formatting to Odin JSON
+and checks container and byte bounds. Differential tests compare the actual
+bytes with `json.marshal`, including history, new fields and unusual text.
+
+### Reusing validated project data
+
+Every write still locks and reads the manifest. The editor retains the
+last validated compact representation. If every byte matches, it copies
+that data into the new request arena before expanding the history. A
+changed file takes the full decoding and validation path regardless of
+size, modification time or revision. The previous slot is then disposable.
+
+`just bench-depth` measures both modes with the same manifest, save,
+receipt and recompile at 48 kHz. M4 Max, macOS, Odin dev-2026-12,
+`-o:speed`, one warmup then seven trials. Times are median milliseconds.
+
+| Undo depth | Decode and validate | Reuse after byte comparison |
+| ---: | ---: | ---: |
+| 0 | 11.59 | 2.80 |
+| 8 | 13.91 | 3.59 |
+| 16 | 16.55 | 4.37 |
+
+The initial read and externally modified projects still pay the decode
+cost. These synthetic numbers exclude event delivery and audio hardware.
+
+### Editing a note with a full undo stack
+
+A separate desktop measurement timed release of a velocity handle through
+publication of the new playback plan. The editor changed the first note on
+each pass, with 18 warmups to fill the undo stack and 21 timed edits. The
+dense fixture used the same 10,000-note pattern as `bench-depth`. The
+reload case discarded the validated manifest before each edit. Both cases
+included the locked read, edit, synchronized save, compile and grid refresh.
+
+| Workload | Median before | Median after | p95 before | p95 after |
+| --- | ---: | ---: | ---: | ---: |
+| Dense, retained | 4.570 ms | 3.753 ms | 4.792 ms | 3.867 ms |
+| Dense, reload | 17.153 ms | 16.418 ms | 17.538 ms | 16.741 ms |
+| Studio example, retained | 1.402 ms | 1.386 ms | 1.457 ms | 1.467 ms |
+
+The dense retained path spent 0.400 ms compacting history for the writer
+and another 0.403 ms repeating the work for the desktop. The receipt now
+keeps the same compact history. JSON preflight went from 1.243 to 0.858 ms
+by handling separators and plain ASCII strings directly. Escaped strings,
+non-ASCII text, numbers and containers still use the standard tokenizer.
+The smaller example spent most of its time compiling audio and showed
+little overall change.
+
+These measurements used temporary instrumentation on the same M4 Max
+with Odin dev-2026-12 and `-o:speed`. They exclude event delivery, drawing
+and device latency. The standard `just bench-depth` benchmark, which ends
+after compilation, measured 2.56, 3.00 and 3.70 ms median on the retained
+path at depths 0, 8 and 16 after these changes.
+
+## Integrated run, 29 December 2026
+
+Apple M4 Max, 64 GiB, macOS 27.2.1, Odin dev-2026-12 arm64, `-o:speed`.
+Run `just bench`, `just bench-depth` and `just bench-tiles`. The timings
+below use one thread at 48 kHz. Values are microseconds per operation.
+
+| Workload | Median | p95 | p99 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| 16 voices, 64 frames | 0.666 | 0.667 | 0.792 | 2.625 |
+| 16 voices, 128 frames | 1.333 | 1.375 | 1.625 | 14.667 |
+| 16 voices, 256 frames | 2.500 | 2.666 | 3.208 | 17.792 |
+| 16 voices, metered, 256 frames | 3.291 | 3.417 | 4.208 | 22.000 |
+| 2048-frame spectrum, 128 bands | 12.917 | 13.250 | 16.459 | 29.208 |
+| 1440 × 900 software frame | 325.667 | 351.208 | 381.125 | 428.125 |
+
+None of the 10,000 processing trials per voice workload exceeded its
+block period. The test exercises processing in isolation. It excludes
+driver scheduling, hardware latency and unrelated device load. Spectrum
+used 2,000 trials and matched the reference bins, bands and peak frequency.
+Drawing used 1,000 software frames and excludes the window compositor.
+Offline WAV export processed 1,500,000 frames at 1,245 audio seconds per
+wall second on this fixture.
+
+A 10,000-note edit at history depth 16 through synchronized save and plan
+compilation measured 3.329 ms median with the validated revision retained,
+15.168 ms after a reload. Maxima were 3.339 and 15.251 ms respectively.
+Seven trials per case followed one warmup. This small sample is useful for
+local comparison only.
+
+### Preview input and output checks
+
+On the same M4 Max, the 360-frame scrolling command list in `just bench`
+at 1440 × 900 took 1.334 ms median, 1.442 ms p95 and 1.490 ms p99, with a
+maximum of 1.525 ms. This includes software drawing. It excludes physical
+trackpad sampling and display presentation. Use `just bench-recording`
+for the separate [asset caching measurements](recording-capacity.md).
+
+Create a project with `build/sig studio Motion --style hyperhouse`. Run
+`build/sig-editor Motion.sigproj --probe 64` and repeat with 128 and 256.
+The silent output probe renders into scratch while submitting hidden
+Metal frames. Observed CoreAudio quantum sizes matched the requests at
+48 kHz in this short run. Times are callback body durations in µs.
+
+| Frames | Callbacks | Median | p95 | p99 | Maximum |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 1811 | 26.208 | 71.459 | 144.375 | 168.917 |
+| 128 | 924 | 53.083 | 106.458 | 182.792 | 198.083 |
+| 256 | 484 | 96.625 | 269.958 | 289.458 | 303.542 |
+
+No body ran longer than its nominal period. No interval reached two
+periods. A physical input-to-output loopback and a sustained session on a
+loaded system are still needed to measure overdub alignment and dropouts.

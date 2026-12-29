@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "request_id": "pulse-test",
+  "expected_revision": 3,
+  "commands": [
+    {"op": "clip.insert", "id": "first", "pattern": "intro", "track": "drums", "tick": 0},
+    {"op": "note.insert", "pattern": "intro", "id": "start", "sample": "pulse", "tick": 0, "key": 60, "velocity": 110},
+    {"op": "note.insert", "pattern": "intro", "id": "boundary", "sample": "pulse", "tick": 240, "key": 60, "velocity": 60},
+    {"op": "note.insert", "pattern": "intro", "id": "beat", "sample": "pulse", "tick": 960, "key": 60, "velocity": 90},
+    {"op": "mixer.set", "track": "drums", "gain_db": -3, "pan": 0}
+  ]
+}

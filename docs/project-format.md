@@ -1,0 +1,155 @@
+# Project format 8
+
+A portable project is a directory ending in `.sigproj`. Copy it as a unit.
+`project.json` is UTF-8 JSON with a stable field order on save and no
+platform data. A blank bundle has this logical content.
+
+```json
+{
+  "schema": 8,
+  "revision": 0,
+  "project": {
+    "name": "Session",
+    "tempo_milli": 120000,
+    "tracks": [],
+    "patterns": [],
+    "clips": [],
+    "samples": [],
+    "routes": [],
+    "effects": []
+  },
+  "undo": [],
+  "redo": [],
+  "origin": "create",
+  "request_id": ""
+}
+```
+
+All fields are required exactly once, with literal ASCII keys. Unknown
+fields, nulls, quoted numeric values and unsupported schemas are rejected.
+The reader checks the manifest shape against the declared value types
+before decoding, then checks invariants on the current and historical
+documents. Schemas 1 through 7 remain readable. Every snapshot must use
+the declared schema, including entries in undo and redo. Loading supplies
+these defaults for fields absent from older schemas.
+
+| Added in schema | New fields | Default for earlier projects |
+| --- | --- | --- |
+| 2 | Track `muted`, `solo` | Both false |
+| 3 | Note `duration`, sample `loop_start` and `loop_end` | Zero for all three |
+| 4 | History entry `reuse` | Empty array, complete snapshots |
+| 5 | Clip `muted` | False |
+| 6 | Project `routes` | Empty array, each track feeds master directly |
+| 7 | Project `effects` | Empty array, no inserts |
+| 8 | Track `output_gain_db` | 0 dB, unity on the primary output |
+
+Only a successful write upgrades the manifest to schema 8. Keep a copy
+before editing if you need to reopen a project with an older binary.
+
+## Musical values
+
+| Entity | Fields and semantics |
+| --- | --- |
+| Track | `id`, `name`, `gain_db` from −120 to +12, `pan` from −1 left to +1 right, booleans `muted` and `solo`, `output_gain_db` from −120 to 0 for the primary output |
+| Pattern | `id`, `name`, `length` in ticks, `notes` in stable insertion order |
+| Note | `id`, `sample`, `tick` from zero up to but excluding pattern length, `key` 0–127, `velocity` 1–127, `duration` in ticks, 0 for one-shot, positive up to `length - tick` for held notes |
+| Clip | `id`, `track`, `pattern`, `tick` as absolute start, boolean `muted`. Spans the full pattern once |
+| Sample | `id`, `name` for display, `loop_start` and `loop_end` in source frames. Both zero disables looping. The half-open region must span at least 32 frames and fit the source WAV. Consolidated bytes are in `assets/<id>.wav` |
+| Route | Track IDs `source` and `destination`, numeric `gain_db`, boolean `send` |
+| Effect | `id`, `track` (empty string for master), `kind`, `asset`, boolean `bypassed`, `parameters` array of overrides |
+| Parameter | `name` and numeric `value` within the effect's range |
+
+IDs match `[a-z0-9_-]{1,64}`. Each entity kind has its own namespace.
+Note IDs are local to a pattern. Names are UTF-8 up to 128 bytes without
+ASCII control characters. Display order follows arrays. Runtime lane
+numbers are transient. Revision is a monotonic project-local safe integer,
+independent of IDs. There is no content hash or automatic media relinking.
+
+A pattern is shared by every referencing clip. Two clips can overlap on
+one track. [Clip edits](commands.md#edit-individual-clips) use ordinary
+patterns. Independent duplicates create a new pattern, and changing one
+shared clip's length detaches it with a copy. Samples belong to notes,
+allowing multiple sounds on one track and one pattern across many tracks.
+
+### Mixer routing and effects
+
+Each track has one primary output. An entry in `routes` with `send: false`
+sets its destination to another track. Without that entry the primary
+destination is master. A primary route always stores `gain_db: 0`. The
+source track's `output_gain_db` controls that path, including a direct
+feed to master. Each `send: true` entry adds a parallel destination with
+its own `gain_db` from −120 to 0. Track gain and pan affect every path
+before these independent levels. The master has no track ID.
+
+A bus is an ordinary track that receives audio from other tracks. Incoming
+signals and the track's own clips share its inserts and fader. The graph
+allows at most 256 explicit routes. Self-links, duplicate source/destination
+pairs, cycles and multiple primary routes from one track are invalid.
+Combined path gain from a single source to master may not exceed +48 dB
+before effects. See [routing commands](commands.md#route-a-track-to-multiple-outputs).
+
+The order of `effects` for a given `track` determines its processing order.
+A `compressor` or `limiter` has an empty `asset`. A `convolver` takes a sample
+ID or `:studio`, `:hall` or `:plate`. A limiter can only be on master, and an
+active limiter must be the final active insert. The limits are 16 inserts
+overall, four per chain including master and two convolvers overall.
+Use `sig schema --json` for parameter names, ranges and defaults. Each
+override name can occur once per effect. See [native inserts](audio-effects.md).
+
+### Time
+
+Constant 4/4, 960 ticks per quarter, 3,840 per bar. Bars and beats start at
+one, ticks and frames at zero. A sixteenth is 240 ticks. An eighth-note
+triplet subdivision is 320 ticks for each of three equal parts of a beat.
+`tempo_milli` is BPM × 1,000 in 20,000–400,000. Valid absolute positions
+span 0–1,000,000,000 ticks. Products use 128-bit integers.
+
+```text
+tick = (bar - 1) * 3840 + (beat - 1) * 960 + subdivision_ticks
+seconds = tick * 60000 / (tempo_milli * 960)
+frame = floor(seconds * rate + 1/2)
+```
+
+Evaluate the rational from the absolute tick including clip start. Round
+once, ties toward the later frame. `model.frame` and `model.position`
+return −1 on invalid inputs. Rendering uses integer frames and half-open
+spans. Subdivisions that cannot be expressed in whole ticks, meter changes,
+swing and tempo maps are future work. See [audio](audio.md) for loop tails.
+
+## Storage, limits and recovery
+
+- At most 128 tracks, 128 patterns, 128 samples, 2,048 clips and 32,768
+  notes total. The manifest limit is 16 MiB, depth 32, 140,000 containers
+  and fewer than 3,000,000 tokens. No raw NUL or non-UTF-8 input.
+- History stacks contain snapshots with `project`, `origin`, `request_id`
+  and `reuse`. The nearest entry is last. Keep up to 16 snapshots
+  combined. If the encoded file exceeds its budget, evict from the far
+  end of the deeper stack. Undo, redo and commits each advance revision.
+  A new commit after undo clears redo.
+- The head is always a complete project. Decode each stack from its last
+  entry towards index zero, initially using the head as the reference.
+  For each `{"pattern":"verse","prefix":37,"suffix":5}` in `reuse`,
+  find the same pattern ID in the reference, prepend its first 37 notes
+  and append its last five notes around the stored middle. The resulting
+  project is the next reference. Other patterns are complete. Each ID can
+  occur once per list. The two runs must be nonnegative, nonoverlapping
+  and together nonempty. Writers omit a run pair saving under 32 notes.
+  Readers check all expanded sizes before allocating the notes, then
+  validate each reconstructed project. Never edit the head in isolation
+  when retaining history. Use `sig apply` or rebuild the stacks.
+- Sig opens regular files with size bounds and refuses symlinked WAV
+  leaves. Import copies PCM before publishing its reference. Undo keeps
+  the file for redo. Re-import after undo requires identical bytes for
+  that ID. Keep all assets reachable from either history stack. Missing
+  files appear in `inspect.missing` and block rendering when used.
+- Writers acquire a nonblocking exclusive lock on the project directory.
+  A save syncs and closes a sibling temporary file then renames it over
+  the manifest. Directory sync is best effort. After interruption reopen
+  `project.json`. It names the previous or new complete state on a local
+  filesystem with atomic rename. A crash can leave unreferenced samples
+  or hidden temporary files. Inspect them with writers stopped. There is
+  no power-loss guarantee or repair of externally corrupted manifests.
+- Exports in `renders/` can be removed without changing playback. No
+  derived cache is required. Export and import require hard links for
+  atomic publication without overwriting existing files. Trust the host
+  filesystem and bundle owner. The lock coordinates cooperating processes.

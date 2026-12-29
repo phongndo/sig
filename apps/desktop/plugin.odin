@@ -1,0 +1,506 @@
+// One modal plug-in editor. The left list is filesystem metadata only.
+// Loaded controls are scoped to one exact path and class ID.
+package main
+
+import "../../src/api"
+import lib "../../src/library"
+import "../../src/model"
+import "../../src/plugins"
+import "core:fmt"
+import "core:math"
+import vm "core:mem/virtual"
+import "core:os"
+import "core:strings"
+import "core:sync"
+import "core:thread"
+import "core:time"
+import s "vendor:sdl3"
+
+PLUGIN_ROWS :: 13
+PLUGIN_CONTROLS :: 9
+
+Plugin_Filter :: struct {
+	viewport:          List_Scroll,
+	query:             Rename,
+	matches:           []int,
+	count, row, first: int,
+}
+
+Plugin_Input :: enum {
+	Sample,
+	Note,
+	Lane,
+	Pattern,
+}
+
+Plugin_Browser :: struct {
+	active, dragging, controls: bool,
+	dialog:                     Dialog_Kind,
+	choosing:                   bool,
+	catalog, page, job, staged: ^Plugin_Job,
+	worker:                     ^thread.Thread,
+	files, params:              Plugin_Filter,
+	values:                     []f64,
+	parameter_serial:           u64,
+	number:                     Rename,
+	key, duration:              int,
+	source:                     [64]byte,
+	source_len:                 int,
+	clip:                       [64]byte,
+	clip_len, revision:         int,
+	inode:                      u128,
+	modified:                   time.Time,
+	input:                      Plugin_Input,
+	status:                     Report,
+}
+
+@(private)
+plugin_index :: proc(list: ^Plugin_Filter) -> int {
+	if list.row < 0 || list.row >= list.count {return -1}
+	return list.matches[list.row]
+}
+
+@(private)
+plugin_select :: proc(list: ^Plugin_Filter, row, rows: int, reveal := true) {
+	list.row = clamp(row, 0, max(0, list.count - 1))
+	if !reveal {return}
+	list.viewport = {}
+	list.first = clamp(list.first, max(0, list.row - rows + 1), list.row)
+}
+
+@(private)
+plugin_filter :: proc(b: ^Plugin_Browser, controls: bool) {
+	list := &b.params if controls else &b.files
+	list.viewport = {}
+	list.first, list.count, list.row = 0, 0, 0
+	query := rename_text(&list.query)
+	if controls {
+		if b.page == nil {return}
+		for p, i in b.page.reply.parameters {
+			if lib.matches({path = p.name}, query) {
+				list.matches[list.count] = i
+				list.count += 1
+			}
+		}
+	} else {
+		if b.catalog == nil {return}
+		for item, i in b.catalog.catalog.items {
+			if lib.matches({path = item.basename}, query) {
+				list.matches[list.count] = i
+				list.count += 1
+			}
+		}
+	}
+}
+
+@(private)
+plugin_item :: proc(b: ^Plugin_Browser) -> ^plugins.Descriptor {
+	i := plugin_index(&b.files)
+	if i < 0 || b.catalog == nil {return nil}
+	return &b.catalog.catalog.items[i]
+}
+
+@(private)
+plugin_ready :: proc(b: ^Plugin_Browser) -> bool {
+	item := plugin_item(b)
+	return item != nil && b.page != nil && item.path == b.page.path
+}
+
+@(private)
+plugin_source :: proc(e: ^Editor) -> int {
+	b := &e.plugin
+	if e.current == nil || b.source_len == 0 {return -1}
+	return model.index(e.current.project.samples, string(b.source[:b.source_len]))
+}
+
+@(private)
+plugin_launch :: proc(e: ^Editor, job: ^Plugin_Job) {
+	// A scan or inspection can retire the current page. Never let a live
+	// instance borrow it across a job, including a change of class or state.
+	monitor_stop(e)
+	b := &e.plugin
+	b.status = {}
+	b.dragging = false
+	b.worker = thread.create_and_start_with_poly_data(job, plugin_worker)
+	if b.worker == nil {
+		plugin_release(job)
+		notice(&b.status, "Cannot start plug-in worker", true)
+	} else {b.job = job}
+}
+
+@(private)
+plugin_scan :: proc(e: ^Editor) {
+	b := &e.plugin
+	if b.worker != nil {return}
+	job := new(Plugin_Job)
+	job.task = .Scan
+	plugin_launch(e, job)
+}
+
+plugin_open :: proc(e: ^Editor) {
+	if e.plugin.active || e.swap.active || e.rename.active || e.drag.action.op != .None {return}
+	cancel_lists(e)
+	browser_blur(e)
+	close_commands(e)
+	dismiss_layouts(e)
+	end_typing(e)
+	e.menu = false
+	b := &e.plugin
+	b^ = {
+		active   = true,
+		key      = 60,
+		duration = 500,
+	}
+	if e.current != nil {
+		b.revision, b.inode, b.modified = e.current.revision, e.inode, e.modified
+		if e.grid.clip != nil {b.clip_len = copy(b.clip[:], e.grid.clip.id)}
+	}
+	if e.current != nil && e.grid.row >= 0 && e.grid.row < len(e.current.project.samples) {
+		b.source_len = copy(b.source[:], e.current.project.samples[e.grid.row].id)
+	}
+	if e.window != nil {_ = s.StartTextInput(e.window)}
+	plugin_scan(e)
+}
+
+plugin_close :: proc(e: ^Editor) {
+	b := &e.plugin
+	if !b.active {return}
+	monitor_stop(e)
+	if b.worker != nil {
+		sync.atomic_store(&b.job.cancel, true)
+		thread.join(b.worker)
+		thread.destroy(b.worker)
+		plugin_release(b.job)
+	}
+	plugin_release(b.catalog)
+	plugin_release(b.page)
+	plugin_unstage(b)
+	if e.window != nil {_ = s.StopTextInput(e.window)}
+	b^ = {}
+}
+
+@(private)
+plugin_inspect :: proc(e: ^Editor, id := "", state_path := "") {
+	b := &e.plugin
+	item := plugin_item(b)
+	if item == nil || b.worker != nil || !os.is_absolute_path(item.path) {return}
+	job := new(Plugin_Job)
+	alloc := vm.arena_allocator(&job.arena)
+	job.task = .Inspect
+	job.format = plugins.format_name(item.format)
+	job.path = strings.clone(item.path, alloc)
+	job.id = strings.clone(id, alloc)
+	job.state_path = strings.clone(state_path, alloc)
+	plugin_launch(e, job)
+}
+
+@(private)
+plugin_unstage :: proc(b: ^Plugin_Browser) {
+	plugin_release(b.staged)
+	b.staged = nil
+}
+
+@(private)
+plugin_input_available :: proc(b: ^Plugin_Browser, input: Plugin_Input) -> bool {
+	if !plugin_ready(b) {return false}
+	r := &b.page.reply
+	switch input {
+	case .Sample:
+		return r.has_audio_input && b.source_len > 0
+	case .Note:
+		return r.has_note_input
+	case .Lane:
+		return r.has_note_input && b.clip_len > 0 && b.source_len > 0
+	case .Pattern:
+		return r.has_note_input && b.clip_len > 0
+	}
+	return false
+}
+
+@(private)
+plugin_input :: proc(b: ^Plugin_Browser, input: Plugin_Input) {
+	if !plugin_input_available(b, input) || b.input == input {return}
+	plugin_unstage(b)
+	b.input = input
+	b.status = {}
+}
+
+@(private)
+plugin_current :: proc(e: ^Editor) -> bool {
+	b := &e.plugin
+	return(
+		e.current != nil &&
+		e.current.revision == b.revision &&
+		e.inode == b.inode &&
+		e.modified == b.modified \
+	)
+}
+
+// Rendering and saving must use the same control values and the identical
+// immutable state bytes, even if the originally selected file has changed.
+@(private)
+plugin_configure :: proc(b: ^Plugin_Browser, task: Plugin_Task) -> ^Plugin_Job {
+	r := &b.page.reply
+	job := new(Plugin_Job)
+	alloc := vm.arena_allocator(&job.arena)
+	job.task = task
+	job.format = strings.clone(r.format, alloc)
+	job.path = strings.clone(b.page.path, alloc)
+	job.id = strings.clone(r.id, alloc)
+	job.state = b.page.state
+	settings := strings.builder_make(alloc)
+	count := 0
+	for p, i in r.parameters {
+		if !p.writable || b.values[i] == p.value {continue}
+		if count == 512 {
+			notice(&b.status, "Up to 512 parameter changes are supported", true)
+			plugin_release(job)
+			return nil
+		}
+		if count != 0 {strings.write_byte(&settings, ',')}
+		strings.write_string(&settings, fmt.tprintf("%d=%.17g", p.id, b.values[i]))
+		count += 1
+	}
+	job.settings = strings.to_string(settings)
+	return job
+}
+
+@(private)
+plugin_choose_state :: proc(e: ^Editor, kind: Dialog_Kind) {
+	b := &e.plugin
+	if !plugin_ready(b) || b.worker != nil || b.choosing {return}
+	monitor_stop(e)
+	if !show_dialog(e.window, kind) {
+		notice(&b.status, "Cannot open the file chooser", true)
+		return
+	}
+	b.dialog, b.choosing = kind, true
+}
+
+plugin_dialog :: proc(e: ^Editor, kind: Dialog_Kind, path: string) {
+	b := &e.plugin
+	if !b.active || !b.choosing || b.dialog != kind {return}
+	b.choosing = false
+	if path == "" || !plugin_ready(b) || b.worker != nil {return}
+	if !os.is_absolute_path(path) {
+		notice(&b.status, "Choose an absolute path for plug-in state", true)
+		return
+	}
+	if kind == .PluginLoad {
+		plugin_inspect(e, b.page.reply.id, path)
+		return
+	}
+	job := plugin_configure(b, .Save)
+	if job == nil {return}
+	alloc := vm.arena_allocator(&job.arena)
+	if strings.has_suffix(strings.to_lower(path, context.temp_allocator), ".sigstate") {
+		job.state_path = strings.clone(path, alloc)
+	} else {
+		job.state_path = strings.concatenate({path, ".sigstate"}, alloc)
+	}
+	plugin_launch(e, job)
+}
+
+@(private)
+plugin_render :: proc(e: ^Editor, task: Plugin_Task) {
+	b := &e.plugin
+	if !plugin_ready(b) || b.worker != nil || e.current == nil {return}
+	if task == .Preview && !e.device {notice(&b.status, "No audio output available", true); return}
+	r := &b.page.reply
+	source := plugin_source(e)
+	if !plugin_current(e) {
+		notice(&b.status, "Project changed. Reopen Plug-ins to use the new revision.", true)
+		return
+	}
+	if !plugin_input_available(b, b.input) ||
+	   ((b.input == .Sample || b.input == .Lane) && source < 0) {
+		notice(&b.status, "Select a project sound before opening this effect", true)
+		return
+	}
+	job := plugin_configure(b, task)
+	if job == nil {return}
+	{
+		context.allocator = vm.arena_allocator(&job.arena)
+		job.root = strings.clone(e.root)
+		job.revision = e.current.revision
+		switch b.input {
+		case .Lane, .Pattern:
+			job.clip = strings.clone(string(b.clip[:b.clip_len]))
+			if b.input == .Lane {job.lane = strings.clone(e.current.project.samples[source].id)}
+			job.score, job.err = api.score_bytes(
+				e.current.project,
+				job.revision,
+				job.clip,
+				job.lane,
+				b.input == .Pattern,
+			)
+			job.filename = plugin_filename(job.clip, r.name)
+		case .Sample:
+			sample := e.current.project.samples[source]
+			job.source_id = strings.clone(sample.id)
+			job.filename = plugin_filename(sample.name, r.name)
+		case .Note:
+			job.key, job.duration = b.key, b.duration
+			job.filename = plugin_filename("", r.name)
+		}
+	}
+	if job.err != "" {
+		notice(&b.status, job.err, true)
+		plugin_release(job)
+		return
+	}
+	// Reuse the exact auditioned take, including any randomized synthesis.
+	if prior := b.staged;
+	   prior != nil &&
+	   task == .Add &&
+	   prior.root == job.root &&
+	   prior.revision == job.revision &&
+	   prior.path == job.path &&
+	   prior.id == job.id &&
+	   prior.settings == job.settings &&
+	   string(prior.score) == string(job.score) {
+		plugin_release(job)
+		monitor_stop(e)
+		if plugin_commit(e, prior) {plugin_close(e)}
+		return
+	}
+	plugin_unstage(b)
+	plugin_launch(e, job)
+}
+
+@(private)
+plugin_commit :: proc(e: ^Editor, job: ^Plugin_Job) -> bool {
+	id := fresh_id(e.current.project.samples, "bounce", job.revision)
+	args := encode(struct {
+		path, id:          string,
+		expected_revision: int,
+	}{job.output, id, job.revision})
+	method := "import"
+	if job.clip != "" {
+		method = "clip_freeze"
+		p := e.current.project
+		for i := 0;; i += 1 {
+			id = fmt.tprintf("freeze-%d", job.revision + 1 + i)
+			if model.index(p.patterns, id) < 0 && model.index(p.samples, id) < 0 {break}
+		}
+		if job.lane == "" {
+			args = encode(struct {
+				path, id, clip:    string,
+				whole_pattern:     bool,
+				expected_revision: int,
+			}{job.output, id, job.clip, true, job.revision})
+		} else {
+			args = encode(struct {
+				path, id, clip, sample: string,
+				expected_revision:      int,
+			}{job.output, id, job.clip, job.lane, job.revision})
+		}
+	}
+	if !commit(e, method, args) {
+		e.plugin.status = e.report
+		return false
+	}
+	e.grid.row = max(0, len(e.grid.rows) - 1)
+	e.first_sound = max(0, e.grid.row - max(1, e.sound_rows) + 1)
+	browser_blur(e)
+	e.browser.library = false
+	if job.clip != "" {
+		notice(e, fmt.tprintf("Froze %s to %s", job.clip, job.filename))
+	} else {notice(e, fmt.tprintf("Added %s", job.filename))}
+	return true
+}
+
+plugin_poll :: proc(e: ^Editor) -> bool {
+	b := &e.plugin
+	if b.worker == nil || !thread.is_done(b.worker) {return false}
+	thread.join(b.worker)
+	thread.destroy(b.worker)
+	job := b.job
+	b.job, b.worker = nil, nil
+	if job.err != "" || (sync.atomic_load(&job.cancel) && job.task != .Save) {
+		if !sync.atomic_load(&job.cancel) {notice(&b.status, job.err, true)}
+		plugin_release(job)
+		return true
+	}
+	switch job.task {
+	case .Scan:
+		plugin_unstage(b)
+		plugin_release(b.catalog)
+		plugin_release(b.page)
+		b.page, b.values, b.params, b.controls = nil, nil, {}, false
+		b.catalog = job
+		b.files = {
+			query = {active = true},
+			matches = make([]int, len(job.catalog.items), vm.arena_allocator(&job.arena)),
+		}
+		plugin_filter(b, false)
+	case .Inspect:
+		plugin_unstage(b)
+		plugin_release(b.page)
+		b.page = job
+		if len(job.state) == 0 || !plugin_input_available(b, b.input) {
+			b.input =
+				.Sample if job.reply.has_audio_input && b.source_len > 0 || !job.reply.has_note_input else .Note
+		}
+		alloc := vm.arena_allocator(&job.arena)
+		n := len(job.reply.parameters)
+		b.params = {
+			query = {active = true},
+			matches = make([]int, n, alloc),
+		}
+		b.values = make([]f64, n, alloc)
+		for p, i in job.reply.parameters {b.values[i] = p.value}
+		b.controls = true
+		plugin_filter(b, true)
+	case .Save:
+		notice(
+			&b.status,
+			"Saved plug-in state" if job.reply.state_kind == "native" else "Saved writable parameters only",
+		)
+		plugin_release(job)
+	case .Preview, .Add:
+		defer if b.staged != job {plugin_release(job)}
+		if !plugin_current(e) || job.revision != e.current.revision || e.root != job.root {
+			notice(&b.status, "Project changed during rendering. Try again.", true)
+			return true
+		}
+		if job.task == .Add {
+			if plugin_commit(e, job) {plugin_close(e)}
+		} else if e.device && job.preview.plan != nil {
+			e.preview_row = -1
+			slot := vacant_preview(&e.rt.preview_slots)
+			vm.arena_destroy(&slot.arena)
+			slot.plan, slot.arena = job.preview.plan, job.preview.arena
+			job.preview = {}
+			publish_preview(&e.rt, slot)
+			if job.clip != "" {b.staged = job}
+			if job.reply.clipped_frames > 0 {
+				notice(
+					&b.status,
+					fmt.tprintf("Preview clipped on %d frames", job.reply.clipped_frames),
+					true,
+				)
+			}
+		}
+	}
+	return true
+}
+
+@(private)
+plugin_set :: proc(b: ^Plugin_Browser, i: int, value: f64) {
+	if !plugin_ready(b) ||
+	   i < 0 ||
+	   i >= len(b.values) ||
+	   math.is_inf(value) ||
+	   math.is_nan(value) {return}
+	p := b.page.reply.parameters[i]
+	if !p.writable {return}
+	v := clamp(value, p.min, p.max)
+	if p.stepped {v = clamp(p.min + math.round((v - p.min) / p.step) * p.step, p.min, p.max)}
+	if b.values[i] != v {
+		plugin_unstage(b)
+		b.parameter_serial += 1
+	}
+	b.values[i] = v
+	b.status = {}
+}

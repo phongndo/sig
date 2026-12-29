@@ -1,0 +1,189 @@
+package store
+
+import "../model"
+import "../session"
+import "../wire"
+import "core:encoding/json"
+import "core:reflect"
+
+// Odin's general JSON decoder also accepts quoted numbers, integral floats
+// for integers and null for scalars. The on-disk schema requires every field
+// exactly once, with the indicated type. Walk the bounded token stream before
+// allocating arrays. Intersect the versions allowed by each object so
+// schema may appear anywhere and a mixed head/history cannot pass.
+manifest :: proc(data: []byte) -> bool {
+	#assert(session.SCHEMA == 9)
+	if !wire.safe(data) {return false}
+	t := json.make_tokenizer(string(data), .JSON, true)
+	ms := Manifest_State {
+		oldest = 1,
+		newest = session.SCHEMA,
+	}
+	if !matches(&t, next(&t), Disk_State, &ms) || next(&t).kind != .EOF {return false}
+	return ms.schema >= ms.oldest && ms.schema <= ms.newest
+}
+
+@(private)
+Manifest_State :: struct {
+	schema, oldest, newest: int,
+}
+
+@(private)
+next :: proc(t: ^json.Tokenizer) -> json.Token {
+	token, err := json.get_token(t)
+	if err != nil && err != .EOF {return {}}
+	return token
+}
+
+@(private)
+matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_State) -> bool {
+	switch id {
+	case int:
+		return v.kind == .Integer
+	case f64:
+		return v.kind == .Integer || v.kind == .Float
+	case bool:
+		return v.kind == .True || v.kind == .False
+	case string:
+		return v.kind == .String && len(v.text) <= 2 + 6 * 128
+	}
+	if elem := reflect.typeid_elem(id); elem != id {
+		if v.kind != .Open_Bracket {return false}
+		item := next(t)
+		if item.kind == .Close_Bracket {return true}
+		for {
+			if !matches(t, item, elem, ms) {return false}
+			sep := next(t)
+			if sep.kind == .Close_Bracket {return true}
+			if sep.kind != .Comma {return false}
+			item = next(t)
+		}
+	}
+	if v.kind != .Open_Brace {return false}
+	names := reflect.struct_field_names(id)
+	types := reflect.struct_field_types(id)
+	count := len(names)
+	if count == 0 || count > 64 {return false}
+	seen: u64
+	tok := next(t)
+	if tok.kind != .Close_Brace {
+		for {
+			if tok.kind != .String || len(tok.text) < 2 || next(t).kind != .Colon {return false}
+			name := tok.text[1:len(tok.text) - 1]
+			idx := -1
+			for candidate, i in names {
+				if candidate == name {idx = i; break}
+			}
+			if idx < 0 {return false}
+			bit := u64(1) << uint(idx)
+			if seen & bit != 0 {return false}
+			seen |= bit
+			val := next(t)
+			if id == Disk_State && name == "schema" {
+				if val.kind != .Integer {return false}
+				switch val.text {
+				case "1":
+					ms.schema = 1
+				case "2":
+					ms.schema = 2
+				case "3":
+					ms.schema = 3
+				case "4":
+					ms.schema = 4
+				case "5":
+					ms.schema = 5
+				case "6":
+					ms.schema = 6
+				case "7":
+					ms.schema = 7
+				case "8":
+					ms.schema = 8
+				case "9":
+					ms.schema = 9
+				case:
+					return false
+				}
+			} else if !matches(t, val, types[idx].id, ms) {
+				return false
+			}
+			sep := next(t)
+			if sep.kind == .Close_Brace {break}
+			if sep.kind != .Comma {return false}
+			tok = next(t)
+		}
+	}
+	all := (u64(1) << uint(count)) - 1
+	if id == model.Project {
+		if seen == all {
+			ms.oldest = max(ms.oldest, 9)
+			return true
+		}
+		for name, i in names {
+			if name == "audio_clips" {all &~= u64(1) << uint(i)}
+		}
+		ms.newest = min(ms.newest, 8)
+		if seen == all {
+			ms.oldest = max(ms.oldest, 7)
+			return true
+		}
+		v6, legacy := all, all
+		for name, i in names {
+			bit := u64(1) << uint(i)
+			if name == "effects" {
+				v6 &~= bit
+				legacy &~= bit
+			} else if name == "routes" {
+				legacy &~= bit
+			}
+		}
+		if seen == v6 {
+			ms.oldest = max(ms.oldest, 6)
+			ms.newest = min(ms.newest, 6)
+			return true
+		}
+		if seen == legacy {
+			ms.newest = min(ms.newest, 5)
+			return true
+		}
+		return false
+	}
+	since: int
+	switch id {
+	case model.Track:
+		// v8 added a primary output attenuator. Earlier tracks default
+		// to unity. Intersect every track including those in undo/redo.
+		if seen == all {
+			ms.oldest = max(ms.oldest, 8)
+			return true
+		}
+		for name, i in names {
+			if name == "output_gain_db" {all &~= u64(1) << uint(i)}
+		}
+		ms.newest = min(ms.newest, 7)
+		since = 2
+	case model.Note, model.Sample:
+		since = 3
+	case Disk_Snapshot:
+		since = 4
+	case model.Clip:
+		since = 5
+	case:
+		return seen == all
+	}
+	if seen == all {
+		ms.oldest = max(ms.oldest, since)
+		return true
+	}
+	legacy := all
+	for name, i in names {
+		if (id == model.Track && (name == "muted" || name == "solo")) ||
+		   (id == model.Note && name == "duration") ||
+		   (id == Disk_Snapshot && name == "reuse") ||
+		   (id == model.Clip && name == "muted") ||
+		   (id == model.Sample && (name == "loop_start" || name == "loop_end")) {
+			legacy &~= u64(1) << uint(i)
+		}
+	}
+	ms.newest = min(ms.newest, since - 1)
+	return seen == legacy
+}

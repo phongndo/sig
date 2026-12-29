@@ -1,0 +1,411 @@
+[
+  {
+    "name": "sig_query",
+    "description": "Filter and page entities. Discover columns via sig_schema. Use clips for the arrangement and notes for a pattern. Clip ranges test overlap in arrangement ticks. Note ranges test onset in pattern ticks. The end is exclusive.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {"type": "string", "enum": ["tracks", "patterns", "clips", "notes", "samples", "routes", "effects"]},
+        "fields": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Comma-separated column names without spaces. For clips try id,track_name,pattern_name,tick,end_tick,audio. Audio contains source frame bounds and fades for edited recordings, otherwise null."
+        },
+        "pattern": {"type": "string", "description": "Filter clips or notes by pattern ID."},
+        "track": {"type": "string", "description": "Filter clips, routes or effects by track ID. For master effects use @master."},
+        "sample": {"type": "string", "description": "Filter notes by sample ID."},
+        "search": {"type": "string", "minLength": 1, "maxLength": 128},
+        "start_tick": {"type": "integer", "minimum": 0, "maximum": 1000000000},
+        "end_tick": {"type": "integer", "minimum": 1, "maximum": 1000000000},
+        "offset": {"type": "integer", "minimum": 0, "default": 0},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 512, "default": 64}
+      },
+      "required": ["kind"],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {"type": "boolean"},
+        "revision": {"type": "integer"},
+        "offset": {"type": "integer", "minimum": 0},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 512, "default": 64},
+        "returned": {"type": "integer", "minimum": 0},
+        "has_more": {"type": "boolean"},
+        "total": {"type": "integer", "minimum": 0},
+        "error": {"type": "object"},
+        "kind": {"type": "string", "enum": ["tracks", "patterns", "clips", "notes", "samples", "routes", "effects"]},
+        "fields": {"type": "array", "items": {"type": "string"}},
+        "items": {"type": "array", "items": {"type": "object"}}
+      },
+      "required": ["ok"],
+      "if": {"properties": {"ok": {"const": true}}},
+      "then": {"required": ["revision", "offset", "limit", "returned", "has_more", "kind", "fields", "items", "total"]},
+      "else": {"required": ["error"]}
+    },
+    "annotations": {"readOnlyHint": true, "openWorldHint": false}
+  },
+  {
+    "name": "sig_inspect",
+    "description": "Read project revision, tempo_milli (BPM × 1000), ppq, duration_ticks, tracks, patterns, samples and missing assets. Pages cover clips, or notes within a supplied pattern. Check has_more and guard against revision changes while paging.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "pattern": {"type": "string"},
+        "offset": {"type": "integer", "minimum": 0, "default": 0},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 512, "default": 64}
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {"type": "boolean"},
+        "revision": {"type": "integer"},
+        "offset": {"type": "integer", "minimum": 0},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 512, "default": 64},
+        "returned": {"type": "integer", "minimum": 0},
+        "has_more": {"type": "boolean"},
+        "total": {"type": "integer", "minimum": 0},
+        "error": {"type": "object"},
+        "name": {"type": "string"},
+        "tempo_milli": {"type": "integer", "minimum": 0},
+        "ppq": {"type": "integer", "minimum": 0},
+        "duration_ticks": {"type": "integer", "minimum": 0},
+        "tracks": {"type": "array", "items": {"type": "object"}},
+        "patterns": {"type": "array", "items": {"type": "object"}},
+        "samples": {"type": "array", "items": {"type": "object"}},
+        "clips": {"type": "array", "items": {"type": "object"}},
+        "audio_clips": {"type": "array", "items": {"type": "object"}},
+        "missing": {"type": "array", "items": {"type": "string"}},
+        "clip_count": {"type": "integer", "minimum": 0},
+        "pattern": {"type": "string"},
+        "notes": {"type": "array", "items": {"type": "object"}}
+      },
+      "required": ["ok"],
+      "if": {"properties": {"ok": {"const": true}}},
+      "then": {
+        "required": ["revision", "offset", "limit", "returned", "has_more"],
+        "oneOf": [{"required": ["clip_count", "duration_ticks", "clips"]}, {"required": ["pattern", "total", "notes"]}]
+      },
+      "else": {"required": ["error"]}
+    },
+    "annotations": {"readOnlyHint": true, "openWorldHint": false}
+  },
+  {
+    "name": "sig_capabilities",
+    "description": "Discover the installed Sig capabilities.",
+    "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+    "annotations": {"readOnlyHint": true, "openWorldHint": false}
+  },
+  {
+    "name": "sig_schema",
+    "description": "Discover sig_query fields and defaults by kind, sig_apply operations and field types, effect parameters, units, ranges, defaults, impulses and chain rules.",
+    "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+    "annotations": {"readOnlyHint": true, "openWorldHint": false}
+  },
+  {
+    "name": "sig_apply",
+    "description": "Validate and commit one atomic edit batch. Use dry_run to preview and expected_revision to guard against concurrent edits. Discover command fields with sig_schema.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "version": {"type": "integer", "const": 1},
+        "request_id": {"type": "string"},
+        "expected_revision": {"type": "integer", "minimum": 0},
+        "dry_run": {"type": "boolean"},
+        "commands": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4096,
+          "items": {
+            "type": "object",
+            "properties": {"op": {"type": "string"}},
+            "required": ["op"]
+          }
+        }
+      },
+      "required": ["version", "commands"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "sig_history",
+    "description": "Undo or redo one project transaction. Guard with the latest revision from sig_inspect.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {"type": "string", "enum": ["undo", "redo"]},
+        "expected_revision": {"type": "integer", "minimum": 0}
+      },
+      "required": ["action"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "sig_render",
+    "description": "Export a stereo PCM WAV preview (30 seconds maximum) in the project's renders directory. Supply a safe .wav filename. Optionally set both start_tick and end_tick (exclusive) and rate in Hz.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "output": {"type": "string"},
+        "rate": {"type": "integer", "minimum": 8000, "maximum": 192000},
+        "listen": {
+          "description": "Transient monitoring after optional edits. Bus replaces saved track solos and preserves mutes. Solo lanes form a union. Mute takes precedence.",
+          "type": "object",
+          "minProperties": 1,
+          "properties": {
+            "bus": {"type": "string", "minLength": 1, "maxLength": 64},
+            "mute": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16384,
+              "uniqueItems": true,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "track": {"type": "string", "minLength": 1, "maxLength": 64},
+                  "sample": {"type": "string", "minLength": 1, "maxLength": 64}
+                },
+                "required": ["track", "sample"],
+                "additionalProperties": false
+              }
+            },
+            "solo": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16384,
+              "uniqueItems": true,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "track": {"type": "string", "minLength": 1, "maxLength": 64},
+                  "sample": {"type": "string", "minLength": 1, "maxLength": 64}
+                },
+                "required": ["track", "sample"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "edits": {
+          "description": "Hear the result of a sig_apply batch without saving it. The revision stays unchanged.",
+          "type": "object",
+          "properties": {
+            "version": {"type": "integer", "const": 1},
+            "expected_revision": {"type": "integer", "minimum": 0},
+            "request_id": {"type": "string"},
+            "dry_run": {"type": "boolean"},
+            "commands": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4096,
+              "items": {"type": "object", "properties": {"op": {"type": "string"}}, "required": ["op"]}
+            }
+          },
+          "required": ["version", "commands"],
+          "additionalProperties": false
+        },
+        "start_tick": {"type": "integer", "minimum": 0, "maximum": 999999999},
+        "end_tick": {"type": "integer", "minimum": 1, "maximum": 1000000000},
+        "expected_revision": {"type": "integer", "minimum": 0}
+      },
+      "dependentRequired": {"start_tick": ["end_tick"], "end_tick": ["start_tick"]},
+      "required": ["output"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "sig_midi_export",
+    "description": "Write the full arrangement with all tracks, including muted parts, as a new Standard MIDI file in renders. One-shot length defaults to a sixteenth. Reports resolved overlaps.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "output": {"type": "string", "pattern": "^[a-z0-9_-]{1,64}[.]mid$"},
+        "one_shot_ticks": {"type": "integer", "minimum": 1, "maximum": 3840},
+        "expected_revision": {"type": "integer", "minimum": 0}
+      },
+      "required": ["output"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "sig_midi_import",
+    "description": "Import the notes of a .mid file from the host's MIDI directory. Create tracks using an existing sample. Keep project tempo unless adopt_tempo is set.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string"},
+        "sample": {"type": "string"},
+        "tick": {"type": "integer", "minimum": 0},
+        "adopt_tempo": {"type": "boolean"},
+        "dry_run": {"type": "boolean"},
+        "request_id": {"type": "string"},
+        "expected_revision": {"type": "integer", "minimum": 0}
+      },
+      "required": ["path", "sample"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "sig_analyze",
+    "description": "Measure stereo sample peak and RMS without writing audio. Set both start_tick and end_tick (exclusive) for a section, or omit both for the whole song.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rate": {"type": "integer", "minimum": 8000, "maximum": 192000},
+        "listen": {
+          "description": "Transient monitoring after optional edits. Bus replaces saved track solos and preserves mutes. Solo lanes form a union. Mute takes precedence.",
+          "type": "object",
+          "minProperties": 1,
+          "properties": {
+            "bus": {"type": "string", "minLength": 1, "maxLength": 64},
+            "mute": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16384,
+              "uniqueItems": true,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "track": {"type": "string", "minLength": 1, "maxLength": 64},
+                  "sample": {"type": "string", "minLength": 1, "maxLength": 64}
+                },
+                "required": ["track", "sample"],
+                "additionalProperties": false
+              }
+            },
+            "solo": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16384,
+              "uniqueItems": true,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "track": {"type": "string", "minLength": 1, "maxLength": 64},
+                  "sample": {"type": "string", "minLength": 1, "maxLength": 64}
+                },
+                "required": ["track", "sample"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "edits": {
+          "description": "Hear the result of a sig_apply batch without saving it. The revision stays unchanged.",
+          "type": "object",
+          "properties": {
+            "version": {"type": "integer", "const": 1},
+            "expected_revision": {"type": "integer", "minimum": 0},
+            "request_id": {"type": "string"},
+            "dry_run": {"type": "boolean"},
+            "commands": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4096,
+              "items": {"type": "object", "properties": {"op": {"type": "string"}}, "required": ["op"]}
+            }
+          },
+          "required": ["version", "commands"],
+          "additionalProperties": false
+        },
+        "start_tick": {"type": "integer", "minimum": 0, "maximum": 999999999},
+        "end_tick": {"type": "integer", "minimum": 1, "maximum": 1000000000},
+        "expected_revision": {"type": "integer", "minimum": 0}
+      },
+      "dependentRequired": {"start_tick": ["end_tick"], "end_tick": ["start_tick"]},
+      "additionalProperties": false
+    },
+    "annotations": {"readOnlyHint": true, "openWorldHint": false}
+  },
+  {
+    "name": "sig_new",
+    "description": "Create the designated empty project once. The host selects its path.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {"name": {"type": "string", "minLength": 1}},
+      "required": ["name"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "sig_transport",
+    "description": "Read or change playback in the running desktop session for this project. Use status to get the live revision and guard changes with expected_revision. Seek uses tick. Loop uses start_tick and exclusive end_tick. Clear removes the loop. Click queries the metronome or sets enabled and/or integer db. Does not edit the project.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "op": {"type": "string", "enum": ["status", "play", "pause", "stop", "seek", "loop", "clear", "click"]},
+        "enabled": {"type": "boolean"},
+        "db": {"type": "integer", "minimum": -60, "maximum": 0},
+        "tick": {"type": "integer", "minimum": 0, "maximum": 1000000000},
+        "start_tick": {"type": "integer", "minimum": 0, "maximum": 999999999},
+        "end_tick": {"type": "integer", "minimum": 1, "maximum": 1000000000},
+        "expected_revision": {"type": "integer", "minimum": 0},
+        "request_id": {"type": "string", "minLength": 1, "maxLength": 128}
+      },
+      "required": ["op"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "sig_library_list",
+    "description": "Search WAV paths under the authorized library root. Every whitespace-separated word must match. Returns relative paths and byte counts. WAV contents are validated on use.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "search": {"type": "string", "minLength": 1, "maxLength": 128},
+        "offset": {"type": "integer", "minimum": 0},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 512}
+      },
+      "additionalProperties": false
+    },
+    "annotations": {"readOnlyHint": true, "openWorldHint": false}
+  },
+  {
+    "name": "sig_library_use",
+    "description": "Copy one WAV from sig_library_list into this project as an undoable sample import. Supply the relative path, a new sample ID and the current project revision from sig_inspect.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "id": {"type": "string", "pattern": "^[a-z0-9_-]{1,64}$"},
+        "expected_revision": {"type": "integer", "minimum": 0}
+      },
+      "required": ["path", "id", "expected_revision"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "sig_audio_import",
+    "description": "Add one approved PCM WAV as a new track in a single undoable edit. Use a .wav basename in the host import directory. Returns the shared sample, track, pattern and clip ID, revision, start_tick, rate and frames.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string"},
+        "id": {"type": "string", "pattern": "^[a-z0-9_-]{1,64}$"},
+        "name": {"type": "string"},
+        "start_tick": {"type": "integer", "minimum": 0, "maximum": 999999999},
+        "expected_revision": {"type": "integer", "minimum": 0}
+      },
+      "required": ["path", "expected_revision"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "sig_import",
+    "description": "Copy one PCM WAV from the host's import directory. Supply only its filename, ending in .wav.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string"},
+        "id": {"type": "string", "pattern": "^[a-z0-9_-]{1,64}$"},
+        "expected_revision": {"type": "integer", "minimum": 0}
+      },
+      "required": ["path", "id"],
+      "additionalProperties": false
+    }
+  }
+]

@@ -1,0 +1,533 @@
+package main
+
+import "../../src/model"
+import "core:fmt"
+import "core:math"
+import s "vendor:sdl3"
+
+// Never retain a borrowed string from a snapshot after an edit.
+@(private)
+Mixer_Id :: struct {
+	data: [64]byte,
+	n:    int,
+}
+
+@(private)
+mix_id :: proc(id: string) -> Mixer_Id {
+	key: Mixer_Id
+	key.n = copy(key.data[:], id)
+	return key
+}
+
+@(private)
+Mixer_Page :: enum {
+	Channel,
+	Effect,
+	Add,
+	Impulse,
+	Output,
+	Send,
+}
+
+Mixer_State :: struct {
+	choices:                        Route_Choices,
+	first, visible:                 int,
+	selected, open, wide, keyboard: bool,
+	list_area:                      Box,
+	list_step:                      int,
+	track, effect:                  Mixer_Id,
+	page:                           Mixer_Page,
+	offset, rows, count:            int,
+	field:                          int,
+}
+
+@(private)
+Mix_Op :: enum {
+	Inspect,
+	Close,
+	Page,
+	Bank,
+	Pick,
+	Insert,
+	Open,
+	Power,
+	Remove,
+	Move,
+	Output_Picker,
+	New_Bus,
+	Parallel,
+	Output_Level,
+	Set_Output,
+	Set_Send,
+	Remove_Send,
+	Parameter,
+	Send_Level,
+}
+
+@(private)
+Mixer_Channel :: struct {
+	row:        int, // -1 for master
+	id, name:   string,
+	stages:     [model.MAX_TRACK_EFFECTS]int,
+	count:      int,
+	output:     int,
+	sends:      [model.MAX_ITEMS]int,
+	send_count: int,
+}
+
+@(private)
+mix_channel :: proc(e: ^Editor) -> Mixer_Channel {
+	p := e.current.project
+	m := &e.mix
+	ch := Mixer_Channel {
+		row    = -1,
+		name   = "Master",
+		output = -1,
+	}
+	if m.selected {
+		ch.row = model.index(p.tracks, string(m.track.data[:m.track.n]))
+	} else if e.grid.track != nil {
+		ch.row = model.index(p.tracks, e.grid.track.id)
+	} else if len(p.tracks) > 0 {
+		ch.row = 0
+	}
+	if ch.row >= 0 {
+		ch.id = p.tracks[ch.row].id
+		ch.name = p.tracks[ch.row].name
+		for r, i in p.routes {
+			if r.source != ch.id {continue}
+			if r.send {
+				ch.sends[ch.send_count] = i
+				ch.send_count += 1
+			} else {
+				ch.output = model.index(p.tracks, r.destination)
+			}
+		}
+	}
+	for stage, i in p.effects {
+		if stage.track == ch.id {
+			ch.stages[ch.count] = i
+			ch.count += 1
+		}
+	}
+	return ch
+}
+
+@(private)
+mix_page :: proc(m: ^Mixer_State, page: Mixer_Page) {
+	m.page = page
+	m.keyboard = false
+	m.offset, m.count, m.field = 0, 0, 0
+	m.open = true
+}
+
+@(private)
+mix_focus :: proc(e: ^Editor, row: int) {
+	p := e.current.project
+	m := &e.mix
+	if row < -1 || row >= len(p.tracks) {return}
+	m.selected = true
+	m.track = {}
+	if row >= 0 {
+		m.track = mix_id(p.tracks[row].id)
+		if row < m.first ||
+		   row >= m.first + max(1, m.visible) {m.first = max(0, row - max(1, m.visible) + 1)}
+	}
+	mix_page(m, .Channel)
+}
+
+@(private)
+mix_stage :: proc(e: ^Editor, ch: ^Mixer_Channel) -> int {
+	key := &e.mix.effect
+	for i in ch.stages[:ch.count] {
+		if e.current.project.effects[i].id == string(key.data[:key.n]) {return i}
+	}
+	return -1
+}
+
+@(private)
+mix_add :: proc(e: ^Editor, ch: ^Mixer_Channel, kind, asset: string) {
+	p := e.current.project
+	if ch.count >= model.MAX_TRACK_EFFECTS || len(p.effects) >= model.MAX_EFFECTS {return}
+	id := fresh_id(p.effects, "fx", e.current.revision)
+	cmd := encode(struct {
+		op, id, track, kind, asset: string,
+	}{"effect.insert", id, ch.id, kind, asset})
+	// Insert before a final active limiter in the same atomic transaction.
+	for i, j in ch.stages[:ch.count] {
+		if fx := p.effects[i]; fx.kind == "limiter" && !fx.bypassed {
+			move := encode(struct {
+				op, id: string,
+				index:  int,
+			}{"effect.move", id, j})
+			cmd = fmt.tprintf("%s,%s", cmd, move)
+			break
+		}
+	}
+	before := e.current.revision
+	edit(e, cmd)
+	if e.current.revision != before {
+		mix_page(&e.mix, .Effect)
+		e.mix.effect = mix_id(id)
+	}
+}
+
+@(private)
+mix_step :: proc(info: model.Parameter_Info, value: f64) -> f64 {
+	switch info.unit {
+	case "bool", "Hz":
+		return 1
+	case "0..1":
+		return 0.01
+	case "ms":
+		if info.name == "attack_ms" && value < 1 {return 0.01}
+		if value >= 100 {return 1}
+	}
+	return 0.1
+}
+
+@(private)
+mix_normal :: proc(info: model.Parameter_Info, value: f64) -> f64 {
+	// Keep two thirds of a routing fader for the top 24 dB. The lower
+	// third still reaches the full attenuation range.
+	if info.name == "send" || info.name == "output" {
+		return 1 + value / 36 if value >= -24 else (value + 120) / 288
+	}
+	if info.minimum > 0 && info.maximum / info.minimum > 10 {
+		return math.ln(value / info.minimum) / math.ln(info.maximum / info.minimum)
+	}
+	return (value - info.minimum) / (info.maximum - info.minimum)
+}
+
+@(private)
+mix_units :: proc(info: model.Parameter_Info, norm: f64) -> f64 {
+	raw := info.minimum + norm * (info.maximum - info.minimum)
+	if info.name == "send" || info.name == "output" {
+		raw = 36 * (norm - 1) if norm >= 1.0 / 3.0 else 288 * norm - 120
+	} else if info.minimum > 0 && info.maximum / info.minimum > 10 {
+		raw = info.minimum * math.pow(info.maximum / info.minimum, norm)
+	}
+	if info.name == "detector_hp" && raw < 20 {return 0}
+	step := mix_step(info, raw)
+	return clamp(math.round(raw / step) * step, info.minimum, info.maximum)
+}
+
+@(private)
+SEND_INFO :: model.Parameter_Info{"send", "dB", -120, 0, -12}
+
+@(private)
+mix_field :: proc(e: ^Editor, a: Action) -> (info: model.Parameter_Info, value: f64, ok: bool) {
+	p := e.current.project
+	if Mix_Op(a.delta) == .Output_Level {
+		if a.row < 0 || a.row >= len(p.tracks) {return {}, 0, false}
+		return {"output", "dB", -120, 0, 0}, p.tracks[a.row].output_gain_db, true
+	}
+	if Mix_Op(a.delta) == .Send_Level {
+		if a.row < 0 || a.row >= len(p.routes) || !p.routes[a.row].send {return {}, 0, false}
+		send := SEND_INFO
+		if e.mix.page == .Output {send.initial = 0}
+		return send, p.routes[a.row].gain_db, true
+	}
+	if a.row < 0 || a.row >= len(p.effects) {return {}, 0, false}
+	fx := &p.effects[a.row]
+	specs := model.effect_parameters(fx.kind)
+	if a.col < 0 || a.col >= len(specs) {return {}, 0, false}
+	return specs[a.col], model.effect_value(fx, specs[a.col].name), true
+}
+
+@(private)
+mix_write :: proc(e: ^Editor, a: Action, requested: f64) {
+	value := requested
+	info, current, ok := mix_field(e, a)
+	if !ok {return}
+	p := e.current.project
+	value = clamp(value, info.minimum, info.maximum)
+	if info.name == "detector_hp" && value < 20 {value = 20 if value > current else 0}
+	if abs(current - value) < 1e-10 {return}
+	if info.name == "output" {
+		edit(e, encode(struct {
+				op, track: string,
+				gain_db:   f64,
+			}{"mixer.output_gain", p.tracks[a.row].id, value}))
+	} else if info.name == "send" {
+		r := p.routes[a.row]
+		edit(e, encode(struct {
+				op, track, output: string,
+				gain_db:           f64,
+			}{"mixer.send", r.source, r.destination, value}))
+	} else {
+		edit(e, encode(struct {
+				op, effect, name: string,
+				value:            f64,
+			}{"parameter.set", p.effects[a.row].id, info.name, value}))
+	}
+}
+
+MIX_RESOLUTION :: 1000000
+
+mix_begin :: proc(c: ^Canvas, e: ^Editor, d: ^Drag, right: bool) -> bool {
+	info, value, ok := mix_field(e, d.action)
+	if !ok {return false}
+	if Mix_Op(d.action.delta) == .Parameter || e.mix.page == .Output {e.mix.field = d.action.col}
+	if right {mix_write(e, d.action, info.initial); return false}
+	if info.unit == "bool" {mix_write(e, d.action, 1 - value); return false}
+	d.initial = int(math.round(mix_normal(info, value) * MIX_RESOLUTION))
+	d.value = d.initial
+	return true
+}
+
+mix_motion :: proc(c: ^Canvas, e: ^Editor, d: ^Drag) {
+	d.value = clamp(
+		d.initial + ((c.mx - d.x) - (c.my - d.y)) * MIX_RESOLUTION / 240,
+		0,
+		MIX_RESOLUTION,
+	)
+}
+
+mix_finish :: proc(e: ^Editor, d: Drag, cancel: bool) {
+	if cancel || !d.moved || d.initial == d.value {return}
+	info, _, ok := mix_field(e, d.action)
+	if ok {mix_write(e, d.action, mix_units(info, f64(d.value) / MIX_RESOLUTION))}
+}
+
+mix_action :: proc(e: ^Editor, a: Action) {
+	m := &e.mix
+	p := e.current.project
+	ch := mix_channel(e)
+	switch Mix_Op(a.delta) {
+	case .Inspect:
+		mix_focus(e, a.row)
+	case .Close:
+		m.open = false
+		m.page = .Channel
+	case .Page:
+		mix_page(m, Mixer_Page(a.row))
+		if m.page == .Output {m.field = ch.output + 1}
+	case .Bank:
+		m.first = clamp(m.first + a.row, 0, max(0, len(p.tracks) - max(1, m.visible)))
+	case .Pick:
+		m.offset = clamp(m.offset + a.row, 0, max(0, m.count - m.rows))
+	case .Open, .Power, .Remove, .Move:
+		if a.row < 0 || a.row >= len(p.effects) {return}
+		fx := p.effects[a.row]
+		if fx.track != ch.id {return}
+		#partial switch Mix_Op(a.delta) {
+		case .Open:
+			m.effect = mix_id(fx.id)
+			mix_page(m, .Effect)
+		case .Power:
+			edit(e, encode(struct {
+					op, id: string,
+					value:  bool,
+				}{"effect.bypass", fx.id, !fx.bypassed}))
+		case .Remove:
+			edit(e, encode(struct {
+					op, id: string,
+				}{"effect.remove", fx.id}))
+			mix_page(m, .Channel)
+		case .Move:
+			edit(e, encode(struct {
+					op, id: string,
+					index:  int,
+				}{"effect.move", fx.id, a.col}))
+		}
+	case .Insert:
+		if m.page == .Impulse {
+			if a.row >= 0 &&
+			   a.row < len(p.samples) {mix_add(e, &ch, "convolver", p.samples[a.row].id)}
+		} else {
+			switch a.row {
+			case 0:
+				mix_add(e, &ch, "compressor", "")
+			case 1, 2, 3:
+				rooms := [3]string{":studio", ":plate", ":hall"}
+				mix_add(e, &ch, "convolver", rooms[a.row - 1])
+			case 4:
+				mix_page(m, .Impulse)
+			case 5:
+				mix_add(e, &ch, "limiter", "")
+			}
+		}
+	case .Output_Picker:
+		if a.row < 0 || a.row >= len(p.tracks) {return}
+		mix_focus(e, a.row)
+		mix_page(m, .Output)
+		m.field = mix_channel(e).output + 1
+	case .New_Bus:
+		mix_new_bus(e, &ch)
+	case .Set_Output, .Set_Send, .Parallel:
+		mix_route(e, &ch, a.row, Mix_Op(a.delta))
+	case .Remove_Send:
+		if a.row < 0 || a.row >= len(p.routes) {return}
+		r := p.routes[a.row]
+		if r.send && r.source == ch.id {edit(e, encode(struct {
+					op, track, output: string,
+				}{"mixer.remove_send", r.source, r.destination}))}
+	case .Parameter, .Send_Level, .Output_Level:
+	}
+}
+
+mixer_wheel :: proc(e: ^Editor, direction: int, list := false) -> bool {
+	m := &e.mix
+	if list {
+		if m.count <= m.rows || m.rows == 0 {return true}
+		m.offset = clamp(m.offset - direction, 0, max(0, m.count - m.rows))
+	} else {
+		m.first = clamp(
+			m.first - direction,
+			0,
+			max(0, len(e.current.project.tracks) - max(1, m.visible)),
+		)
+	}
+	return true
+}
+
+mixer_help :: proc(a: Action) -> string {
+	#partial switch Mix_Op(a.delta) {
+	case .Parameter, .Send_Level, .Output_Level:
+		return(
+			"Drag up or right to increase    ·    Release to apply    ·    Right click to reset" \
+		)
+	case .Inspect:
+		return "Inspect channel    ·    I  Insert    ·    O  Output    ·    D  Send"
+	case .Power:
+		return "Toggle processor bypass"
+	case .Move:
+		return "Move this insert in the processing chain"
+	case .New_Bus:
+		return "Insert an empty bus before the current output   ·   Keep all parallel feeds"
+	case .Output_Picker:
+		return "Choose main and parallel outputs   ·   O  Outputs   ·   N  New bus"
+	case .Parallel:
+		return(
+			"Add a feed at 0 dB   ·   Click an active Feed again to remove it   ·   Shift Enter" \
+		)
+	case .Set_Output:
+		return "Choose the main output   ·   Existing parallel feeds stay connected"
+	case .Set_Send:
+		return "Send this channel after the fader at −12 dB"
+	case .Remove_Send:
+		return "Remove this send"
+	case .Remove:
+		return "Remove this processor"
+	}
+	return "Channel inserts and routing"
+}
+
+// Keep musical typing and global commands available while editing inserts.
+mixer_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
+	if e.space.focus != .Mixer ||
+	   e.typing ||
+	   e.menu ||
+	   e.drag.action.op != .None ||
+	   event.mod & (s.KMOD_CTRL | s.KMOD_ALT | s.KMOD_GUI) != {} {return false}
+	m := &e.mix
+	p := e.current.project
+	ch := mix_channel(e)
+	k := event.key
+	direction := 1 if k == s.K_RIGHT || k == s.K_DOWN else -1
+	vertical := k == s.K_UP || k == s.K_DOWN
+	horizontal := k == s.K_LEFT || k == s.K_RIGHT
+	confirm := k == s.K_RETURN || k == s.K_KP_ENTER
+	if k == s.K_ESCAPE {
+		if m.page != .Channel {
+			mix_page(m, .Add if m.page == .Impulse else .Channel)
+		} else if m.open {
+			m.open, m.keyboard = false, false
+		} else {return false}
+		return true
+	}
+	switch m.page {
+	case .Effect:
+		index := mix_stage(e, &ch)
+		if index < 0 {mix_page(m, .Channel); return false}
+		n := len(model.effect_parameters(p.effects[index].kind))
+		if vertical {m.field = (m.field + n + direction) % n; return true}
+		if k == s.K_B {
+			if !event.repeat {mix_action(e, mix_button(.Power, index))}
+			return true
+		}
+		if horizontal || k == s.K_BACKSPACE || confirm {
+			a := mix_button(.Parameter, index, m.field)
+			info, current, ok := mix_field(e, a)
+			if !ok {return false}
+			if horizontal {
+				factor := 10 if event.mod & s.KMOD_SHIFT != {} else 1
+				step := mix_step(info, current)
+				if info.name == "attack_ms" && current == 1 && direction < 0 {step = 0.01}
+				mix_write(e, a, current + f64(direction * factor) * step)
+			} else if k == s.K_BACKSPACE {
+				mix_write(e, a, info.initial)
+			} else if info.unit == "bool" {mix_write(e, a, 1 - current)}
+			return true
+		}
+	case .Channel:
+		if horizontal {
+			row := ch.row if ch.row >= 0 else len(p.tracks)
+			row = clamp(row + direction, 0, len(p.tracks))
+			mix_focus(e, row if row < len(p.tracks) else -1)
+			return true
+		}
+		if k == s.K_I || k == s.K_O || k == s.K_D {
+			if k == s.K_I {
+				if ch.count < model.MAX_TRACK_EFFECTS &&
+				   len(p.effects) < model.MAX_EFFECTS {mix_page(m, .Add)}
+			} else if ch.row >= 0 {
+				mix_page(m, .Output if k == s.K_O else .Send)
+				if m.page == .Output {m.field = ch.output + 1; m.keyboard = true}
+			}
+			return true
+		}
+		if vertical && ch.count > 0 {
+			m.field = (m.field + ch.count + direction) % ch.count
+			m.keyboard, m.open = true, true
+			return true
+		}
+		if ch.count > 0 && (confirm || k == s.K_B) {
+			i := ch.stages[clamp(m.field, 0, ch.count - 1)]
+			if !event.repeat {mix_action(e, mix_button(.Open if confirm else .Power, i))}
+			return true
+		}
+		if confirm && ch.count == 0 {mix_page(m, .Add); return true}
+	case .Output, .Send, .Impulse, .Add:
+		if m.page == .Output && k == s.K_N {
+			if !event.repeat {mix_new_bus(e, &ch)}
+			return true
+		}
+		if m.count <= 0 {return false}
+		if vertical {
+			m.keyboard = true
+			m.field = (m.field + m.count + direction) % m.count
+			m.offset = clamp(m.offset, max(0, m.field - m.rows + 1), m.field)
+			return true
+		}
+		if m.page == .Output {
+			dst := m.field - 1
+			if confirm && event.mod & s.KMOD_SHIFT != {} {
+				if !event.repeat {mix_route(e, &ch, dst, .Parallel)}
+				return true
+			}
+			if horizontal || k == s.K_BACKSPACE {
+				m.keyboard = true
+				action := mix_button(.Output_Level, ch.row)
+				if dst != ch.output {action = mix_button(.Send_Level, mix_send_index(p, &ch, dst))}
+				info, current, ok := mix_field(e, action)
+				if ok {
+					step := 1.0 if event.mod & s.KMOD_SHIFT != {} else 0.1
+					mix_write(
+						e,
+						action,
+						info.initial if k == s.K_BACKSPACE else current + step * f64(direction),
+					)
+				}
+				return true
+			}
+		}
+		if confirm && !event.repeat {
+			choice, _, enabled, _ := mix_choice(e, &ch, clamp(m.field, 0, m.count - 1))
+			if enabled {mix_action(e, choice)}
+			return true
+		}
+	}
+	return false
+}

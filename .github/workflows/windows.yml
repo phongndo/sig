@@ -1,0 +1,49 @@
+name: Windows release smoke test
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release or prerelease tag (vX.Y.Z)
+        type: string
+        required: true
+      sha256:
+        description: Expected SHA-256 of the Windows x64 ZIP
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  smoke:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Verify and test the public portable archive
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag }}
+          EXPECTED_SHA256: ${{ inputs.sha256 }}
+          PYTHONUTF8: "1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TAG -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Expected vX.Y.Z' }
+          if ($env:EXPECTED_SHA256 -cnotmatch '\A[0-9a-fA-F]{64}\z') { throw 'Expected SHA-256' }
+
+          $repo = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
+          $zip = "Sig-$($env:TAG.Substring(1))-windows-x64.zip"
+          Invoke-WebRequest -Uri "$repo/releases/download/$env:TAG/$zip" -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:EXPECTED_SHA256) {
+            throw 'Release checksum mismatch'
+          }
+
+          # Read only the verification scripts at the dispatched revision.
+          git init -q
+          if ($LASTEXITCODE) { throw 'git init failed' }
+          git fetch --quiet --depth=1 "$repo.git" $env:GITHUB_SHA
+          if ($LASTEXITCODE) { throw 'Cannot fetch verification scripts' }
+          git checkout --quiet FETCH_HEAD -- tools/windows.py tools/release_windows.py tests/windows_desktop.py
+          if ($LASTEXITCODE) { throw 'Missing verification scripts' }
+          python -B tools/release_windows.py --verify $zip
+          if ($LASTEXITCODE) { throw 'Archive smoke test failed' }
+          python -B tests/windows_desktop.py $zip

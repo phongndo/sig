@@ -1,0 +1,193 @@
+// Local-only adapter. Each explicit command owns one trusted native instance
+// in this CLI process, separate from the DAW and its audio callback.
+package main
+
+import "../../src/api"
+import host "../../src/pluginhost"
+import "core:encoding/json"
+import "core:fmt"
+import "core:math"
+import "core:strconv"
+import "core:strings"
+
+plugin_command :: proc(
+	format: string,
+	args: []string,
+	options: json.Object,
+	machine: bool,
+) -> int {
+	if len(args) < 2 ||
+	   len(args) > 3 ||
+	   args[1] == "" ||
+	   (args[0] != "inspect" && args[0] != "bounce" && args[0] != "save-state") {
+		return usage(
+			machine,
+			fmt.aprintf(
+				"use sig %s inspect PLUGIN, save-state PLUGIN --output FILE or bounce PLUGIN [SOURCE.wav] --output FILE.wav",
+				format,
+			),
+		)
+	}
+	inspect := args[0] == "inspect"
+	save := args[0] == "save-state"
+	for key in options {
+		if key == "plugin-id" || key == "state" {continue}
+		if !inspect && (key == "set" || key == "output") {continue}
+		if !inspect && !save && (key == "notes" || key == "score" || key == "rate") {continue}
+		return usage(machine, fmt.aprintf("unexpected --%s for %s %s", key, format, args[0]))
+	}
+	req := host.Request {
+		format = format,
+		path   = args[1],
+	}
+	req.id, _ = options["plugin-id"].(string)
+	req.state_path, _ = options["state"].(string)
+	if inspect {
+		if len(args) != 2 {return usage(machine, "inspect accepts one trusted plug-in path")}
+		inst, err := host.open(format, req.path, req.id, req.state_path)
+		if err != "" {return plugin_failure(machine, err)}
+		defer host.close(inst)
+		info := &inst.info
+		if machine {return plugin_json(info^)}
+		fmt.printf("%s · %s (%s) · %s\n", info.format, info.name, info.id, info.vendor)
+		if info.state_kind !=
+		   "" {fmt.printf("  Restored %s state · %d saved controls\n", info.state_kind, info.state_controls)}
+		if len(info.classes) > 1 {
+			fmt.println("  Choose with --plugin-id")
+			for c in info.classes {fmt.printf("    %s  %s\n", c.id, c.name)}
+		}
+		fmt.printf(
+			"  Stereo input %t · Note input %t · %d parameters\n",
+			info.has_audio_input,
+			info.has_note_input,
+			info.parameter_count,
+		)
+		for p in info.parameters {
+			fmt.printf(
+				"    [%d] %-24s %g  [%g..%g]  default %g%s\n",
+				p.id,
+				p.name,
+				p.value,
+				p.min,
+				p.max,
+				p.default_value,
+				"" if p.writable else "  read-only",
+			)
+		}
+		return 0
+	}
+	req.output, _ = options["output"].(string)
+	if req.output == "" {return usage(machine, "--output FILE is required")}
+	if save {
+		if len(args) != 2 {return usage(machine, "save-state accepts one trusted plug-in path")}
+	} else if len(args) == 3 {
+		req.source = args[2]
+		if req.source == "" || "notes" in options || "score" in options || "rate" in options {
+			return usage(machine, "choose a source WAV, --score or --notes")
+		}
+	} else if "score" in options {
+		if "notes" in options {return usage(machine, "choose --score or --notes")}
+		req.score, _ = options["score"].(string)
+	} else {
+		raw, _ := options["notes"].(string)
+		parts := strings.split_n(raw, ",", host.MAX_NOTES + 1)
+		if len(parts) == 0 ||
+		   len(parts) > host.MAX_NOTES {return usage(machine, "expected 1 to 256 notes")}
+		req.notes = make([]host.Note, len(parts))
+		for part, i in parts {
+			fields := strings.split_n(part, ":", 5)
+			if len(fields) !=
+			   4 {return usage(machine, "expected --notes KEY:VELOCITY:START_MS:DURATION_MS,...")}
+			values: [4]int
+			for field, j in fields {
+				n, ok := plugin_uint(field)
+				if !ok {return usage(machine, "expected unsigned decimal note fields")}
+				values[j] = int(n)
+			}
+			req.notes[i] = {values[0], values[1], values[2], values[3]}
+		}
+	}
+	if hz, ok := options["rate"].(i64); ok {
+		if hz < 8000 || hz > 192000 {return usage(machine, "expected --rate 8000..192000")}
+		req.rate = int(hz)
+	}
+	if raw, ok := options["set"].(string); ok {
+		parts := strings.split_n(raw, ",", host.MAX_SETTINGS + 1)
+		if len(parts) == 0 ||
+		   len(parts) > host.MAX_SETTINGS {return usage(machine, "expected 1 to 512 settings")}
+		req.settings = make([]host.Setting, len(parts))
+		seen := make(map[u32]bool)
+		for part, i in parts {
+			eq := strings.index_byte(part, '=')
+			if eq <= 0 ||
+			   eq == len(part) - 1 {return usage(machine, "expected --set ID=VALUE,...")}
+			id, valid := plugin_uint(part[:eq])
+			if !valid || id in seen {return usage(machine, "invalid or duplicate parameter ID")}
+			seen[id] = true
+			value, parsed := strconv.parse_f64(part[eq + 1:])
+			if !parsed ||
+			   math.is_nan(value) ||
+			   math.is_inf(value) {return usage(machine, "invalid parameter value")}
+			req.settings[i] = {id, value}
+		}
+	}
+	if save {
+		inst, err := host.open(format, req.path, req.id, req.state_path)
+		if err != "" {return plugin_failure(machine, err)}
+		defer host.close(inst)
+		report, why := host.save_state(inst, req.settings, req.output)
+		if why != "" {return plugin_failure(machine, why)}
+		if machine {return plugin_json(report)}
+		fmt.printf(
+			"Saved %s · %s state · %d controls · %s\n",
+			report.output,
+			report.state_kind,
+			report.state_controls,
+			report.id,
+		)
+		return 0
+	}
+	rep, err := host.bounce(req)
+	if err != "" {return plugin_failure(machine, err)}
+	if machine {return plugin_json(rep)}
+	fmt.printf(
+		"Bounced %s via %s · %d Hz · %d frames · latency %d · tail %d%s · peak %.4f · %d clipped\n",
+		rep.output,
+		rep.id,
+		rep.sample_rate,
+		rep.rendered_frames,
+		rep.latency_frames,
+		rep.tail_frames,
+		" (capped)" if rep.tail_capped else "",
+		rep.peak,
+		rep.clipped_frames,
+	)
+	return 0
+}
+
+@(private = "file")
+plugin_uint :: proc(s: string) -> (u32, bool) {
+	if len(s) == 0 || len(s) > 10 {return 0, false}
+	for c in s {if c < '0' || c > '9' {return 0, false}}
+	n, ok := strconv.parse_u64_of_base(s, 10)
+	return u32(n), ok && n <= u64(max(u32))
+}
+
+@(private = "file")
+plugin_json :: proc(v: any) -> int {
+	data, err := json.marshal(v, {sort_maps_by_key = true})
+	if err != nil {return plugin_failure(true, "cannot encode plug-in response")}
+	fmt.println(string(data))
+	return 0
+}
+
+@(private = "file")
+plugin_failure :: proc(machine: bool, err: string) -> int {
+	if machine {
+		data, _ := api.failure("audio", err)
+		fmt.println(string(data))
+	} else {
+		fmt.eprintf("sig: %s\n", err)
+	}
+	return 1
+}

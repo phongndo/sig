@@ -1,0 +1,642 @@
+"""Build a Windows x64 Sig pair with native MSVC or cross-link with Zig."""
+
+import argparse
+import filecmp
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import wave
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+OUTPUT = ROOT / "build" / "windows-x64"
+CROSS = OUTPUT / "cross"
+FIXTURES = OUTPUT / "fixtures"
+MODULES = {
+    "clap": Path("Sig Test.clap"),
+    "vst3": Path("Sig Test.vst3/Contents/x86_64-win/Sig Test.vst3"),
+}
+APPS = {"apps/cli": "sig.exe", "apps/desktop": "sig-editor.exe"}
+SUITES = (
+    "files",
+    "ipc",
+    "library",
+    "luavm",
+    "blocks",
+    "config",
+    "midiin",
+    "preferences",
+    "plugins",
+    "vst3host",
+)
+# System imports used by the Windows 10/11 x64 release. Check the DLLs as
+# well as the executables so a vendor runtime cannot add a silent prerequisite.
+SYSTEM_DLLS = {
+    "advapi32.dll",
+    "bcrypt.dll",
+    "dwmapi.dll",
+    "gdi32.dll",
+    "imm32.dll",
+    "kernel32.dll",
+    "ntdll.dll",
+    "ole32.dll",
+    "oleaut32.dll",
+    "rpcrt4.dll",
+    "setupapi.dll",
+    "shell32.dll",
+    "user32.dll",
+    "usp10.dll",
+    "version.dll",
+    "winmm.dll",
+}
+LUA_DLL = "lua/5.4/windows/lua54.dll"
+LUA_LIB = "lua/5.4/windows/lua54dll.lib"
+DLLS = (LUA_DLL, "sdl3/SDL3.dll", "sdl3/ttf/SDL3_ttf.dll")
+LIBS = (
+    LUA_LIB,
+    "sdl3/SDL3.lib",
+    "sdl3/ttf/SDL3_ttf.lib",
+    "miniaudio/lib/miniaudio.lib",
+    "portmidi/portmidi_s.lib",
+)
+TARGET = "-target:windows_amd64"
+GUI, CONSOLE = 2, 3
+WORKER = "sig-worker.exe"
+STACK = 16 * 1024 * 1024
+STACK_FLAG = f"-extra-linker-flags:/STACK:{STACK}"
+MIDI_SOURCES = (
+    "pm_common/portmidi.c",
+    "pm_common/pmutil.c",
+    "porttime/porttime.c",
+    "porttime/ptwinmm.c",
+    "pm_win/pmwin.c",
+    "pm_win/pmwinmm.c",
+)
+GNU_FLAGS = (
+    "-target",
+    "x86_64-windows-gnu",
+    "-O",
+    "ReleaseFast",
+    "-j1",
+    "-fstrip",
+    "-lc",
+    "-lntdll",
+    "-ladvapi32",
+    "-lbcrypt",
+    "-lkernel32",
+    "-luser32",
+)
+
+
+def run(*args, env=None):
+    print("+", subprocess.list2cmdline(args), flush=True)
+    subprocess.run(args, cwd=ROOT, env=env, check=True)
+
+
+def check_pe(path, subsystem=None):
+    with path.open("rb") as f:
+        dos = f.read(64)
+        if len(dos) != 64 or dos[:2] != b"MZ":
+            raise SystemExit(f"Missing executable header at {path}")
+        f.seek(struct.unpack_from("<I", dos, 60)[0])
+        header = f.read(104)
+    if (
+        len(header) != 104
+        or header[:6] != b"PE\0\0\x64\x86"
+        or struct.unpack_from("<H", header, 24)[0] != 0x20B
+    ):
+        raise SystemExit(f"Expected an x64 PE32+ file at {path}")
+    if subsystem is not None and struct.unpack_from("<H", header, 24 + 68)[0] != subsystem:
+        raise SystemExit(f"Wrong Windows subsystem at {path}, expected {subsystem}")
+    if path.suffix == ".exe" and struct.unpack_from("<Q", header, 24 + 72)[0] < STACK:
+        raise SystemExit(f"Expected at least {STACK} bytes of stack reserve at {path}")
+
+
+def vendor_root():
+    return Path(subprocess.check_output(["odin", "root"], text=True).strip()) / "vendor"
+
+
+def copy_runtime(vendor, folder, pair=True):
+    for item in DLLS if pair else (LUA_DLL,):
+        check_pe(vendor / item)
+        shutil.copyfile(vendor / item, folder / Path(item).name)
+
+
+def check_cross_runtime(folder, pair=True, portable=False):
+    """Verify imports against the actual DLL exports without running any PE."""
+
+    def fields(path, option):
+        output = subprocess.check_output(["llvm-readobj", option, path], text=True)
+        for line in output.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[0] in ("Name:", "Symbol:"):
+                yield parts[0], parts[1]
+
+    exports = {}
+    for item in DLLS if pair else (LUA_DLL,):
+        path = folder / Path(item).name
+        exports[path.name.lower()] = {name for _, name in fields(path, "--coff-exports")}
+    checks = {"sig.exe": {"lua54.dll"}}
+    if pair:
+        checks.update({"sig-editor.exe": set(exports), "SDL3_ttf.dll": {"sdl3.dll"}})
+    if portable:
+        checks.update({WORKER: {"lua54.dll"}, "SDL3.dll": set(), "lua54.dll": set()})
+    for name, expected in checks.items():
+        imported, dll = set(), ""
+        for key, value in fields(folder / name, "--coff-imports"):
+            if key == "Name:":
+                dll = value.lower()
+                imported.add(dll)
+            elif dll in exports and value not in exports[dll]:
+                raise SystemExit(f"{name} needs {value}, missing in {dll}")
+        if portable:
+            for dependency in imported - exports.keys():
+                if dependency not in SYSTEM_DLLS and not dependency.startswith("api-ms-win-crt-"):
+                    raise SystemExit(f"Unbundled dependency in {name}: {dependency}")
+        if imported & exports.keys() != expected:
+            raise SystemExit(f"Unexpected runtime imports in {name}: {sorted(imported)}")
+
+
+def native_font():
+    font = Path(os.getenv("SIG_FONT") or Path(os.environ["WINDIR"]) / "Fonts" / "segoeui.ttf")
+    if not font.is_file():
+        raise SystemExit("Set SIG_FONT to a readable font file.")
+    return font.resolve()
+
+
+def check():
+    for package in APPS:
+        run("odin", "check", package, TARGET, "-vet")
+    for suite in (*SUITES, "claphost"):
+        run("odin", "check", f"tests/{suite}", TARGET, "-no-entry-point", "-vet")
+    for kind in ("clap", "vst3"):
+        run("odin", "check", f"tests/{kind}host/fixture", TARGET, "-no-entry-point", "-vet")
+
+
+def cross_marker(stage):
+    # LLVM's MSVC-target object references this floating-point marker.
+    marker = stage / "marker.c"
+    marker.write_text("int _fltused = 0x9875;\n", encoding="ascii")
+    return marker
+
+
+def link_fixtures(zig, destination=FIXTURES):
+    """Test-only modules stay separate from the distributable files."""
+    run(zig, "version")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as work:
+        stage = Path(work)
+        marker = cross_marker(stage)
+        for kind, relative in MODULES.items():
+            obj, dll = stage / f"{kind}.obj", stage / f"{kind}.dll"
+            run(
+                "odin",
+                "build",
+                f"tests/{kind}host/fixture",
+                TARGET,
+                "-build-mode:obj",
+                "-no-entry-point",
+                "-use-single-module",
+                "-vet",
+                f"-path-prefix-map:{ROOT}=.",
+                f"-out:{obj}",
+            )
+            run(zig, "build-lib", "-dynamic", *GNU_FLAGS, marker, obj, f"-femit-bin={dll}")
+            check_pe(dll)
+            exports = subprocess.check_output(["llvm-readobj", "--coff-exports", dll], text=True)
+            expected = (
+                ("clap_entry",) if kind == "clap" else ("InitDll", "ExitDll", "GetPluginFactory")
+            )
+            if not all(f"Name: {symbol}\n" in exports for symbol in expected):
+                raise SystemExit(f"Missing {kind} fixture export")
+            (destination / relative).parent.mkdir(parents=True, exist_ok=True)
+            dll.replace(destination / relative)
+    print(f"Cross-linked test modules in {destination}")
+
+
+def portable_lua(zig, stage):
+    """Use Lua's own DLL exports and the same MinGW runtime as the two apps."""
+    src = Path(os.environ["SIG_LUA_SRC"])
+    sources = sorted(f for f in src.glob("*.c") if f.name not in ("lua.c", "luac.c"))
+    dll = stage / "lua54.dll"
+    run(
+        zig,
+        "build-lib",
+        "-dynamic",
+        *GNU_FLAGS,
+        "-DLUA_BUILD_AS_DLL",
+        *sources,
+        f"-femit-bin={dll}",
+    )
+    check_pe(dll)
+
+
+def cross_link(zig, pair, portable=None, resource=None):
+    """Use MinGW's wide entry point and CRT for all objects in the final link."""
+    run(zig, "version")
+    vendor = vendor_root()
+    decoder = vendor / "miniaudio/src/miniaudio.c"
+    if not decoder.is_file():
+        raise SystemExit(f"Missing decoder source {decoder}")
+    if pair:
+        if not os.getenv("SIG_PORTMIDI_SRC"):
+            raise SystemExit("Use nix develop .#windows -c python3 tools/windows.py link-pair")
+        midi = Path(os.environ["SIG_PORTMIDI_SRC"]).resolve()
+        sources = [midi / f for f in MIDI_SOURCES]
+        for path in sources:
+            if not path.is_file():
+                raise SystemExit(f"Missing required audio dependency source {path}")
+    output = portable.parent if portable else OUTPUT
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output) as work:
+        stage = Path(work)
+        marker = cross_marker(stage)
+        for package, name in APPS.items():
+            desktop = package == "apps/desktop"
+            if desktop and not pair:
+                continue
+            obj, exe = stage / (name + ".obj"), stage / name
+            options = []
+            # Use the pinned file decoders without audio device code in the CLI.
+            extra = ["-DMA_NO_DEVICE_IO", "-DMA_NO_ENGINE", "-DMA_NO_RESOURCE_MANAGER", decoder]
+            if desktop:
+                options = ["-define:SIG_FONT=C:/Windows/Fonts/segoeui.ttf"]
+                # Odin's shipped static .libs require the Microsoft CRT.
+                # Rebuild the same Windows backends using MinGW instead.
+                extra = [
+                    "-ldwmapi",
+                    "-luuid",
+                    "-lwinmm",
+                    "-lole32",
+                    "-lgdi32",
+                    "-lshell32",
+                    vendor / "sdl3/SDL3.lib",
+                    vendor / "sdl3/ttf/SDL3_ttf.lib",
+                    "-I",
+                    midi / "pm_common",
+                    "-I",
+                    midi / "porttime",
+                    decoder,
+                    *sources,
+                ]
+            run(
+                "odin",
+                "build",
+                package,
+                TARGET,
+                "-build-mode:obj",
+                "-use-single-module",
+                "-vet",
+                "-o:speed",
+                f"-path-prefix-map:{ROOT}=.",
+                f"-path-prefix-map:{vendor.parent}=odin",
+                f"-out:{obj}",
+                *options,
+            )
+            # The desktop and its private worker must never open a console.
+            # Both CLI links use the same wmain object and argument handling.
+            targets = [exe]
+            if portable and not desktop:
+                targets.append(stage / WORKER)
+            for target in targets:
+                gui = desktop or target.name == WORKER
+                assets = [resource] if desktop and resource else []
+                run(
+                    zig,
+                    "build-exe",
+                    *GNU_FLAGS,
+                    "-municode",
+                    "--subsystem",
+                    "windows" if gui else "console",
+                    "--stack",
+                    str(STACK),
+                    marker,
+                    obj,
+                    vendor / LUA_LIB,
+                    *extra,
+                    *assets,
+                    f"-femit-bin={target}",
+                )
+                check_pe(target, GUI if gui else CONSOLE)
+        copy_runtime(vendor, stage, pair)
+        if portable:
+            portable_lua(zig, stage)
+        check_cross_runtime(stage, pair, portable=bool(portable))
+        if pair:
+            dest = portable or CROSS
+            dest.mkdir(exist_ok=True)
+            files = [*APPS.values(), *(Path(dll).name for dll in DLLS)]
+            if portable:
+                files.append(WORKER)
+            for name in files:
+                (stage / name).replace(dest / name)
+            print(f"Cross-linked x64 application pair in {dest}")
+        else:
+            (stage / "lua54.dll").replace(OUTPUT / "lua54.dll")
+            (stage / "sig.exe").replace(OUTPUT / "sig-cross.exe")
+
+
+def smoke_in(root, launcher, cli, editor, env, fixtures=None, version=None):
+    """Use only private data and the hidden software renderer."""
+
+    def invoke(exe, *args, settings=False, status=0):
+        command = [*launcher, exe, *args]
+        print("+", subprocess.list2cmdline(command), flush=True)
+        active = dict(env, SIG_SNAPSHOT_SETTINGS="audio") if settings else env
+        result = subprocess.run(
+            command,
+            cwd=root,
+            env=active,
+            timeout=120,
+            stdout=subprocess.PIPE if exe != editor else None,
+        )
+        if result.returncode != status:
+            raise SystemExit(
+                f"Unexpected exit code {result.returncode} from {exe.name}: {result.stdout!r}"
+            )
+        if exe != editor:
+            return json.loads(result.stdout)
+
+    about = invoke(cli, "version", "--json")
+    if version and about["version"] != version:
+        raise SystemExit(f"Wrong version: expected {version}, found {about['version']}")
+    worker = cli.with_name(WORKER)
+    if worker.is_file():
+        if invoke(worker, "version", "--json") != about:
+            raise SystemExit("Worker and console CLI versions do not match")
+        if invoke(worker, "version", "bad", "--json", status=2)["ok"]:
+            raise SystemExit("Worker ignored invalid request")
+        print("Hidden worker stdout and exit codes passed")
+
+    project = "Piano écho.sigproj"
+    invoke(cli, "settings", "set", "audio_output", "@offline", "buffer_frames", "128", "--json")
+    saved = invoke(cli, "settings", "show", "--json")["settings"]
+    if saved["audio_output"] != "@offline" or saved["buffer_frames"] != 128:
+        raise SystemExit("Settings did not survive a process restart")
+    source = invoke(cli, "config", "example", "--json")
+    (root / "Workspace.lua").write_text(source["source"], encoding="utf-8", newline="")
+    configured = invoke(cli, "config", "install", "Workspace.lua", "--json")
+    restored = invoke(cli, "config", "show", "--json")
+    if (
+        configured["revision"] != source["revision"]
+        or restored["workspace"] != "produce"
+        or restored["settings"]["new_velocity"] != 103
+        or restored["settings"]["audio_output"] != "@offline"
+    ):
+        raise SystemExit("Lua workspace failed to inherit the local audio preferences")
+    invoke(cli, "studio", project, "--style", "hyperhouse", "--json")
+    if not (root / project / "project.json").is_file():
+        raise SystemExit("Missing Unicode project path")
+    report = invoke(cli, "--project", project, "render", "--output", "render.wav", "--json")
+    with wave.open(str(root / "render.wav"), "rb") as wav:
+        if (
+            wav.getnchannels() != 2
+            or wav.getsampwidth() != 2
+            or wav.getframerate() != report["rate"]
+            or wav.getnframes() != report["frames"]
+            or not 0 < report["rms"] <= report["peak"]
+        ):
+            raise SystemExit("Unexpected render result")
+    print(f"Rendered {report['frames']} frames, peak {report['peak']}, RMS {report['rms']}")
+    invoke(cli, "--project", project, "template", "save", "Mix A", "--json")
+    invoke(cli, "template", "new", "Mix A", "Another", "--json")
+    invoke(cli, "--project", "Another.sigproj", "render", "--output", "copy.wav", "--json")
+    if not filecmp.cmp(root / "render.wav", root / "copy.wav", shallow=False):
+        raise SystemExit("Template audio changed")
+    copied = invoke(cli, "reference", "copy.wav", "Reference", "--json")
+    if copied["frames"] != report["frames"]:
+        raise SystemExit("Reference duration changed")
+    invoke(cli, "--project", "Reference.sigproj", "render", "--output", "check.wav", "--json")
+    if not filecmp.cmp(root / "render.wav", root / "check.wav", shallow=False):
+        raise SystemExit("Recording changed at its native rate")
+    print("Lua profile, template and reference audio round trips passed")
+    for image in ("editor.png", "settings.png"):
+        invoke(editor, project, "--snapshot", image, settings=image == "settings.png")
+        with (root / image).open("rb") as f:
+            header = f.read(24)
+        if (
+            header[:8] != b"\x89PNG\r\n\x1a\n"
+            or len(header) != 24
+            or struct.unpack_from(">II", header, 16) != (1440, 900)
+        ):
+            raise SystemExit(f"Unexpected snapshot header in {image}")
+    if filecmp.cmp(root / "editor.png", root / "settings.png", shallow=False):
+        raise SystemExit("Settings snapshot did not change the editor")
+    print("Settings, Unicode project, stereo WAV and two 1440 × 900 snapshots passed")
+    if fixtures:
+        for kind, relative in MODULES.items():
+            check_pe(fixtures / relative)
+            target = root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(fixtures / relative, target)
+            module = relative.parts[0]
+            desc = invoke(cli, kind, "inspect", module, "--json")
+            tone = desc["classes"][1]["id"]
+            state, dry, wet = f"{kind}.sigstate", f"{kind}-dry.wav", f"{kind}-wet.wav"
+            saved = invoke(
+                cli,
+                kind,
+                "save-state",
+                module,
+                "--plugin-id",
+                tone,
+                "--set",
+                "10=0.25",
+                "--output",
+                state,
+                "--json",
+            )
+            synth = invoke(
+                cli,
+                kind,
+                "bounce",
+                module,
+                "--state",
+                state,
+                "--notes",
+                "60:127:0:100",
+                "--output",
+                dry,
+                "--json",
+            )
+            effect = invoke(
+                cli, kind, "bounce", module, dry, "--set", "1=0.5", "--output", wet, "--json"
+            )
+            if (
+                saved["state_kind"] != "native"
+                or synth["id"] != tone
+                or synth["peak"] != 0.25
+                or effect["peak"] != 0.125
+                or synth["rendered_frames"] != 4800
+                or effect["rendered_frames"] != 4800
+            ):
+                raise SystemExit(f"Unexpected {kind} state or render result")
+            print(f"{kind} native state, instrument and effect passed")
+
+
+def smoke(folder, wine=None, font=None, fixtures=None, version=None):
+    """No compiler required. A Wine run gets a disposable, private prefix."""
+    if os.name != "nt" and not wine:
+        raise SystemExit("Use --wine wine on a Linux machine or run smoke on Windows")
+    check_pe(folder / "sig.exe", CONSOLE)
+    check_pe(folder / "sig-editor.exe", GUI)
+    for dll in DLLS:
+        check_pe(folder / Path(dll).name)
+    bundled = (folder / "Inter.ttc").is_file()
+    if version:
+        check_pe(folder / WORKER, GUI)
+        if not bundled:
+            raise SystemExit("Portable release is missing Inter.ttc")
+    with tempfile.TemporaryDirectory(prefix="sig-smoke-") as tmp:
+        root = Path(tmp).resolve()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("SIG_")}
+        launch, server = [], None
+        config = str(root / "config")
+        selected = font or (None if bundled else os.getenv("SIG_FONT"))
+        if selected:
+            env["SIG_FONT"] = str(Path(selected).resolve(strict=True))
+        if wine:
+            binary = shutil.which(wine)
+            if not binary or not (selected or bundled):
+                raise SystemExit("Supply a Wine binary and a host font with --font or SIG_FONT")
+            server = shutil.which("wineserver", path=str(Path(binary).parent)) or shutil.which(
+                "wineserver"
+            )
+            if not server:
+                raise SystemExit("Wine smoke requires wineserver for prefix cleanup")
+            launch = [binary]
+            config = r"C:\sig-test"
+            if selected:
+                title = "Smoke" + Path(selected).suffix
+                shutil.copyfile(env["SIG_FONT"], root / title)
+                env["SIG_FONT"] = title
+            env.update(
+                WINEPREFIX=str(root / "prefix"),
+                WINEDEBUG="-all",
+                WINEDLLOVERRIDES="mscoree,mshtml=",
+            )
+        env.update(
+            SIG_CONFIG_HOME=config,
+            SIG_SAMPLE_LIBRARY=config + r"\Samples",
+            SIG_PLUGIN_DIR=config + r"\Plugins",
+        )
+        try:
+            smoke_in(
+                root, launch, folder / "sig.exe", folder / "sig-editor.exe", env, fixtures, version
+            )
+        finally:
+            if server and (root / "prefix").is_dir():
+                subprocess.run([server, "-k"], env=env, timeout=10)
+                subprocess.run([server, "-w"], env=env, timeout=20, check=True)
+
+
+def native(test):
+    if os.name != "nt":
+        raise SystemExit(
+            "Use build and test in Windows x64. Use check, link-cli or link-pair here."
+        )
+    vendor = vendor_root()
+    for item in (*LIBS, *DLLS):
+        if not (vendor / item).is_file():
+            raise SystemExit(f"Missing {item} in {vendor}. Use a complete Windows Odin release.")
+    font = native_font()
+    OUTPUT.mkdir(parents=True, exist_ok=True)
+    copy_runtime(vendor, OUTPUT)
+    for package, name in APPS.items():
+        desktop = name == "sig-editor.exe"
+        # MSVC otherwise expects wWinMain for a GUI. Odin supplies wmain.
+        linker = STACK_FLAG + (" /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup" if desktop else "")
+        args = [f"-define:SIG_FONT={font.resolve().as_posix()}"] if desktop else []
+        run(
+            "odin",
+            "build",
+            package,
+            TARGET,
+            "-vet",
+            "-o:speed",
+            f"-out:{OUTPUT / name}",
+            linker,
+            *args,
+        )
+        check_pe(OUTPUT / name, GUI if desktop else CONSOLE)
+    if not test:
+        return
+    with tempfile.TemporaryDirectory(prefix="sig-windows-") as tmp:
+        root = Path(tmp)
+        # Fixture tests also spawn temporary executables outside OUTPUT.
+        env = dict(
+            os.environ,
+            PATH=str(OUTPUT) + os.pathsep + os.environ["PATH"],
+            SIG_CONFIG_HOME=str(root / "config"),
+            SIG_SAMPLE_LIBRARY=str(root / "samples"),
+            SIG_FONT=str(font),
+            SIG_PLUGIN_DIR=str(root / "plugins"),
+            PYTHONUTF8="1",
+        )
+        (root / "plugins").mkdir()
+        for suite in (*SUITES, "desktop"):
+            package = "apps/desktop" if suite == "desktop" else f"tests/{suite}"
+            run(
+                "odin",
+                "test",
+                package,
+                f"-out:{OUTPUT / suite}-tests.exe",
+                "-define:ODIN_TEST_THREADS=1",
+                STACK_FLAG,
+                env=env,
+            )
+        cli = OUTPUT / "sig.exe"
+        for suite in ("library_cli", "effect_cli", "keys_cli", "settings_cli"):
+            run(sys.executable, ROOT / "tests" / f"{suite}.py", cli, env=env)
+        run(sys.executable, ROOT / "tests/pluginhost.py", cli, "--desktop", env=env)
+    smoke(OUTPUT, font=font)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "command",
+        choices=("check", "build", "test", "smoke", "link-cli", "link-pair", "link-fixtures"),
+    )
+    parser.add_argument("--zig", default="zig", help="Zig binary for cross-linking")
+    parser.add_argument(
+        "--folder", type=Path, help="Directory containing both executables and their DLLs"
+    )
+    parser.add_argument("--wine", help="Run smoke under this Wine binary in a temporary prefix")
+    parser.add_argument(
+        "--font", type=Path, help="Host TTF or TTC file for smoke (defaults to SIG_FONT)"
+    )
+    parser.add_argument(
+        "--fixtures", type=Path, help="Execute trusted link-fixtures modules in this folder"
+    )
+    args = parser.parse_args()
+    if args.command == "smoke":
+        folder = args.folder or (CROSS if args.wine else OUTPUT)
+        smoke(folder.resolve(), args.wine, args.font, args.fixtures)
+        return
+    run("odin", "version")
+    if args.command == "check":
+        check()
+    elif args.command == "link-fixtures":
+        link_fixtures(args.zig)
+    elif args.command in ("link-cli", "link-pair"):
+        cross_link(args.zig, pair=args.command == "link-pair")
+    else:
+        native(args.command == "test")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        if error.stdout:
+            sys.stderr.buffer.write(error.stdout)
+        sys.exit(error.returncode)
+    except subprocess.TimeoutExpired as error:
+        sys.exit(str(error))
+    except OSError as error:
+        sys.exit(str(error))

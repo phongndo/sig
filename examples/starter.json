@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "request_id": "starter",
+  "expected_revision": 3,
+  "commands": [
+    {"op": "project.tempo", "tempo_milli": 108000},
+    {"op": "track.create", "id": "kit", "name": "Drums"},
+    {"op": "mixer.set", "track": "kit", "gain_db": -4, "pan": 0},
+    {"op": "pattern.create", "id": "a", "name": "First light", "bars": 1},
+    {"op": "clip.insert", "id": "bar-1", "track": "kit", "pattern": "a", "tick": 0},
+    {"op": "note.insert", "pattern": "a", "id": "k1", "sample": "kick", "tick": 0, "key": 60, "velocity": 116},
+    {"op": "note.insert", "pattern": "a", "id": "k2", "sample": "kick", "tick": 1680, "key": 60, "velocity": 82},
+    {"op": "note.insert", "pattern": "a", "id": "k3", "sample": "kick", "tick": 1920, "key": 60, "velocity": 106},
+    {"op": "note.insert", "pattern": "a", "id": "k4", "sample": "kick", "tick": 2640, "key": 60, "velocity": 93},
+    {"op": "note.insert", "pattern": "a", "id": "s1", "sample": "snare", "tick": 960, "key": 60, "velocity": 103},
+    {"op": "note.insert", "pattern": "a", "id": "s2", "sample": "snare", "tick": 1440, "key": 60, "velocity": 32},
+    {"op": "note.insert", "pattern": "a", "id": "s3", "sample": "snare", "tick": 2880, "key": 60, "velocity": 113},
+    {"op": "note.insert", "pattern": "a", "id": "h1", "sample": "hat", "tick": 0, "key": 60, "velocity": 56},
+    {"op": "note.insert", "pattern": "a", "id": "h2", "sample": "hat", "tick": 480, "key": 60, "velocity": 96},
+    {"op": "note.insert", "pattern": "a", "id": "h3", "sample": "hat", "tick": 720, "key": 60, "velocity": 38},
+    {"op": "note.insert", "pattern": "a", "id": "h4", "sample": "hat", "tick": 1440, "key": 60, "velocity": 84},
+    {"op": "note.insert", "pattern": "a", "id": "h5", "sample": "hat", "tick": 1920, "key": 60, "velocity": 60},
+    {"op": "note.insert", "pattern": "a", "id": "h6", "sample": "hat", "tick": 2400, "key": 60, "velocity": 91},
+    {"op": "note.insert", "pattern": "a", "id": "h7", "sample": "hat", "tick": 2880, "key": 60, "velocity": 41},
+    {"op": "note.insert", "pattern": "a", "id": "h8", "sample": "hat", "tick": 3360, "key": 60, "velocity": 100},
+    {"op": "note.insert", "pattern": "a", "id": "h9", "sample": "hat", "tick": 3600, "key": 60, "velocity": 35}
+  ]
+}

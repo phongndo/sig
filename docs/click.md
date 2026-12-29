@@ -1,0 +1,45 @@
+# Metronome
+
+Turn on **Click** with Cmd Shift C on macOS or Ctrl Shift C on Linux and
+Windows. Start playback or record a take. A higher, stronger pulse marks
+beat one of each four-beat bar. The other three pulses are quieter.
+Toggle it during playback without moving the playhead.
+
+Each desktop session starts with Click off and the level set to −18 dB.
+Drag the metronome icon vertically to set its level in whole dB from
+−60 to 0. Right-click it to restore −18 dB. Turning Click off
+keeps its level until you close the session. Neither setting changes the
+project, its revision or undo history.
+
+## Playing and recording
+
+The pulse follows the arrangement through seeks, tempo changes and loops.
+A loop that begins between beats keeps that position in the bar. It
+doesn't get an extra downbeat at the loop boundary.
+
+You can record with the transport stopped, even in an empty arrangement.
+The metronome follows the take's placement on the grid. If playback is
+running it follows playback, then continues at the last tempo when a
+one-shot arrangement ends during the take. Recording starts without a
+count-in. Input and output devices can have different buffering delays.
+
+The metronome feeds the monitor output after the master effects. It stays
+out of track inserts, recorded audio data and rendered mixes. When using
+a microphone, wear headphones so it won't pick up the speakers.
+
+## Live control
+
+Run these commands inside the project open in the desktop editor, or use
+`sig --project Verse.sigproj transport …`.
+
+```sh
+sig transport click --json
+sig transport click on -18
+sig transport click level -24
+sig transport click off
+```
+
+Only a `click` request adds `state.click` to the transport reply. Its
+`enabled` and `db` fields describe the resulting settings. Read the live
+revision first and use `--expected-revision N` to guard a change. See
+[agent access](agent-protocol.md) for the equivalent MCP requests.

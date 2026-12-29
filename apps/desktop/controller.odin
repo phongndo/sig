@@ -1,0 +1,908 @@
+package main
+
+import "core:encoding/json"
+import "core:fmt"
+import vm "core:mem/virtual"
+import "core:os"
+import "core:sync"
+import "core:thread"
+import "core:time"
+import s "vendor:sdl3"
+
+import "../../src/api"
+import "../../src/audio"
+import "../../src/model"
+import "core:strings"
+
+notice :: proc(e: ^Report, message: string, failed := false) {
+	e.hint_size = copy(e.hint[:], message)
+	e.error = failed
+}
+
+// Reserve a separate borrow before passing a slot to a background compiler.
+snapshot_slot :: proc(e: ^Editor) -> ^Snapshot {
+	// A finished audition can be the last user of a large recording.
+	_ = vacant_preview(&e.rt.preview_slots)
+	slot := vacant(&e.slots, e.current, e.swap.variant)
+	slot.assets.cache = &e.assets
+	e.rt.preview_cache = &e.assets
+	return slot
+}
+
+load_snapshot :: proc(root: string, slot: ^Snapshot, listen: ^Listen_State = nil) -> string {
+	vm.arena_free_all(&slot.arena)
+	context.allocator = vm.arena_allocator(&slot.arena)
+	state, err := api.head(root, &slot.validated)
+	if err != "" {return err}
+	compile_snapshot(root, slot, state, listen)
+	return ""
+}
+
+compile_snapshot :: proc(
+	root: string,
+	slot: ^Snapshot,
+	state: api.Head,
+	listen: ^Listen_State = nil,
+) {
+	slot.mix_row = 0
+	slot.project, slot.revision = state.project, state.revision
+	slot.undo_depth, slot.redo_depth, slot.origin =
+		state.undo_depth, state.redo_depth, state.origin
+	prepare_snapshot(slot, slot.project, root, listen)
+}
+
+prepare_snapshot :: proc(
+	slot: ^Snapshot,
+	p: ^model.Project,
+	root: string,
+	listen: ^Listen_State = nil,
+) {
+	slot.seed = {}
+	slot.plan, slot.problem = listen_compile(p, root, listen, assets = &slot.assets)
+	if slot.plan == nil {return}
+	slot.seed, slot.problem = audio.prepare_cursor(slot.plan)
+	if slot.problem != "" {slot.plan = nil; audio.release_assets(&slot.assets)}
+}
+
+// Read metadata before loading. A replacement during this read is seen at
+// the next poll, including if it occurs after snapshot() and before compile().
+refresh :: proc(e: ^Editor, force: bool, stop := false) -> bool {
+	info, stat_err := os.lstat(e.manifest, context.temp_allocator)
+	if !force &&
+	   stat_err == nil &&
+	   e.modified == info.modification_time &&
+	   e.inode == info.inode {return true}
+	slot := snapshot_slot(e)
+	if err := load_snapshot(e.root, slot, nil if stop else &e.listen); err != "" {
+		notice(e, err, true)
+		return false
+	}
+	e.modified, e.inode = info.modification_time, info.inode
+	if e.rt.scope == nil {e.rt.scope = new(Spectrum_Tap)}
+	if stop {transport_stop(&e.rt); clear_waves(e)}
+	present(e, slot, force)
+	return true
+}
+
+present :: proc(e: ^Editor, slot: ^Snapshot, force: bool) {
+	interrupted := e.swap.active
+	if interrupted {end_swap(e, false)}
+	// Follow entity identity when another client removes an earlier clip.
+	if e.grid.clip !=
+	   nil {if index := model.index(slot.project.clips, e.grid.clip.id); index >= 0 {e.grid.clip_index = index}}
+	first_audio :=
+		e.current != nil &&
+		len(e.current.project.clips) == 0 &&
+		len(slot.project.tracks) == 1 &&
+		len(slot.project.audio_clips) > 0
+	reset_selection(e)
+	e.current = slot
+	// The plan length excludes effect tails. Fall back to the document if
+	// the device-independent plan could not be built (e.g. missing media).
+	if plan := slot.plan; plan != nil {
+		e.arranged_ticks = model.tick_at_frame(plan.length, slot.project.tempo_milli, plan.rate)
+	} else {
+		e.arranged_ticks = song_end(slot.project)
+	}
+	// A first take or redo in an empty project should open like the same file on disk.
+	if first_audio {initial_timeline(e)}
+	reset_marks(&e.marks, slot.project)
+	sync_clip_waves(e)
+	listen_prune(e)
+	reindex(&e.grid, slot.project)
+	limit_page(e)
+	if slot.plan == nil || slot.plan.length == 0 {transport_stop(&e.rt)}
+	if cut := selection(&e.rt); cut.last > e.arranged_ticks {clear_section(&e.rt)}
+	publish(&e.rt, slot)
+	if force || !e.error {notice(e, "")}
+	if interrupted {notice(e, "Project changed · comparison closed")}
+}
+
+close_editor :: proc(e: ^Editor) {
+	// Must follow device_uninit, which joins the consumer.
+	record_close(e)
+	capture_picker_close(&e.settings.capture)
+	starter_close(e)
+	finish_export(e, true)
+	plugin_close(e)
+	midi_close(e)
+	monitor_reap(e, true)
+	shortcuts_close(e)
+	delete(e.settings.path)
+	delete(e.settings.dir)
+	listen_clear(e)
+	browser_close(e)
+	close_workspace(e)
+	release_audition(&e.rt)
+	close_keys(&e.rt.keys)
+	free(e.rt.scope)
+	clear_waves(e)
+	if e.owned_root {delete(e.manifest); delete(e.root)}
+	delete(e.grid.rows)
+	delete(e.marks.patterns)
+	delete(e.marks.storage)
+	delete(e.roll.clipboard)
+	for &slot in e.slots {
+		audio.release_assets(&slot.assets)
+		vm.arena_destroy(&slot.arena)
+	}
+}
+
+request :: proc(e: ^Editor, method, args: string) -> bool {
+	return send(e.root, &e.report, method, args)
+}
+
+send :: proc(root: string, e: ^Report, method, args: string) -> bool {
+	scratch: vm.Arena
+	defer vm.arena_destroy(&scratch)
+	context.allocator = vm.arena_allocator(&scratch)
+	return invoke(root, e, method, args, nil)
+}
+
+invoke :: proc(
+	root: string,
+	e: ^Report,
+	method, args: string,
+	receipt: ^api.Commit,
+	previous: ^api.Validated = nil,
+	grants: api.Grants = {},
+) -> bool {
+	data, ok := api.call(
+		root,
+		method,
+		transmute([]byte)args,
+		"desktop",
+		grants = grants,
+		committed = receipt,
+		previous = previous,
+	)
+	if !ok {
+		response: struct {
+			error: struct {
+				message: string,
+			},
+		}
+		if json.unmarshal(data, &response, .JSON) != nil || response.error.message == "" {
+			notice(e, "Request failed", true)
+		} else {
+			notice(e, response.error.message, true)
+		}
+	}
+	return ok
+}
+
+// Keep the successful command arena until its playback slot is retired.
+// Reindex only after restoring the UI allocator so grid storage survives.
+commit :: proc(e: ^Editor, method, args: string, grants: api.Grants = {}) -> bool {
+	slot := snapshot_slot(e)
+	vm.arena_free_all(&slot.arena)
+	receipt: api.Commit
+	{
+		context.allocator = vm.arena_allocator(&slot.arena)
+		prior := &e.current.validated if e.current != nil else nil
+		if !invoke(
+			e.root,
+			&e.report,
+			method,
+			strings.clone(args),
+			&receipt,
+			prior,
+			grants,
+		) {return false}
+		slot.validated = receipt.validated
+		assert(receipt.state.project != nil)
+		compile_snapshot(e.root, slot, receipt.state, &e.listen)
+	}
+	e.modified, e.inode = receipt.modified, receipt.inode
+	present(e, slot, true)
+	return true
+}
+
+// One bounded export. The worker has its own arena and never reads a UI
+// snapshot. The immutable project path is valid until the worker is joined.
+Export_Job :: struct {
+	worker:   ^thread.Thread,
+	root:     string,
+	revision: int,
+	midi:     bool,
+	cut:      Section,
+	result:   Report,
+}
+
+export_project :: proc(job: ^Export_Job) {
+	stamp := time.to_unix_nanoseconds(time.now())
+	method, name, args: string
+	if job.midi {
+		method = "midi_export"
+		name = fmt.tprintf("score-r%d-%d.mid", job.revision, stamp)
+		args = encode(struct {
+			output:            string,
+			expected_revision: int,
+		}{name, job.revision})
+	} else if job.cut.last > 0 {
+		method = "render"
+		name = fmt.tprintf("area-r%d-%d.wav", job.revision, stamp)
+		args = encode(struct {
+			output:                                        string,
+			rate, expected_revision, start_tick, end_tick: int,
+		}{name, RATE, job.revision, job.cut.first, job.cut.last})
+	} else {
+		method = "render"
+		name = fmt.tprintf("mix-r%d-%d.wav", job.revision, stamp)
+		args = encode(struct {
+			output:                  string,
+			rate, expected_revision: int,
+		}{name, RATE, job.revision})
+	}
+	if send(job.root, &job.result, method, args) {
+		notice(&job.result, fmt.tprintf("Exported   renders/%s", name))
+	}
+}
+
+finish_export :: proc(e: ^Editor, wait: bool) {
+	worker := e.job.worker
+	if worker == nil || (!wait && !thread.is_done(worker)) {return}
+	thread.join(worker)
+	thread.destroy(worker)
+	e.report = e.job.result
+	e.job = {}
+}
+
+edit :: proc(e: ^Editor, commands: string) {
+	if commands == "" {return}
+	args := fmt.tprint(
+		`{"version":1,"expected_revision":`,
+		e.current.revision,
+		`,"commands":[`,
+		commands,
+		`]}`,
+		sep = "",
+	)
+	commit(e, "apply", args)
+}
+
+drop :: proc(e: ^Editor, path: string) {
+	lower := strings.to_lower(path, context.temp_allocator)
+	if strings.has_suffix(lower, ".mid") || strings.has_suffix(lower, ".midi") {
+		import_score(e, path)
+		return
+	}
+	id := fresh_id(e.current.project.samples, "sample", e.current.revision)
+	args := encode(struct {
+		path, id:          string,
+		expected_revision: int,
+	}{path, id, e.current.revision})
+	if commit(e, "import", args) {
+		e.grid.row = max(0, len(e.grid.rows) - 1)
+		e.first_sound = e.grid.row
+	}
+}
+
+import_score :: proc(e: ^Editor, path: string) {
+	if len(e.grid.rows) ==
+	   0 {notice(e, "Import a WAV first and select its sound for the MIDI notes", true); return}
+	p := e.current.project
+	first, track := len(p.clips), len(p.tracks)
+	args := encode(struct {
+		path, sample:      string,
+		expected_revision: int,
+	}{path, p.samples[e.grid.row].id, e.current.revision})
+	if !commit(e, "midi_import", args) {return}
+	e.view = .Roll
+	e.roll.zoom = 2
+	e.first_track = max(0, track - 2)
+	timeline_to(e, 0)
+	select_clip(e, first)
+	notice(
+		e,
+		fmt.tprintf(
+			"Imported %d MIDI tracks   ·   Kept project tempo",
+			len(e.current.project.tracks) - track,
+		),
+	)
+}
+
+dispatch :: proc(e: ^Editor, a: Action) {
+	if a.op != .Menu {e.menu = false}
+	if e.swap.active && !swap_action(a.op) {return}
+	s := e.current
+	g := &e.grid
+	p := s.project
+	switch a.op {
+	case .Settings, .SettingsAction, .ShortcutAction:
+		settings_action(e, a)
+	case .Plugin:
+		plugin_open(e)
+	case .PluginAction:
+	case .MidiDevice:
+		midi_action(e, a)
+	case .Listen:
+		listen_action(e, a)
+	case .MixAction, .MixDrag:
+		mix_action(e, a)
+	case .OpenLibrary, .BrowserAction:
+		if a.op == .OpenLibrary {reveal_panel(e, .Sounds)}
+		browser_action(e, a)
+	case .Workspace, .DockTab, .Split, .ClosePanel, .WorkspaceAction, .Colors, .ColorsAction:
+		workspace_action(e, a)
+	case .Phrase:
+		if a.delta < 0 || a.delta >= len(PHRASES) {return}
+		phrases := PHRASES
+		transform := phrases[a.delta]
+		phrase_tool(e, transform.mode, transform.amount)
+	case .Swap:
+		begin_swap(e)
+	case .CompareSound:
+		compare_sound(e, a.row)
+	case .UseSound:
+		keep_swap(e)
+	case .CancelSwap:
+		end_swap(e, true)
+	case .Ruler:
+	case .SplitAudio:
+		split_audio(e)
+	case .ClipMute:
+		if g.clip != nil {edit(e, encode(struct {
+					op, id: string,
+					value:  bool,
+				}{"clip.mute", g.clip.id, !g.clip.muted}))}
+	case .LoopClip:
+		if g.clip !=
+		   nil {select_section(e, g.clip.tick, g.clip.tick + model.clip_length(e.current.project, g.clip^, g.pattern.length))}
+	case .ClearArea:
+		clear_section(&e.rt)
+	case .RepeatArea:
+		repeat_range(e)
+	case .None, .Pitch, .Move, .NoteLevel, .ResizeNote, .WaveLoop:
+	case .Expand:
+		e.roll.expanded = !e.roll.expanded
+		focus_pitch(e)
+	case .Hold:
+		end_typing(e)
+		e.hold = !e.hold
+	case .ClearLoop:
+		set_wave_loop(e, 0, 0)
+	case .RollMenu:
+		e.roll.menu = Roll_Menu(a.delta)
+	case .RollOption:
+		switch e.roll.menu {
+		case .Closed:
+		case .Grid:
+			e.roll.grid = clamp(a.delta, 0, 6)
+		case .Length:
+			e.roll.size = clamp(a.delta, 0, 8)
+		case .Span:
+			e.nav.piano = {}
+			e.roll.zoom = clamp(a.delta, 0, 2); limit_page(e); focus_pitch(e)
+		}
+		e.roll.menu = .Closed
+	case .DuplicateNotes:
+		repeat_selection(e)
+	case .EraseNotes:
+		roll_mutation(e, {}, true)
+	case .ToShot:
+		roll_mutation(e, {}, to_shot = true)
+	case .Quantize:
+		if g.pattern == nil || len(g.rows) == 0 || e.view == .Mixer {return}
+		first := g.page * model.BAR
+		length, spacing := model.BAR, STEP
+		// Quantize operates on whole visible bars, keeping the grid origin musical.
+		if e.view == .Roll {length = roll_bars(e) * model.BAR; spacing = snap_ticks(e)}
+		end := min(g.pattern.length, first + length)
+		id := p.samples[g.row].id
+		eligible := false
+		for note in g.pattern.notes {
+			if note.sample == id &&
+			   note.tick >= first &&
+			   note.tick < end &&
+			   note.tick % spacing != 0 {eligible = true; break}
+		}
+		if !eligible {notice(e, "No off-grid notes for this sound in view"); return}
+		edit(e, encode(struct {
+				op, pattern, sample:                string,
+				from_tick, to_tick, grid, strength: int,
+			}{"note.quantize", g.pattern.id, id, first, end, min(end - first, spacing), a.delta}))
+	case .Record:
+		record_toggle(e)
+	case .Click:
+		click_toggle(&e.rt)
+	case .Stop:
+		record_stop(e)
+		end_typing(e)
+		transport_stop(&e.rt)
+	case .Back:
+		start := selection(&e.rt).first if !sync.atomic_load(&e.rt.once) else 0
+		transport_seek(&e.rt, model.frame(start, p.tempo_milli, RATE))
+	case .Loop:
+		sync.atomic_store(&e.rt.once, !sync.atomic_load(&e.rt.once))
+	case .Seek:
+		section := selection(&e.rt)
+		if section.last > 0 &&
+		   (a.delta < section.first || a.delta >= section.last) {clear_section(&e.rt)}
+		if end := last_seek_frame(e); end >= 0 {
+			transport_seek(&e.rt, clamp(model.frame(a.delta, p.tempo_milli, RATE), 0, end))
+		}
+	case .Mute, .Solo:
+		t := p.tracks[a.row]
+		edit(e, encode(struct {
+				op, track: string,
+				value:     bool,
+			} {
+				"mixer.mute" if a.op == .Mute else "mixer.solo",
+				t.id,
+				!t.muted if a.op == .Mute else !t.solo,
+			}))
+	case .Fader, .Pan:
+		t := p.tracks[a.row]
+		gain, pan := mix_value(t, a.op, a.delta)
+		if gain != t.gain_db || pan != t.pan {edit(e, encode(struct {
+					op, track:    string,
+					gain_db, pan: f64,
+				}{"mixer.set", t.id, gain, pan}))}
+	case .Typing:
+		end_typing(e)
+		e.typing = !e.typing
+		notice(e, "")
+	case .TakeSize:
+		e.take_size = (e.take_size + 1) % 3
+	case .KeyRange:
+		e.octave = clamp(e.octave + a.delta, KEY_OCTAVE_MIN, KEY_OCTAVE_MAX)
+	case .Keep:
+		end_typing(e)
+		keep_take(e)
+	case .Guides:
+		e.hide_guides = !e.hide_guides
+	case .Templates:
+		starter_open(e, .Browse)
+	case .SaveTemplate:
+		starter_open(e, .Save)
+	case .Reference:
+		if !show_dialog(
+			e.window,
+			.Recording,
+		) {notice(e, "Recording dialog unavailable or already open", true)}
+	case .StarterAction:
+		starter_action(e, Starter_Op(a.row), a.delta)
+	case .New, .Open, .Import, .Sketch, .ImportMidi, .ImportAudio:
+		e.menu = false
+		kind: Dialog_Kind = .Sample
+		if a.op == .ImportAudio {kind = .AudioTrack}
+		if a.op == .Open {kind = .Open}
+		if a.op == .ImportMidi {
+			if len(g.rows) ==
+			   0 {notice(e, "Import a WAV first and select its sound for the MIDI notes", true); return}
+			kind = .Midi
+		}
+		if a.op == .New || a.op == .Sketch {kind = .New}
+		if !show_dialog(
+			e.window,
+			kind,
+		) {notice(e, "File dialog unavailable or already open", true)} else {e.sketch = a.op == .Sketch}
+	case .Menu:
+		e.menu = !e.menu || e.menu_index != a.delta
+		e.menu_index = clamp(a.delta, 0, len(MENU_NAMES) - 1)
+	case .Commands:
+		open_commands(e)
+	case .RollAction:
+		run_roll_shortcut(e, a)
+	case .View:
+		reset_selection(e)
+		e.view = View(a.delta)
+		reveal_panel(e, view_panel(e.view))
+		if e.view == .Roll {limit_page(e); focus_pitch(e)}
+	case .Preview, .Key:
+		if a.row != g.row {reset_selection(e)}
+		g.row = a.row
+		if a.op == .Preview && e.view == .Roll {focus_pitch(e)}
+		if a.op == .Key {play_pitch(e, a.delta)} else {preview(e, a.delta)}
+	case .Variation:
+		commands, index, err := variation_commands(p, g.clip_index, s.revision, Variation(a.delta))
+		if err != "" {notice(e, err, true); return}
+		previous := s.revision
+		edit(e, commands)
+		if e.current.revision != previous {
+			select_clip(e, index)
+			if g.clip != nil {
+				first, last := visible_ticks(timeline_window(e))
+				if g.clip.tick < first ||
+				   g.clip.tick >= last {timeline_to(e, g.clip.tick / model.BAR * model.BAR)}
+				idx := model.index(e.current.project.tracks, g.clip.track)
+				if idx < e.first_track ||
+				   idx >= e.first_track + 4 {e.first_track = max(0, idx - 3)}
+			}
+		}
+	case .FitTime:
+		if fit_timeline(e, a.delta != 0) &&
+		   e.space.ready &&
+		   !e.space.geometry.visible[.Arrangement] {
+			reveal_panel(e, .Arrangement)
+		}
+	case .Zoom:
+		v := timeline_window(e)
+		anchor := (f64(e.tick) - v.first) / v.span
+		if anchor < 0 || anchor >= 1 {anchor = 0.5}
+		navigate_time(e, .Arrangement, anchor, 0.5 if a.delta > 0 else 2.0, 0)
+	case .Scroll:
+		navigate_time(e, .Arrangement, 0, 1, 0.5 * f64(a.delta))
+	case .Track:
+		if e.space.focus == .Mixer && e.mix.wide {mix_focus(e, a.row)}
+		for clip, i in p.clips {if clip.track == p.tracks[a.row].id {select_clip(e, i); break}}
+	case .TrackPage:
+		e.first_track = max(0, e.first_track + a.delta)
+	case .SamplePage:
+		e.first_sound = max(0, e.first_sound + a.delta)
+	case .Octave:
+		e.roll.center = false
+		e.base = clamp(e.base + a.delta, 0, 127)
+	case .Play:
+		if !e.device {notice(e, "No audio output available", true); return}
+		if s.plan == nil {notice(e, s.problem, true); return}
+		if s.plan.length == 0 {notice(e, "Create a clip before starting playback", true); return}
+		if transport_running(&e.rt) {transport_pause(&e.rt)} else {transport_play(&e.rt)}
+	case .Reload:
+		forget_keys(&e.rt.keys)
+		clear_waves(e)
+		refresh(e, true)
+	case .Export, .ExportMidi, .ExportArea:
+		e.menu = false
+		if e.job.worker != nil {return}
+		if a.op == .ExportArea && selection(&e.rt).last == 0 {return}
+		e.job = Export_Job {
+			root     = e.root,
+			revision = s.revision,
+			midi     = a.op == .ExportMidi,
+		}
+		if a.op == .ExportArea {e.job.cut = selection(&e.rt)}
+		e.job.worker = thread.create_and_start_with_poly_data(&e.job, export_project)
+		if e.job.worker == nil {notice(e, "Cannot start export worker", true)}
+	case .Undo, .Redo:
+		if (a.op == .Undo && s.undo_depth == 0) || (a.op == .Redo && s.redo_depth == 0) {return}
+		method := "undo" if a.op == .Undo else "redo"
+		commit(e, method, encode(struct {
+				expected_revision: int,
+			}{s.revision}))
+	case .Tempo:
+		tempo := clamp(p.tempo_milli + a.delta * 1000, 20_000, 400_000)
+		if tempo != p.tempo_milli {edit(e, encode(struct {
+					op:          string,
+					tempo_milli: int,
+				}{"project.tempo", tempo}))}
+	case .Gain:
+		if g.track == nil {return}
+		gain := clamp(g.track.gain_db + f64(a.delta), -120, 12)
+		if gain != g.track.gain_db {
+			edit(e, encode(struct {
+					op, track:    string,
+					gain_db, pan: f64,
+				}{"mixer.set", g.track.id, gain, g.track.pan}))
+		}
+	case .Clip:
+		select_clip(e, g.clip_index + a.delta)
+		if g.clip != nil && e.bars > 0 {
+			v := timeline_window(e)
+			first, last := visible_ticks(v)
+			if g.clip.tick < first ||
+			   g.clip.tick >= last {timeline_to(e, max(0, g.clip.tick - int(v.span / 2)))}
+		}
+	case .Bar:
+		reset_selection(e)
+		if e.view == .Roll && e.nav.piano.span > 0 {
+			v := roll_window(e)
+			v.first += f64(a.delta * model.BAR)
+			set_roll_window(e, v)
+		} else {
+			e.nav.piano = {}
+			g.page += a.delta
+			reindex(g, p)
+			limit_page(e)
+		}
+		if e.view == .Roll {focus_pitch(e)}
+	case .Row:
+		reset_selection(e)
+		g.row = clamp(g.row + a.delta, 0, max(0, len(g.rows) - 1))
+		if e.view == .Roll {focus_pitch(e)}
+	case .Column:
+		g.column = clamp(g.column + a.delta, 0, STEPS - 1)
+	case .Select, .Toggle, .Velocity:
+		if g.row != a.row {reset_selection(e)}
+		g.row, g.column = a.row, a.col
+		if a.op != .Select {edit(e, note_edit(g, s, a.delta, default_velocity(e)))}
+	case .First:
+		track := fresh_id(p.tracks, "track", s.revision)
+		pattern := fresh_id(p.patterns, "pattern", s.revision)
+		clip := fresh_id(p.clips, "clip", s.revision)
+		edit(e, fmt.tprint(encode(struct {
+					op, id, name: string,
+				}{"track.create", track, "Main"}), encode(struct {
+					op, id, name: string,
+					bars:         int,
+				}{"pattern.create", pattern, "Pattern 1", 1}), encode(struct {
+					op, id, track, pattern: string,
+					tick:                   int,
+				}{"clip.insert", clip, track, pattern, 0}), sep = ","))
+	}
+}
+
+keyboard :: proc(g: ^Grid, event: s.KeyboardEvent) -> Action {
+	if event.mod & (s.KMOD_CTRL | s.KMOD_GUI) != {} {
+		if !event.repeat {
+			switch event.key {
+			case s.K_B:
+				if event.mod & s.KMOD_SHIFT != {} {return {op = .OpenLibrary}}
+			case s.K_COMMA:
+				return {op = .Settings}
+			case s.K_1, s.K_2, s.K_3, s.K_4:
+				return {
+					op = .WorkspaceAction,
+					delta = int(event.key) - int(s.K_1),
+					row = int(Workspace_Cmd.Preset),
+				}
+			case s.K_N:
+				return {op = .New}
+			case s.K_T:
+				return {op = .Variation, delta = int(Variation.New)}
+			case s.K_J:
+				return {op = .Variation, delta = int(Variation.Unique)}
+			case s.K_K:
+				return {op = .Commands}
+			case s.K_P:
+				if event.mod & s.KMOD_ALT != {} {return {op = .Plugin}}
+				if event.mod & s.KMOD_SHIFT != {} {return {op = .Commands}}
+			case s.K_O:
+				return {op = .Open}
+			case s.K_I:
+				return {op = .ImportMidi if event.mod & s.KMOD_SHIFT != {} else .Import}
+			case s.K_E:
+				return {op = .ExportMidi if event.mod & s.KMOD_SHIFT != {} else .Export}
+			case s.K_U:
+				return {op = .Quantize, delta = 50 if event.mod & s.KMOD_SHIFT != {} else 100}
+			case s.K_D:
+				return {
+					op = .Variation,
+					delta = int(
+						Variation.Clone if event.mod & s.KMOD_SHIFT != {} else Variation.Repeat,
+					),
+				}
+			case s.K_L:
+				return {op = .LoopClip}
+			}
+		}
+		if event.key == s.K_Z &&
+		   !event.repeat {return {op = .Redo if event.mod & s.KMOD_SHIFT != {} else .Undo}}
+		return {}
+	}
+	switch event.key {
+	case s.K_LEFT:
+		return {op = .Column, delta = -1}
+	case s.K_RIGHT:
+		return {op = .Column, delta = 1}
+	case s.K_UP:
+		return {op = .Row, delta = -1}
+	case s.K_DOWN:
+		return {op = .Row, delta = 1}
+	case s.K_LEFTBRACKET:
+		return {op = .Bar, delta = -1}
+	case s.K_RIGHTBRACKET:
+		return {op = .Bar, delta = 1}
+	}
+	if event.repeat {return {}}
+	switch event.key {
+	case s.K_K:
+		return {op = .Typing}
+	case s.K_F1:
+		return {op = .Commands}
+	case s.K_EQUALS, s.K_PLUS:
+		return {op = .Zoom, delta = -1}
+	case s.K_MINUS:
+		return {op = .Zoom, delta = 1}
+	case s.K_COMMA, s.K_PERIOD:
+		return {op = .Clip, delta = -1 if event.key == s.K_COMMA else 1}
+	case s.K_S:
+		return {op = .Swap}
+	case s.K_1:
+		return {op = .View}
+	case s.K_2:
+		return {op = .View, delta = 1}
+	case s.K_3:
+		return {op = .View, delta = 2}
+	case s.K_HOME:
+		return {op = .Back}
+	case s.K_L:
+		return {op = .Loop}
+	case s.K_M:
+		return {op = .ClipMute}
+	case s.K_DELETE, s.K_BACKSPACE:
+		return {op = .Variation, delta = int(Variation.Remove)}
+	case s.K_SPACE:
+		if event.mod & s.KMOD_SHIFT != {} {return {op = .Stop}}
+		return {op = .Play}
+	case s.K_RETURN:
+		return {op = .Toggle, row = g.row, col = g.column}
+	case s.K_R:
+		return {op = .Reload}
+	}
+	return {}
+}
+select_clip :: proc(e: ^Editor, index: int) {
+	p := e.current.project
+	g := &e.grid
+	reset_selection(e)
+	g.clip_index = index
+	e.nav.piano = {}
+	g.page = 0
+	reindex(g, p)
+	if g.pattern == nil {return}
+	if len(g.pattern.notes) > 0 {g.row = max(0, model.index(p.samples, g.pattern.notes[0].sample))}
+	focus_pitch(e)
+}
+
+focus_pitch :: proc(e: ^Editor) {
+	g := &e.grid
+	visible := e.visible_keys if e.visible_keys > 0 else 13
+	e.base = max(0, 60 - visible / 2)
+	e.roll.center = true
+	if g.pattern == nil || len(g.rows) == 0 {return}
+	id := e.current.project.samples[g.row].id
+	lo, hi := 127, 0
+	first, last := visible_ticks(roll_window(e))
+	if e.view != .Roll {first = g.page * model.BAR; last = first + model.BAR}
+	for note in g.pattern.notes {
+		if note.sample == id &&
+		   note.tick < last &&
+		   note.tick + max(1, note.duration) >
+			   first {lo = min(lo, note.key); hi = max(hi, note.key)}
+	}
+	if hi >= lo {e.base = clamp((lo + hi - visible + 1) / 2, 0, 128 - visible)}
+}
+
+preview :: proc(e: ^Editor, key: int) {
+	if !e.device {notice(e, "No audio output available", true); return}
+	if len(e.grid.rows) == 0 {return}
+	e.preview_row = e.grid.row
+	id := e.current.project.samples[e.grid.row].id
+	if why := audition_sample(&e.rt, e.root, id, key); why != "" {notice(e, why, true)}
+}
+
+// Only transfer ownership once the new manifest is valid. An active export
+// holds the previous path until the worker joins.
+switch_project :: proc(e: ^Editor, path: string, create: bool) {
+	if record_busy(
+		e,
+	) {notice(e, "Finish the current recording or audio import before changing projects", true); return}
+	plugin_close(e)
+	if e.job.worker != nil {notice(e, "Finish exporting before changing projects", true); return}
+	root := strings.trim_suffix(path, "/")
+	if create {
+		if !strings.has_suffix(root, ".sigproj") {root = fmt.tprintf("%s.sigproj", root)}
+		_, name := os.split_path(root)
+		if e.sketch {
+			if !request(e, "sketch", encode(struct {
+					destination, name: string,
+					expected_revision: int,
+				}{root, strings.trim_suffix(name, ".sigproj"), e.current.revision})) {return}
+		} else if !send(root, &e.report, "new", encode(struct {
+				name: string,
+			}{strings.trim_suffix(name, ".sigproj")})) {return}
+	}
+	end_typing(e)
+	old_root, old_manifest := e.root, e.manifest
+	e.root = strings.clone(root)
+	e.manifest = fmt.aprintf("%s/project.json", root)
+	if !refresh(e, true, true) {
+		delete(e.root); delete(e.manifest)
+		e.root, e.manifest = old_root, old_manifest
+		return
+	}
+	midi_reset(e)
+	if e.settings.loaded {e.hide_guides = !e.settings.current.show_guides}
+	e.settings.initialized = false
+	listen_clear(e)
+	browser_reset(e)
+	e.mix = {}
+	if e.owned_root {delete(old_root); delete(old_manifest)}
+	e.owned_root = true
+	clear_section(&e.rt)
+	e.take = {}
+	forget_keys(&e.rt.keys)
+	e.first_sound, e.first_track, e.start, e.bars = 0, 0, 0, 8
+	e.nav = {}
+	e.grid.row = 0
+	select_clip(e, 0)
+	initial_timeline(e)
+	settings_reconnect(e)
+	if e.window !=
+	   nil {s.SetWindowTitle(e.window, fmt.ctprintf("Sig  —  %s", e.current.project.name))}
+}
+end_rename :: proc(e: ^Editor, commit: bool) {
+	if !e.rename.active {return}
+	if commit {
+		command, err := rename_command(&e.rename)
+		if err != "" {notice(e, err, true); return}
+		edit(e, command)
+	}
+	e.rename = {}
+	if e.window != nil {_ = s.StopTextInput(e.window)}
+}
+
+key_event :: proc(e: ^Editor, event: s.KeyboardEvent) {
+	if e.starter.active {starter_key(e, event); return}
+	if e.settings.active {settings_key(e, event); return}
+	if e.plugin.active {plugin_key(e, event); return}
+	if midi_key(e, event) {return}
+	if workspace_key(e, event) {return}
+	if e.palette.active {search_key(e, event); return}
+	if e.swap.active {swap_key(e, event); return}
+	if browser_key(e, event) {return}
+	if !e.rename.active && mixer_key(e, event) {return}
+	if e.rename.active {
+		switch event.key {
+		case s.K_RETURN:
+			end_rename(e, true)
+		case s.K_BACKSPACE:
+			rename_backspace(&e.rename)
+		case s.K_ESCAPE:
+			end_rename(e, false)
+		}
+		return
+	}
+	if event.key == s.K_ESCAPE {
+		if e.drag.action.op == .None && !e.menu && e.roll.menu == .Closed {
+			if e.roll.selection.count >
+			   0 {e.roll.selection = {}} else if e.roll.focused {e.roll.focused = false} else if e.roll.expanded {e.roll.expanded = false; focus_pitch(e)}
+		}
+		e.roll.menu = .Closed; cancel_drag(e); e.menu = false; notice(e, ""); return
+	}
+	if e.drag.action.op != .None {return}
+	if e.typing && event.mod & (s.KMOD_CTRL | s.KMOD_GUI | s.KMOD_ALT) == {} {
+		if key, ok := key_pitch(event.key, e.octave); ok {
+			if !event.repeat {play_typing(e, event.key, key)}
+			return
+		}
+	}
+	if e.roll.menu != .Closed {return}
+	if shortcut_key(e, event) {return}
+	if event.mod & (s.KMOD_CTRL | s.KMOD_GUI | s.KMOD_ALT) == {} && !event.repeat {
+		switch event.key {
+		case s.K_TAB:
+			dispatch(
+				e,
+				{
+					op = .View,
+					delta = (int(e.view) + (2 if event.mod & s.KMOD_SHIFT != {} else 1)) % 3,
+				},
+			)
+			return
+		case s.K_E:
+			if active_roll(e) {dispatch(e, {op = .Expand}); return}
+		case s.K_G:
+			if active_roll(e) {dispatch(e, {op = .Guides}); return}
+		}
+	}
+	if listen_key(e, event) {return}
+	if roll_key(e, event) {return}
+	action := keyboard(&e.grid, event)
+	if action.op == .Variation &&
+	   action.delta == int(Variation.Repeat) &&
+	   selection(&e.rt).last > 0 {action.op = .RepeatArea}
+	dispatch(e, action)
+}

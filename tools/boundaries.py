@@ -1,0 +1,144 @@
+"""Check relative imports and keep the audio callback surface small."""
+
+import re
+from pathlib import Path
+
+root = Path.cwd()
+allowed = {
+    "src/model": set(),
+    "src/monitor": set(),
+    "src/analysis": set(),
+    "src/dsp": set(),
+    "src/files": set(),
+    "src/luavm": set(),
+    "src/blocks": {"src/preferences"},
+    "src/config": {"src/files", "src/preferences", "src/workspace", "src/blocks", "src/luavm"},
+    "src/workspace": {"src/wire"},
+    "src/preferences": {"src/files", "src/wire", "src/workspace"},
+    "src/plugins": {"src/preferences", "src/config"},
+    "src/pluginhost/module": set(),
+    "src/claphost": {"src/files", "src/pluginhost/module"},
+    "src/vst3host": {"src/files", "src/pluginhost/module"},
+    "src/pluginhost": {
+        "src/audio",
+        "src/model",
+        "src/wire",
+        "src/files",
+        "src/claphost",
+        "src/vst3host",
+    },
+    "src/audiounit": {"src/audio", "src/files"},
+    "src/library": {"src/audio", "src/files", "src/preferences", "src/config"},
+    "src/ipc": {"src/files", "src/wire"},
+    "src/wire": set(),
+    "src/session": {"src/model"},
+    "src/store": {"src/files", "src/session", "src/model", "src/wire"},
+    "src/recording": {"src/files"},
+    "src/audio": {"src/files", "src/model", "src/dsp"},
+    "src/midi": {"src/model"},
+    "src/midiin": set(),
+    "src/api": {
+        "src/files",
+        "src/recording",
+        "src/midi",
+        "src/session",
+        "src/store",
+        "src/audio",
+        "src/model",
+        "src/wire",
+        "src/ipc",
+        "src/library",
+    },
+    "src/mcp": {"src/api", "src/wire"},
+    "apps/cli": {
+        "src/monitor",
+        "src/config",
+        "src/api",
+        "src/mcp",
+        "src/files",
+        "src/audiounit",
+        "src/ipc",
+        "src/library",
+        "src/plugins",
+        "src/pluginhost",
+        "src/preferences",
+        "src/workspace",
+    },
+    "apps/desktop": {
+        "src/monitor",
+        "src/config",
+        "src/blocks",
+        "src/files",
+        "src/analysis",
+        "src/api",
+        "src/model",
+        "src/audio",
+        "src/ipc",
+        "src/midiin",
+        "src/preferences",
+        "src/workspace",
+        "src/library",
+        "src/plugins",
+    },
+}
+vendor = {
+    "src/luavm": {"vendor:lua/5.4"},
+    "src/recording": {"vendor:miniaudio"},
+    "src/midiin": {"vendor:portmidi"},
+    "apps/desktop": {"vendor:miniaudio", "vendor:sdl3", "vendor:sdl3/ttf"},
+}
+imports = re.compile(r'^\s*import\s+(?:\w+\s+)?"([^"]+)"', re.MULTILINE)
+for tree in ("src", "apps"):
+    for path in Path(tree).rglob("*.odin"):
+        package = path.parent.as_posix()
+        assert package in allowed, f"record the dependency boundary for {package}"
+        testing = re.search(r"_test(?:_\w+)?\.odin$", path.name) is not None
+        source = path.read_text()
+        for name in imports.findall(source):
+            if name.startswith(("core:", "base:")):
+                if package in ("src/session", "src/model"):
+                    assert name not in {"core:os", "core:encoding/json"}, (path, name)
+                continue
+            if name.startswith("vendor:"):
+                if not (testing and package == "apps/desktop" and name == "vendor:portmidi"):
+                    assert name in vendor.get(package, ()), (path, name)
+                continue
+            dependency = (path.parent / name).resolve().relative_to(root)
+            assert dependency.as_posix() in allowed[package], (path, name)
+        if package == "apps/desktop" and not testing:
+            assert not re.search(r"\b0x[0-9a-fA-F]{6}\b", source), f"use a theme color in {path}"
+
+# This intentionally narrow heuristic supplements callback review.
+engine = Path("src/audio/engine.odin").read_text()
+assert not imports.search(engine)
+region = Path("src/audio/region.odin").read_text()
+assert imports.findall(region) == ["../model"]
+playback = Path("apps/desktop/playback.odin").read_text()
+hot = (
+    engine
+    + region
+    + playback[playback.index("transport_consume :: proc") : playback.index("start_device :: proc")]
+)
+hot += Path("apps/desktop/click.odin").read_text()
+hot += Path("src/audio/rack_engine.odin").read_text()
+hot += Path("src/monitor/stream.odin").read_text()
+capture = Path("apps/desktop/capture.odin").read_text()
+hot += capture[capture.index("capture_data :: proc") : capture.index("capture_drain :: proc")]
+live_mixer = Path("src/audio/live.odin").read_text()
+hot += live_mixer[live_mixer.index("process_live :: proc") :]
+rack = Path("src/audio/rack.odin").read_text()
+hot += rack[rack.index("rack_reset :: proc") :]
+controller = Path("src/audio/controller.odin").read_text()
+hot += controller[controller.index("controller_mix :: proc") :]
+live = Path("apps/desktop/live.odin").read_text()
+hot += live[live.index("mix_keys :: proc") : live.index("forget_keys :: proc")]
+scope = Path("apps/desktop/spectrum.odin").read_text()
+hot += scope[scope.index("spectrum_publish :: proc") : scope.index("spectrum_init_ui :: proc")]
+probe = Path("apps/desktop/probe.odin").read_text()
+hot += probe[probe.index("probe_audio :: proc") : probe.index("percentiles :: proc")]
+for line in hot.splitlines():
+    code = line.split("//")[0]
+    assert not re.search(
+        r"\b(?:new|make|free|delete|append|resize|lock|print)\s*\(|\b(?:fmt|os|json|mem)\.", code
+    ), line
+print("Package boundaries and callback source checks passed")

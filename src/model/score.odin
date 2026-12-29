@@ -1,0 +1,90 @@
+package model
+
+// Portable musical data for one externally rendered instrument part.
+// Ticks stay relative to the pattern. The clip origin permits rounding
+// absolute endpoints on the same frame grid as the project renderer.
+Score_Note :: struct {
+	tick, duration, key, velocity: int,
+}
+
+Clip_Score :: struct {
+	version, revision:               int,
+	clip, sample:                    string,
+	whole_pattern:                   bool,
+	tempo_milli, start_tick, length: int,
+	notes:                           []Score_Note,
+}
+
+MAX_SCORE_NOTES :: 256
+
+validate_score :: proc(s: ^Clip_Score) -> string {
+	if s.version != 1 ||
+	   s.revision < 0 ||
+	   !valid_id(s.clip) ||
+	   s.whole_pattern != (s.sample == "") ||
+	   !s.whole_pattern && !valid_id(s.sample) {
+		return "invalid score version, source or revision"
+	}
+	if s.tempo_milli < 20_000 ||
+	   s.tempo_milli > 400_000 ||
+	   s.length < 1 ||
+	   s.length > MAX_TICK ||
+	   s.start_tick < 0 ||
+	   s.start_tick > MAX_TICK - s.length {
+		return "invalid score tempo or span"
+	}
+	if len(s.notes) < 1 ||
+	   len(s.notes) > MAX_SCORE_NOTES {return "expected 1 to 256 notes in the selected part"}
+	for n in s.notes {
+		if n.tick < 0 ||
+		   n.tick >= s.length ||
+		   n.duration < 1 ||
+		   n.duration > s.length - n.tick ||
+		   n.key < 0 ||
+		   n.key > 127 ||
+		   n.velocity < 1 ||
+		   n.velocity > 127 {return "invalid score note"}
+	}
+	return ""
+}
+
+clip_score :: proc(
+	p: ^Project,
+	revision: int,
+	clip, sample: string,
+	whole_pattern: bool,
+) -> (
+	Clip_Score,
+	string,
+) {
+	if whole_pattern != (sample == "") {return {}, "specify one sample lane or the whole pattern"}
+	ci := index(p.clips, clip)
+	if ci < 0 {return {}, "unknown clip"}
+	if _, ok := audio_clip(p, clip); ok {return {}, "audio clips have no instrument score"}
+	c := p.clips[ci]
+	pi := index(p.patterns, c.pattern)
+	if pi < 0 {return {}, "unknown pattern"}
+	pattern := p.patterns[pi]
+	s := Clip_Score {
+		version       = 1,
+		revision      = revision,
+		clip          = clip,
+		sample        = sample,
+		whole_pattern = whole_pattern,
+		tempo_milli   = p.tempo_milli,
+		start_tick    = c.tick,
+		length        = pattern.length,
+	}
+	notes := make([]Score_Note, min(len(pattern.notes), MAX_SCORE_NOTES))
+	count := 0
+	for n in pattern.notes {
+		if !whole_pattern && n.sample != sample {continue}
+		if count >= MAX_SCORE_NOTES {return {}, "selected part exceeds 256 notes"}
+		duration := n.duration
+		if duration == 0 {duration = min(PPQ / 4, pattern.length - n.tick)}
+		notes[count] = {n.tick, duration, n.key, n.velocity}
+		count += 1
+	}
+	s.notes = notes[:count]
+	return s, validate_score(&s)
+}

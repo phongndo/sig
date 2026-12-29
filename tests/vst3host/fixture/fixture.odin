@@ -1,0 +1,396 @@
+// Native test module. No external SDK or user-installed plug-ins required.
+// The gain class uses a separate controller, the instrument a shared one.
+package main
+
+import v "../../../src/vst3host"
+import _ "../../pluginhost"
+
+gain_id := v.uid(0xBA430101, 0x74724D0E, 0xA6ED3271, 0x9D412F71)
+tone_id := v.uid(0xBA430102, 0x74724D0E, 0xA6ED3271, 0x9D412F71)
+bad_id := v.uid(0xBA430103, 0x74724D0E, 0xA6ED3271, 0x9D412F71)
+controller_id := v.uid(0xBA430104, 0x74724D0E, 0xA6ED3271, 0x9D412F71)
+
+nan_id := v.uid(0xBA430105, 0x74724D0E, 0xA6ED3271, 0x9D412F71)
+nonfinite, entered, initialized, editing, active, processing, tone, fail_init: bool
+gain, velocity: f32
+held: [256]f32
+mode, max_frames: i32
+live_origin: i64
+rate: f64
+frame: i64
+restore_stage: int
+controller_synced: bool
+factory := v.Factory{&factory_table}
+component := v.Component{&component_table}
+controller := v.Controller{&controller_table}
+processor := v.Processor{&processor_table}
+
+when ODIN_OS == .Darwin {
+	@(export)
+	bundleEntry :: proc "c" (bundle: rawptr) -> bool {entered = bundle != nil; return entered}
+	@(export)
+	bundleExit :: proc "c" () -> bool {entered = false; return true}
+} else when ODIN_OS == .Windows {
+	@(export)
+	InitDll :: proc "c" () -> bool {entered = true; return true}
+	@(export)
+	ExitDll :: proc "c" () -> bool {entered = false; return true}
+} else {
+	@(export)
+	ModuleEntry :: proc "c" (handle: rawptr) -> bool {entered = handle != nil; return entered}
+	@(export)
+	ModuleExit :: proc "c" () -> bool {entered = false; return true}
+}
+
+@(export)
+GetPluginFactory :: proc "c" () -> ^v.Factory {
+	if !entered {return nil}
+	return &factory
+}
+
+query :: proc "c" (self: rawptr, iid: ^v.UID, out: ^rawptr) -> i32 {
+	out^ = nil
+	if iid^ == v.IID_UNKNOWN {out^ = self; return 0}
+	if self == &component {
+		if iid^ == v.IID_PROCESSOR {out^ = &processor; return 0}
+		if tone && iid^ == v.IID_CONTROLLER {out^ = &controller; return 0}
+	}
+	return v.NO_INTERFACE
+}
+
+retain :: proc "c" (self: rawptr) -> u32 {return 1}
+UNKNOWN :: v.Unknown_VTable{query, retain, retain}
+
+factory_table := v.Factory_VTable {
+	base = UNKNOWN,
+	info = proc "c" (self: ^v.Factory, info: ^v.Factory_Info) -> i32 {
+		copy(info.vendor[:], "Sig Test")
+		return 0
+	},
+	count = proc "c" (self: ^v.Factory) -> i32 {return 5},
+	class_info = proc "c" (self: ^v.Factory, index: i32, info: ^v.Class_Info) -> i32 {
+		if index < 0 || index >= 5 {return 1}
+		info^ = {}
+		if index == 1 {
+			info.id = controller_id
+			copy(info.category[:], "Component Controller Class")
+			return 0
+		}
+		copy(info.category[:], v.AUDIO_CLASS)
+		switch index {
+		case 0:
+			info.id = gain_id; copy(info.name[:], "Sig Test Gain")
+		case 2:
+			info.id = tone_id; copy(info.name[:], "Sig Test Tone")
+		case 4:
+			info.id = nan_id; copy(info.name[:], "Sig Test Nonfinite")
+		case 3:
+			info.id = bad_id; copy(info.name[:], "Sig Test Failure")
+		}
+		return 0
+	},
+	create = proc "c" (self: ^v.Factory, id, iid: ^v.UID, out: ^rawptr) -> i32 {
+		out^ = nil
+		if id^ == controller_id && iid^ == v.IID_CONTROLLER && initialized && !tone {
+			out^ = &controller
+			return 0
+		}
+		if iid^ != v.IID_COMPONENT || initialized {return 1}
+		tone = id^ == tone_id
+		fail_init = id^ == bad_id
+		nonfinite = id^ == nan_id
+		if !tone && !fail_init && !nonfinite && id^ != gain_id {return 1}
+		out^ = &component
+		return 0
+	},
+}
+
+initialize :: proc "c" (self, host: rawptr) -> i32 {
+	if fail_init || host == nil {return 1}
+	h := (^^v.Host_VTable)(host)^
+	app: rawptr
+	if h.query(host, &v.IID_HOST, &app) != 0 || app == nil {return 1}
+	name: [128]u16
+	ok := h.name(app, &name) == 0 && name[0] == 'S'
+	_ = h.release(app)
+	if !ok {return 1}
+	if self == &component {
+		if initialized {return 1}
+		initialized = true
+		gain = 0.5 if tone else 1
+		velocity = 0
+		held = {}
+		frame = 0
+		restore_stage = 0
+		controller_synced = tone
+	} else {
+		if !initialized || tone || editing {return 1}
+		editing = true
+	}
+	return 0
+}
+
+terminate :: proc "c" (self: rawptr) -> i32 {
+	if self == &component {initialized = false} else {editing = false}
+	return 0
+}
+
+PLUGIN :: v.Plugin_VTable{UNKNOWN, initialize, terminate}
+
+bus_count :: proc "c" (self: ^v.Component, media, dir: i32) -> i32 {
+	if media == 1 {return 1 if tone && dir == 0 else 0}
+	if dir == 1 {return 2}
+	return 0 if tone else 1
+}
+
+component_table := v.Component_VTable {
+	io_mode = proc "c" (self: ^v.Component, io: i32) -> i32 {
+		if initialized {return 1}
+		mode = v.REALTIME if io == v.IO_ADVANCED else v.OFFLINE
+		return 0
+	},
+	get_state = save_component,
+	set_state = restore_component,
+	plugin = PLUGIN,
+	controller_id = proc "c" (self: ^v.Component, id: ^v.UID) -> i32 {
+		if tone || initialized {return 1}
+		id^ = controller_id
+		return 0
+	},
+	bus_count = bus_count,
+	bus_info = proc "c" (self: ^v.Component, media, dir, index: i32, info: ^v.Bus_Info) -> i32 {
+		if index < 0 || index >= bus_count(self, media, dir) {return 1}
+		info^ = {
+			media     = media,
+			direction = dir,
+			channels  = 2 if media == 0 else 16,
+			kind      = index,
+		}
+		return 0
+	},
+	activate_bus = proc "c" (self: ^v.Component, media, dir, index: i32, state: bool) -> i32 {
+		return 1 if index > 0 && state else 0
+	},
+	set_active = proc "c" (self: ^v.Component, state: bool) -> i32 {
+		if !initialized || active == state || processing {return 1}
+		active = state
+		return 0
+	},
+}
+
+param_id :: proc "c" () -> u32 {return 10 if tone else 1}
+
+controller_table := v.Controller_VTable {
+	get_state = save_controller,
+	component_state = sync_controller,
+	set_state = restore_controller,
+	plugin = PLUGIN,
+	count = proc "c" (self: ^v.Controller) -> i32 {return 1 if (editing || tone) else -1},
+	info = proc "c" (self: ^v.Controller, index: i32, info: ^v.Parameter_Info) -> i32 {
+		info^ = {
+			id            = param_id(),
+			default_value = f64(gain),
+		}
+		title := "Level" if tone else "Gain"
+		for c, i in title {info.title[i] = u16(c)}
+		return 0
+	},
+	get = proc "c" (self: ^v.Controller, id: u32) -> f64 {
+		return f64(gain) if controller_synced else 0
+	},
+	// The processor must receive the queue. Setting the controller alone
+	// deliberately does not affect sound.
+	set = proc "c" (
+		self: ^v.Controller,
+		id: u32,
+		value: f64,
+	) -> i32 {return 0 if id == param_id() else 1},
+	set_handler = proc "c" (self: ^v.Controller, handler: rawptr) -> i32 {return 0},
+}
+
+processor_table := v.Processor_VTable {
+	base = UNKNOWN,
+	set_buses = proc "c" (
+		self: ^v.Processor,
+		ins: [^]u64,
+		n_in: i32,
+		outs: [^]u64,
+		n_out: i32,
+	) -> i32 {
+		return 0 if n_out == 2 && outs[0] == v.STEREO else 1
+	},
+	get_bus = proc "c" (
+		self: ^v.Processor,
+		dir, index: i32,
+		layout: ^u64,
+	) -> i32 {layout^ = v.STEREO; return 0},
+	can_process = proc "c" (self: ^v.Processor, size: i32) -> i32 {return size},
+	setup = proc "c" (self: ^v.Processor, setup: ^v.Setup) -> i32 {
+		if !initialized || setup.mode != mode || setup.size != 0 || setup.max_frames < 1 {return 1}
+		rate = setup.rate
+		max_frames = setup.max_frames
+		return 0
+	},
+	set_processing = proc "c" (self: ^v.Processor, state: bool) -> i32 {
+		if !active || state == processing {return 1}
+		processing = state
+		return 0
+	},
+	process = process,
+	latency = proc "c" (self: ^v.Processor) -> u32 {return 0},
+	tail = proc "c" (self: ^v.Processor) -> u32 {return 0},
+}
+
+process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
+	if !processing ||
+	   (restore_stage != 0 && restore_stage != 3) ||
+	   data.frames <= 0 ||
+	   data.frames > max_frames ||
+	   data.mode != mode ||
+	   data.size != 0 ||
+	   data.outputs != 2 ||
+	   data.output[1].channels != 2 ||
+	   data.output[1].buffers == nil ||
+	   data.output[1].buffers[0] != nil ||
+	   data.transport == nil ||
+	   data.transport.rate != rate ||
+	   data.transport.continuous_frame != data.transport.project_frame {return 1}
+	clock := data.transport
+	origin: i64
+	beat := 0.0
+	if mode == v.REALTIME {
+		if frame == 0 {live_origin = clock.project_frame}
+		origin = live_origin
+		beat = f64(origin) * clock.tempo / (60 * rate)
+	} else if clock.tempo == 106 && clock.project_frame != frame {
+		// Integration score starts at bar six of a 106 BPM song.
+		origin = i64(20 * 60 * rate / 106 + 0.5)
+		beat = 20
+	}
+	beat += f64(frame) * clock.tempo / (60 * rate)
+	if clock.project_frame != origin + frame ||
+	   abs(clock.beat - beat) > 1e-9 ||
+	   clock.bar != f64(i64(beat / 4) * 4) {return 1}
+	changes := data.params_in
+	if changes == nil {return 1}
+	cv := (^v.Changes_VTable)(changes.table)
+	if cv.count(changes) > 0 {
+		if (mode == v.OFFLINE && frame != 0) || cv.count(changes) != 1 {return 1}
+		queue := cv.get(changes, 0)
+		if queue == nil {return 1}
+		qv := (^v.Queue_VTable)(queue.table)
+		value: f64
+		offset: i32
+		if qv.id(queue) != param_id() ||
+		   qv.count(queue) != 1 ||
+		   qv.get(queue, 0, &offset, &value) != 0 ||
+		   offset != 0 {return 1}
+		gain = f32(value)
+	}
+	out := data.output[0].buffers
+	if tone {
+		list := data.events_in
+		if list == nil || data.inputs != 0 {return 1}
+		ev := (^v.Event_List_VTable)(list.table)
+		count := ev.count(list)
+		at: i32
+		for index in i32(0) ..< count {
+			event: v.Event
+			if ev.get(list, index, &event) != 0 ||
+			   event.offset < at ||
+			   event.offset >= data.frames ||
+			   abs(event.beat - beat - f64(event.offset) * clock.tempo / (60 * rate)) >
+				   1e-9 {return 1}
+			for at < event.offset {
+				out[0][at] = gain * velocity
+				out[1][at] = -0.5 * out[0][at]
+				at += 1
+			}
+			if event.flags & 1 != u16(mode == v.REALTIME) {return 1}
+			id := event.data.on.id if event.kind == 0 else event.data.off.id
+			if id < 0 || id >= len(held) || event.kind > 1 {return 1}
+			held[id] = event.data.on.velocity if event.kind == 0 else 0
+			velocity = 0
+			for level in held {velocity += level}
+		}
+		for at < data.frames {
+			out[0][at] = gain * velocity
+			out[1][at] = -0.5 * out[0][at]
+			at += 1
+		}
+	} else {
+		if data.inputs != 1 {return 1}
+		for i in i32(0) ..< data.frames {
+			for ch in 0 ..< 2 {out[ch][i] = data.input[0].buffers[ch][i] * gain}
+		}
+	}
+	if nonfinite && frame > 0 {out[0][0] = transmute(f32)u32(0x7fc00000)}
+	frame += i64(data.frames)
+	return 0
+}
+
+
+// Verify IBStream at the ABI boundary including reference counting,
+// random-access writes and a separate, rewound stream for the controller.
+save_component :: proc "c" (self: ^v.Component, stream: ^v.Stream) -> i32 {
+	if !initialized || active || processing {return 1}
+	table := (^v.Stream_VTable)(stream.table)
+	out: rawptr
+	if table.query(stream, &v.IID_STREAM, &out) != 0 ||
+	   out != stream ||
+	   table.release(out) != 1 {return 1}
+	pos: i64
+	level := gain
+	tag := [4]byte{'V', 'S', 'T', '1'}
+	if table.seek(stream, 4, 0, nil) != 0 ||
+	   table.write(stream, &level, 4, nil) != 0 ||
+	   table.tell(stream, &pos) != 0 ||
+	   pos != 8 ||
+	   table.seek(stream, -8, 2, &pos) != 0 ||
+	   pos != 0 ||
+	   table.write(stream, &tag, 4, nil) != 0 {return 1}
+	return 0
+}
+
+read_component :: proc "c" (stream: ^v.Stream) -> bool {
+	table := (^v.Stream_VTable)(stream.table)
+	tag: [4]byte
+	level: [2]f32
+	actual: i32
+	if table.read(stream, &tag, 4, nil) != 0 ||
+	   tag != ([4]byte{'V', 'S', 'T', '1'}) ||
+	   table.read(stream, &level, 8, &actual) != 0 ||
+	   actual != 4 ||
+	   !(level[0] >= 0 && level[0] <= 1) {return false}
+	gain = level[0]
+	return true
+}
+
+restore_component :: proc "c" (self: ^v.Component, stream: ^v.Stream) -> i32 {
+	if active || restore_stage != 0 || !read_component(stream) {return 1}
+	restore_stage = 1
+	return 0
+}
+
+sync_controller :: proc "c" (self: ^v.Controller, stream: ^v.Stream) -> i32 {
+	if restore_stage > 1 || !read_component(stream) {return 1}
+	controller_synced = true
+	if restore_stage == 1 {restore_stage = 2}
+	return 0
+}
+
+save_controller :: proc "c" (self: ^v.Controller, stream: ^v.Stream) -> i32 {
+	table := (^v.Stream_VTable)(stream.table)
+	tag := [4]byte{'C', 'T', 'R', '1'}
+	return table.write(stream, &tag, 4, nil)
+}
+
+restore_controller :: proc "c" (self: ^v.Controller, stream: ^v.Stream) -> i32 {
+	table := (^v.Stream_VTable)(stream.table)
+	tag: [4]byte
+	if restore_stage != 2 ||
+	   table.read(stream, &tag, 4, nil) != 0 ||
+	   tag != ([4]byte{'C', 'T', 'R', '1'}) {return 1}
+	restore_stage = 3
+	return 0
+}

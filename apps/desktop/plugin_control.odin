@@ -1,0 +1,316 @@
+package main
+
+import "core:fmt"
+import "core:math"
+import "core:strconv"
+import "core:sync"
+import s "vendor:sdl3"
+
+Plugin_Cmd :: enum {
+	Close,
+	Refresh,
+	Search,
+	Clear,
+	Select,
+	Open,
+	Class,
+	LoadState,
+	SaveState,
+	Param,
+	Slider,
+	Number,
+	Default,
+	Input,
+	Key,
+	Duration,
+	Live,
+	Octave,
+	Preview,
+	Add,
+	Cancel,
+}
+
+PLUGIN_WIDTH :: 860
+PLUGIN_HEIGHT :: 546
+PLUGIN_SPLIT :: 276
+
+@(private)
+plugin_panel :: proc(c: ^Canvas) -> Box {
+	return {(c.w - PLUGIN_WIDTH) / 2, (c.h - PLUGIN_HEIGHT) / 2, PLUGIN_WIDTH, PLUGIN_HEIGHT}
+}
+
+@(private)
+plugin_track :: proc(c: ^Canvas, row: int) -> Box {
+	panel := plugin_panel(c)
+	return {panel.x + PLUGIN_SPLIT + 222, panel.y + 126 + row * 31, 214, 30}
+}
+
+@(private)
+plugin_focus :: proc(e: ^Editor, controls: bool) {
+	b := &e.plugin
+	b.controls = controls && plugin_ready(b)
+	if !b.controls {monitor_stop(e)}
+	b.number = {}
+	b.dragging = false
+	b.status = {}
+}
+
+@(private)
+plugin_move :: proc(e: ^Editor, controls: bool, delta: int, reveal := true) {
+	b := &e.plugin
+	plugin_focus(e, controls)
+	if b.controls {
+		plugin_select(&b.params, b.params.row + delta, PLUGIN_CONTROLS, reveal)
+	} else {
+		plugin_select(&b.files, b.files.row + delta, PLUGIN_ROWS, reveal)
+	}
+}
+
+@(private)
+plugin_class :: proc(e: ^Editor, dir: int) {
+	b := &e.plugin
+	if !plugin_ready(b) {return}
+	r := &b.page.reply
+	if len(r.classes) <= 1 {return}
+	for entry, i in r.classes {
+		if entry.id == r.id {
+			next := (i + len(r.classes) + dir) % len(r.classes)
+			plugin_inspect(e, r.classes[next].id)
+			return
+		}
+	}
+}
+
+@(private)
+plugin_number :: proc(e: ^Editor) {
+	b := &e.plugin
+	i := plugin_index(&b.params)
+	if i < 0 || !plugin_ready(b) || !b.page.reply.parameters[i].writable {return}
+	if monitor_view(e).active {monitor_panic(e)}
+	b.number = {
+		active   = true,
+		selected = true,
+		row      = i,
+	}
+	b.number.buf_len = copy(b.number.buf[:], fmt.tprintf("%.12g", b.values[i]))
+}
+
+@(private)
+plugin_number_done :: proc(b: ^Plugin_Browser) -> bool {
+	if !b.number.active {return true}
+	i := b.number.row
+	v, ok := strconv.parse_f64(rename_text(&b.number))
+	p := b.page.reply.parameters[i]
+	if !ok || math.is_nan(v) || v < p.min || v > p.max {
+		notice(&b.status, fmt.tprintf("Enter a value from %g to %g", p.min, p.max), true)
+		return false
+	}
+	plugin_set(b, i, v)
+	b.number = {}
+	return true
+}
+
+plugin_text :: proc(e: ^Editor, text: string) {
+	b := &e.plugin
+	if !b.active || b.worker != nil || b.dragging || b.choosing {return}
+	if b.number.active {rename_input(&b.number, text); return}
+	if monitor_view(e).active {return}
+	if b.controls && text == " " && b.params.query.buf_len == 0 {return}
+	list := &b.params if b.controls else &b.files
+	rename_input(&list.query, text)
+	plugin_filter(b, b.controls)
+	b.status = {}
+}
+
+plugin_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
+	b := &e.plugin
+	if !b.active || b.choosing {return}
+	if event.key == s.K_ESCAPE && !event.repeat {
+		if b.worker != nil {sync.atomic_store(&b.job.cancel, true); return}
+		if b.number.active {b.number = {}; b.status = {}; return}
+		if monitor_view(e).active {monitor_stop(e); return}
+		plugin_close(e)
+		return
+	}
+	if b.worker != nil {return}
+	if plugin_live_key(e, event) || b.dragging {return}
+	mod := event.mod & (s.KMOD_GUI | s.KMOD_CTRL) != {}
+	fine := event.mod & s.KMOD_SHIFT != {}
+	if b.number.active {
+		switch event.key {
+		case s.K_RETURN, s.K_KP_ENTER:
+			if !event.repeat {_ = plugin_number_done(b)}
+		case s.K_BACKSPACE:
+			rename_backspace(&b.number)
+		case s.K_A:
+			if mod {b.number.selected = true}
+		}
+		return
+	}
+	list := &b.params if b.controls else &b.files
+	switch event.key {
+	case s.K_1, s.K_2, s.K_3, s.K_4:
+		if mod && !event.repeat {plugin_input(b, Plugin_Input(int(event.key) - int(s.K_1)))}
+	case s.K_TAB:
+		plugin_move(e, !b.controls, 0)
+	case s.K_BACKSPACE:
+		rename_backspace(&list.query)
+		plugin_filter(b, b.controls)
+	case s.K_UP, s.K_DOWN, s.K_PAGEUP, s.K_PAGEDOWN:
+		dir := -1 if event.key == s.K_UP || event.key == s.K_PAGEUP else 1
+		if event.key == s.K_PAGEUP ||
+		   event.key == s.K_PAGEDOWN {dir *= PLUGIN_CONTROLS if b.controls else PLUGIN_ROWS}
+		plugin_move(e, b.controls, dir)
+	case s.K_HOME, s.K_END:
+		plugin_move(e, b.controls, -list.count if event.key == s.K_HOME else list.count)
+	case s.K_LEFT, s.K_RIGHT:
+		dir := -1 if event.key == s.K_LEFT else 1
+		if !plugin_ready(b) {return}
+		if mod {
+			if !event.repeat {plugin_class(e, dir)}
+			return
+		}
+		i := plugin_index(&b.params)
+		if i < 0 || !b.controls {return}
+		plugin_select(list, list.row, PLUGIN_CONTROLS)
+		p := b.page.reply.parameters[i]
+		step := p.step if p.stepped else (p.max - p.min) / (1000 if fine else 100)
+		plugin_set(b, i, b.values[i] + step * f64(dir))
+	case s.K_RETURN, s.K_KP_ENTER:
+		if event.repeat {return}
+		if mod && plugin_ready(b) {
+			plugin_render(e, .Add)
+		} else if b.controls {
+			plugin_select(list, list.row, PLUGIN_CONTROLS)
+			plugin_number(e)
+		} else if plugin_ready(b) {
+			plugin_move(e, true, 0)
+		} else {
+			plugin_select(list, list.row, PLUGIN_ROWS)
+			plugin_inspect(e)
+		}
+	case s.K_SPACE:
+		if !event.repeat && b.controls && b.params.query.buf_len == 0 {plugin_render(e, .Preview)}
+	case s.K_DELETE:
+		if i := plugin_index(&b.params); b.controls && i >= 0 {
+			plugin_select(list, list.row, PLUGIN_CONTROLS)
+			plugin_set(b, i, b.page.reply.parameters[i].default_value)
+		}
+	case s.K_R:
+		if mod && !event.repeat {plugin_scan(e)}
+	case s.K_S, s.K_O:
+		if mod &&
+		   !event.repeat {plugin_choose_state(e, .PluginSave if event.key == s.K_S else .PluginLoad)}
+	case s.K_A:
+		if mod && !monitor_view(e).active {list.query.selected = true}
+	}
+}
+
+plugin_rows :: proc(panel: Box, b: ^Plugin_Browser, controls: bool) -> List_Rows {
+	if controls {
+		l := &b.params
+		view := Box{panel.x + PLUGIN_SPLIT + 8, panel.y + 126, 574, PLUGIN_CONTROLS * 31}
+		return {view, 31, l.count, &l.first, &l.viewport}
+	}
+	l := &b.files
+	view := Box{panel.x + 1, panel.y + 94, PLUGIN_SPLIT - 1, PLUGIN_ROWS * 29}
+	return {view, 29, l.count, &l.first, &l.viewport}
+}
+
+// Browsing either column must not move keyboard focus. Changing file focus
+// can stop a live instrument, and selection decides which controls are loaded.
+plugin_pointer_rows :: proc(c: ^Canvas, b: ^Plugin_Browser) -> List_Rows {
+	if !b.active || b.worker != nil || b.choosing || b.number.active || b.dragging {return {}}
+	panel := plugin_panel(c)
+	controls := c.mx >= panel.x + PLUGIN_SPLIT
+	if controls && !plugin_ready(b) {return {}}
+	return plugin_rows(panel, b, controls)
+}
+
+plugin_scroll :: proc(c: ^Canvas, e: ^Editor, dir: int, dy: f64 = 0) {
+	rows_wheel(c, plugin_pointer_rows(c, &e.plugin), dy if dy != 0 else f64(dir), s.GetTicks())
+}
+
+plugin_motion :: proc(c: ^Canvas, e: ^Editor) {
+	b := &e.plugin
+	if b.files.viewport.dragging || b.params.viewport.dragging {
+		rows_motion(c, plugin_rows(plugin_panel(c), b, b.params.viewport.dragging))
+		return
+	}
+	if !b.dragging || !plugin_ready(b) {return}
+	i := plugin_index(&b.params)
+	if i < 0 {return}
+	slider := plugin_track(c, b.params.row - b.params.first)
+	p := b.page.reply.parameters[i]
+	f := clamp(f64(c.mx - slider.x) / f64(slider.w - 1), 0, 1)
+	plugin_set(b, i, p.min + (p.max - p.min) * f)
+	if !c.pressed {b.dragging = false}
+}
+
+plugin_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool) {
+	b := &e.plugin
+	if !right && rows_press(c, plugin_pointer_rows(c, b)) {return}
+	if a.op != .PluginAction || b.choosing {return}
+	cmd := Plugin_Cmd(a.row)
+	if cmd == .Close {plugin_close(e); return}
+	if b.worker != nil {
+		if cmd == .Cancel {sync.atomic_store(&b.job.cancel, true)}
+		return
+	}
+	if cmd != .Live && !plugin_number_done(b) {return}
+	if right && cmd != .Slider && cmd != .Number && cmd != .Param {return}
+	switch cmd {
+	case .Close, .Cancel:
+	case .Live:
+		plugin_live_toggle(e)
+	case .Octave:
+		plugin_octave(e, a.delta)
+	case .Refresh:
+		plugin_scan(e)
+	case .Search, .Clear:
+		monitor_stop(e)
+		plugin_focus(e, a.delta != 0)
+		if cmd == .Clear {
+			list := &b.params if b.controls else &b.files
+			list.query = {
+				active = true,
+			}
+			plugin_filter(b, b.controls)
+		}
+	case .Select:
+		plugin_move(e, false, a.delta - b.files.row, false)
+		if double {
+			if plugin_ready(b) {plugin_focus(e, true)} else {plugin_inspect(e)}
+		}
+	case .Open:
+		plugin_inspect(e)
+	case .Class:
+		plugin_class(e, a.delta)
+	case .LoadState, .SaveState:
+		plugin_choose_state(e, .PluginSave if cmd == .SaveState else .PluginLoad)
+	case .Input:
+		plugin_input(b, Plugin_Input(a.delta))
+	case .Key:
+		b.key = clamp(b.key + a.delta, 0, 127)
+	case .Duration:
+		b.duration = clamp(b.duration + a.delta, 100, 8000)
+	case .Preview:
+		plugin_render(e, .Preview)
+	case .Add:
+		plugin_render(e, .Add)
+	case .Slider, .Param, .Default, .Number:
+		plugin_move(e, true, a.delta - b.params.row, false)
+		i := plugin_index(&b.params)
+		if i < 0 || !b.controls {return}
+		p := b.page.reply.parameters[i]
+		if !p.writable {return}
+		if right || cmd == .Default {
+			plugin_set(b, i, p.default_value)
+		} else if cmd == .Number {
+			plugin_number(e)
+		} else if cmd == .Slider {
+			b.dragging = true
+			plugin_motion(c, e)
+		}
+	}
+}

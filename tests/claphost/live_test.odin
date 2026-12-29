@@ -1,0 +1,151 @@
+package claphost_tests
+
+import h "../../src/pluginhost"
+import v "../../src/vst3host"
+import "core:math"
+import "core:mem"
+import vm "core:mem/virtual"
+import "core:testing"
+
+// Exercise both native ABIs against the same clock and exact samples, with
+// allocation forbidden during every block (including rejected changes).
+@(private)
+block :: proc(
+	p: ^h.Instance,
+	output: [2][]f32,
+	at: int,
+	events: []h.Event = nil,
+	settings: []h.Setting = nil,
+	input: [2][]f32 = {},
+	tempo: f64 = 123,
+) -> bool {
+	context.allocator, context.temp_allocator = mem.panic_allocator(), mem.panic_allocator()
+	return h.process_live(p, input, output, events, settings, at, tempo)
+}
+
+@(private)
+instrument :: proc(t: ^testing.T, kind, path, id: string) {
+	arena: vm.Arena
+	defer vm.arena_destroy(&arena)
+	context.allocator = vm.arena_allocator(&arena)
+	p, err := h.open(kind, path, id, live = true)
+	if !testing.expect_value(t, err, "") {return}
+	defer h.close(p)
+	testing.expect(t, p.info.has_note_input && !p.info.has_audio_input)
+	testing.expect(t, h.prepare_live(p, 48000, 0, nil) != "")
+	testing.expect(t, h.prepare_live(p, 48000, 256, {{999, 1}}) != "")
+	if !testing.expect_value(t, h.prepare_live(p, 48000, 256, {{10, 0.875}}), "") {return}
+	testing.expect(t, h.prepare_live(p, 48000, 256, nil) != "")
+
+	samples: [2][257]f32
+	out := [2][]f32{samples[0][:128], samples[1][:128]}
+	start := 96000
+	// Reject malformed packets before advancing the plug-in's clock.
+	testing.expect(t, !block(p, out, -1))
+	testing.expect(t, !block(p, out, max(int)))
+	testing.expect(t, !block(p, out, start, tempo = math.nan_f64()))
+	testing.expect(t, !block(p, out, start, input = out))
+	testing.expect(t, !block(p, {out[0], out[0]}, start))
+	testing.expect(t, !block(p, {samples[0][:], samples[1][:]}, start))
+	testing.expect(t, !block(p, out, start, settings = {{10, 0.2}, {10, 0.4}}))
+	for change in ([]h.Setting{{999, 0}, {10, -1}, {10, 2}, {10, math.nan_f64()}}) {
+		testing.expect(t, !block(p, out, start, settings = {change}))
+	}
+	for event in ([]h.Event{{128, 1, 0, 0}, {0, 256, 0, 0}, {0, 1, 128, 0}, {0, 1, 0, 128}}) {
+		testing.expect(t, !block(p, out, start, {event}))
+	}
+	testing.expect(t, !block(p, out, start, {{1, 0, 60, 127}, {0, 0, 60, 0}}))
+	full: [512]h.Event
+	testing.expect(t, !block(p, out, start, full[:], {{10, 1}}))
+
+	// The first live edit replaces the prepared queue entry with the same
+	// ID. Sustain across unequal block sizes, then release and retrigger.
+	testing.expect(t, block(p, out, start, {{3, 7, 60, 127}, {127, 8, 64, 127}}, {{10, 0.25}}))
+	for left, i in out[0] {
+		want: f32 = 0 if i < 3 else 0.25 if i < 127 else 0.5
+		testing.expect_value(t, left, want)
+		testing.expect_value(t, out[1][i], -want / 2)
+	}
+	testing.expect(t, !block(p, out, start))
+	out = {samples[0][:256], samples[1][:256]}
+	testing.expect(t, block(p, out, start + 128, settings = {{10, 0.125}}))
+	testing.expect_value(t, out[0][0], f32(0.25))
+	testing.expect_value(t, out[0][255], f32(0.25))
+	out = {samples[0][:7], samples[1][:7]}
+	testing.expect(
+		t,
+		block(p, out, start + 384, {{0, 7, 60, 0}, {0, 9, 60, 127}, {2, 8, 64, 0}, {6, 9, 60, 0}}),
+	)
+	for x, i in out[0] {
+		want: f32 = 0.25 if i < 2 else 0.125 if i < 6 else 0
+		testing.expect_value(t, x, want)
+	}
+	out = {samples[0][:1], samples[1][:1]}
+	testing.expect(t, block(p, out, start + 391, tempo = 106))
+	testing.expect_value(t, out[0][0], f32(0))
+
+	// A restart request cannot reuse the existing bus layout.
+	if kind == "clap" {
+		host := &p.clap_instance.clap_host
+		host.request_restart(host)
+	} else {
+		handler := &p.vst_instance.handler
+		table := (^v.Handler_VTable)(handler.table)
+		_ = table.restart(handler, 1 << 1)
+	}
+	testing.expect(t, !block(p, out, start + 392))
+	testing.expect(t, !block(p, out, start + 392))
+}
+
+@(private)
+effect :: proc(t: ^testing.T, kind, path, id: string, expect_nan := false) {
+	arena: vm.Arena
+	defer vm.arena_destroy(&arena)
+	context.allocator = vm.arena_allocator(&arena)
+	p, err := h.open(kind, path, id, live = true)
+	if !testing.expect_value(t, err, "") {return}
+	defer h.close(p)
+	testing.expect_value(t, p.info.parameters[0].value, f64(1))
+	if !testing.expect_value(t, h.prepare_live(p, 48000, 128, {{1, 0.5}}), "") {return}
+	dry, wet: [2][128]f32
+	dry[0][1], dry[1][1] = 0.5, -0.5
+	input := [2][]f32{dry[0][:], dry[1][:]}
+	output := [2][]f32{wet[0][:], wet[1][:]}
+	dry[0][2] = math.nan_f32()
+	testing.expect(t, !block(p, output, 0, input = input))
+	dry[0][2] = 0
+	testing.expect(t, !block(p, input, 0, input = input))
+	testing.expect(t, !block(p, output, 0, {{0, 0, 60, 127}}, input = input))
+	testing.expect(t, block(p, output, 0, input = input))
+	testing.expect_value(t, wet[1][1], f32(-0.25))
+	if expect_nan {
+		testing.expect(t, !block(p, output, 128, input = input))
+		testing.expect_value(t, wet, [2][128]f32{})
+		testing.expect(t, !block(p, output, 128, input = input))
+		return
+	}
+	// CLAP fixture requests a main-thread callback at 1.75 and fails its
+	// next process call if the callback has not been dispatched.
+	gain: f64 = 1.75 if kind == "clap" else 0.75
+	testing.expect(t, block(p, output, 128, settings = {{1, gain}}, input = input))
+	testing.expect(t, block(p, output, 256, input = input))
+	testing.expect_value(t, wet[0][1], f32(gain / 2))
+}
+
+@(test)
+live_native_blocks :: proc(t: ^testing.T) {
+	for kind in ([]string{"clap", "vst3"}) {
+		fh, ok := acquire_fixture(t, kind)
+		if !ok {return}
+		defer release_fixture(&fh)
+		if kind == "clap" {
+			effect(t, kind, fh.path, "dev.sig.test.separate")
+			instrument(t, kind, fh.path, "dev.sig.test.tone")
+			instrument(t, kind, fh.path, "dev.sig.test.midi")
+		} else {
+			effect(t, kind, fh.path, "")
+			effect(t, kind, fh.path, "BA43010574724D0EA6ED32719D412F71", true)
+			instrument(t, kind, fh.path, "BA43010274724D0EA6ED32719D412F71")
+		}
+	}
+}

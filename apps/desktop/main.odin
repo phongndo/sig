@@ -1,0 +1,449 @@
+package main
+
+import "../../src/model"
+import pref "../../src/preferences"
+import "core:fmt"
+import "core:os"
+import "core:strconv"
+import "core:strings"
+import "core:sync"
+import s "vendor:sdl3"
+import "vendor:sdl3/ttf"
+
+screenshot :: proc(c: ^Canvas, path: string) -> bool {
+	if _, err := os.lstat(path, context.temp_allocator); err == nil {
+		fmt.eprintln("Screenshot path already exists")
+		return false
+	}
+	image := s.RenderReadPixels(c.renderer, nil)
+	if image == nil {return false}
+	defer s.DestroySurface(image)
+	return s.SavePNG(image, strings.clone_to_cstring(path, context.temp_allocator))
+}
+
+run :: proc(
+	root, snapshot: string,
+	view: View,
+	clip: string,
+	tick := -1,
+	compose := false,
+	alternative := "",
+	preview := "",
+) -> int {
+	e := Editor {
+		root      = root,
+		view      = view,
+		bars      = 8,
+		base      = 54,
+		octave    = 4,
+		take_size = 1,
+		manifest  = fmt.aprintf("%s/project.json", root),
+	}
+	manifest := e.manifest
+	defer delete(manifest)
+	defer close_editor(&e)
+	if !refresh(&e, true) {
+		fmt.eprintln(string(e.hint[:e.hint_size]))
+		return 1
+	}
+
+	index := 0
+	if clip != "" {
+		index = model.index(e.current.project.clips, clip)
+		if index < 0 {fmt.eprintln("Unknown clip", clip); return 2}
+	}
+	if compose {e.roll.expanded = true; e.roll.zoom = 2}
+	select_clip(&e, index)
+	hidden := snapshot != ""
+	if hidden {
+		s.SetHintWithPriority(s.HINT_VIDEO_DRIVER, "dummy", .OVERRIDE)
+		s.SetHintWithPriority(s.HINT_RENDER_DRIVER, "software", .OVERRIDE)
+	}
+	desktop_hints()
+	if !s.Init({.VIDEO}) {fmt.eprintln(s.GetError()); return 1}
+	defer s.Quit()
+	if !ttf.Init() {fmt.eprintln(s.GetError()); return 1}
+	defer ttf.Quit()
+	c: Canvas
+	defer close_canvas(&c)
+	if !open_canvas(
+		&c,
+		hidden,
+	) {fmt.eprintln("Cannot open editor or font.", s.GetError()); return 1}
+	home := pref.settings_dir()
+	defer delete(home)
+	if !open_profile(
+		&c,
+		&e,
+		hidden,
+		preview,
+		home,
+	) {fmt.eprintln(string(e.hint[:e.hint_size])); return 1}
+	initial_timeline(&e)
+	if hidden &&
+	   (view != .Steps || compose) {reveal_panel(&e, view_panel(view)); e.roll.expanded = compose}
+	s.SetWindowTitle(c.window, fmt.ctprintf("Sig  —  %s", e.current.project.name))
+	if hidden {
+		dims := [3]int{1440, 900, 1}
+		for key, i in ([3]string{"SIG_SNAPSHOT_WIDTH", "SIG_SNAPSHOT_HEIGHT", "SIG_SNAPSHOT_SCALE"}) {
+			if value := os.get_env(key, context.temp_allocator); value != "" {
+				n, ok := strconv.parse_int(value)
+				if !ok {fmt.eprintln("Invalid", key); return 2}
+				dims[i] = n
+			}
+		}
+		if dims != ([3]int{1440, 900, 1}) && !configure_snapshot(&c, dims[0], dims[1], dims[2]) {
+			fmt.eprintln("Invalid snapshot size or unsupported software renderer")
+			return 2
+		}
+		if alternative != "" {
+			e.device = true // drive the callback below without opening a device
+			begin_swap(&e)
+			compare_sound(&e, model.index(e.current.project.samples, alternative))
+			if !e.swap.hearing_b {
+				fmt.eprintln("Choose a playable pattern and a different sample ID")
+				return 2
+			}
+		}
+		if tick >= 0 {
+			// Prime the exact callback path over the preceding 100 ms so the
+			// snapshot can show playback position and measured channel peaks.
+			frame := model.frame(tick, e.current.project.tempo_milli, RATE)
+			if e.current.plan == nil || frame <= 0 || frame >= e.current.plan.length {
+				fmt.eprintln("Choose a tick inside the playable arrangement")
+				return 2
+			}
+			start := max(0, frame - RATE / 10)
+			transport_seek(&e.rt, start)
+			transport_play(&e.rt)
+			buf: [256][2]f32
+			for pos := start;
+			    pos < frame;
+			    pos += len(buf) {process(&e.rt, buf[:min(frame - pos, len(buf))])}
+		}
+		if search := os.get_env("SIG_SNAPSHOT_SEARCH", context.temp_allocator); search != "" {
+			palette_open(&e.palette)
+			palette_input(&e.palette, search)
+		}
+		if section := os.get_env("SIG_SNAPSHOT_SETTINGS", context.temp_allocator); section != "" {
+			found := false
+			for page in Settings_Page {
+				if strings.to_lower(SETTING_GROUPS[page].label, context.temp_allocator) ==
+				   section {e.settings.page = page; found = true; break}
+			}
+			if !found {fmt.eprintln("Unknown settings section"); return 2}
+			settings_open(&e)
+		}
+		draw(&c, &e)
+		if !screenshot(&c, snapshot) {fmt.eprintln("Could not save PNG.", s.GetError()); return 1}
+		return 0
+	}
+
+	c.unified = unified_chrome(&c)
+	e.window = c.window
+	when WATCH_BUILD {watch_restore(&e)}
+	midi_init(&e)
+	remote: Remote
+	defer remote_close(&remote)
+	remote_sync(&remote, &e)
+	audio_open(&e, pref.get(&e.settings.current, "audio_output"), e.settings.current.buffer_frames)
+	settings_reconnect(&e)
+	defer audio_close(&e)
+	bar: Native_Bar
+	if !native_install(&bar, &e) &&
+	   ODIN_OS !=
+		   .Linux {fmt.eprintln("Cannot attach the native command menus. Use the command palette with F1.")}
+	defer native_release(&bar)
+
+	poll := s.GetTicks() + 250
+	when WATCH_BUILD {last_input := s.GetTicks(); started := last_input}
+	wait: i32
+	animate := true
+	prev_dark := dark_background(c.theme.bg)
+	for {
+		free_all(context.temp_allocator)
+		button := 0
+		double_click := false
+		event: s.Event
+		has_event := s.WaitEventTimeout(&event, wait)
+		redraw := animate || has_event || wait == 0
+		for count := 0; has_event && count < 128; count += 1 {
+			when WATCH_BUILD {
+				if event.type == .KEY_DOWN ||
+				   event.type == .MOUSE_BUTTON_DOWN ||
+				   event.type == .MOUSE_WHEEL ||
+				   event.type == .PINCH_UPDATE ||
+				   event.type == .WINDOW_RESIZED ||
+				   event.type == .WINDOW_MOVED {last_input = s.GetTicks()}
+			}
+			if event.type == bar.event &&
+			   bar.event != .FIRST {invoke_menu(&e, int(event.user.code))}
+			when ODIN_OS == .Darwin {
+				if c.chrome.precise != 0 &&
+				   u32(event.type) >= c.chrome.precise &&
+				   u32(event.type) < c.chrome.precise + 2 {
+					when WATCH_BUILD {last_input = s.GetTicks()}
+					navigation_wheel(
+						&c,
+						&e,
+						event.wheel,
+						s.GetModState(),
+						.Contact if u32(event.type) == c.chrome.precise else .Momentum,
+					)
+				}
+			}
+			#partial switch event.type {
+			case .QUIT, .WINDOW_CLOSE_REQUESTED:
+				return 0
+			case .WINDOW_FOCUS_LOST:
+				c.wheel = {}
+				monitor_panic(&e)
+				navigation_cancel(&e)
+				cancel_lists(&e)
+				c.pressed = false
+				shortcut_panel_blur(&e)
+				e.plugin.dragging = false
+				browser_blur(&e)
+				e.menu = false
+				close_commands(&e)
+				end_typing(&e)
+				cancel_drag(&e)
+			case .MOUSE_MOTION:
+				c.mx, c.my = int(event.motion.x), int(event.motion.y)
+				panel_motion(&c, &e)
+			case .MOUSE_BUTTON_DOWN, .MOUSE_BUTTON_UP:
+				c.wheel = {}
+				if event.button.button == 1 || event.button.button == 3 {
+					c.mx, c.my = int(event.button.x), int(event.button.y)
+					button = int(event.button.button)
+					c.pressed = event.type == .MOUSE_BUTTON_DOWN
+					double_click = event.button.clicks == 2
+					if event.type ==
+					   .MOUSE_BUTTON_UP {panel_motion(&c, &e); release(&e); button = -1}
+				}
+			case .MOUSE_WHEEL:
+				navigation_wheel(&c, &e, event.wheel, s.GetModState())
+			case .PINCH_BEGIN, .PINCH_UPDATE, .PINCH_END:
+				c.wheel = {}
+				navigation_pinch(&c, &e, event.pinch)
+			case .KEY_UP:
+				_ = monitor_key(&e, event.key.key, 0, false)
+				end_typing_note(&e, event.key.key)
+			case .KEY_DOWN:
+				c.wheel = {}
+				key_event(&e, event.key)
+			case .TEXT_INPUT:
+				if e.starter.active {starter_text(&e.starter, string(event.text.text))} else if e.settings.active {settings_text(&e, string(event.text.text))} else if e.plugin.active {plugin_text(&e, string(event.text.text))} else if e.space.colors.active {color_text(&e.space.colors, string(event.text.text))} else if e.space.naming {workspace_name(&e.space, string(event.text.text))} else if e.browser.searching {browser_text(&e, string(event.text.text))} else if e.palette.active {if !e.palette.binding {palette_input(&e.palette, string(event.text.text))}} else if e.rename.active {rename_input(&e.rename, string(event.text.text))}
+			case .DROP_FILE:
+				if e.starter.active ||
+				   e.settings.active ||
+				   e.space.colors.active ||
+				   e.midi.menu {break}
+				plugin_close(&e)
+				dismiss_layouts(&e)
+				close_commands(&e)
+				if e.swap.active {end_swap(&e, true)}
+				end_rename(&e, false)
+				cancel_drag(&e)
+				path := string(event.drop.data)
+				if strings.has_suffix(
+					strings.trim_suffix(path, "/"),
+					".sigproj",
+				) {switch_project(&e, path, false)} else if !drop_on_timeline(&e, path, int(event.drop.x), int(event.drop.y)) {
+					if drop_recording(
+						path,
+					) {starter_open(&e, .Recording, path)} else {drop(&e, path)}
+				}
+
+			}
+			if button != 0 || count == 127 {break}
+			has_event = s.PollEvent(&event)
+		}
+		now := s.GetTicks()
+		if e.drag.action.op == .None && !e.rename.active && button == 0 {
+			if kind, path, ok := poll_dialog(); ok {
+				redraw = true
+				if kind ==
+				   .Destination {starter_destination(&e, path)} else if kind == .PluginLoad || kind == .PluginSave {
+					plugin_dialog(&e, kind, path)
+				} else if path != "" {
+					switch kind {
+					case .Recording:
+						starter_open(&e, .Recording, path)
+					case .AudioTrack:
+						import_audio(
+							&e,
+							path,
+							frame_to_tick(display_frame(&e), e.current.project.tempo_milli),
+						)
+					case .Sample:
+						drop(&e, path)
+					case .Midi:
+						import_score(&e, path)
+					case .Open, .New:
+						switch_project(&e, path, kind == .New)
+					case .LibraryDir, .PluginDir:
+						settings_folder(&e, kind, path)
+					case .PluginLoad, .PluginSave, .Destination:
+						unreachable()
+					}
+				}
+			}
+			if now >= poll {
+				when WATCH_BUILD {if now - started >= 20000 &&
+					   now - last_input > 4200 &&
+					   watch_handoff(&e) {return WATCH_RELOAD}}
+				slot := e.current
+				if e.recorder.job == nil {refresh(&e, false)}
+				redraw = sync_settings(&c, &e) || redraw || slot != e.current
+				poll = now + 250
+			}
+		}
+		exporting := e.job.worker != nil
+		finish_export(&e, false)
+		remote_sync(&remote, &e)
+		redraw = browser_tick(&e) || redraw
+		redraw = audio_poll(&e) || redraw
+		redraw = record_poll(&e, now) || redraw
+		redraw = capture_picker_poll(&e.settings.capture) || redraw
+		redraw = midi_tick(&e) || redraw
+		redraw = plugin_poll(&e) || redraw
+		redraw = monitor_update(&e) || redraw
+		redraw = starter_poll(&e) || redraw
+		redraw = remote_poll(&remote, &e) || redraw
+		if !redraw &&
+		   !(exporting && e.job.worker == nil) &&
+		   sync.atomic_load(&e.rt.peak[0]) == 0 &&
+		   sync.atomic_load(&e.rt.peak[1]) == 0 {
+			wait = 16
+			continue
+		}
+		if e.space.colors.loaded {c.theme = e.space.colors.current}
+		if dark := dark_background(c.theme.bg);
+		   dark != prev_dark {sync_native_appearance(&c, dark); prev_dark = dark}
+		native_sync(&bar, &e)
+		visible := resize_canvas(&c)
+		if visible {
+			c.secondary = button == 3
+			action := draw(&c, &e)
+			if button > 0 {
+				if e.rename.active {end_rename(&e, true)} else if double_click && action.op == .Track && !e.swap.active {
+					e.rename = start_rename(e.current.project.tracks[action.row], action.row)
+					if !s.StartTextInput(
+						c.window,
+					) {e.rename = {}; notice(&e, "Text input unavailable", true)}
+				} else {panel_press(&c, &e, action, button == 3, double_click, s.GetModState())}
+				action = draw(&c, &e)
+			}
+			set_pointer(&c, &e, action)
+			s.RenderPresent(c.renderer)
+		}
+		animate =
+			visible &&
+			(lists_animating(&e) ||
+					e.palette.active && e.palette.viewport.goal != e.palette.viewport.offset ||
+					transport_running(&e.rt) ||
+					sync.atomic_load(&e.rt.preview_frame) > 0 ||
+					max(e.meters.x, e.meters.y) > 0 ||
+					e.level_ui.value > 0 ||
+					e.level_ui.channels_active ||
+					spectrum_animating(e.rt.scope))
+		wait = 16
+		if animate {wait = 0 if c.vsync else 8}
+		if button != 0 {wait = 0}
+	}
+}
+
+default_project :: proc(home: string) -> string {
+	if home == "" {return ""}
+	folder := fmt.tprintf("%s/Music/Sig", home)
+	if err := os.mkdir_all(folder); err != nil && err != .Exist {return ""}
+	if info, err := os.stat(folder, context.temp_allocator);
+	   err != nil || info.type != .Directory {return ""}
+	root := fmt.aprintf("%s/Afterglow.sigproj", folder)
+	if !os.exists(root) {
+		report: Report
+		if !send(root, &report, "studio", `{"name":"Afterglow"}`) {
+			fmt.eprintln(string(report.hint[:report.hint_size]))
+			delete(root)
+			return ""
+		}
+	}
+	return root
+}
+
+main :: proc() {
+	usage :: "Usage   sig-editor [PROJECT.sigproj [--config FILE.lua] [--snapshot FILE.png [steps|roll|compose|mixer [CLIP_ID [TICK [SWAP_SAMPLE_ID]]]]]]\n        sig-editor PROJECT.sigproj --probe 64|128|256"
+	args := os.args
+	preview := ""
+	if len(args) >= 4 && args[len(args) - 2] == "--config" {
+		preview = args[len(args) - 1]
+		args = args[:len(args) - 2]
+		if preview == "" || len(args) < 2 {fmt.eprintln(usage); os.exit(2)}
+	} else if len(args) >= 4 && args[2] == "--config" {
+		preview = args[3]
+		if preview == "" {fmt.eprintln(usage); os.exit(2)}
+		parsed := make([]string, len(args) - 2)
+		copy(parsed, args[:2])
+		copy(parsed[2:], args[4:])
+		args = parsed
+	}
+	if len(args) == 4 && args[2] == "--probe" {
+		size, ok := strconv.parse_int(args[3], 10)
+		if !ok ||
+		   (size != 64 &&
+				   size != 128 &&
+				   size != 256) {fmt.eprintln("Choose 64, 128 or 256 frames"); os.exit(2)}
+		os.exit(probe(args[1], size))
+	}
+	if len(args) == 3 && args[1] == "--iconset" {if !write_iconset(args[2]) {os.exit(1)}; return}
+	if len(args) == 1 {
+		home := os.get_env("HOME", context.temp_allocator)
+		when ODIN_OS == .Windows {
+			if profile := os.get_env("USERPROFILE", context.temp_allocator);
+			   profile != "" {home = profile}
+		}
+		root := default_project(home)
+		if root ==
+		   "" {fmt.eprintln("Cannot initialize the Music/Sig project directory"); os.exit(1)}
+		code := run(root, "", .Steps, "")
+		delete(root)
+		os.exit(code)
+	}
+	if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {fmt.println(usage); return}
+	if len(args) == 2 {os.exit(run(args[1], "", .Steps, "", preview = preview))}
+	if (len(args) >= 4 && len(args) <= 8) && args[2] == "--snapshot" {
+		view: View
+		if len(args) >= 5 {
+			switch args[4] {
+			case "roll", "compose":
+				view = .Roll
+			case "mixer":
+				view = .Mixer
+			case "steps":
+			case:
+				fmt.eprintln(usage); os.exit(2)
+			}
+		}
+		tick := -1
+		if len(args) >= 7 {
+			value, ok := strconv.parse_int(args[6], 10)
+			if !ok || value <= 0 || value > model.MAX_TICK {fmt.eprintln(usage); os.exit(2)}
+			tick = value
+		}
+		os.exit(
+			run(
+				args[1],
+				args[3],
+				view,
+				args[5] if len(args) >= 6 else "",
+				tick,
+				len(args) >= 5 && args[4] == "compose",
+				args[7] if len(args) == 8 else "",
+				preview,
+			),
+		)
+	}
+	fmt.eprintln(usage)
+	os.exit(2)
+}

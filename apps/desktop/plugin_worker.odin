@@ -1,0 +1,328 @@
+// Only explicit open, render and state actions start a child. The editor
+// never loads native plug-in code. Each worker owns its arguments, bounded
+// response and scratch files, and is joined before any UI state changes.
+package main
+
+import "../../src/audio"
+import "../../src/files"
+import "../../src/model"
+import "../../src/plugins"
+import "core:encoding/json"
+import "core:fmt"
+import "core:math"
+import vm "core:mem/virtual"
+import "core:os"
+import "core:strings"
+import "core:sync"
+import "core:time"
+import "core:unicode/utf8"
+
+PLUGIN_JSON_LIMIT :: 8 << 20
+PLUGIN_STATE_LIMIT :: (8 << 20) + 8192
+
+Plugin_Task :: enum {
+	Scan,
+	Inspect,
+	Save,
+	Preview,
+	Add,
+}
+
+Plugin_Parameter :: struct {
+	id:                u32,
+	name:              string,
+	value, min, max:   f64,
+	default_value:     f64 `json:"default"`,
+	writable, stepped: bool,
+	step:              f64,
+}
+
+Plugin_Reply :: struct {
+	ok:                              bool,
+	format, id, name, vendor:        string,
+	classes:                         []struct {
+		id, name: string,
+	},
+	has_audio_input, has_note_input: bool,
+	parameters:                      []Plugin_Parameter,
+	parameter_count:                 int,
+	state_kind:                      string,
+	output, clip, sample:            string,
+	revision:                        int,
+	whole_pattern:                   bool,
+	rendered_frames:                 int,
+	clipped_frames:                  int,
+	error:                           struct {
+		message: string,
+	},
+}
+
+Plugin_Job :: struct {
+	arena:                                vm.Arena,
+	task:                                 Plugin_Task,
+	cancel:                               bool,
+	cli, dir, path, format, id, settings: string,
+	root, source_id, filename, output:    string,
+	clip, lane:                           string,
+	score:                                []byte,
+	state_path:                           string,
+	state:                                []byte, // owned by the inspected page, borrowed by subsequent jobs
+	key, duration, revision:              int,
+	catalog:                              plugins.Catalog,
+	reply:                                Plugin_Reply,
+	preview:                              Preview,
+	err:                                  string,
+}
+
+@(private)
+plugin_release :: proc(job: ^Plugin_Job) {
+	if job == nil {return}
+	if job.dir != "" {_ = os.remove_all(job.dir)}
+	vm.arena_destroy(&job.preview.arena)
+	vm.arena_destroy(&job.arena)
+	free(job)
+}
+
+@(private)
+plugin_cli :: proc() -> string {
+	if path, ok := os.lookup_env("SIG_CLI", context.allocator); ok {return path}
+	dir, err := os.get_executable_directory(context.temp_allocator)
+	if err != nil {return ""}
+	when ODIN_OS == .Windows {
+		// The portable GUI worker inherits redirected handles without flashing
+		// a new console. Development builds may only have the CLI.
+		worker := fmt.tprintf("%s/sig-worker.exe", dir)
+		if os.exists(worker) {return strings.clone(worker, context.allocator)}
+	}
+	return fmt.aprintf("%s/%s", dir, "sig.exe" if ODIN_OS == .Windows else "sig")
+}
+
+@(private)
+plugin_run :: proc(
+	job: ^Plugin_Job,
+	args: []string,
+	stdout: ^os.File,
+	timeout: time.Duration,
+) -> string {
+	if sync.atomic_load(&job.cancel) {return "Cancelled"}
+	child, err := os.process_start({command = args, stdout = stdout})
+	if err != nil {return "Cannot start the Sig CLI"}
+	start := time.tick_now()
+	for {
+		state, wait_err := os.process_wait(child, 0)
+		if wait_err == nil {
+			if state.exit_code != 0 || !state.success {return "Plug-in process failed"}
+			return ""
+		}
+		if wait_err != .Timeout {return "Cannot monitor plug-in process"}
+		problem := ""
+		if sync.atomic_load(&job.cancel) {problem = "Cancelled"}
+		if time.tick_since(start) > timeout {problem = "Plug-in process timed out"}
+		if size, _ := os.file_size(stdout);
+		   size > PLUGIN_JSON_LIMIT {problem = "Plug-in response too large"}
+		if problem != "" {
+			_ = os.process_kill(child)
+			_, _ = os.process_wait(child, 2 * time.Second)
+			return problem
+		}
+		time.sleep(12 * time.Millisecond)
+	}
+}
+
+@(private)
+plugin_validate :: proc(job: ^Plugin_Job) -> string {
+	r := &job.reply
+	if !r.ok ||
+	   r.format != job.format ||
+	   r.id == "" ||
+	   len(r.id) > 1024 ||
+	   (job.id != "" && r.id != job.id) {
+		return "Unexpected plug-in identity"
+	}
+	if (job.task == .Save || (job.task == .Inspect && len(job.state) > 0)) &&
+	   r.state_kind != "native" &&
+	   r.state_kind != "parameters" {return "Unexpected state response"}
+	if job.task == .Save {
+		if r.output != job.output {return "Unexpected state destination"}
+		return ""
+	}
+	if job.task != .Inspect {
+		if r.output != job.output || r.rendered_frames < 1 {return "Invalid bounce result"}
+		if job.clip != "" &&
+		   (r.clip != job.clip ||
+				   r.revision != job.revision ||
+				   r.sample != job.lane ||
+				   r.whole_pattern != (job.lane == "")) {return "Unexpected rendered score"}
+		return ""
+	}
+	if len(r.classes) == 0 ||
+	   len(r.classes) > 1024 ||
+	   len(r.parameters) > 16384 ||
+	   r.parameter_count != len(r.parameters) ||
+	   r.name == "" {return "Invalid plug-in description"}
+	found := false
+	for entry in r.classes {
+		if len(entry.id) == 0 || len(entry.id) > 1024 {return "Invalid class ID"}
+		if entry.id == r.id {found = true}
+	}
+	if !found {return "Plug-in class not found"}
+	seen := make(map[u32]bool)
+	for p in r.parameters {
+		if p.id in seen ||
+		   p.max < p.min ||
+		   p.value < p.min ||
+		   p.value > p.max ||
+		   p.default_value < p.min ||
+		   p.default_value > p.max ||
+		   math.is_inf(p.max - p.min) ||
+		   (p.stepped && p.step <= 0) {return "Invalid plug-in parameter"}
+		seen[p.id] = true
+	}
+	return ""
+}
+
+@(private)
+plugin_execute :: proc(job: ^Plugin_Job) -> string {
+	if job.task == .Scan {
+		roots, why := plugins.user_roots()
+		if why != "" {return why}
+		job.catalog = plugins.scan(roots, {.VST3, .CLAP})
+		return ""
+	}
+	if !os.is_absolute_path(job.path) || (job.format != "clap" && job.format != "vst3") {
+		return "Choose a local CLAP or VST3 plug-in"
+	}
+	if job.cli == "" {job.cli = plugin_cli()}
+	if !os.is_absolute_path(job.cli) || !os.is_file(job.cli) {
+		return "Install sig beside the editor or set SIG_CLI to its absolute path"
+	}
+	dir, err := os.mkdir_temp("", "sig-plugin-*", context.allocator)
+	if err != nil {return "Cannot create temporary plug-in folder"}
+	job.dir = dir
+	when ODIN_OS != .Windows {
+		if os.chmod(dir, {.Read_User, .Write_User, .Execute_User}) !=
+		   nil {return "Cannot secure temporary folder"}
+	}
+	response := fmt.aprintf("%s/response.json", dir)
+	args: [dynamic]string
+	command :=
+		"inspect" if job.task == .Inspect else "save-state" if job.task == .Save else "bounce"
+	append(&args, job.cli, job.format, command, job.path, "--json")
+	if job.id != "" {append(&args, "--plugin-id", job.id)}
+	if job.task == .Inspect && job.state_path != "" {
+		data, why := files.read(job.state_path, PLUGIN_STATE_LIMIT)
+		if why != "" {return why}
+		if len(data) == 0 {return "Empty plug-in state"}
+		job.state = data
+	}
+	if len(job.state) > 0 {
+		input := fmt.aprintf("%s/input.sigstate", dir)
+		if why := files.publish(input, job.state); why != "" {return why}
+		append(&args, "--state", input)
+	}
+	timeout := 30 * time.Second
+	if job.task == .Save {
+		job.output = fmt.aprintf("%s/output.sigstate", dir)
+	} else if job.task != .Inspect {
+		timeout = 120 * time.Second
+		if len(job.score) > 0 {
+			path := fmt.aprintf("%s/score.json", dir)
+			if why := files.publish(path, job.score); why != "" {return why}
+			append(&args, "--score", path, "--rate", fmt.aprintf("%d", RATE))
+		} else if job.source_id != "" {
+			if !model.valid_id(job.source_id) {return "Invalid source sample"}
+			assets := files.subdir(job.root, "assets")
+			if assets == files.INVALID {return "Cannot open project assets"}
+			defer files.close(assets)
+			raw, why := files.read_leaf(
+				assets,
+				fmt.aprintf("%s.wav", job.source_id),
+				audio.MAX_FILE_BYTES,
+			)
+			if why != "" {return why}
+			input := fmt.aprintf("%s/input.wav", dir)
+			if problem := files.publish(input, raw); problem != "" {return problem}
+			append(&args, input)
+		} else {
+			append(&args, "--notes", fmt.aprintf("%d:100:0:%d", job.key, job.duration))
+		}
+		job.output = fmt.aprintf("%s/%s", dir, job.filename)
+	}
+	if job.task != .Inspect {
+		append(&args, "--output", job.output)
+		if job.settings != "" {append(&args, "--set", job.settings)}
+	}
+	// Odin passes this handle directly through STARTF_USESTDHANDLES on
+	// Windows. The new process needs an inheritable stdout handle.
+	flags := os.File_Flags{.Read, .Write, .Create, .Excl}
+	when ODIN_OS == .Windows {flags += {.Inheritable}}
+	stdout, open_err := os.open(response, flags, {.Read_User, .Write_User})
+	if open_err != nil {return "Cannot create temporary response file"}
+	status := plugin_run(job, args[:], stdout, timeout)
+	os.close(stdout)
+	if sync.atomic_load(&job.cancel) {return "Cancelled"}
+	raw, why := files.read(response, PLUGIN_JSON_LIMIT)
+	if why != "" || json.unmarshal(raw, &job.reply, .JSON) != nil {
+		if status != "" {return status}
+		return "Invalid response from plug-in process"
+	}
+	if status != "" || !job.reply.ok {
+		if job.reply.error.message != "" {return job.reply.error.message}
+		if status != "" {return status}
+		return "Plug-in process failed"
+	}
+	if problem := plugin_validate(job); problem != "" {return problem}
+	if job.task == .Save {
+		bytes, read_err := files.read(job.output, PLUGIN_STATE_LIMIT)
+		if read_err != "" || len(bytes) < 32 || string(bytes[:8]) != "SIGINST1" {
+			return "Invalid plug-in state output"
+		}
+		writer, problem := files.begin(job.state_path)
+		if problem != "" {return problem}
+		defer files.discard(&writer)
+		if !files.write(&writer, bytes) {return "Cannot write plug-in state"}
+		if sync.atomic_load(&job.cancel) {return "Cancelled"}
+		return files.commit(&writer)
+	}
+	if job.task == .Inspect {
+		_ = os.remove_all(job.dir)
+		job.dir = ""
+		return ""
+	}
+	wav, read_err := files.read(job.output, audio.MAX_FILE_BYTES)
+	if read_err != "" {return "Expected a rendered WAV up to 16 MiB"}
+	if frames, msg := audio.source_frames(wav); msg != "" || frames != job.reply.rendered_frames {
+		return "Invalid plug-in output WAV"
+	}
+	if job.task == .Preview {
+		context.allocator = vm.arena_allocator(&job.preview.arena)
+		plan, msg := audio.audition_bytes(wav, 60, RATE)
+		if msg != "" {return strings.clone(msg, vm.arena_allocator(&job.arena))}
+		job.preview.plan = plan
+	}
+	return ""
+}
+
+@(private)
+plugin_worker :: proc(job: ^Plugin_Job) {
+	context.allocator = vm.arena_allocator(&job.arena)
+	if err := plugin_execute(job); err != "" {job.err = strings.clone(err)}
+}
+
+// A filesystem-safe, human-readable basename for the imported asset.
+@(private)
+plugin_filename :: proc(source, name: string) -> string {
+	text := name
+	if source != "" {text = fmt.tprintf("%s - %s", sample_name(source), name)}
+	buffer: [116]byte
+	n := 0
+	for ch in text {
+		if ch < 32 || ch == 127 || strings.contains_rune("\\/:*?\"<>|", ch) {continue}
+		encoded, width := utf8.encode_rune(ch)
+		if n + width > len(buffer) {break}
+		n += copy(buffer[n:], encoded[:width])
+	}
+	title := strings.trim(string(buffer[:n]), " .")
+	if title == "" {title = "Bounce"}
+	return fmt.aprintf("Sig - %s.wav", title)
+}

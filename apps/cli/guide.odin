@@ -1,0 +1,281 @@
+package main
+
+import "../../src/api"
+import "core:encoding/json"
+import "core:fmt"
+import "core:slice"
+import "core:strings"
+
+@(private = "file")
+Guide_Topic :: struct {
+	name, group, summary, usage, op_prefix: string,
+	flags, examples, tips:                  []string,
+}
+
+@(private = "file")
+GUIDE_COMMON_FLAGS := [?]string {
+	"--project DIR.sigproj   Target a project directory (default: current directory)",
+	"--json                  Emit machine-readable JSON on stdout",
+	"--help, -h              Show top-level or command help",
+}
+
+// Bounded command catalog (tab-separated): name, group, op_prefix, summary, usage, flags(;), examples(;), tip.
+// Canonical apply op schemas are derived live from api.schemas() to avoid manual drift.
+@(private = "file")
+GUIDE_TABLE :: `
+new	Start		Create an empty portable .sigproj directory	sig new NAME|PATH		sig new Sketch	Appends .sigproj when omitted.
+studio	Start		Create an editable demo with original instruments	sig studio NAME|PATH [--style STYLE]	--style STYLE  afterglow (default) or hyperhouse	sig studio Afterglow;sig studio "Sugar Voltage" --style hyperhouse	Afterglow is eight bars at 106 BPM. Hyperhouse is a 24-bar production at 134 BPM.
+config	Start		Design native workspaces and controls in Lua 5.4	sig config path | example | schema | show | check [FILE|-] | install FILE|- [--expect HASH] [--dry-run] | export	--expect HASH  Require the current revision when replacing config.lua;--dry-run  Validate without writing	sig config example > studio.lua;sig config check studio.lua;sig config install studio.lua;sig config export > portable.lua	Only the local user can load a script. A project never supplies code.
+reference	Start		Start a new project from a local WAV, MP3 or FLAC	sig reference SOURCE DEST [--bpm BPM]	--bpm BPM  Set the grid to 20..400 BPM without changing playback speed	sig reference take.wav Session --bpm 128	Copies the source into a new project. Default tempo is 120 BPM.
+template	Start		Save reusable project setups or full arrangements	sig template list | save NAME [--setup-only] | new NAME DEST	--setup-only  Keep routing, effects and sounds with empty slots;--expected-revision N  Require the saved project revision	sig --project Studio.sigproj template save Keys --setup-only;sig template new Keys Sketch	New projects have independent assets and history.
+sketch	Start		Start a new project reusing samples and mixer	sig --project SOURCE sketch DESTINATION		sig --project Afterglow.sigproj sketch Idea	Copies assets and track mix without old patterns or clips.
+fixture	Start		Generate a deterministic built-in PCM16 WAV fixture	sig fixture FILE.wav [--kind KIND]	--kind KIND  pulse (default), kick, snare, hat, clap, shaker, sub, keys or pluck	sig fixture kick.wav --kind kick	Useful for offline tests or seeding a new project.
+inspect	Inspect		Show project overview or one pattern's note page	sig inspect [--pattern ID] [--offset N] [--limit N]	--pattern ID  Page notes of one pattern;--offset N  Start offset (default 0);--limit N  Page size 1..512 (default 64)	sig --project Afterglow.sigproj inspect --json;sig inspect --pattern main --limit 16	Use sig query for filtering, projection and cross-pattern searches.
+query	Inspect		Filter, project and page tracks, patterns, clips, notes, samples, routes or effects	sig query tracks|patterns|clips|notes|samples|routes|effects [FILTERS]	--fields LIST  Comma-separated fields (e.g. id,tick,velocity);--search TEXT  Case-insensitive ID/name substring;--pattern ID  Scope clips or notes to one pattern;--track ID  Scope clips, routes or effects to one track (or @master for effects);--sample ID  Scope notes to one sample;--start-tick N  Half-open lower tick bound (note start or clip overlap);--end-tick N  Half-open upper tick bound;--offset N  Pagination offset (default 0);--limit N  Page size 1..512 (default 64)	sig query notes --pattern main --sample snare --fields id,tick,velocity;sig query clips --track kit --start-tick 0 --end-tick 15360 --json	Leaves project.json and history untouched.
+schema	Inspect		List edit operations, field types and effect parameter ranges	sig schema		sig schema --json	Authoritative source for sig apply and MCP sig_apply commands.
+capabilities	Inspect		Report installed version, schema, PPQ, voices and methods	sig capabilities		sig capabilities --json	Check methods and schema version before automating edits.
+track	Edit	track.	Create, rename or remove mixer tracks	sig track add ID [--name TEXT] | rename ID NAME | remove ID	--name TEXT  Display label for track add	sig track add lead --name "Lead Synth";sig track rename lead "Bright Lead"	Track removal requires no clips referencing the track.
+mixer	Edit	mixer.	View mixer channels and adjust levels, mute, solo or routing	sig mixer list | mute|solo TRACK on|off | set TRACK | bus TRACK --id ID | outputs TRACK DEST[:DB],... | output TRACK DEST | send TRACK DEST | remove-send TRACK DEST	--id ID  New bus ID;--name TEXT  Optional bus name;--gain DB  Channel or send gain;--pan PAN  Stereo pan from -1 to 1;--dry-run  Preview output replacement;--expected-revision N  Guard the edit	sig mixer mute bass on;sig mixer set kit --gain -3;sig mixer output kit @master;sig mixer bus kit --id drums;sig mixer outputs kit drums:-3,verb:-12	Use @master as the main output. Outputs replaces the entire fan-out atomically. Levels are -120..0 dB.
+effect	Edit	effect.	List and edit compressor, limiter and convolver chains	sig effect list [OWNER] | insert OWNER KIND --id ID | set ID --set K=V,... | bypass ID on|off | move ID INDEX | remove ID	--id ID  Unique effect ID;--asset IR  Convolver impulse from :studio (default), :hall, :plate or a sample ID;--set K=V,...  Numeric parameters to insert or update;--expected-revision N  Guard the edit;--dry-run  Validate without saving	sig effect insert kit compressor --id glue --set ratio=3,threshold_db=-22;sig effect set glue --set mix=0.8;sig effect insert @master limiter --id safe;sig effect move glue 0	Use a track ID or @master. Indexes start at zero. See sig schema --json for ranges.
+library	Edit		Search a shared WAV library and copy sounds between projects	sig library list | add FILE | save ID | use REL --id ID	--search TEXT  Match all words in a relative path;--offset N  Number of matching paths to skip;--limit N  Page size 1..512 (default 64);--as REL  Destination path for add or save;--id ID  New sample ID for use;--expected-revision N  Guard save or use	sig library add kick.wav;sig library list --search kick;sig library use kick.wav --id kick;sig library save snare	Choose a directory with SIG_SAMPLE_LIBRARY. Copies never replace existing files.
+pattern	Edit	pattern.	Create, rename, resize, clone or remove shared patterns	sig pattern create|rename|resize|clone|remove ...	--bars N  Length in 4/4 bars for create (default 1);--name TEXT  Display label for create;--length N  Exact tick length for resize (960/beat, 3840/bar)	sig pattern create verse --bars 2;sig pattern resize call --length 4800;sig pattern clone main main_b	Resize rejects lengths that would cut existing notes.
+audio	Edit		Add a recording as a new track in the open project	sig audio import FILE --expected-revision N [--start-tick N] [--name TEXT] [--id ID]	--expected-revision N  Require this project revision;--start-tick N  Place the first frame at a project tick (default 0);--name TEXT  Name the new track and clip;--id ID  Fresh sample, track, pattern and clip ID	sig audio import vocal.wav --expected-revision 3 --start-tick 3840;sig audio import take.flac --expected-revision 4 --id take	One undo restores the prior arrangement. The project stores its own WAV for WAV, MP3 and FLAC inputs.
+sample	Edit	sample.	Import a WAV, set loop frames or freeze a clip	sig sample import FILE.wav --id ID | loop ID START END | score CLIP --output FILE | freeze CLIP FILE.wav --id ID --expected-revision N	--id ID  New sample ID, also the frozen pattern ID;--sample ID  Score or freeze one lane;--whole-pattern  Use every note instead;--expected-revision N  Required for freeze	sig sample import kick.wav --id kick;sig sample loop keys 19200 30448;sig sample loop keys 0 0	Loop range is [START, END) with width >= 32, or 0 0 to disable.
+note	Edit	note.	Insert, update, retime, remove or swap samples on notes	sig note insert|update|duration|remove|replace-sample ...	--sample ID  Sample asset ID;--tick N  Pattern-local start tick;--key N  MIDI key 0..127 (default 60);--velocity N  Velocity 1..127 (default 127);--duration N  Gate ticks (0 plays full sample once)	sig note insert main n1 --sample kick --tick 0 --velocity 112;sig note replace-sample main snare clap	Batch-quantize or transform selected IDs with note.quantize / note.transform via sig apply.
+clip	Edit	clip.	Create, duplicate, resize or arrange clips	sig clip create|duplicate|resize|insert|move|assign|mute|remove ...	--track ID  Destination track;--tick N  Absolute start tick;--offset N  Duplicate relative to source start;--linked  Share the source pattern;--length N  Exact length in ticks;--pattern ID  Existing pattern for insert or assign, fresh ID for create, copy or detach;--name TEXT  Pattern label for create;--expected-revision N  Guard against stale edits;--dry-run  Validate without writing	sig clip create fill --track drums --tick 0 --length 3840;sig clip duplicate fill next --linked;sig clip resize next --length 1920;sig clip assign main-2 --pattern fill;sig clip mute section-1 on	Duplicates default to an independent copy after the source. Resizing detaches a shared clip and preserves its notes.
+arrangement	Edit	arrangement.	Repeat a full section across tracks as linked clips	sig arrangement repeat --start-tick N --end-tick N [--copies N]	--start-tick N  Section start tick (inclusive);--end-tick N  Section end tick (exclusive);--copies N  Contiguous copies 1..64 (default 1)	sig arrangement repeat --start-tick 0 --end-tick 30720 --copies 1	Rejects ranges crossing clip boundaries or overlapping existing clips.
+apply	Edit		Validate and commit one atomic JSON edit transaction	sig apply FILE|--stdin [--dry-run]	--stdin  Read JSON transaction from stdin;--dry-run  Validate without saving or advancing revision	printf '{"version":1,"commands":[{"op":"note.transform","pattern":"call","ids":["n177"],"mode":"transpose","amount":2}]}' | sig apply --stdin --dry-run	Run sig schema --json for all canonical ops (including note.transform and project.tempo).
+undo	Edit		Revert one saved transaction, advancing revision	sig undo		sig --project Afterglow.sigproj undo --json	Retains up to 16 history snapshots.
+redo	Edit		Reapply one undone transaction, advancing revision	sig redo		sig --project Afterglow.sigproj redo --json	Cleared when a new edit commits.
+render	Export		Write a stereo PCM16 WAV file or audition edits without saving	sig render --output FILE.wav [--rate HZ] [--from POS --to POS | --start-tick N --end-tick N] [--edits FILE.json] [--listen-bus TRACK] [--solo-lanes LIST] [--mute-lanes LIST]	--output FILE  New destination .wav path (never overwrites);--rate HZ  Sample rate 8000..192000 (default 48000);--expected-revision N  Refuse a changed project;--from POS --to POS  BAR[:BEAT[:TICK]], starting at 1:1:0 and excluding the end;--start-tick N  Optional range start tick (pair with --end-tick);--end-tick N  Optional range end tick (exclusive);--edits FILE  Apply JSON batch transiently without saving;--listen-bus TRACK  Monitor only paths through this bus, retaining mutes;--solo-lanes LIST  Monitor comma-separated TRACK/SAMPLE pairs;--mute-lanes LIST  Exclude comma-separated TRACK/SAMPLE pairs	sig render --output mix.wav --from 1 --to 3;sig render --edits proposal.json --output audition.wav;sig render --listen-bus verb --output return.wav	Auditioning leaves project.json and history untouched.
+export	Export		Print isolated sources or active master feeds as stereo PCM16 WAVs	sig export stems --output DIR [--tap source|pre-master] [--rate HZ] [--from POS --to POS | --start-tick N --end-tick N]	--output DIR  New destination directory for WAVs;--tap source|pre-master  Isolate tracks (default) or print active feeds before master effects;--rate HZ  Sample rate 8000..192000 (default 48000);--expected-revision N  Refuse a changed project;--from POS --to POS  BAR[:BEAT[:TICK]], starting at 1:1:0 and excluding the end;--start-tick N  Optional range start tick (pair with --end-tick);--end-tick N  Optional range end tick (exclusive)	sig export stems --output renders/stems --start-tick 0 --end-tick 15360;sig export stems --tap pre-master --output multitracks	Pre-master includes shared returns and writes manifest.json with omissions and clipping.
+analyze	Export		Measure stereo peak, RMS and clipped frames without writing audio	sig analyze peaks [--rate HZ] [--from POS --to POS | --start-tick N --end-tick N] [--edits FILE.json] [--listen-bus TRACK] [--solo-lanes LIST] [--mute-lanes LIST]	--rate HZ  Sample rate 8000..192000 (default 48000);--expected-revision N  Refuse a changed project;--from POS --to POS  BAR[:BEAT[:TICK]], starting at 1:1:0 and excluding the end;--start-tick N  Optional range start tick (pair with --end-tick);--end-tick N  Optional range end tick (exclusive);--edits FILE  Measure a transient JSON batch without saving;--listen-bus TRACK  Monitor only paths through this bus, retaining mutes;--solo-lanes LIST  Monitor comma-separated TRACK/SAMPLE pairs;--mute-lanes LIST  Exclude comma-separated TRACK/SAMPLE pairs	sig analyze peaks --start-tick 0 --end-tick 7680 --json;sig analyze peaks --edits proposal.json --json;sig analyze peaks --solo-lanes kit/kick,kit/snare	Matches render metering on the same float bus.
+midi	Export		Import or export Standard MIDI Files (SMF 0/1 PPQ, 4/4)	sig midi import FILE.mid --sample ID [...] | export --output FILE.mid [--one-shot-ticks N]	--sample ID  Sample assigned to imported notes;--tick N  Placement tick for import (default 0);--adopt-tempo  Adopt MIDI file tempo on import;--dry-run  Validate import without saving;--output FILE.mid  Destination path for export;--one-shot-ticks N  Export gate for duration-0 notes (1..3840)	sig midi export --output renders/song.mid;sig midi import riff.mid --sample keys --dry-run	Export includes all tracks regardless of mute or solo.
+transport	Serve		Read or control playback in the running desktop session	sig transport status|play|pause|stop|clear|seek TICK|loop START END|click [on [DB]|off|level DB]	--expected-revision N  Require this live revision	sig transport status;sig transport click on -18;sig transport loop 0 3840;sig transport play	The desktop must have the same project open. Playback controls leave history untouched.
+mcp	Serve		Serve the Model Context Protocol over JSON-RPC stdio	sig mcp --project DIR [--allow-new] [--import-dir DIR] [--midi-dir DIR] [--library-dir DIR] [--transport]	--allow-new  Allow sig_new to create the designated project once;--import-dir DIR  Authorize WAV imports from one local directory;--midi-dir DIR  Authorize .mid imports from one local directory;--library-dir DIR  Allow WAV search and import from this library;--transport  Allow live desktop playback control	sig mcp --project Afterglow.sigproj --import-dir ./samples	Use sig mcp without --json for JSON-RPC lines.
+keys	Preferences		Search and customize desktop keyboard shortcuts	sig keys list [SEARCH] | set ID CHORD | clear ID | reset [ID]		sig keys list transport --json;sig keys set keys.keep_take F6	Mod means Cmd on Mac and Ctrl elsewhere. Clear removes a binding. Reset restores defaults.
+settings	Preferences		Show or change personal editor, audio and device settings	sig settings show | set KEY VALUE [KEY VALUE ...] | reset KEY...		sig settings show --json;sig settings set new_velocity 105 clip_snap beat	Reset takes one or more setting names.
+theme	Preferences		View or customize the editor color scheme	sig theme list | show [NAME] | use NAME | set FIELD '#rrggbb' | load FILE|- | reset		sig theme list;sig theme show --json	Quote hex colors in the shell.
+workspace	Preferences		Manage desktop layout presets and saved workspaces	sig workspace list | show [NAME] | use NAME | save NAME FILE|- | remove NAME | reset		sig workspace list;sig workspace show --json	Use - to read a layout from stdin.
+plugin	Plug-ins		Find AU, CLAP and VST3 plug-in descriptors	sig plugin list [DIRECTORY]		sig plugin list --json	Inspect only plug-ins you trust.
+au	Plug-ins		Inspect or bounce a trusted Audio Unit on macOS	sig au list | inspect MFR SUB | bounce MFR SUB SRC.wav --output DST.wav	--set K=V,...  Parameter overrides	sig au list	Use the manufacturer and subtype from the list.
+clap	Plug-ins		Inspect or bounce a trusted CLAP plug-in	sig clap inspect PLUGIN | save-state PLUGIN --output FILE.sigstate | bounce PLUGIN [SOURCE.wav] --output OUT.wav	--plugin-id ID  Select one plug-in;--state FILE  Restore a trusted Sig instance snapshot;--set ID=VALUE,...  Parameter overrides;--notes KEY:VELOCITY:START_MS:DURATION_MS,...  Instrument events;--score FILE  Tick score from sample score;--rate HZ  Instrument sample rate	sig clap inspect ./Example.clap;sig clap bounce ./Example.clap source.wav --output result.wav	Use a WAV input for effects or --notes or --score for instruments.
+vst3	Plug-ins		Inspect or bounce a trusted VST3 plug-in	sig vst3 inspect PLUGIN | save-state PLUGIN --output FILE.sigstate | bounce PLUGIN [SOURCE.wav] --output OUT.wav	--plugin-id ID  Select one plug-in;--state FILE  Restore a trusted Sig instance snapshot;--set ID=VALUE,...  Parameter overrides;--notes KEY:VELOCITY:START_MS:DURATION_MS,...  Instrument events;--score FILE  Tick score from sample score;--rate HZ  Instrument sample rate	sig vst3 inspect ./Example.vst3;sig vst3 bounce ./Example.vst3 source.wav --output result.wav	Use a WAV input for effects or --notes or --score for instruments.
+`
+
+// Intercept top-level and contextual help before flag parsing.
+// Returns (exit_code, true) when handled, or (0, false) to continue normal dispatch.
+guide :: proc(args: []string, machine: bool) -> (int, bool) {
+	if len(args) == 0 {guide_show_overview(guide_topics(), machine); return 0, true}
+	help_flag := false
+	pos: [dynamic]string
+	for i := 0; i < len(args); i += 1 {
+		a := args[i]
+		if a == "--" {break}
+		if a == "--help" || a == "-h" {help_flag = true; continue}
+		if a == "--json" {continue}
+		if strings.has_prefix(a, "--") {
+			if guide_takes_value(a[2:]) &&
+			   i + 1 < len(args) &&
+			   !strings.has_prefix(args[i + 1], "--") {
+				i += 1
+			}
+			continue
+		}
+		append(&pos, a)
+	}
+	is_help := len(pos) > 0 && pos[0] == "help"
+	if !help_flag && !is_help {return 0, false}
+	topics := guide_topics()
+	query_topics := pos[1:] if is_help else pos[:]
+	if len(query_topics) == 0 {
+		guide_show_overview(topics, machine)
+		return 0, true
+	}
+	topic, ok := guide_find(topics, query_topics[0])
+	if !ok {
+		msg := fmt.aprintf("unknown help topic %q; run sig --help", query_topics[0])
+		if machine {
+			data, _ := api.failure("usage", msg)
+			fmt.println(string(data))
+		} else {
+			fmt.eprintf("sig: %s\n", msg)
+		}
+		return 2, true
+	}
+	guide_show_topic(topic, machine)
+	return 0, true
+}
+
+@(private = "file")
+guide_topics :: proc() -> []Guide_Topic {
+	lines := strings.split(strings.trim_space(GUIDE_TABLE), "\n")
+	out := make([dynamic]Guide_Topic, 0, len(lines))
+	for line in lines {
+		cols := strings.split(line, "\t")
+		assert(len(cols) == 8)
+		append(
+			&out,
+			Guide_Topic {
+				name = cols[0],
+				group = cols[1],
+				op_prefix = cols[2],
+				summary = cols[3],
+				usage = cols[4],
+				flags = guide_split_semi(cols[5]),
+				examples = guide_split_semi(cols[6]),
+				tips = cols[7:8],
+			},
+		)
+	}
+	return out[:]
+}
+
+@(private = "file")
+guide_split_semi :: proc(s: string) -> []string {
+	if s == "" {return {}}
+	return strings.split(s, ";")
+}
+
+@(private = "file")
+guide_takes_value :: proc(key: string) -> bool {
+	return strings.contains(
+		",project,bpm,expect,import-dir,midi-dir,library-dir,expected-revision,gain,pan,set,as,asset,notes,score,plugin-id,state,one-shot-ticks,kind,fields,search,name,id,output,edits,tap,track,pattern,sample,offset,limit,rate,tick,length,start-tick,end-tick,copies,bars,key,duration,velocity,",
+		fmt.tprintf(",%s,", key),
+	)
+}
+
+@(private = "file")
+guide_find :: proc(topics: []Guide_Topic, name: string) -> (Guide_Topic, bool) {
+	key := "export" if name == "stems" else name
+	known_op := false
+	if dot := strings.index_byte(key, '.'); dot > 0 {
+		if key in api.schemas() {known_op = true; key = key[:dot]}
+	}
+	if name == "parameter.set" {key = "effect"}
+	for t in topics {
+		if t.name == key {return t, true}
+	}
+	if known_op {
+		for t in topics {
+			if t.name == "apply" {return t, true}
+		}
+	}
+	return {}, false
+}
+
+@(private = "file")
+guide_ops :: proc(prefix: string) -> api.Schemas {
+	out := make(api.Schemas)
+	if prefix == "" {return out}
+	for op, fields in api.schemas() {
+		if strings.has_prefix(op, prefix) ||
+		   (prefix == "effect." && op == "parameter.set") {out[op] = fields}
+	}
+	return out
+}
+
+@(private = "file")
+guide_show_overview :: proc(topics: []Guide_Topic, machine: bool) {
+	if machine {
+		Item :: struct {
+			name, group, summary, usage: string,
+		}
+		cmds := make([]Item, len(topics))
+		for t, i in topics {cmds[i] = {t.name, t.group, t.summary, t.usage}}
+		data, _ := json.marshal(struct {
+			ok:           bool,
+			version:      string,
+			help:         string,
+			common_flags: []string,
+			commands:     []Item,
+			schema_hint:  string,
+		} {
+			true,
+			api.VERSION,
+			HELP,
+			GUIDE_COMMON_FLAGS[:],
+			cmds,
+			"sig schema --json",
+		}, {sort_maps_by_key = true})
+		fmt.println(string(data))
+		return
+	}
+	fmt.printf("Sig %s — programmable audio workstation\n\n", api.VERSION)
+	fmt.println("Usage: sig [--project DIR.sigproj] COMMAND [--json]")
+	fmt.println("Workflow: sig studio Demo && sig --project Demo.sigproj query notes --limit 8")
+	group := ""
+	for t in topics {
+		if t.group != group {group = t.group; fmt.printf("\n%s:\n", group)}
+		fmt.printf("  %-13s %s\n", t.name, t.summary)
+	}
+	fmt.println("\nHelp: sig help COMMAND | sig COMMAND --help | sig schema --json")
+	fmt.println("Exit: 0 ok, 1 project/audio, 2 invalid input, 3 busy/conflict.")
+}
+
+@(private = "file")
+guide_show_topic :: proc(t: Guide_Topic, machine: bool) {
+	ops := guide_ops(t.op_prefix)
+	if machine {
+		Reply :: struct {
+			ok:                                      bool,
+			version, command, group, summary, usage: string,
+			common_flags, flags, examples, tips:     []string,
+			operations:                              api.Schemas,
+			schema_hint:                             string,
+		}
+		data, _ := json.marshal(
+			Reply {
+				true,
+				api.VERSION,
+				t.name,
+				t.group,
+				t.summary,
+				t.usage,
+				GUIDE_COMMON_FLAGS[:],
+				t.flags,
+				t.examples,
+				t.tips,
+				ops,
+				"sig schema --json",
+			},
+			{sort_maps_by_key = true},
+		)
+		fmt.println(string(data))
+		return
+	}
+	fmt.printf("%s — %s\n\nUsage:\n  %s\n", t.name, t.summary, t.usage)
+	if len(t.flags) > 0 {
+		fmt.println("\nFlags:")
+		for f in t.flags {fmt.printf("  %s\n", f)}
+	}
+	if len(ops) > 0 {
+		fmt.println("\nCanonical apply ops (derived from sig schema):")
+		names := make([]string, len(ops))
+		idx := 0
+		for op in ops {names[idx] = op; idx += 1}
+		slice.sort(names)
+		for op in names {
+			fields := ops[op]
+			fnames := make([]string, len(fields))
+			fi := 0
+			for k in fields {fnames[fi] = k; fi += 1}
+			slice.sort(fnames)
+			fmt.printf("  %-20s ", op)
+			fmt.print("{")
+			for k, i in fnames {
+				if i > 0 {fmt.print(", ")}
+				fmt.printf("%s: %s", k, fields[k])
+			}
+			fmt.println("}")
+		}
+	}
+	if len(t.examples) > 0 {
+		fmt.println("\nExamples:")
+		for ex in t.examples {fmt.printf("  %s\n", ex)}
+	}
+	if len(t.tips) > 0 {
+		fmt.println("\nTips:")
+		for tip in t.tips {fmt.printf("  %s\n", tip)}
+	}
+}

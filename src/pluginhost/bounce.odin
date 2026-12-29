@@ -1,0 +1,200 @@
+package pluginhost
+
+import "../audio"
+import "../files"
+import "../model"
+import le "core:encoding/endian"
+import "core:math"
+import "core:slice"
+
+Note :: struct {
+	key, velocity, start_ms, duration_ms: int,
+}
+
+Request :: struct {
+	state_path:       string,
+	format, path, id: string,
+	source, output:   string,
+	score:            string,
+	rate:             int,
+	settings:         []Setting,
+	notes:            []Note,
+}
+
+Report :: struct {
+	ok:                                                                      bool,
+	format, id, source, output:                                              string,
+	sample_rate, input_frames, latency_frames, tail_frames, rendered_frames: int,
+	tail_capped:                                                             bool,
+	clip, sample:                                                            string,
+	revision:                                                                int,
+	whole_pattern:                                                           bool,
+	peak:                                                                    f64,
+	clipped_frames:                                                          int,
+}
+
+// Round each absolute boundary once. Release old notes before retriggering
+// the same key on a shared boundary. Note IDs distinguish overlapping keys.
+@(private)
+schedule :: proc(notes: []Note, rate: int) -> (events: []Event, frames: int, err: string) {
+	if len(notes) > MAX_NOTES {return nil, 0, "too many notes"}
+	events = make([]Event, len(notes) * 2)
+	for n, i in notes {
+		if n.key < 0 ||
+		   n.key > 127 ||
+		   n.velocity < 1 ||
+		   n.velocity > 127 ||
+		   n.start_ms < 0 ||
+		   n.start_ms >= MAX_MS ||
+		   n.duration_ms < 1 ||
+		   n.duration_ms > MAX_MS - n.start_ms {
+			return nil, 0, "invalid note or duration"
+		}
+		start := (n.start_ms * rate + 500) / 1000
+		end := ((n.start_ms + n.duration_ms) * rate + 500) / 1000
+		frames = max(frames, end)
+		events[2 * i] = {start, i, n.key, n.velocity}
+		events[2 * i + 1] = {end, i, n.key, 0}
+	}
+	sort_events(events)
+	return
+}
+
+@(private)
+sort_events :: proc(events: []Event) {
+	slice.sort_by(events, proc(a, b: Event) -> bool {
+		if a.offset != b.offset {return a.offset < b.offset}
+		if (a.velocity == 0) != (b.velocity == 0) {return a.velocity == 0}
+		return a.note_id < b.note_id
+	})
+}
+
+// Validate user input before executing any native code. Publish atomically
+// only after every output sample and every write has succeeded.
+bounce :: proc(req: Request) -> (Report, string) {
+	if req.output == "" {return {}, "an output WAV path is required"}
+	src: audio.PCM
+	if req.source != "" {
+		if req.rate != 0 ||
+		   len(req.notes) != 0 ||
+		   req.score != "" {return {}, "use WAV input or notes"}
+		raw, read_err := files.read(req.source, audio.MAX_FILE_BYTES)
+		if read_err != "" {return {}, read_err}
+		why: string
+		src, why = audio.parse_wave(raw)
+		if why != "" {return {}, why}
+	} else {
+		if len(req.notes) == 0 && req.score == "" {return {}, "WAV input or notes are required"}
+		src.rate = req.rate if req.rate != 0 else 48000
+		if src.rate < audio.MIN_RATE ||
+		   src.rate > audio.MAX_RATE {return {}, "invalid note sample rate"}
+	}
+	events: []Event
+	note_frames: int
+	schedule_err: string
+	score: model.Clip_Score
+	if req.score != "" {
+		if len(req.notes) != 0 {return {}, "use a clip score or timed notes"}
+		score, events, note_frames, schedule_err = read_score(req.score, src.rate)
+	} else {
+		events, note_frames, schedule_err = schedule(req.notes, src.rate)
+	}
+	if schedule_err != "" {return {}, schedule_err}
+	frames := max(src.frames, note_frames)
+	if frames <= 0 || frames > src.rate * 600 {return {}, "input exceeds 10 minutes"}
+	inst, why := open(req.format, req.path, req.id, req.state_path)
+	if why != "" {return {}, why}
+	defer close(inst)
+	if req.source != "" &&
+	   !inst.info.has_audio_input {return {}, "plug-in has no stereo audio input"}
+	if len(events) != 0 &&
+	   !inst.info.has_note_input {return {}, "plug-in has no supported note input"}
+	if err := prepare(inst, src.rate, req.settings); err != "" {return {}, err}
+	if inst.latency > src.rate * 10 {return {}, "plug-in latency exceeds 10 seconds"}
+	tail := min(inst.tail, src.rate * 10)
+	rendered := frames + tail
+	if rendered > src.rate * 600 {return {}, "render with tail exceeds 10 minutes"}
+	report := Report {
+		clip            = score.clip,
+		sample          = score.sample,
+		revision        = score.revision,
+		whole_pattern   = score.whole_pattern,
+		ok              = true,
+		format          = req.format,
+		id              = inst.info.id,
+		source          = req.source,
+		output          = req.output,
+		sample_rate     = src.rate,
+		input_frames    = frames,
+		latency_frames  = inst.latency,
+		tail_frames     = tail,
+		tail_capped     = tail < inst.tail,
+		rendered_frames = rendered,
+	}
+	writer, begin_err := files.begin(req.output)
+	if begin_err != "" {return {}, begin_err}
+	defer files.discard(&writer)
+	header := audio.header(src.rate, 2, rendered)
+	if !files.write(&writer, header[:]) {return {}, "cannot write WAV header"}
+
+	in_buf, out_buf: [2][BLOCK_FRAMES]f32
+	pcm: [BLOCK_FRAMES * 4]byte
+	stride := src.width * src.channels
+	origin := score_position(&score, src.rate)
+	total := rendered + inst.latency
+	for pos := 0; pos < total; {
+		n := min(BLOCK_FRAMES, total - pos)
+		input: [2][]f32
+		if inst.info.has_audio_input {
+			for i in 0 ..< n {
+				f := pos + i
+				if f < src.frames {
+					base := src.data[f * stride:]
+					in_buf[0][i] = audio.decode_channel(base, src.width)
+					in_buf[1][i] = audio.decode_channel(
+						base[(src.channels - 1) * src.width:],
+						src.width,
+					)
+				} else {
+					in_buf[0][i], in_buf[1][i] = 0, 0
+				}
+			}
+			input = {in_buf[0][:n], in_buf[1][:n]}
+		}
+		out_buf = {}
+		output := [2][]f32{out_buf[0][:n], out_buf[1][:n]}
+		count := 0
+		for count < len(events) && events[count].offset < pos + n {
+			events[count].offset -= pos
+			count += 1
+		}
+		if !process(
+			inst,
+			input,
+			output,
+			events[:count],
+			at_frame(origin, pos),
+		) {return {}, "plug-in processing failed"}
+		events = events[count:]
+		skip := clamp(inst.latency - pos, 0, n)
+		for i in 0 ..< n {
+			clipped := false
+			for ch in 0 ..< 2 {
+				x := f64(output[ch][i])
+				if math.is_nan(x) ||
+				   math.is_inf(x) {return {}, "plug-in produced non-finite samples"}
+				if i < skip {continue}
+				report.peak = max(report.peak, abs(x))
+				clipped = clipped || abs(x) > 1
+				q := i16(clamp(math.round(x * 32768), -32768.0, 32767.0))
+				le.unchecked_put_u16le(pcm[(i - skip) * 4 + ch * 2:], u16(q))
+			}
+			if clipped {report.clipped_frames += 1}
+		}
+		if n > skip &&
+		   !files.write(&writer, pcm[:(n - skip) * 4]) {return {}, "cannot write WAV samples"}
+		pos += n
+	}
+	if commit_err := files.commit(&writer); commit_err != "" {return {}, commit_err}
+	return report, ""
+}

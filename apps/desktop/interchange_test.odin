@@ -1,0 +1,112 @@
+package main
+
+import "../../src/audio"
+import "../../src/model"
+import "core:bytes"
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:testing"
+import s "vendor:sdl3"
+
+@(test)
+desktop_midi_interchange :: proc(t: ^testing.T) {
+	dir, err := os.mkdir_temp("", "sig-midi-ui-*", context.allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer delete(dir)
+	defer os.remove_all(dir)
+
+	e: Editor
+	if !init_held_editor(t, &e, dir) {return}
+	defer close_editor(&e)
+
+	// Build an original staggered chord with explicit durations in ticks.
+	pat, s0 := e.grid.pattern.id, e.current.project.samples[0].id
+	chord := [3][4]int{{240, 60, 96, 720}, {480, 64, 104, 960}, {960, 67, 112, 1440}}
+	b := strings.builder_make(context.temp_allocator)
+	for n, i in chord {
+		if i > 0 {strings.write_byte(&b, ',')}
+		strings.write_string(&b, encode(struct {
+				op, id, pattern, sample:       string,
+				tick, key, velocity, duration: int,
+			}{"note.insert", fmt.tprintf("c%d", i), pat, s0, n[0], n[1], n[2], n[3]}))
+	}
+	edit(&e, strings.to_string(b))
+	if !testing.expect(t, !e.error && len(e.grid.pattern.notes) == 3) {return}
+
+	// Export MIDI asynchronously and verify SMF output cannot be overwritten.
+	dispatch(&e, {op = .ExportMidi})
+	finish_export(&e, true)
+	hint := string(e.hint[:e.hint_size])
+	ok_hint := strings.has_prefix(hint, "Exported   renders/") && strings.has_suffix(hint, ".mid")
+	if !testing.expect(t, !e.error && ok_hint, hint) {return}
+	rel := strings.trim_prefix(hint, "Exported   ")
+	mid_path := fmt.tprintf("%s/%s", e.root, rel)
+	exported, rerr := os.read_entire_file(mid_path, context.allocator)
+	ok_smf := rerr == nil && len(exported) > 14 && string(exported[:4]) == "MThd"
+	if !testing.expect(t, ok_smf) {return}
+	defer delete(exported)
+
+	name := strings.trim_prefix(rel, "renders/")
+	dup_args := fmt.tprintf(`{"output":"%s","expected_revision":%d}`, name, e.current.revision)
+	testing.expect(t, !request(&e, "midi_export", dup_args))
+	if after, aerr := os.read_entire_file(mid_path, context.allocator); aerr == nil {
+		defer delete(after)
+		testing.expect(t, bytes.equal(exported, after))
+	} else {testing.expect(t, false)}
+
+	// Add and select a second sound, change tempo, then drop uppercase .MIDI.
+	wav2 := fmt.tprintf("%s/lead.wav", dir)
+	wav_bytes := audio.fixture()
+	defer delete(wav_bytes)
+	if !testing.expect(t, os.write_entire_file(wav2, wav_bytes) == nil) {return}
+	drop(&e, wav2)
+	ok_wav := !e.error && len(e.current.project.samples) == 2 && e.grid.row == 1
+	if !testing.expect(t, ok_wav) {return}
+	dispatch(&e, {op = .Tempo, delta = 12})
+	testing.expect_value(t, e.current.project.tempo_milli, 132_000)
+
+	upper_midi := fmt.tprintf("%s/CHORD.MIDI", dir)
+	if !testing.expect(t, os.write_entire_file(upper_midi, exported) == nil) {return}
+	rev, tracks := e.current.revision, len(e.current.project.tracks)
+	drop(&e, upper_midi)
+	ok_imp := !e.error && e.view == .Roll && e.current.revision == rev + 1
+	if !testing.expect(t, ok_imp && len(e.current.project.tracks) == tracks + 1) {return}
+	s1 := e.current.project.samples[1].id
+	testing.expect_value(t, e.current.project.tempo_milli, 132_000)
+	testing.expect_value(t, e.grid.clip.tick, 0)
+	if testing.expect_value(t, len(e.grid.pattern.notes), len(chord)) {
+		for n, i in chord {
+			got := e.grid.pattern.notes[i]
+			match := got.sample == s1 && got.tick == n[0] && got.key == n[1]
+			testing.expect(t, match && got.velocity == n[2] && got.duration == n[3])
+		}
+	}
+
+	// Undo removes the import atomically; invalid .MIDI is rejected without side effects.
+	dispatch(&e, {op = .Undo})
+	testing.expect(t, len(e.current.project.tracks) == tracks && e.current.revision == rev + 2)
+
+	bad_midi := fmt.tprintf("%s/BROKEN.MIDI", dir)
+	testing.expect(t, os.write_entire_file(bad_midi, transmute([]byte)string("not-a-midi")) == nil)
+	drop(&e, bad_midi)
+	bad_ok := e.error && e.current.revision == rev + 2 && len(e.current.project.tracks) == tracks
+	testing.expect(t, bad_ok)
+
+	// Shortcuts and empty-sample dialog guard (without opening an OS panel).
+	mod_gui := s.KMOD_GUI | s.KMOD_SHIFT
+	mod_ctl := s.KMOD_CTRL | s.KMOD_SHIFT
+	testing.expect(t, keyboard(&e.grid, {key = s.K_I, mod = mod_gui}).op == .ImportMidi)
+	testing.expect(t, keyboard(&e.grid, {key = s.K_E, mod = mod_ctl}).op == .ExportMidi)
+	testing.expect(t, keyboard(&e.grid, {key = s.K_I, mod = s.KMOD_GUI}).op == .Import)
+	testing.expect(t, keyboard(&e.grid, {key = s.K_E, mod = s.KMOD_CTRL}).op == .Export)
+	empty_proj: model.Project
+	empty := Editor {
+		current = &Snapshot{project = &empty_proj},
+	}
+	dispatch(&empty, {op = .ImportMidi})
+	testing.expect(t, empty.error)
+	empty.error = false
+	drop(&empty, upper_midi)
+	testing.expect(t, empty.error)
+}

@@ -1,0 +1,185 @@
+package api
+
+import "../session"
+import "core:encoding/json"
+import "core:fmt"
+import "core:reflect"
+import "core:slice"
+
+// The same closed registration list drives discovery and decoding. No JSON
+// tags or transport names enter session.Command. Asset attachment stays local.
+Registration :: struct {
+	op:       string,
+	template: session.Command,
+}
+registry :: proc() -> []Registration {
+	return slice.clone(
+		[]Registration {
+			{"track.create", session.Track_Create{}},
+			{"track.rename", session.Track_Rename{}},
+			{"track.remove", session.Track_Remove{}},
+			{"pattern.create", session.Pattern_Create{}},
+			{"pattern.clone", session.Pattern_Clone{}},
+			{"pattern.rename", session.Pattern_Rename{}},
+			{"pattern.resize", session.Pattern_Resize{}},
+			{"pattern.remove", session.Pattern_Remove{}},
+			{"note.insert", session.Note_Insert{}},
+			{"note.update", session.Note_Update{}},
+			{"note.replace_sample", session.Note_Replace_Sample{}},
+			{"note.quantize", session.Note_Quantize{}},
+			{"note.transform", session.Note_Transform{}},
+			{"note.remove", session.Note_Remove{}},
+			{"note.duration", session.Note_Duration{}},
+			{"sample.loop", session.Sample_Loop{}},
+			{"clip.create", session.Clip_Create{}},
+			{"clip.duplicate", session.Clip_Duplicate{}},
+			{"clip.resize", session.Clip_Resize{}},
+			{"clip.split", session.Clip_Split{}},
+			{"clip.trim", session.Clip_Trim{}},
+			{"clip.fade", session.Clip_Fade{}},
+			{"clip.insert", session.Clip_Insert{}},
+			{"clip.assign", session.Clip_Assign{}},
+			{"clip.mute", session.Clip_Mute{}},
+			{"clip.move", session.Clip_Move{}},
+			{"clip.remove", session.Clip_Remove{}},
+			{"arrangement.repeat", session.Arrangement_Repeat{}},
+			{"project.tempo", session.Tempo{}},
+			{"mixer.set", session.Mixer_Set{}},
+			{"mixer.mute", session.Mixer_Mute{}},
+			{"mixer.solo", session.Mixer_Solo{}},
+			{"mixer.route", session.Mixer_Route{}},
+			{"mixer.output_gain", session.Mixer_Output_Gain{}},
+			{"mixer.send", session.Mixer_Send{}},
+			{"mixer.remove_send", session.Mixer_Remove_Send{}},
+			{"effect.insert", session.Effect_Insert{}},
+			{"effect.remove", session.Effect_Remove{}},
+			{"effect.bypass", session.Effect_Bypass{}},
+			{"effect.move", session.Effect_Move{}},
+			{"parameter.set", session.Parameter_Set{}},
+		},
+	)
+}
+
+Schemas :: map[string]map[string]string
+schemas :: proc() -> Schemas {
+	out := make(Schemas)
+	for r in registry() {
+		fields := make(map[string]string)
+		for f in reflect.struct_fields_zipped(reflect.union_variant_typeid(r.template)) {
+			switch f.type.id {
+			case string:
+				fields[f.name] = "string"
+			case []string:
+				fields[f.name] = "string[]"
+			case Maybe(string):
+				fields[f.name] = "string?"
+			case Maybe(int):
+				fields[f.name] = "integer?"
+			case Maybe(bool):
+				fields[f.name] = "boolean?"
+			case int:
+				fields[f.name] = "integer"
+			case f64:
+				fields[f.name] = "number"
+			case bool:
+				fields[f.name] = "boolean"
+			case:
+				panic("unsupported command field")
+			}
+		}
+		out[r.op] = fields
+	}
+	return out
+}
+
+decode :: proc(obj: json.Object, entries: []Registration) -> (session.Command, string) {
+	op, _ := obj["op"].(string)
+	for item in entries {
+		if op != item.op {continue}
+		cmd := item.template
+		dst := reflect.get_union_variant(any{&cmd, typeid_of(session.Command)})
+		fields := reflect.struct_fields_zipped(dst.id)
+		expected := 1
+		for field in fields {
+			if (field.type.id == Maybe(int) ||
+				   field.type.id == Maybe(bool) ||
+				   field.type.id == Maybe(string)) &&
+			   !(field.name in obj) {continue}
+			expected += 1
+			target := reflect.struct_field_value(dst, field)
+			value := obj[field.name]
+			valid: bool
+			switch target.id {
+			case string:
+				(^string)(target.data)^, valid = value.(string)
+			case []string:
+				arr, ok := value.(json.Array)
+				if ok && len(arr) >= 1 && len(arr) <= session.MAX_TRANSFORM_IDS {
+					out := make([]string, len(arr))
+					valid = true
+					for item, idx in arr {
+						s, is_str := item.(string)
+						if !is_str || s == "" {
+							valid = false
+							break
+						}
+						out[idx] = s
+					}
+					if valid {
+						(^[]string)(target.data)^ = out
+					} else {
+						delete(out)
+					}
+				}
+			case Maybe(string):
+				v, ok := value.(string)
+				(^Maybe(string))(target.data)^, valid = v, ok
+			case Maybe(int):
+				v, ok := value.(i64)
+				(^Maybe(int))(target.data)^, valid = int(v), ok
+			case Maybe(bool):
+				v, ok := value.(bool)
+				(^Maybe(bool))(target.data)^, valid = v, ok
+			case int:
+				v, ok := value.(i64)
+				(^int)(target.data)^, valid = int(v), ok
+			case f64:
+				if v, ok := value.(i64); ok {
+					(^f64)(target.data)^, valid = f64(v), true
+				} else {
+					(^f64)(target.data)^, valid = value.(f64)
+				}
+			case bool:
+				(^bool)(target.data)^, valid = value.(bool)
+			}
+			if !valid {return nil, fmt.aprintf("%s: missing or invalid %s", op, field.name)}
+		}
+		if len(obj) !=
+		   expected {return nil, fmt.aprintf("%s: unexpected fields, see sig schema", op)}
+		return cmd, ""
+	}
+	return nil, "unknown operation, see sig schema"
+}
+
+batch :: proc(obj: json.Object, origin: string, force_dry: bool) -> (session.Batch, string) {
+	version, _ := obj["version"].(i64)
+	if version != 1 {return {}, "expected command version 1"}
+	values, _ := obj["commands"].(json.Array)
+	if len(values) < 1 ||
+	   len(values) > session.MAX_COMMANDS {return {}, "expected 1..4096 commands"}
+	b := session.Batch {
+		commands = make([]session.Command, len(values)),
+		origin   = origin,
+	}
+	b.request_id, _ = obj["request_id"].(string)
+	dry, _ := obj["dry_run"].(bool)
+	b.dry_run = force_dry || dry
+	entries := registry()
+	for value, i in values {
+		o, _ := value.(json.Object)
+		cmd, err := decode(o, entries)
+		if err != "" {return {}, fmt.aprintf("commands[%d]: %s", i, err)}
+		b.commands[i] = cmd
+	}
+	return b, ""
+}

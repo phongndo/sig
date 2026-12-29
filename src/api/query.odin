@@ -1,0 +1,819 @@
+package api
+
+import "../model"
+import "core:encoding/json"
+import "core:fmt"
+import "core:strings"
+import "core:unicode/utf8"
+
+QUERY_DEFAULT_LIMIT :: 64
+QUERY_MAX_LIMIT :: 512
+
+@(private = "file")
+Query_Kind :: enum {
+	Tracks,
+	Patterns,
+	Clips,
+	Notes,
+	Samples,
+	Routes,
+	Effects,
+}
+
+@(private = "file")
+Query_Field :: enum {
+	Id,
+	Name,
+	Gain_Db,
+	Output_Gain_Db,
+	Pan,
+	Muted,
+	Solo,
+	Length,
+	Notes,
+	Clips,
+	Track,
+	Pattern,
+	Sample,
+	Tick,
+	End_Tick,
+	Key,
+	Velocity,
+	Duration,
+	Loop_Start,
+	Loop_End,
+	Source,
+	Destination,
+	Send,
+	Index,
+	Kind,
+	Asset,
+	Bypassed,
+	Parameters,
+	Track_Name,
+	Pattern_Name,
+	Audio,
+}
+
+@(private = "file")
+Query_Field_Spec :: struct {
+	name:  string,
+	field: Query_Field,
+}
+
+@(private = "file")
+Query_Reply :: struct {
+	ok:       bool,
+	revision: int,
+	kind:     string,
+	fields:   []string,
+	total:    int,
+	offset:   int,
+	limit:    int,
+	returned: int,
+	has_more: bool,
+	items:    []json.Object,
+}
+
+// Read-only filtered, projected, paginated entity query over a validated project.
+query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
+	if p == nil {return failure("project", "no project", r)}
+	if why := arguments(
+		obj,
+		"kind",
+		"fields",
+		"pattern",
+		"track",
+		"sample",
+		"search",
+		"start_tick",
+		"end_tick",
+		"offset",
+		"limit",
+	); why != "" {
+		return failure("invalid", why, r)
+	}
+
+	kind_str, has_kind := obj["kind"].(string)
+	if !has_kind {
+		return failure(
+			"invalid",
+			"expected kind: tracks, patterns, clips, notes, samples, routes or effects",
+			r,
+		)
+	}
+	kind, kind_ok := query_parse_kind(kind_str)
+	if !kind_ok {
+		return failure(
+			"invalid",
+			"expected kind: tracks, patterns, clips, notes, samples, routes or effects",
+			r,
+		)
+	}
+
+	offset := number(obj, "offset", 0)
+	limit := number(obj, "limit", QUERY_DEFAULT_LIMIT)
+	if offset < 0 {return failure("invalid", "offset must be >= 0", r)}
+	if limit < 1 || limit > QUERY_MAX_LIMIT {return failure("invalid", "limit must be 1..512", r)}
+
+	// Strict filter combination checks.
+	pattern_id, has_pattern := obj["pattern"].(string)
+	track_id, has_track := obj["track"].(string)
+	sample_id, has_sample := obj["sample"].(string)
+	search, has_search := obj["search"].(string)
+	has_start := "start_tick" in obj
+	has_end := "end_tick" in obj
+	start_tick := number(obj, "start_tick", 0)
+	end_tick := number(obj, "end_tick", 0)
+
+	if has_pattern && kind != .Clips && kind != .Notes {
+		return failure("invalid", "pattern filter is only supported for clips and notes", r)
+	}
+	if has_track && kind != .Clips && kind != .Routes && kind != .Effects {
+		return failure(
+			"invalid",
+			"track filter is only supported for clips, routes and effects",
+			r,
+		)
+	}
+	if has_sample && kind != .Notes {
+		return failure("invalid", "sample filter is only supported for notes", r)
+	}
+	if (has_start || has_end) && kind != .Clips && kind != .Notes {
+		return failure("invalid", "tick range filters are only supported for clips and notes", r)
+	}
+	if has_start && (start_tick < 0 || start_tick > model.MAX_TICK) {
+		return failure("invalid", "start_tick outside timeline", r)
+	}
+	if has_end && (end_tick < 1 || end_tick > model.MAX_TICK) {
+		return failure("invalid", "end_tick must be 1..1000000000", r)
+	}
+	if has_start && has_end && end_tick <= start_tick {
+		return failure("invalid", "end_tick must be greater than start_tick", r)
+	}
+	if has_search && !model.valid_name(search) {
+		return failure("invalid", "search must be 1..128 printable UTF-8 bytes", r)
+	}
+
+	pattern_idx := -1
+	if has_pattern {
+		if !model.valid_id(pattern_id) {return failure("invalid", "invalid pattern ID", r)}
+		pattern_idx = model.index(p.patterns, pattern_id)
+		if pattern_idx < 0 {return failure("invalid", "unknown pattern", r)}
+	}
+	if has_track && !(kind == .Effects && track_id == "@master") {
+		if !model.valid_id(track_id) {return failure("invalid", "invalid track ID", r)}
+		if model.index(p.tracks, track_id) < 0 {return failure("invalid", "unknown track", r)}
+	}
+	if has_sample {
+		if !model.valid_id(sample_id) {return failure("invalid", "invalid sample ID", r)}
+		if model.index(p.samples, sample_id) < 0 {return failure("invalid", "unknown sample", r)}
+	}
+
+	fields_raw, _ := obj["fields"].(string)
+	field_names, field_ids, selected, ferr := query_parse_fields(kind, kind_str, fields_raw)
+	if ferr != "" {return failure("invalid", ferr, r)}
+
+	items := make([dynamic]json.Object, 0, min(limit, 64))
+	total := 0
+
+	switch kind {
+	case .Tracks:
+		clip_counts: map[string]int
+		if .Clips in selected {
+			clip_counts = make(map[string]int, len(p.tracks))
+			for c in p.clips {clip_counts[c.track] += 1}
+		}
+		for t in p.tracks {
+			if has_search &&
+			   !query_contains_fold(t.id, search) &&
+			   !query_contains_fold(t.name, search) {
+				continue
+			}
+			if total >= offset && len(items) < limit {
+				row := make(json.Object, len(field_ids))
+				for f, i in field_ids {
+					key := field_names[i]
+					switch f {
+					case .Id:
+						row[key] = t.id
+					case .Name:
+						row[key] = t.name
+					case .Gain_Db:
+						row[key] = t.gain_db
+					case .Output_Gain_Db:
+						row[key] = t.output_gain_db
+					case .Pan:
+						row[key] = t.pan
+					case .Muted:
+						row[key] = t.muted
+					case .Solo:
+						row[key] = t.solo
+					case .Clips:
+						row[key] = i64(clip_counts[t.id])
+					case .Length,
+					     .Notes,
+					     .Track,
+					     .Pattern,
+					     .Sample,
+					     .Tick,
+					     .End_Tick,
+					     .Key,
+					     .Velocity,
+					     .Duration,
+					     .Loop_Start,
+					     .Loop_End,
+					     .Source,
+					     .Destination,
+					     .Send,
+					     .Index,
+					     .Kind,
+					     .Asset,
+					     .Bypassed,
+					     .Parameters,
+					     .Track_Name,
+					     .Pattern_Name,
+					     .Audio:
+					}
+				}
+				append(&items, row)
+			}
+			total += 1
+		}
+
+	case .Patterns:
+		clip_counts: map[string]int
+		if .Clips in selected {
+			clip_counts = make(map[string]int, len(p.patterns))
+			for c in p.clips {clip_counts[c.pattern] += 1}
+		}
+		for pat in p.patterns {
+			if has_search &&
+			   !query_contains_fold(pat.id, search) &&
+			   !query_contains_fold(pat.name, search) {
+				continue
+			}
+			if total >= offset && len(items) < limit {
+				row := make(json.Object, len(field_ids))
+				for f, i in field_ids {
+					key := field_names[i]
+					switch f {
+					case .Id:
+						row[key] = pat.id
+					case .Name:
+						row[key] = pat.name
+					case .Length:
+						row[key] = i64(pat.length)
+					case .Notes:
+						row[key] = i64(len(pat.notes))
+					case .Clips:
+						row[key] = i64(clip_counts[pat.id])
+					case .Gain_Db,
+					     .Output_Gain_Db,
+					     .Pan,
+					     .Muted,
+					     .Solo,
+					     .Track,
+					     .Pattern,
+					     .Sample,
+					     .Tick,
+					     .End_Tick,
+					     .Key,
+					     .Velocity,
+					     .Duration,
+					     .Loop_Start,
+					     .Loop_End,
+					     .Source,
+					     .Destination,
+					     .Send,
+					     .Index,
+					     .Kind,
+					     .Asset,
+					     .Bypassed,
+					     .Parameters,
+					     .Track_Name,
+					     .Pattern_Name,
+					     .Audio:
+					}
+				}
+				append(&items, row)
+			}
+			total += 1
+		}
+
+	case .Samples:
+		note_counts: map[string]int
+		if .Notes in selected {
+			note_counts = make(map[string]int, len(p.samples))
+			for pat in p.patterns {
+				for n in pat.notes {note_counts[n.sample] += 1}
+			}
+		}
+		for s in p.samples {
+			if has_search &&
+			   !query_contains_fold(s.id, search) &&
+			   !query_contains_fold(s.name, search) {
+				continue
+			}
+			if total >= offset && len(items) < limit {
+				row := make(json.Object, len(field_ids))
+				for f, i in field_ids {
+					key := field_names[i]
+					switch f {
+					case .Id:
+						row[key] = s.id
+					case .Name:
+						row[key] = s.name
+					case .Loop_Start:
+						row[key] = i64(s.loop_start)
+					case .Loop_End:
+						row[key] = i64(s.loop_end)
+					case .Notes:
+						row[key] = i64(note_counts[s.id])
+					case .Gain_Db,
+					     .Output_Gain_Db,
+					     .Pan,
+					     .Muted,
+					     .Solo,
+					     .Length,
+					     .Clips,
+					     .Track,
+					     .Pattern,
+					     .Sample,
+					     .Tick,
+					     .End_Tick,
+					     .Key,
+					     .Velocity,
+					     .Duration,
+					     .Source,
+					     .Destination,
+					     .Send,
+					     .Index,
+					     .Kind,
+					     .Asset,
+					     .Bypassed,
+					     .Parameters,
+					     .Track_Name,
+					     .Pattern_Name,
+					     .Audio:
+					}
+				}
+				append(&items, row)
+			}
+			total += 1
+		}
+
+	case .Clips:
+		need_len := has_start || has_end || (.Length in selected) || (.End_Tick in selected)
+		pat_len: map[string]int
+		if need_len {
+			pat_len = make(map[string]int, len(p.patterns))
+			for pat in p.patterns {pat_len[pat.id] = pat.length}
+		}
+		track_names, pattern_names: map[string]string
+		if .Track_Name in selected {
+			track_names = make(map[string]string, len(p.tracks))
+			for track in p.tracks {track_names[track.id] = track.name}
+		}
+		if .Pattern_Name in selected {
+			pattern_names = make(map[string]string, len(p.patterns))
+			for pattern in p.patterns {pattern_names[pattern.id] = pattern.name}
+		}
+		for c in p.clips {
+			if has_track && c.track != track_id {continue}
+			if has_pattern && c.pattern != pattern_id {continue}
+			if has_search && !query_contains_fold(c.id, search) {continue}
+			length := model.clip_length(p, c, pat_len[c.pattern]) if need_len else 0
+			clip_end := c.tick + length
+			if has_start && clip_end <= start_tick {continue}
+			if has_end && c.tick >= end_tick {continue}
+			if total >= offset && len(items) < limit {
+				row := make(json.Object, len(field_ids))
+				for f, i in field_ids {
+					key := field_names[i]
+					switch f {
+					case .Id:
+						row[key] = c.id
+					case .Track:
+						row[key] = c.track
+					case .Pattern:
+						row[key] = c.pattern
+					case .Track_Name:
+						row[key] = track_names[c.track]
+					case .Pattern_Name:
+						row[key] = pattern_names[c.pattern]
+					case .Audio:
+						row[key] = query_audio_clip(p, c.id)
+					case .Tick:
+						row[key] = i64(c.tick)
+					case .Length:
+						row[key] = i64(length)
+					case .End_Tick:
+						row[key] = i64(clip_end)
+					case .Muted:
+						row[key] = c.muted
+					case .Name,
+					     .Gain_Db,
+					     .Output_Gain_Db,
+					     .Pan,
+					     .Solo,
+					     .Notes,
+					     .Clips,
+					     .Sample,
+					     .Key,
+					     .Velocity,
+					     .Duration,
+					     .Loop_Start,
+					     .Loop_End,
+					     .Source,
+					     .Destination,
+					     .Send,
+					     .Index,
+					     .Kind,
+					     .Asset,
+					     .Bypassed,
+					     .Parameters:
+					}
+				}
+				append(&items, row)
+			}
+			total += 1
+		}
+
+	case .Notes:
+		first_pat := pattern_idx if pattern_idx >= 0 else 0
+		last_pat := pattern_idx + 1 if pattern_idx >= 0 else len(p.patterns)
+		for pi in first_pat ..< last_pat {
+			pat := p.patterns[pi]
+			for n in pat.notes {
+				if has_sample && n.sample != sample_id {continue}
+				if has_start && n.tick < start_tick {continue}
+				if has_end && n.tick >= end_tick {continue}
+				if has_search && !query_contains_fold(n.id, search) {continue}
+				if total >= offset && len(items) < limit {
+					row := make(json.Object, len(field_ids))
+					for f, i in field_ids {
+						key := field_names[i]
+						switch f {
+						case .Pattern:
+							row[key] = pat.id
+						case .Id:
+							row[key] = n.id
+						case .Sample:
+							row[key] = n.sample
+						case .Tick:
+							row[key] = i64(n.tick)
+						case .End_Tick:
+							row[key] = i64(n.tick + n.duration)
+						case .Key:
+							row[key] = i64(n.key)
+						case .Velocity:
+							row[key] = i64(n.velocity)
+						case .Duration:
+							row[key] = i64(n.duration)
+						case .Name,
+						     .Gain_Db,
+						     .Output_Gain_Db,
+						     .Pan,
+						     .Muted,
+						     .Solo,
+						     .Length,
+						     .Notes,
+						     .Clips,
+						     .Track,
+						     .Loop_Start,
+						     .Loop_End,
+						     .Source,
+						     .Destination,
+						     .Send,
+						     .Index,
+						     .Kind,
+						     .Asset,
+						     .Bypassed,
+						     .Parameters,
+						     .Track_Name,
+						     .Pattern_Name,
+						     .Audio:
+						}
+					}
+					append(&items, row)
+				}
+				total += 1
+			}
+		}
+
+	case .Effects:
+		positions := make(map[string]int)
+		for &fx in p.effects {
+			track := fx.track if fx.track != "" else "@master"
+			index := positions[track]
+			positions[track] += 1
+			if has_track && track != track_id {continue}
+			if has_search &&
+			   !query_contains_fold(fx.id, search) &&
+			   !query_contains_fold(fx.kind, search) &&
+			   !query_contains_fold(track, search) &&
+			   !query_contains_fold(fx.asset, search) {continue}
+			if total >= offset && len(items) < limit {
+				row := make(json.Object, len(field_ids))
+				for f, i in field_ids {
+					key := field_names[i]
+					#partial switch f {
+					case .Id:
+						row[key] = fx.id
+					case .Track:
+						row[key] = track
+					case .Index:
+						row[key] = i64(index)
+					case .Kind:
+						row[key] = fx.kind
+					case .Asset:
+						row[key] = fx.asset
+					case .Bypassed:
+						row[key] = fx.bypassed
+					case .Parameters:
+						row[key] = effect_values(&fx)
+					}
+				}
+				append(&items, row)
+			}
+			total += 1
+		}
+
+	case .Routes:
+		for rt in p.routes {
+			if has_track && rt.source != track_id {continue}
+			if has_search &&
+			   !query_contains_fold(rt.source, search) &&
+			   !query_contains_fold(rt.destination, search) {
+				continue
+			}
+			if total >= offset && len(items) < limit {
+				row := make(json.Object, len(field_ids))
+				for f, i in field_ids {
+					key := field_names[i]
+					switch f {
+					case .Source:
+						row[key] = rt.source
+					case .Destination:
+						row[key] = rt.destination
+					case .Send:
+						row[key] = rt.send
+					case .Gain_Db:
+						row[key] = rt.gain_db
+					case .Output_Gain_Db,
+					     .Id,
+					     .Name,
+					     .Pan,
+					     .Muted,
+					     .Solo,
+					     .Length,
+					     .Notes,
+					     .Clips,
+					     .Track,
+					     .Pattern,
+					     .Sample,
+					     .Tick,
+					     .End_Tick,
+					     .Key,
+					     .Velocity,
+					     .Duration,
+					     .Loop_Start,
+					     .Loop_End,
+					     .Index,
+					     .Kind,
+					     .Asset,
+					     .Bypassed,
+					     .Parameters,
+					     .Track_Name,
+					     .Pattern_Name,
+					     .Audio:
+					}
+				}
+				append(&items, row)
+			}
+			total += 1
+		}
+	}
+
+	return reply(
+		Query_Reply {
+			ok = true,
+			revision = r,
+			kind = kind_str,
+			fields = field_names,
+			total = total,
+			offset = offset,
+			limit = limit,
+			returned = len(items),
+			has_more = offset + len(items) < total,
+			items = items[:],
+		},
+	)
+}
+
+@(private = "file")
+QUERY_NAMES := [Query_Kind]string {
+	.Tracks   = "tracks",
+	.Patterns = "patterns",
+	.Clips    = "clips",
+	.Notes    = "notes",
+	.Samples  = "samples",
+	.Routes   = "routes",
+	.Effects  = "effects",
+}
+
+@(private = "file")
+query_parse_kind :: proc(s: string) -> (Query_Kind, bool) {
+	for name, kind in QUERY_NAMES {
+		if s == name {return kind, true}
+	}
+	return {}, false
+}
+
+Query_Schema :: struct {
+	fields, defaults: []string,
+}
+
+query_schema :: proc() -> map[string]Query_Schema {
+	out := make(map[string]Query_Schema, len(QUERY_NAMES))
+	for name, kind in QUERY_NAMES {
+		specs, count := query_kind_specs(kind)
+		fields := make([]string, len(specs))
+		for spec, i in specs {fields[i] = spec.name}
+		out[name] = {fields, fields[:count]}
+	}
+	return out
+}
+
+@(private = "file")
+query_audio_clip :: proc(p: ^model.Project, id: string) -> json.Value {
+	a, found := model.audio_clip(p, id)
+	if !found {return json.Null{}}
+	out := make(json.Object, 12)
+	out["id"] = a.id
+	out["sample"] = a.sample
+	out["rate"] = i64(a.rate)
+	out["frames"] = i64(a.frames)
+	out["origin_tick"] = i64(a.origin_tick)
+	out["origin_frame"] = i64(a.origin_frame)
+	out["start_frame"] = i64(a.start_frame)
+	out["end_frame"] = i64(a.end_frame)
+	out["fade_in"] = i64(a.fade_in)
+	out["fade_out"] = i64(a.fade_out)
+	out["fade_start"] = i64(a.fade_start)
+	out["fade_end"] = i64(a.fade_end)
+	return out
+}
+
+@(private = "file")
+query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defaults: int) {
+	@(static) track_specs := [?]Query_Field_Spec {
+		{"id", .Id},
+		{"name", .Name},
+		{"gain_db", .Gain_Db},
+		{"pan", .Pan},
+		{"muted", .Muted},
+		{"solo", .Solo},
+		{"clips", .Clips},
+		{"output_gain_db", .Output_Gain_Db},
+	}
+	@(static) pattern_specs := [?]Query_Field_Spec {
+		{"id", .Id},
+		{"name", .Name},
+		{"length", .Length},
+		{"notes", .Notes},
+		{"clips", .Clips},
+	}
+	@(static) sample_specs := [?]Query_Field_Spec {
+		{"id", .Id},
+		{"name", .Name},
+		{"loop_start", .Loop_Start},
+		{"loop_end", .Loop_End},
+		{"notes", .Notes},
+	}
+	@(static) clip_specs := [?]Query_Field_Spec {
+		{"id", .Id},
+		{"track", .Track},
+		{"pattern", .Pattern},
+		{"tick", .Tick},
+		{"end_tick", .End_Tick},
+		{"muted", .Muted},
+		{"length", .Length},
+		{"track_name", .Track_Name},
+		{"pattern_name", .Pattern_Name},
+		{"audio", .Audio},
+	}
+	@(static) note_specs := [?]Query_Field_Spec {
+		{"pattern", .Pattern},
+		{"id", .Id},
+		{"tick", .Tick},
+		{"key", .Key},
+		{"velocity", .Velocity},
+		{"duration", .Duration},
+		{"sample", .Sample},
+		{"end_tick", .End_Tick},
+	}
+	@(static) effect_specs := [?]Query_Field_Spec {
+		{"track", .Track},
+		{"index", .Index},
+		{"id", .Id},
+		{"kind", .Kind},
+		{"bypassed", .Bypassed},
+		{"asset", .Asset},
+		{"parameters", .Parameters},
+	}
+	@(static) route_specs := [?]Query_Field_Spec {
+		{"source", .Source},
+		{"destination", .Destination},
+		{"send", .Send},
+		{"gain_db", .Gain_Db},
+	}
+	switch kind {
+	case .Tracks:
+		return track_specs[:], 6
+	case .Patterns:
+		return pattern_specs[:], 4
+	case .Samples:
+		return sample_specs[:], 4
+	case .Clips:
+		return clip_specs[:], 6
+	case .Notes:
+		return note_specs[:], 7
+	case .Effects:
+		return effect_specs[:], len(effect_specs)
+	case .Routes:
+		return route_specs[:], 4
+	}
+	unreachable()
+}
+
+@(private = "file")
+query_parse_fields :: proc(
+	kind: Query_Kind,
+	kind_str, raw: string,
+) -> (
+	names: []string,
+	fields: []Query_Field,
+	selected: bit_set[Query_Field],
+	err: string,
+) {
+	allowed, defaults := query_kind_specs(kind)
+	if raw == "" {
+		names = make([]string, defaults)
+		fields = make([]Query_Field, defaults)
+		for i in 0 ..< defaults {
+			names[i] = allowed[i].name
+			fields[i] = allowed[i].field
+			selected += {allowed[i].field}
+		}
+		return names, fields, selected, ""
+	}
+	out_names := make([dynamic]string, 0, len(allowed))
+	out_fields := make([dynamic]Query_Field, 0, len(allowed))
+	rest := raw
+	for {
+		sep := strings.index_byte(rest, ',')
+		token := rest if sep < 0 else rest[:sep]
+		if token == "" {return nil, nil, {}, "invalid empty field name"}
+		found := false
+		for spec in allowed {
+			if spec.name != token {continue}
+			if spec.field in selected {
+				return nil, nil, {}, fmt.aprintf("duplicate field %q", token)
+			}
+			selected += {spec.field}
+			append(&out_names, spec.name)
+			append(&out_fields, spec.field)
+			found = true
+			break
+		}
+		if !found {
+			return nil, nil, {}, fmt.aprintf("unknown %s field %q", kind_str, token)
+		}
+		if sep < 0 {break}
+		rest = rest[sep + 1:]
+	}
+	return out_names[:], out_fields[:], selected, ""
+}
+
+// Allocation-free case-insensitive substring match for ASCII letters (UTF-8 exact otherwise).
+@(private = "file")
+query_contains_fold :: proc(haystack, needle: string) -> bool {
+	if len(needle) == 0 {return true}
+	if len(needle) > len(haystack) {return false}
+	if !utf8.valid_string(haystack) {return false}
+	limit := len(haystack) - len(needle)
+	for i := 0; i <= limit; i += 1 {
+		matched := true
+		for j := 0; j < len(needle); j += 1 {
+			a := haystack[i + j]
+			b := needle[j]
+			if a >= 'A' && a <= 'Z' {a += 32}
+			if b >= 'A' && b <= 'Z' {b += 32}
+			if a != b {matched = false; break}
+		}
+		if matched {return true}
+	}
+	return false
+}

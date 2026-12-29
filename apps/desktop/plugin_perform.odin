@@ -1,0 +1,174 @@
+package main
+
+import "core:fmt"
+import s "vendor:sdl3"
+
+@(private)
+plugin_live_toggle :: proc(e: ^Editor) {
+	b := &e.plugin
+	if !monitor_view(e).active {
+		if !plugin_input_available(b, .Note) || !plugin_number_done(b) {return}
+		plugin_focus(e, true)
+	}
+	// Stopping must still work with an invalid numeric edit in progress.
+	monitor_toggle(e)
+}
+
+@(private)
+plugin_octave :: proc(e: ^Editor, delta: int) {
+	if !plugin_input_available(&e.plugin, .Note) {return}
+	e.octave = clamp(e.octave + delta, KEY_OCTAVE_MIN, KEY_OCTAVE_MAX)
+}
+
+// While playing, note keys outrank text search, including during a slider
+// drag. Key-up is global so changing focus cannot strand a held note.
+@(private)
+plugin_live_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
+	b := &e.plugin
+	if !plugin_input_available(b, .Note) {return false}
+	mod := event.mod & (s.KMOD_GUI | s.KMOD_CTRL) != {}
+	if mod && event.key == s.K_L && event.mod & (s.KMOD_SHIFT | s.KMOD_ALT) == {} {
+		if !event.repeat {plugin_live_toggle(e)}
+		return true
+	}
+	if b.number.active {return false}
+	if mod && (event.key == s.K_UP || event.key == s.K_DOWN) {
+		if !event.repeat {plugin_octave(e, 1 if event.key == s.K_UP else -1)}
+		return true
+	}
+	live := monitor_view(e)
+	if !live.active {return false}
+	if event.key == s.K_BACKSPACE {
+		if !event.repeat {monitor_panic(e)}
+		return true
+	}
+	if event.key == s.K_SPACE {
+		if !event.repeat && !mod && e.current != nil {
+			dispatch(e, {op = .Play})
+			if e.current.plan == nil || e.current.plan.length == 0 {b.status = e.report}
+		}
+		return true
+	}
+	if mod || event.mod & s.KMOD_ALT != {} {return false}
+	if pitch, ok := key_pitch(event.key, e.octave); ok {
+		if live.ready && !event.repeat {_ = monitor_key(e, event.key, pitch, true)}
+		return true
+	}
+	return false
+}
+
+@(private)
+plugin_live_draw :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box, live: Monitor_View) {
+	b := &e.plugin
+	x, y := panel.x, panel.y + 499
+	button := Box{x + 16, y, 143, 32}
+	enabled := e.device || live.active
+	hot := enabled && over(c, button)
+	bg := c.theme.hover if hot else c.theme.rule
+	col := c.theme.fg if enabled else c.theme.disabled
+	subtle := c.theme.dim if enabled else c.theme.disabled
+	if live.active {
+		bg, col, subtle = c.theme.fg if hot else c.theme.accent, c.theme.ink, c.theme.ink
+	}
+	fill(c, button, bg)
+	icon(c, {x + 22, y, 24, 32}, .Stop if live.active else .Piano, col)
+	label(c, {x + 50, y, 59, 32}, "Stop live" if live.active else "Play live", col, .Bold)
+	label(c, {x + 109, y, 46, 32}, PRIMARY + "L", subtle, .Small, true)
+	if hot {a^ = plugin_action(.Live)}
+
+	range := Box{x + 169, y, 107, 32}
+	fill(c, range, c.theme.bg)
+	if tool(c, {range.x, y, 28, 32}, .Minus, false, e.octave > KEY_OCTAVE_MIN) {
+		a^ = plugin_action(.Octave, -1)
+	}
+	if tool(c, {range.x + 79, y, 28, 32}, .Plus, false, e.octave < KEY_OCTAVE_MAX) {
+		a^ = plugin_action(.Octave, 1)
+	}
+	for code, i in ([2]s.Keycode{s.K_Z, s.K_Q}) {
+		pitch, ok := key_pitch(code, e.octave)
+		label(
+			c,
+			{range.x + 28, y + 16 * i, 18, 16},
+			"Z" if i == 0 else "Q",
+			c.theme.dim,
+			.Small,
+			true,
+		)
+		label(
+			c,
+			{range.x + 46, y + 16 * i, 33, 16},
+			key_name(pitch) if ok else "—",
+			c.theme.fg,
+			.Small,
+			true,
+		)
+	}
+
+	x += PLUGIN_SPLIT + 16
+	top := Box{x, y - 3, 288, 19}
+	bottom := Box{x, y + 16, 288, 19}
+	midi := "MIDI on" if e.midi.input.active else "MIDI off"
+	if !enabled {
+		label(c, top, "Live playback needs an audio output", c.theme.soft)
+	} else if b.number.active {
+		label(c, top, "Enter   Apply value     ·     Esc   Cancel", c.theme.fg)
+	} else if live.active && !live.ready {
+		label(c, top, "Starting instrument…", c.theme.accent, .Bold)
+	} else if live.active {
+		label(
+			c,
+			{x, top.y, 62, top.h},
+			midi,
+			c.theme.positive if e.midi.input.active else c.theme.dim,
+			.Bold,
+		)
+		play := "Pause song" if transport_running(&e.rt) else "Play song"
+		label(c, {x + 68, top.y, 109, top.h}, fmt.tprintf("Space   %s", play), c.theme.fg)
+		name, ink := "Master", c.theme.dim
+		if e.grid.track != nil {
+			name = e.grid.track.name
+			if e.grid.track.muted {ink = c.theme.warn}
+		}
+		icon(c, {x + 178, top.y, 20, top.h}, .Route, ink)
+		fitted_label(c, {x + 202, top.y, 90, top.h}, name, ink, .Small)
+	} else {
+		label(
+			c,
+			top,
+			fmt.tprintf("Z S X D C V G B   ·   Q 2 W 3 E R 5 T   ·   %s", midi),
+			c.theme.dim,
+		)
+	}
+	if hot && live.ready {
+		label(
+			c,
+			bottom,
+			"Backspace   Release notes     ·     Esc   Stop live",
+			c.theme.dim,
+			.Small,
+		)
+	} else if over(c, range) {
+		label(
+			c,
+			bottom,
+			PRIMARY + "↑ ↓   Shift the keyboard by an octave",
+			c.theme.dim,
+			.Small,
+		)
+	} else if live.active && live.ready {
+		label(c, {x, bottom.y, 73, bottom.h}, "Plug-in delay", c.theme.soft, .Small)
+		figures(c, {x + 74, bottom.y, 49, bottom.h}, fmt.tprint(live.latency), c.theme.dim)
+		label(c, {x + 128, bottom.y, 43, bottom.h}, "frames", c.theme.soft, .Small)
+		ink := c.theme.caution if live.underruns > 0 else c.theme.soft
+		figures(c, {x + 173, bottom.y, 49, bottom.h}, fmt.tprint(live.underruns), ink)
+		label(c, {x + 227, bottom.y, 61, bottom.h}, "underruns", ink, .Small)
+	} else {
+		label(
+			c,
+			bottom,
+			"← →  Adjust    ·    Enter  Value    ·    Right-click  Reset",
+			c.theme.soft,
+			.Small,
+		)
+	}
+}

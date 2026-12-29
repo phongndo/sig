@@ -1,0 +1,378 @@
+package midi
+
+import "../model"
+import be "core:encoding/endian"
+import vm "core:mem/virtual"
+import "core:slice"
+import "core:strings"
+
+PPQ :: model.PPQ
+MAX_EVENTS :: 262144
+MAX_EXPANDED_NOTES :: MAX_EVENTS / 2
+MIN_ONE_SHOT_TICKS :: 1
+MAX_ONE_SHOT_TICKS :: 3840
+MAX_VLQ :: 0x0FFF_FFFF // SMF 1.0 28-bit variable-length quantity maximum
+
+@(private)
+EVENT_NOTE_OFF :: u8(0)
+@(private)
+EVENT_NOTE_ON :: u8(1)
+
+@(private)
+Expanded_Note :: struct {
+	lane:     u16, // track_index * len(p.samples) + sample_index
+	key:      u8,
+	velocity: u8,
+	start:    int,
+	end:      int,
+}
+
+@(private)
+MIDI_Event :: struct {
+	tick:     int,
+	kind:     u8, // EVENT_NOTE_OFF < EVENT_NOTE_ON
+	key:      u8,
+	velocity: u8,
+}
+
+@(private)
+Lane_Span :: struct {
+	lane:  u16,
+	start: int,
+	end:   int,
+}
+
+// Encode a validated Sig project as a Standard MIDI File (SMF format 1, 960 PPQ).
+//
+// Contract:
+// - Pure in-memory encoding with no I/O; allocates only the returned byte slice
+//   from context.allocator (and nothing on error).
+// - Validates the project with model.validate and requires one_shot_ticks in
+//   1..3840.
+// - Includes all clips regardless of track mute or solo state (project
+//   interchange).
+// - Note duration: explicit note.duration (> 0) when set, otherwise
+//   min(one_shot_ticks, pattern.length - note.tick).
+// - Track 0 is the conductor track: UTF-8 sequence name (project name), Set
+//   Tempo (60_000_000_000 / tempo_milli rounded half-up), 4/4 time signature,
+//   and End of Track.
+// - Emits one musical track per active (arrangement track, sample) combination,
+//   ordered deterministically by (track index, sample index), on MIDI channel 0
+//   with explicit status bytes (0x90 Note On, 0x80 Note Off velocity 0).
+// - Musical track names use "<track.name> / <sample.name>" in UTF-8, with
+//   " [<track.id>/<sample.id>]" appended only when needed to resolve display-name
+//   collisions, plus Instrument Name (0x04) set to sample.name.
+// - Same-pitch overlaps on the same (track, sample) track are resolved
+//   deterministically and counted in the returned overlap warning count:
+//     1. Simultaneous same-pitch onsets are coalesced into one note keeping
+//        max(velocity) and max(end); each merged duplicate adds 1 warning.
+//     2. A note extending past a later onset of the same pitch is truncated to
+//        that later onset's tick; each truncation adds 1 warning.
+//     3. Touching notes (prev.end == next.start) are not overlaps (0 warnings).
+// - At equal ticks, all Note Offs precede all Note Ons, then ascending key.
+// - Bounds: at most MAX_EVENTS (262144) expanded MIDI note events (131072
+//   scheduled notes) and SMF 28-bit delta times (<= 268435455 ticks).
+encode :: proc(p: ^model.Project, one_shot_ticks: int) -> ([]byte, int, string) {
+	if p == nil {
+		return nil, 0, "project is nil"
+	}
+	if one_shot_ticks < MIN_ONE_SHOT_TICKS || one_shot_ticks > MAX_ONE_SHOT_TICKS {
+		return nil, 0, "one_shot_ticks must be 1..3840"
+	}
+
+	scratch: vm.Arena
+	defer vm.arena_destroy(&scratch)
+	temp := vm.arena_allocator(&scratch)
+
+	// Validate inside the scratch arena so validation maps never leak into
+	// context.allocator.
+	{
+		context.allocator = temp
+		if err := model.validate(p); err != "" {
+			return nil, 0, err
+		}
+	}
+
+	// Build O(1) lookup tables for tracks, patterns and samples.
+	track_index := make(map[string]int, len(p.tracks), temp)
+	for track, i in p.tracks {
+		track_index[track.id] = i
+	}
+	pattern_index := make(map[string]int, len(p.patterns), temp)
+	for pattern, i in p.patterns {
+		pattern_index[pattern.id] = i
+	}
+	sample_index := make(map[string]int, len(p.samples), temp)
+	for sample, i in p.samples {
+		sample_index[sample.id] = i
+	}
+
+	// Bound expanded events before allocating note buffers.
+	raw_notes := 0
+	for clip in p.clips {
+		pi := pattern_index[clip.pattern]
+		n := len(p.patterns[pi].notes)
+		if n > MAX_EXPANDED_NOTES - raw_notes {
+			return nil, 0, "arrangement exceeds 262144 expanded MIDI note events"
+		}
+		raw_notes += n
+	}
+
+	// Expand all clips and notes (including muted and non-solo tracks).
+	notes := make([]Expanded_Note, raw_notes, temp)
+	num_samples := len(p.samples)
+	write_idx := 0
+	for clip in p.clips {
+		ti := track_index[clip.track]
+		pattern := &p.patterns[pattern_index[clip.pattern]]
+		for note in pattern.notes {
+			si := sample_index[note.sample]
+			dur :=
+				note.duration if note.duration > 0 else min(one_shot_ticks, pattern.length - note.tick)
+			start := clip.tick + note.tick
+			notes[write_idx] = {
+				lane     = u16(ti * num_samples + si),
+				key      = u8(note.key),
+				velocity = u8(note.velocity),
+				start    = start,
+				end      = start + dur,
+			}
+			write_idx += 1
+		}
+	}
+
+	// Sort by (lane, key, start) so overlap resolution is linear and order-independent.
+	slice.sort_by(notes, compare_expanded_note)
+
+	overlaps := 0
+	written := 0
+	for note in notes {
+		if written > 0 &&
+		   notes[written - 1].lane == note.lane &&
+		   notes[written - 1].key == note.key {
+			prev := &notes[written - 1]
+			if note.start == prev.start {
+				overlaps += 1
+				prev.velocity = max(prev.velocity, note.velocity)
+				prev.end = max(prev.end, note.end)
+				continue
+			}
+			if prev.end > note.start {
+				overlaps += 1
+				prev.end = note.start
+			}
+		}
+		notes[written] = note
+		written += 1
+	}
+	resolved := notes[:written]
+
+	// Partition resolved notes into contiguous active (track, sample) spans.
+	spans := make([dynamic]Lane_Span, 0, min(len(resolved), 64), temp)
+	max_span_notes := 0
+	for i := 0; i < len(resolved); {
+		lane := resolved[i].lane
+		j := i + 1
+		for j < len(resolved) && resolved[j].lane == lane {
+			j += 1
+		}
+		append(&spans, Lane_Span{lane = lane, start = i, end = j})
+		max_span_notes = max(max_span_notes, j - i)
+		i = j
+	}
+
+	ntrks := 1 + len(spans)
+	if ntrks > 0xFFFF {
+		return nil, 0, "MIDI track count exceeds SMF 16-bit limit"
+	}
+
+	// Assign stable, meaningful, collision-free UTF-8 names to musical tracks.
+	track_names := build_track_names(p, spans[:], temp)
+
+	// Encode SMF into a single scratch buffer, then copy once to context.allocator.
+	est_bytes := 64 + len(p.name) + len(spans) * 64 + len(resolved) * 14
+	buf := make([dynamic]byte, 0, est_bytes, temp)
+
+	// Header chunk (MThd): length 6, format 1, ntrks, 960 PPQ.
+	header: [14]byte
+	copy(header[0:4], "MThd")
+	be.unchecked_put_u32be(header[4:8], 6)
+	be.unchecked_put_u16be(header[8:10], 1)
+	be.unchecked_put_u16be(header[10:12], u16(ntrks))
+	be.unchecked_put_u16be(header[12:14], u16(PPQ))
+	append(&buf, ..header[:])
+
+	// Track 0: conductor track (sequence name, tempo, 4/4 time signature, EOT).
+	{
+		body_start := begin_track(&buf)
+		if !append_meta(&buf, 0, 0x03, transmute([]byte)p.name) {
+			return nil, 0, "failed to encode project name"
+		}
+		// Microseconds per quarter note: 60_000_000_000 / tempo_milli, rounded half-up.
+		us_per_quarter := (i64(60_000_000_000) + i64(p.tempo_milli) / 2) / i64(p.tempo_milli)
+		tempo_payload := [3]byte {
+			byte((us_per_quarter >> 16) & 0xFF),
+			byte((us_per_quarter >> 8) & 0xFF),
+			byte(us_per_quarter & 0xFF),
+		}
+		if !append_meta(&buf, 0, 0x51, tempo_payload[:]) {
+			return nil, 0, "failed to encode tempo"
+		}
+		// 4/4 time signature: nn=4, dd=2 (2^2=4), cc=24 clocks/click, bb=8 32nds/quarter.
+		time_sig := [4]byte{4, 2, 24, 8}
+		if !append_meta(&buf, 0, 0x58, time_sig[:]) {
+			return nil, 0, "failed to encode time signature"
+		}
+		if !end_track(&buf, body_start) {
+			return nil, 0, "conductor track exceeds SMF chunk size limit"
+		}
+	}
+
+	// Musical tracks: one per active (track, sample) combination.
+	event_buf := make([]MIDI_Event, max_span_notes * 2, temp)
+	for span, idx in spans {
+		si := int(span.lane) % num_samples
+		sample := &p.samples[si]
+
+		body_start := begin_track(&buf)
+		if !append_meta(&buf, 0, 0x03, transmute([]byte)track_names[idx]) {
+			return nil, 0, "failed to encode track name"
+		}
+		if !append_meta(&buf, 0, 0x04, transmute([]byte)sample.name) {
+			return nil, 0, "failed to encode instrument name"
+		}
+
+		lane_notes := resolved[span.start:span.end]
+		ev_count := len(lane_notes) * 2
+		evs := event_buf[:ev_count]
+		for note, k in lane_notes {
+			evs[2 * k] = {
+				tick     = note.start,
+				kind     = EVENT_NOTE_ON,
+				key      = note.key,
+				velocity = note.velocity,
+			}
+			evs[2 * k + 1] = {
+				tick     = note.end,
+				kind     = EVENT_NOTE_OFF,
+				key      = note.key,
+				velocity = 0,
+			}
+		}
+		slice.sort_by(evs, compare_midi_event)
+
+		prev_tick := 0
+		for ev in evs {
+			delta := ev.tick - prev_tick
+			if !append_vlq(&buf, delta) {
+				return nil, 0, "MIDI delta time exceeds SMF 28-bit limit (268435455 ticks)"
+			}
+			status: byte = 0x90 if ev.kind == EVENT_NOTE_ON else 0x80
+			append(&buf, status, ev.key, ev.velocity)
+			prev_tick = ev.tick
+		}
+
+		if !end_track(&buf, body_start) {
+			return nil, 0, "musical track exceeds SMF chunk size limit"
+		}
+	}
+
+	out := make([]byte, len(buf))
+	copy(out, buf[:])
+	return out, overlaps, ""
+}
+
+@(private)
+compare_expanded_note :: proc(a, b: Expanded_Note) -> bool {
+	if a.lane != b.lane {return a.lane < b.lane}
+	if a.key != b.key {return a.key < b.key}
+	return a.start < b.start
+}
+
+@(private)
+compare_midi_event :: proc(a, b: MIDI_Event) -> bool {
+	if a.tick != b.tick {return a.tick < b.tick}
+	if a.kind != b.kind {return a.kind < b.kind}
+	return a.key < b.key
+}
+
+@(private)
+build_track_names :: proc(
+	p: ^model.Project,
+	spans: []Lane_Span,
+	allocator := context.allocator,
+) -> []string {
+	names := make([]string, len(spans), allocator)
+	if len(spans) == 0 {return names}
+	num_samples := len(p.samples)
+	disambiguated := make([]bool, len(spans), allocator)
+	for span, i in spans {
+		ti := int(span.lane) / num_samples
+		si := int(span.lane) % num_samples
+		names[i] = strings.concatenate({p.tracks[ti].name, " / ", p.samples[si].name}, allocator)
+	}
+	// Resolve any display-name collisions deterministically using unique IDs.
+	counts := make(map[string]int, len(spans), allocator)
+	for {
+		clear(&counts)
+		for name in names {
+			counts[name] += 1
+		}
+		changed := false
+		for span, i in spans {
+			if counts[names[i]] > 1 && !disambiguated[i] {
+				ti := int(span.lane) / num_samples
+				si := int(span.lane) % num_samples
+				names[i] = strings.concatenate(
+					{names[i], " [", p.tracks[ti].id, "/", p.samples[si].id, "]"},
+					allocator,
+				)
+				disambiguated[i] = true
+				changed = true
+			}
+		}
+		if !changed {break}
+	}
+	return names
+}
+
+@(private)
+begin_track :: proc(buf: ^[dynamic]byte) -> int {
+	append(buf, 'M', 'T', 'r', 'k', 0, 0, 0, 0)
+	return len(buf)
+}
+
+@(private)
+end_track :: proc(buf: ^[dynamic]byte, body_start: int) -> bool {
+	append(buf, 0x00, 0xFF, 0x2F, 0x00)
+	body_len := len(buf) - body_start
+	if body_len < 0 || body_len > int(max(u32)) {return false}
+	be.unchecked_put_u32be(buf[body_start - 4:], u32(body_len))
+	return true
+}
+
+@(private)
+append_meta :: proc(buf: ^[dynamic]byte, delta: int, meta_type: byte, payload: []byte) -> bool {
+	if !append_vlq(buf, delta) {return false}
+	append(buf, 0xFF, meta_type)
+	if !append_vlq(buf, len(payload)) {return false}
+	append(buf, ..payload)
+	return true
+}
+
+@(private)
+append_vlq :: proc(buf: ^[dynamic]byte, v: int) -> bool {
+	if v < 0 || v > MAX_VLQ {return false}
+	u := u32(v)
+	tmp: [4]byte
+	n := 1
+	tmp[0] = byte(u & 0x7F)
+	for u >>= 7; u > 0; u >>= 7 {
+		tmp[n] = byte((u & 0x7F) | 0x80)
+		n += 1
+	}
+	for i := n - 1; i >= 0; i -= 1 {
+		append(buf, tmp[i])
+	}
+	return true
+}

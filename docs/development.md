@@ -1,0 +1,82 @@
+# Development
+
+The flake locks a nixpkgs snapshot with Odin dev-2026-12, OLS and odinfmt,
+Clang, LLVM, LLDB where available, jj, Git, just, jq, Python, SoX and hyperfine.
+The editor uses miniaudio, PortMidi, SDL3, SDL3_ttf and Inter. The flake
+also supplies a [pinned Lua runtime](../nix/lua.nix) for user profiles and
+LAME for generating test inputs. Production code is Odin. Python is used for
+process tests, independent PCM checks, packaging and a dependency lint.
+
+| Command in the shell | Result |
+| --- | --- |
+| `just build` | Optimized `build/sig` |
+| `just run --version` | Build and run the CLI with forwarded arguments |
+| `just editor` | Optimized `build/sig-editor` with pinned font path |
+| `just app` | Build and ad hoc sign the local macOS app |
+| `just studio` | Open the eight-bar example in the checkout |
+| `just watch [PROJECT.sigproj]` | Run the native editor with rebuilds after source changes |
+| `just demo` and `just edit demo.sigproj` | Generate and open a disposable starter |
+| `just test` | Odin tests and CLI, WAV and MCP integration |
+| `just check` | Also build and test the editor, vet both apps and check package imports |
+| `just fmt` or `just fmt odin` | Format all supported languages or only Odin |
+| `just quality` and `just lsp` | Run the [linters, format checks and language server probes](toolchain.md) |
+| `just bench` | Optimized engine, editing, storage and offscreen UI benchmarks |
+| `just bench-depth` and `just bench-tiles` | Compare history costs and mixer workloads |
+| `just bench-recording` | Compare shared and cold WAV plan builds on five- and ten-minute takes |
+| `just clean` | Remove standard binaries, test programs and the developer app. Projects and live settings survive |
+
+Enter with `nix develop` or review and allow `.envrc` for direnv. Use
+`direnv exec . just check` in approved agent shells. The fallback
+`nix develop -c just check` works without shell hooks. The tools under
+`build/` can be invoked directly between builds. For a shell with the
+packaged binaries use `nix build` and `export PATH="$PWD/result/bin:$PATH"`.
+Use absolute paths in MCP host configurations.
+
+This repository uses colocated jj and Git. Nix takes the Git-visible
+source. Run `jj status` before flake operations and verify new files with
+`git ls-files` if a build only fails in Nix. After a reviewed change use
+`jj commit -m '...'` or `jj describe -m '...'` followed by `jj new`.
+Re-run `nix build` and `nix flake check` on the final source. The checked
+derivation runs `just check` and installs both binaries. On Darwin it also
+installs an ad hoc signed `Applications/Sig.app` using pinned rcodesign. No source download
+is required inside the build.
+
+## Watch changes
+
+Use `just watch` for the development project under `build/live/`, or
+`just watch MySong.sigproj` for an existing song. **Edits save to that
+project.** A separate `build/live/settings` profile isolates preferences.
+The launcher builds one version at a time and verifies a hidden first frame
+before switching. A failed build leaves the last running version available.
+The editor hands off the open project and view when it can safely close.
+Closing the preview normally stops the launcher. Use `just watch --once`
+for a build and hidden frame only. To try different layouts without
+recompiling, edit a [Lua profile](configuration.md) instead.
+
+## Distribution
+
+Build a portable package using the platform instructions for
+[Apple silicon](macos.md), [Linux x64](linux.md) or [Windows x64](windows.md).
+Keep the libraries and license files with the executable. Publish the macOS
+source companion alongside the app archive. Use the portable builds when
+testing on a machine without a Nix store.
+
+## Verification matrix
+
+- Apple Silicon macOS is the primary build. The packaged binaries, tests,
+  software surface and null device have run locally. See [measurements](performance.md)
+  for the separate CoreAudio and Metal probe.
+- On x86-64 Linux the native `just check`, `nix build` and `nix flake check`
+  have run successfully. This covers software snapshots and simulated audio.
+  The CLI and editor type-check for ARM Linux with
+  `odin check <package> -target:linux_arm64 -vet` on the Linux host.
+  Use the native Linux shell for that check. The Darwin distribution
+  lacks the Linux miniaudio archive required by both applications.
+  No ARM Linux executable has been tested.
+- Both apps type-check for `-target:darwin_amd64`. The pinned nixpkgs
+  rejects x86_64-darwin, so no Intel Mac flake output is advertised.
+- Both Windows x64 apps cross-link on Apple silicon with the pinned
+  `nix develop .#windows` shell. Wine on x86-64 Linux exercised project
+  creation, a stereo WAV render and hidden editor snapshots. Native MSVC,
+  NTFS behavior, menus and devices still need Windows verification.
+  See [Windows builds and checks](windows.md).

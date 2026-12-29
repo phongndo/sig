@@ -1,0 +1,399 @@
+package main
+
+import "../../src/model"
+import "core:fmt"
+import "core:strings"
+import "core:sync"
+import s "vendor:sdl3"
+
+// Only notes actually sent to the instrument enter this in-memory buffer.
+// A key pressed in the name editor, or outside Keys mode, is never recorded.
+Take :: struct {
+	notes:                    [256]Hit,
+	count, head, last, tempo: int,
+	started:                  u64,
+	running:                  bool,
+	next_seq:                 u64,
+	held:                     [MAX_HELD_KEYS]Held_Hit,
+}
+Hit :: struct {
+	sample:                              [64]byte,
+	size, key, tick, duration, velocity: int,
+	seq:                                 u64,
+	gated:                               bool,
+}
+Held_Hit :: struct {
+	active:     bool,
+	code:       s.Keycode,
+	index:      int,
+	seq:        u64,
+	started_ns: u64,
+}
+
+@(private = "file")
+elapsed_ticks :: proc(started, now: u64, tempo: int) -> int {
+	if now <= started || tempo <= 0 {return 0}
+	ticks := i128(now - started) * i128(tempo) * model.PPQ / 60_000_000_000_000
+	if ticks > i128(model.MAX_TICK) {return model.MAX_TICK + 1}
+	return int(ticks)
+}
+
+@(private = "file")
+remember_hit :: proc(
+	t: ^Take,
+	sample: string,
+	key, tick, tempo: int,
+	playing: bool,
+	now: u64,
+	gated := false,
+	velocity := 100,
+) -> (
+	index: int,
+	seq: u64,
+) {
+	if t.count == 0 || tempo != t.tempo || playing != t.running || (playing && tick < t.last) {
+		t^ = {
+			started = now,
+			tempo   = tempo,
+			running = playing,
+		}
+	}
+	at := tick
+	if !playing {
+		elapsed := elapsed_ticks(t.started, now, tempo)
+		if elapsed > model.MAX_TICK {
+			t^ = {
+				started = now,
+				tempo   = tempo,
+			}
+			elapsed = 0
+		}
+		at = elapsed
+	}
+	index = t.head
+	t.next_seq += 1
+	seq = t.next_seq
+	h := &t.notes[index]
+	h^ = {}
+	h.size = copy(h.sample[:], sample)
+	h.key, h.tick = key, at
+	h.seq = seq
+	h.gated = gated
+	h.velocity = velocity
+	t.last = at
+	t.head = (t.head + 1) % len(t.notes)
+	t.count = min(t.count + 1, len(t.notes))
+	return index, seq
+}
+
+remember :: proc(t: ^Take, sample: string, key, tick, tempo: int, playing: bool, now: u64) {
+	remember_hit(t, sample, key, tick, tempo, playing, now, false)
+}
+
+@(private)
+finalize_held_hit :: proc(
+	t: ^Take,
+	held: ^Held_Hit,
+	tick, tempo: int,
+	playing: bool,
+	now: u64,
+) -> bool {
+	if !held.active {return false}
+	entry := held^
+	held^ = {}
+	if t.count == 0 || entry.index < 0 || entry.index >= len(t.notes) {return false}
+	h := &t.notes[entry.index]
+	if h.seq != entry.seq || !h.gated {return false}
+	dur := 0
+	if !t.running {
+		end_tick := elapsed_ticks(t.started, now, t.tempo)
+		if end_tick > h.tick {dur = end_tick - h.tick}
+	} else if tempo == t.tempo && tick >= h.tick {
+		dur = tick - h.tick
+		if dur == 0 && now > entry.started_ns {
+			dur = elapsed_ticks(entry.started_ns, now, t.tempo)
+		}
+	} else {
+		// Transport wrapped, stopped (rewound to 0), or tempo changed while held.
+		dur = elapsed_ticks(entry.started_ns, now, t.tempo)
+	}
+	max_dur := model.MAX_TICK - h.tick
+	if max_dur < 1 {
+		h.duration = 0
+		h.gated = false
+		return true
+	}
+	h.duration = clamp(dur, 1, max_dur)
+	h.gated = false
+	return true
+}
+
+remember_held :: proc(
+	t: ^Take,
+	code: s.Keycode,
+	sample: string,
+	key, tick, tempo: int,
+	playing: bool,
+	now: u64,
+	velocity := 100,
+) {
+	release_held_hit(t, code, tick, tempo, playing, now)
+	index, seq := remember_hit(t, sample, key, tick, tempo, playing, now, true, velocity)
+	free_idx := -1
+	oldest_idx := 0
+	for &entry, i in t.held {
+		if !entry.active && free_idx < 0 {free_idx = i}
+		if entry.active && (!t.held[oldest_idx].active || entry.seq < t.held[oldest_idx].seq) {
+			oldest_idx = i
+		}
+	}
+	target := free_idx
+	if target < 0 {
+		target = oldest_idx
+		finalize_held_hit(t, &t.held[target], tick, tempo, playing, now)
+	}
+	t.held[target] = {
+		active     = true,
+		code       = code,
+		index      = index,
+		seq        = seq,
+		started_ns = now,
+	}
+}
+
+release_held_hit :: proc(
+	t: ^Take,
+	code: s.Keycode,
+	tick, tempo: int,
+	playing: bool,
+	now: u64,
+) -> bool {
+	for &entry in t.held {
+		if entry.active && entry.code == code {
+			return finalize_held_hit(t, &entry, tick, tempo, playing, now)
+		}
+	}
+	return false
+}
+
+release_all_held_hits :: proc(t: ^Take, tick, tempo: int, playing: bool, now: u64) {
+	for &entry in t.held {
+		if entry.active {
+			finalize_held_hit(t, &entry, tick, tempo, playing, now)
+		}
+	}
+}
+
+play_pitch :: proc(e: ^Editor, key: int) {
+	if len(e.grid.rows) == 0 {notice(e, "Import a WAV to play keys", true); return}
+	if !e.device {notice(e, "No audio output available", true); return}
+	p := e.current.project
+	sample := p.samples[e.grid.row]
+	now := s.GetTicksNS()
+	frame := sync.atomic_load(&e.rt.frame)
+	tick := int(i128(frame) * i128(p.tempo_milli) * model.PPQ / (RATE * 60000))
+	playing := transport_running(&e.rt)
+	if err := play_key(&e.rt.keys, e.root, sample.id, key, sample.loop_start, sample.loop_end);
+	   err != "" {notice(e, err, true); return}
+	if e.typing {remember(&e.take, sample.id, key, tick, p.tempo_milli, playing, now)}
+}
+
+play_typing :: proc(e: ^Editor, code: s.Keycode, key: int) {
+	if len(e.grid.rows) == 0 {notice(e, "Import a WAV to play keys", true); return}
+	if !e.device {notice(e, "No audio output available", true); return}
+	p := e.current.project
+	sample := p.samples[e.grid.row]
+	now := s.GetTicksNS()
+	frame := sync.atomic_load(&e.rt.frame)
+	tick := int(i128(frame) * i128(p.tempo_milli) * model.PPQ / (RATE * 60000))
+	playing := transport_running(&e.rt)
+	// Close any stale binding if a previous key-up for this key was dropped.
+	release_key_voice(&e.rt.keys, code)
+	release_held_hit(&e.take, code, tick, p.tempo_milli, playing, now)
+	gated := e.hold
+	handle, err := trigger_key(
+		&e.rt.keys,
+		e.root,
+		sample.id,
+		key,
+		sample.loop_start,
+		sample.loop_end,
+		gated,
+	)
+	if err != "" {notice(e, err, true); return}
+	if gated {hold_key_voice(&e.rt.keys, code, handle)}
+	if e.typing {
+		if gated {
+			remember_held(&e.take, code, sample.id, key, tick, p.tempo_milli, playing, now)
+		} else {
+			remember(&e.take, sample.id, key, tick, p.tempo_milli, playing, now)
+		}
+	}
+}
+
+end_typing_note :: proc(e: ^Editor, code: s.Keycode) {
+	release_key_voice(&e.rt.keys, code)
+	if e.current == nil || e.current.project == nil {return}
+	p := e.current.project
+	now := s.GetTicksNS()
+	frame := sync.atomic_load(&e.rt.frame)
+	tick := int(i128(frame) * i128(p.tempo_milli) * model.PPQ / (RATE * 60000))
+	playing := transport_running(&e.rt)
+	release_held_hit(&e.take, code, tick, p.tempo_milli, playing, now)
+}
+
+end_typing :: proc(e: ^Editor) {
+	release_all_key_voices(&e.rt.keys)
+	if e.current == nil || e.current.project == nil {
+		e.take.held = {}
+		return
+	}
+	p := e.current.project
+	now := s.GetTicksNS()
+	frame := sync.atomic_load(&e.rt.frame)
+	tick := int(i128(frame) * i128(p.tempo_milli) * model.PPQ / (RATE * 60000))
+	playing := transport_running(&e.rt)
+	// Losing computer keyboard focus leaves physical MIDI notes alone.
+	for &held in e.take.held {
+		if held.active && !midi_code(held.code) {
+			finalize_held_hit(&e.take, &held, tick, p.tempo_milli, playing, now)
+		}
+	}
+}
+
+take_batch :: proc(t: ^Take, p: ^model.Project, revision, bars: int) -> (string, int, string) {
+	if t.count == 0 {return "", 0, "Play notes with Keys or a MIDI controller first"}
+	if t.tempo != p.tempo_milli {return "", 0, "Tempo changed since this take"}
+	start := max(0, t.last / model.BAR + 1 - bars) * model.BAR
+	extent := t.last / model.BAR + 1 - start / model.BAR
+	max_extent := max(extent, min(bars, (model.MAX_TICK - start) / model.BAR))
+	for i in 0 ..< t.count {
+		h := &t.notes[(t.head - t.count + len(t.notes) + i) % len(t.notes)]
+		if h.tick < start || h.duration <= 0 {continue}
+		last_occupied := h.tick + h.duration - 1
+		needed := last_occupied / model.BAR + 1 - start / model.BAR
+		extent = min(max_extent, max(extent, needed))
+	}
+	pattern_length := extent * model.BAR
+	lane := fresh_id(p.tracks, "take", revision)
+	pat := fresh_id(p.patterns, "take", revision)
+	clip := fresh_id(p.clips, "take", revision)
+	title := fmt.tprintf("Take %d", revision + 1)
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, fmt.tprint(encode(struct {
+				op, id, name: string,
+			}{"track.create", lane, title}), encode(struct {
+				op, track:    string,
+				gain_db, pan: f64,
+			}{"mixer.set", lane, -10, 0}), encode(struct {
+				op, id, name: string,
+				bars:         int,
+			}{"pattern.create", pat, title, extent}), encode(struct {
+				op, id, pattern, track: string,
+				tick:                   int,
+			}{"clip.insert", clip, pat, lane, start}), sep = ","))
+	kept := 0
+	for i in 0 ..< t.count {
+		h := &t.notes[(t.head - t.count + len(t.notes) + i) % len(t.notes)]
+		if h.tick < start {continue}
+		id := string(h.sample[:h.size])
+		if model.index(p.samples, id) < 0 {return "", 0, "A sound from this take is missing"}
+		rel_tick := h.tick - start
+		// IDs are validated by the document. Match the live velocity and trim.
+		strings.write_byte(&b, ',')
+		dur := min(h.duration, pattern_length - rel_tick)
+		velocity := h.velocity if h.velocity > 0 else 100
+		if dur > 0 {
+			strings.write_string(&b, encode(struct {
+					op, id, pattern, sample:       string,
+					tick, key, velocity, duration: int,
+				} {
+					"note.insert",
+					fmt.tprintf("n%d", kept),
+					pat,
+					id,
+					rel_tick,
+					h.key,
+					velocity,
+					dur,
+				}))
+		} else {
+			strings.write_string(&b, encode(struct {
+					op, id, pattern, sample: string,
+					tick, key, velocity:     int,
+				}{"note.insert", fmt.tprintf("n%d", kept), pat, id, rel_tick, h.key, velocity}))
+		}
+		kept += 1
+	}
+	return strings.to_string(b), kept, ""
+}
+
+keep_take :: proc(e: ^Editor) {
+	if e.midi.input.active {drain_midi(e)}
+	if e.current != nil && e.current.project != nil {
+		p := e.current.project
+		now := s.GetTicksNS()
+		frame := sync.atomic_load(&e.rt.frame)
+		tick := int(i128(frame) * i128(p.tempo_milli) * model.PPQ / (RATE * 60000))
+		playing := transport_running(&e.rt)
+		release_all_held_hits(&e.take, tick, p.tempo_milli, playing, now)
+	}
+	rev := e.current.revision
+	commands, count, err := take_batch(&e.take, e.current.project, rev, 1 << uint(e.take_size))
+	if err != "" {notice(e, err, true); return}
+	edit(e, commands)
+	if e.current.revision == rev {return}
+	select_clip(e, len(e.current.project.clips) - 1)
+	e.first_track = max(0, len(e.current.project.tracks) - 4)
+	timeline_to(e, e.grid.clip.tick / model.BAR * model.BAR)
+	e.view = .Roll
+	e.take = {}
+	notice(e, fmt.tprintf("Kept %d notes in a separate track   ·   Undo to remove", count))
+}
+
+typing_controls :: proc(c: ^Canvas, e: ^Editor, a: ^Action, y: int) {
+	fill(c, {0, 0, c.w, c.h}, c.theme.strip)
+	if c.h < 48 || c.w < 145 {return}
+	margin := clamp(c.w / 26, 6, 14)
+	h := clamp((c.h - 12) / 2, 18, 28)
+	top := clamp(y + 6, 2, c.h - 2 * h - 6)
+	left := min((c.w - 2 * margin - 6) * 43 / 100, c.w - 2 * margin - 96)
+	right := margin + left + 6
+	width := c.w - margin - right
+	if sound_button(c, {margin, top, left, h}, .Piano, "Keys", true, e.typing) {a^ = {
+			op = .Typing,
+		}}
+	fill(c, {right, top, width, h}, c.theme.panel)
+	if tool(c, {right, top, 24, h}, .Minus, false, e.octave > KEY_OCTAVE_MIN) {a^ = {
+			op    = .KeyRange,
+			delta = -1,
+		}}
+	label(
+		c,
+		{right + 24, top, width - 48, h},
+		key_name((e.octave + 1) * 12),
+		c.theme.fg,
+		.Caption,
+		true,
+	)
+	if tool(c, {right + width - 24, top, 24, h}, .Plus, false, e.octave < KEY_OCTAVE_MAX) {a^ = {
+			op    = .KeyRange,
+			delta = 1,
+		}}
+	row := top + h + 4
+	length := Box{margin, row, left, h}
+	fill(c, length, c.theme.hover if over(c, length) else c.theme.panel)
+	titles := [3]string{"1 bar", "2 bars", "4 bars"}
+	label(c, {margin + 3, row, left - 20, h}, titles[e.take_size], c.theme.dim, .Caption, true)
+	icon(c, {margin + left - 21, row, 20, h}, .Down, c.theme.dim)
+	if over(c, length) {a^ = {
+			op = .TakeSize,
+		}}
+	keep := Box{right, row, width, h}
+	on := e.take.count > 0
+	fill(c, keep, (c.theme.fg if over(c, keep) else c.theme.accent) if on else c.theme.rule)
+	label(c, keep, "Keep take", c.theme.ink if on else c.theme.dim, .Bold, true)
+	if on && over(c, keep) {a^ = {
+			op = .Keep,
+		}}
+}

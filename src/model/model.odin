@@ -1,0 +1,75 @@
+package model
+
+Project :: struct {
+	name:        string,
+	tempo_milli: int,
+	tracks:      []Track,
+	patterns:    []Pattern,
+	clips:       []Clip,
+	samples:     []Sample,
+	routes:      []Route,
+	effects:     []Effect,
+	audio_clips: []Audio_Clip,
+}
+
+Track :: struct {
+	id, name:       string,
+	gain_db, pan:   f64,
+	muted, solo:    bool,
+	output_gain_db: f64, // Primary path only, including the implicit Master output.
+}
+Pattern :: struct {
+	id, name: string,
+	length:   int,
+	notes:    []Note,
+}
+Note :: struct {
+	id, sample:          string,
+	tick, key, velocity: int,
+	duration:            int, // ticks, zero plays the entire sample once
+}
+Clip :: struct {
+	id, track, pattern: string,
+	tick:               int,
+	muted:              bool,
+}
+Sample :: struct {
+	id, name:             string,
+	loop_start, loop_end: int, // optional source frames [start, end) for held notes
+}
+
+PPQ :: 960
+BAR :: 4 * PPQ
+MAX_TICK :: 1_000_000_000
+
+// Absolute tick -> absolute sample frame. Round half up, never accumulate deltas.
+frame :: proc "contextless" (tick, tempo_milli, rate: int) -> int {
+	if tick < 0 ||
+	   tick > MAX_TICK ||
+	   tempo_milli < 20_000 ||
+	   tempo_milli > 400_000 ||
+	   rate < 8000 ||
+	   rate > 192000 {return -1}
+	denom := i128(tempo_milli) * PPQ
+	return int((i128(tick) * 60000 * i128(rate) + denom / 2) / denom)
+}
+
+// Last tick whose rounded frame has started, including exact half-frame
+// ties. Inverting round-half-up requires a strict upper bound on tick.
+tick_at_frame :: proc "contextless" (sample_frame, tempo_milli, rate: int) -> int {
+	if sample_frame < 0 || frame(0, tempo_milli, rate) < 0 {return -1}
+	n := (2 * i128(sample_frame) + 1) * i128(tempo_milli) * PPQ - 1
+	return int(min(n / (2 * 60000 * i128(rate)), MAX_TICK))
+}
+
+// Bar and beat are one-based. Sub-beat tick is zero-based.
+position :: proc "contextless" (bar, beat, tick: int) -> int {
+	if bar < 1 ||
+	   bar > 1 + MAX_TICK / BAR ||
+	   beat < 1 ||
+	   beat > 4 ||
+	   tick < 0 ||
+	   tick >= PPQ {return -1}
+	n := (bar - 1) * BAR + (beat - 1) * PPQ + tick
+	return n if n <= MAX_TICK else -1
+}

@@ -1,0 +1,536 @@
+// All values belong to a session/request arena. Strings and published
+// snapshots are immutable. Never reset the arena while a reader holds them.
+package session
+
+import "../model"
+import "core:fmt"
+import "core:slice"
+
+SCHEMA :: 9
+MAX_HISTORY :: 16
+MAX_COMMANDS :: 4096
+// Account for both the initial draft and a full replacement. Repeated
+// clone/remove cycles must not amplify a short request into unbounded copies.
+NOTE_BUDGET :: 2 * model.MAX_NOTES + MAX_COMMANDS
+MAX_REVISION :: 9_007_199_254_740_991
+
+State :: struct {
+	schema, revision:   int,
+	project:            model.Project,
+	undo, redo:         []Snapshot,
+	origin, request_id: string,
+}
+Snapshot :: struct {
+	project:            model.Project,
+	origin, request_id: string,
+}
+
+create :: proc(name: string) -> State {
+	return State{schema = SCHEMA, project = {name = name, tempo_milli = 120000}, origin = "create"}
+}
+
+Track_Create :: struct {
+	id, name: string,
+}
+Track_Rename :: struct {
+	id, name: string,
+}
+Track_Remove :: struct {
+	id: string,
+}
+Pattern_Create :: struct {
+	id, name: string,
+	bars:     int,
+}
+Pattern_Clone :: struct {
+	id, name, source: string,
+}
+Pattern_Rename :: struct {
+	id, name: string,
+}
+Pattern_Resize :: struct {
+	id:     string,
+	length: int,
+}
+Pattern_Remove :: struct {
+	id: string,
+}
+Note_Insert :: struct {
+	pattern, id, sample: string,
+	tick, key, velocity: int,
+	duration:            Maybe(int),
+}
+Note_Update :: distinct Note_Insert
+Note_Replace_Sample :: struct {
+	pattern, source, sample: string,
+}
+Note_Quantize :: struct {
+	pattern, sample:                    string,
+	from_tick, to_tick, grid, strength: int,
+}
+Note_Duration :: struct {
+	pattern, id: string,
+	duration:    int,
+}
+Sample_Loop :: struct {
+	sample:               string,
+	loop_start, loop_end: int,
+}
+Note_Remove :: struct {
+	pattern, id: string,
+}
+Clip_Insert :: struct {
+	id, track, pattern: string,
+	tick:               int,
+	muted:              Maybe(bool),
+}
+Clip_Assign :: struct {
+	id, pattern: string,
+}
+Clip_Mute :: struct {
+	id:    string,
+	value: bool,
+}
+Clip_Move :: struct {
+	id, track: string,
+	tick:      int,
+}
+Clip_Remove :: struct {
+	id: string,
+}
+Mixer_Set :: struct {
+	track:        string,
+	gain_db, pan: f64,
+}
+Mixer_Mute :: struct {
+	track: string,
+	value: bool,
+}
+Mixer_Solo :: struct {
+	track: string,
+	value: bool,
+}
+Tempo :: struct {
+	tempo_milli: int,
+}
+// Only the local importer can supply a new asset.
+Import :: struct {
+	id, name: string,
+}
+Command :: union {
+	Track_Create,
+	Track_Rename,
+	Track_Remove,
+	Pattern_Create,
+	Pattern_Clone,
+	Pattern_Rename,
+	Pattern_Resize,
+	Pattern_Remove,
+	Note_Insert,
+	Note_Update,
+	Note_Replace_Sample,
+	Note_Quantize,
+	Note_Transform,
+	Note_Remove,
+	Note_Duration,
+	Sample_Loop,
+	Clip_Create,
+	Clip_Duplicate,
+	Clip_Resize,
+	Clip_Split,
+	Clip_Trim,
+	Clip_Fade,
+	Clip_Insert,
+	Clip_Assign,
+	Clip_Mute,
+	Clip_Move,
+	Clip_Remove,
+	Arrangement_Repeat,
+	Mixer_Set,
+	Mixer_Mute,
+	Mixer_Solo,
+	Mixer_Output_Gain,
+	Mixer_Route,
+	Mixer_Send,
+	Mixer_Remove_Send,
+	Effect_Insert,
+	Effect_Remove,
+	Effect_Bypass,
+	Effect_Move,
+	Parameter_Set,
+	Tempo,
+	Import,
+}
+Batch :: struct {
+	commands:           []Command,
+	origin, request_id: string,
+	dry_run:            bool,
+	expected_revision:  Maybe(int),
+}
+
+metadata_ok :: proc(origin, request_id: string) -> bool {
+	return(
+		(origin == "" || model.valid_name(origin)) &&
+		(request_id == "" || model.valid_name(request_id)) \
+	)
+}
+
+validate :: proc(s: ^State) -> string {
+	if s.schema != SCHEMA {return "unsupported project schema"}
+	if !metadata_ok(s.origin, s.request_id) {return "invalid revision metadata"}
+	if s.revision < 0 ||
+	   s.revision > MAX_REVISION ||
+	   len(s.undo) + len(s.redo) >
+		   min(MAX_HISTORY, s.revision) {return "invalid revision or history depth"}
+	if err := model.validate(&s.project); err != "" {return err}
+	for stack in ([2][]Snapshot{s.undo, s.redo}) {
+		for &entry in stack {
+			if !metadata_ok(entry.origin, entry.request_id) {return "invalid history metadata"}
+			if err := model.validate(&entry.project); err != "" {return err}
+		}
+	}
+	return ""
+}
+
+precondition :: proc(s: ^State, expected: Maybe(int)) -> string {
+	if r, ok := expected.?;
+	   ok && r != s.revision {return fmt.aprintf("expected revision %d, found %d", r, s.revision)}
+	if s.revision >= MAX_REVISION {return "revision limit reached"}
+	return ""
+}
+
+push :: proc(stack: []Snapshot, s: ^State) -> []Snapshot {
+	n := min(len(stack) + 1, MAX_HISTORY)
+	next := make([]Snapshot, n)
+	copy(next, stack[len(stack) - (n - 1):])
+	next[n - 1] = {s.project, s.origin, s.request_id}
+	return next
+}
+
+travel :: proc(s: ^State, redo: bool, expected: Maybe(int), origin: string) -> string {
+	if !metadata_ok(origin, "") {return "invalid origin"}
+	if err := precondition(s, expected); err != "" {return err}
+	from, to := &s.undo, &s.redo
+	if redo {from, to = to, from}
+	if len(from^) == 0 {return "history exhausted"}
+	item := from^[len(from^) - 1]
+	to^ = push(to^, s)
+	from^ = from^[:len(from^) - 1]
+	s.project = item.project
+	s.origin, s.request_id = origin, ""
+	s.revision += 1
+	return ""
+}
+
+// Clone the editable arrays once per transaction. Tombstones keep note
+// indices stable across a batch. Compaction preserves tie order.
+Lane :: struct {
+	notes: [dynamic]model.Note,
+	by_id: map[string]int,
+}
+Draft :: struct {
+	tempo:           int,
+	tracks:          [dynamic]model.Track,
+	patterns:        [dynamic]model.Pattern,
+	clips:           [dynamic]model.Clip,
+	samples:         [dynamic]model.Sample,
+	routes:          [dynamic]model.Route,
+	effects:         [dynamic]model.Effect,
+	lanes:           map[string]^Lane,
+	allocated_notes: int,
+	scanned_notes:   int,
+	audio:           map[string]model.Audio_Clip,
+	lookup:          Recording_Lookup,
+}
+
+add_lane :: proc(d: ^Draft, id: string, notes: []model.Note) -> bool {
+	live := 0
+	for note in notes {if note.id != "" {live += 1}}
+	if d.allocated_notes + live > NOTE_BUDGET {return false}
+	d.allocated_notes += live
+	l := new(Lane)
+	l.notes = make([dynamic]model.Note, 0, live)
+	l.by_id = make(map[string]int, live)
+	for n in notes {
+		if n.id == "" {continue}
+		l.by_id[n.id] = len(l.notes)
+		append(&l.notes, n)
+	}
+	d.lanes[id] = l
+	return true
+}
+
+apply :: proc(s: ^State, b: Batch, lookup := Recording_Lookup{}) -> string {
+	if err := precondition(s, b.expected_revision); err != "" {return err}
+	if len(b.commands) < 1 || len(b.commands) > MAX_COMMANDS {return "expected 1..4096 commands"}
+	if !metadata_ok(b.origin, b.request_id) {return "invalid origin or request ID"}
+	p := s.project
+	d := Draft {
+		tempo    = p.tempo_milli,
+		tracks   = slice.clone_to_dynamic(p.tracks),
+		patterns = slice.clone_to_dynamic(p.patterns),
+		clips    = slice.clone_to_dynamic(p.clips),
+		samples  = slice.clone_to_dynamic(p.samples),
+		routes   = slice.clone_to_dynamic(p.routes),
+		effects  = slice.clone_to_dynamic(p.effects),
+		lanes    = make(map[string]^Lane),
+		lookup   = lookup,
+		audio    = make(map[string]model.Audio_Clip, len(p.audio_clips)),
+	}
+	for a in p.audio_clips {d.audio[a.id] = a}
+	for pat in p.patterns {
+		if !add_lane(&d, pat.id, pat.notes) {return "too many notes"}
+	}
+	for cmd, i in b.commands {
+		if err := edit(&d, cmd); err != "" {return fmt.aprintf("commands[%d]: %s", i, err)}
+	}
+	for &pat in d.patterns {
+		l := d.lanes[pat.id]
+		end := 0
+		for n in l.notes {
+			if n.id != "" {l.notes[end] = n; end += 1}
+		}
+		pat.notes = l.notes[:end]
+	}
+	regions := make([]model.Audio_Clip, len(d.audio))
+	count := 0
+	for _, a in d.audio {
+		regions[count] = a
+		count += 1
+	}
+	slice.sort_by(regions, proc(a, b: model.Audio_Clip) -> bool {return a.id < b.id})
+	p = model.Project {
+		p.name,
+		d.tempo,
+		d.tracks[:],
+		d.patterns[:],
+		d.clips[:],
+		d.samples[:],
+		d.routes[:],
+		d.effects[:],
+		regions,
+	}
+	if err := model.validate(&p); err != "" {return err}
+	if !b.dry_run {
+		s.undo = push(s.undo, s)
+		s.redo = nil
+		s.revision += 1
+		s.project = p
+		s.origin, s.request_id = b.origin, b.request_id
+	}
+	return ""
+}
+
+edit :: proc(d: ^Draft, cmd: Command) -> string {
+	if cmd == nil {return "empty edit"}
+	switch c in cmd {
+	case Tempo:
+		d.tempo = c.tempo_milli
+		if len(d.audio) != 0 {
+			for &clip in d.clips {
+				if a, ok := d.audio[clip.id]; ok {
+					clip.tick = model.tick_at_source(a, d.tempo, a.start_frame)
+				}
+			}
+		}
+	case Track_Create:
+		if model.index(d.tracks[:], c.id) >= 0 {return "duplicate track"}
+		append(&d.tracks, model.Track{id = c.id, name = c.name})
+	case Track_Rename:
+		i := model.index(d.tracks[:], c.id)
+		if i < 0 {return "unknown track"}
+		d.tracks[i].name = c.name
+	case Track_Remove:
+		i := model.index(d.tracks[:], c.id)
+		if i < 0 {return "unknown track"}
+		ordered_remove(&d.tracks, i)
+	case Mixer_Set:
+		i := model.index(d.tracks[:], c.track)
+		if i < 0 {return "unknown track"}
+		d.tracks[i].gain_db, d.tracks[i].pan = c.gain_db, c.pan
+	case Mixer_Mute:
+		i := model.index(d.tracks[:], c.track)
+		if i < 0 {return "unknown track"}
+		d.tracks[i].muted = c.value
+	case Mixer_Solo:
+		i := model.index(d.tracks[:], c.track)
+		if i < 0 {return "unknown track"}
+		d.tracks[i].solo = c.value
+	case Mixer_Output_Gain:
+		i := model.index(d.tracks[:], c.track)
+		if i < 0 {return "unknown track"}
+		if !(c.gain_db >= -120 && c.gain_db <= 0) {return "output gain must be -120..0 dB"}
+		d.tracks[i].output_gain_db = 0.0 if c.gain_db == 0 else c.gain_db
+	case Mixer_Route:
+		return edit_route(d, c)
+	case Mixer_Send:
+		return edit_send(d, c)
+	case Mixer_Remove_Send:
+		return remove_send(d, c)
+	case Effect_Insert:
+		return edit_effect_insert(d, c)
+	case Effect_Remove:
+		return edit_effect_remove(d, c)
+	case Effect_Bypass:
+		return edit_effect_bypass(d, c)
+	case Effect_Move:
+		return edit_effect_move(d, c)
+	case Parameter_Set:
+		return edit_parameter_set(d, c)
+	case Pattern_Create:
+		if c.bars < 1 || c.bars > model.MAX_TICK / model.BAR {return "invalid bar count"}
+		return new_pattern(d, c.id, c.name, c.bars * model.BAR)
+	case Pattern_Clone:
+		i := model.index(d.patterns[:], c.source)
+		if i < 0 {return "unknown source pattern"}
+		return new_pattern(d, c.id, c.name, d.patterns[i].length, d.lanes[c.source].notes[:])
+	case Pattern_Rename:
+		i := model.index(d.patterns[:], c.id)
+		if i < 0 {return "unknown pattern"}
+		d.patterns[i].name = c.name
+	case Pattern_Resize:
+		i := model.index(d.patterns[:], c.id)
+		if i < 0 {return "unknown pattern"}
+		if c.length < 1 || c.length > model.MAX_TICK {return "invalid pattern length"}
+		if len(d.audio) > 0 && d.patterns[i].length != c.length {
+			for clip in d.clips {
+				if clip.pattern == c.id &&
+				   clip.id in d.audio {return "use clip.trim for audio clips"}
+			}
+		}
+		// Validate notes at the transaction boundary. A caller may move
+		// or remove any out-of-range notes in the same batch.
+		d.patterns[i].length = c.length
+	case Pattern_Remove:
+		i := model.index(d.patterns[:], c.id)
+		if i < 0 {return "unknown pattern"}
+		delete_key(&d.lanes, c.id)
+		ordered_remove(&d.patterns, i)
+	case Note_Insert, Note_Update:
+		n, insert := cmd.(Note_Insert)
+		if !insert {n = Note_Insert(cmd.(Note_Update))}
+		l := d.lanes[n.pattern]
+		if l == nil {return "unknown pattern"}
+		if !model.valid_id(n.id) {return "invalid note ID"}
+		i, exists := l.by_id[n.id]
+		duration, explicit := n.duration.?
+		if !insert && exists && !explicit {duration = l.notes[i].duration}
+		note := model.Note{n.id, n.sample, n.tick, n.key, n.velocity, duration}
+		if insert {
+			if exists {return "duplicate note"}
+			if d.allocated_notes >= NOTE_BUDGET {return "note budget exceeded"}
+			d.allocated_notes += 1
+			l.by_id[n.id] = len(l.notes)
+			append(&l.notes, note)
+		} else {
+			if !exists {return "unknown note"}
+			l.notes[i] = note
+		}
+	case Note_Replace_Sample:
+		lane := d.lanes[c.pattern]
+		if lane == nil {return "unknown pattern"}
+		if c.source == c.sample {return "choose a different sample"}
+		if model.index(d.samples[:], c.source) < 0 ||
+		   model.index(d.samples[:], c.sample) < 0 {return "unknown sample"}
+		d.scanned_notes += len(lane.notes)
+		if d.scanned_notes > 8 * model.MAX_NOTES {return "note operation budget exceeded"}
+		changed := false
+		for &n in lane.notes {
+			if n.id != "" && n.sample == c.source {
+				n.sample = c.sample
+				changed = true
+			}
+		}
+		if !changed {return "source has no notes in this pattern"}
+	case Note_Quantize:
+		lane := d.lanes[c.pattern]
+		if lane == nil {return "unknown pattern"}
+		if model.index(d.samples[:], c.sample) < 0 {return "unknown sample"}
+		pattern := d.patterns[model.index(d.patterns[:], c.pattern)]
+		if c.from_tick < 0 ||
+		   c.to_tick <= c.from_tick ||
+		   c.to_tick > pattern.length ||
+		   c.grid < 1 ||
+		   c.grid > c.to_tick - c.from_tick ||
+		   c.strength < 1 ||
+		   c.strength > 100 {
+			return "invalid quantization range, grid or strength"
+		}
+		d.scanned_notes += len(lane.notes)
+		if d.scanned_notes > 8 * model.MAX_NOTES {return "note operation budget exceeded"}
+		last := (c.to_tick - c.from_tick - 1) / c.grid
+		for &note in lane.notes {
+			if note.id == "" ||
+			   note.sample != c.sample ||
+			   note.tick < c.from_tick ||
+			   note.tick >= c.to_tick {continue}
+			step := min(last, (note.tick - c.from_tick + c.grid / 2) / c.grid)
+			delta := (c.from_tick + step * c.grid - note.tick) * c.strength
+			target := note.tick + (delta + (50 if delta >= 0 else -50)) / 100
+			// Preserve the played length, even near the end of a pattern.
+			if note.duration < 0 ||
+			   note.duration > pattern.length - note.tick {return "note duration outside pattern"}
+			note.tick = min(target, pattern.length - note.duration)
+		}
+	case Note_Transform:
+		return transform_notes(d, c)
+	case Note_Duration:
+		l := d.lanes[c.pattern]
+		if l == nil {return "unknown pattern"}
+		i, exists := l.by_id[c.id]
+		if !exists {return "unknown note"}
+		l.notes[i].duration = c.duration
+	case Sample_Loop:
+		i := model.index(d.samples[:], c.sample)
+		if i < 0 {return "unknown sample"}
+		d.samples[i].loop_start, d.samples[i].loop_end = c.loop_start, c.loop_end
+	case Note_Remove:
+		l := d.lanes[c.pattern]
+		if l == nil {return "unknown pattern"}
+		i, exists := l.by_id[c.id]
+		if !exists {return "unknown note"}
+		delete_key(&l.by_id, c.id)
+		l.notes[i].id = ""
+	case Clip_Create:
+		return create_clip(d, c)
+	case Clip_Duplicate:
+		return duplicate_clip(d, c)
+	case Clip_Split:
+		return edit_recording(d, c.id, cmd)
+	case Clip_Trim:
+		return edit_recording(d, c.id, cmd)
+	case Clip_Fade:
+		return edit_recording(d, c.id, cmd)
+	case Clip_Resize:
+		if c.id in d.audio {return "use clip.trim for audio clips"}
+		return resize_clip(d, c)
+	case Clip_Insert:
+		if model.index(d.clips[:], c.id) >= 0 {return "duplicate clip"}
+		muted, _ := c.muted.?
+		append(&d.clips, model.Clip{c.id, c.track, c.pattern, c.tick, muted})
+	case Clip_Mute:
+		i := model.index(d.clips[:], c.id)
+		if i < 0 {return "unknown clip"}
+		d.clips[i].muted = c.value
+	case Clip_Assign:
+		i := model.index(d.clips[:], c.id)
+		if i < 0 {return "unknown clip"}
+		d.clips[i].pattern = c.pattern
+	case Arrangement_Repeat:
+		return repeat_section(d, c)
+	case Clip_Move:
+		i := model.index(d.clips[:], c.id)
+		if i < 0 {return "unknown clip"}
+		src := d.clips[i]
+		d.clips[i].track, d.clips[i].tick = c.track, c.tick
+		copy_recording(d, src, d.clips[i])
+	case Clip_Remove:
+		i := model.index(d.clips[:], c.id)
+		if i < 0 {return "unknown clip"}
+		delete_key(&d.audio, c.id)
+		ordered_remove(&d.clips, i)
+	case Import:
+		append(&d.samples, model.Sample{id = c.id, name = c.name})
+	}
+	return ""
+}

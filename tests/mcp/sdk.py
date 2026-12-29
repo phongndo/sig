@@ -1,0 +1,106 @@
+"""Optional integration with the official Python MCP SDK 2.3 (see docs/agent-protocol.md)."""
+
+import asyncio
+import json
+import subprocess
+import sys
+import tempfile
+import wave
+from importlib.metadata import version
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+
+from mcp import Client, MCPError, StdioServerParameters
+
+SIG = str(Path(sys.argv[1]).resolve())
+MODERN = "2026-07-28"
+LEGACY = "2025-11-25"
+
+
+async def exercise(root):
+    project = root / "SDK project.sigproj"
+    source = root / "tap.wav"
+    subprocess.run([SIG, "fixture", source], check=True, capture_output=True)
+    server = StdioServerParameters(
+        command=SIG,
+        args=["mcp", "--project", str(project), "--allow-new", "--import-dir", str(root)],
+    )
+
+    async with Client(server, read_timeout_seconds=10) as client:
+        assert client.protocol_version == MODERN and client.server_info.name == "sig"
+        assert client.server_capabilities.tools is not None
+        offered = "2099-01-01"
+        try:
+            await client.session.send_discover(offered)
+        except MCPError as e:
+            assert e.code == -32022 and e.data["requested"] == offered
+            assert {MODERN, LEGACY} <= set(e.data["supported"])
+        else:
+            raise AssertionError("unsupported version accepted")
+
+        listing = (await client.list_tools()).tools
+        tools = {tool.name: tool for tool in listing}
+        assert len(tools) == len(listing)
+        assert {"sig_new", "sig_inspect", "sig_audio_import"} <= tools.keys()
+        assert not {"sig_transport", "sig_midi_import", "sig_library_use"} & tools.keys()
+        for tool in listing:
+            Draft202012Validator.check_schema(tool.input_schema)
+            if tool.output_schema is not None:
+                Draft202012Validator.check_schema(tool.output_schema)
+
+        async def call(method, *, ok=True, **args):
+            tool = tools["sig_" + method]
+            Draft202012Validator(tool.input_schema).validate(args)
+            result = await client.call_tool(tool.name, args)
+            data = result.structured_content
+            assert data == json.loads(result.content[0].text) and data["ok"] == ok
+            assert result.is_error != ok
+            if tool.output_schema is not None:
+                Draft202012Validator(tool.output_schema).validate(data)
+            return data
+
+        await call("new", name="SDK")
+        await call("audio_import", path=source.name, expected_revision=0, id="tap")
+        overview = await call("inspect", limit=1)
+        assert overview["revision"] == 1 and overview["duration_ticks"] > 0
+        manifest = project / "project.json"
+        before = manifest.read_bytes()
+        schema = await call("schema")
+        columns = schema["queries"]["clips"]["fields"]
+        clips = await call("query", kind="clips", fields=",".join(columns))
+        assert clips["items"][0]["audio"] == overview["audio_clips"][0]
+        await call("inspect", pattern="unknown", ok=False)
+        proposal = {
+            "version": 1,
+            "expected_revision": 1,
+            "commands": [{"op": "clip.fade", "id": "tap", "fade_in": 100, "fade_out": 200}],
+        }
+        await call("apply", dry_run=True, **proposal)
+        preview = await call("render", edits=proposal, output="preview.wav", expected_revision=1)
+        meter = await call("analyze", edits=proposal, expected_revision=1)
+        assert preview["audition"] and meter["audition"] and preview["peak"] == meter["peak"] > 0
+        wav = project / preview["output"]
+        with wave.open(str(wav)) as stream:
+            assert stream.getnchannels() == 2 and stream.getnframes() == preview["frames"]
+        assert manifest.read_bytes() == before
+        await call("apply", **proposal)
+        stale = await call("render", edits=proposal, output="stale.wav", ok=False)
+        assert stale["error"]["code"] == "conflict" and not (wav.parent / "stale.wav").exists()
+        committed = await call("render", output="saved.wav", expected_revision=2)
+        assert (project / committed["output"]).read_bytes() == wav.read_bytes()
+
+    # A new process must negotiate again and see only its own grants.
+    plain = StdioServerParameters(command=SIG, args=["mcp", "--project", str(project)])
+    async with Client(plain, mode="legacy", read_timeout_seconds=10) as client:
+        assert client.protocol_version == LEGACY and client.server_info.name == "sig"
+        names = {t.name for t in (await client.list_tools()).tools}
+        assert names == tools.keys() - {"sig_new", "sig_import", "sig_audio_import"}
+        info = (await client.call_tool("sig_inspect")).structured_content
+        assert info["revision"] == 2 and info["audio_clips"][0]["fade_in"] == 100
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="sig-sdk-") as tmp:
+        asyncio.run(exercise(Path(tmp)))
+    print(f"Official Python MCP SDK {version('mcp')} passed {MODERN} and {LEGACY} over stdio")

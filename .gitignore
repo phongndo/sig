@@ -1,0 +1,12 @@
+/build/
+/result*
+.direnv/
+.DS_Store
+*.sigproj/
+*.sigtemplate/
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.dSYM/
+__pycache__/

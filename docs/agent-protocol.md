@@ -1,0 +1,189 @@
+# Agent control
+
+Launch one process per trusted project. For example, an MCP host can start
+`/absolute/path/to/sig` with the arguments
+`["mcp", "--project", "/music/Session.sigproj"]`. The project must already
+exist by default. The host chooses the executable and the project. Tool
+arguments cannot retarget the process, run a shell or load a plugin.
+
+The host can grant five independent capabilities at launch.
+
+```sh
+sig mcp --project New.sigproj --allow-new --import-dir ./incoming
+```
+
+- `--allow-new` exposes `sig_new`. Supply `{"name":"Session"}` to create the
+  specified bundle once. An existing directory is never replaced.
+- `--import-dir` exposes `sig_import` and `sig_audio_import`. Give `sig_import`
+  `{"path":"pulse.wav","id":"pulse","expected_revision":0}` to copy
+  a regular WAV from directly inside the granted directory. Sig rejects
+  nested paths and symlinks. Use a directory containing only approved samples.
+  To add a [new recording track](linear.md#add-a-track), call `sig_audio_import`
+  with `{"path":"voice.wav","expected_revision":1,"start_tick":3840}`.
+  Both tools accept only regular `.wav` basenames. Recording import requires
+  the current revision. Optional `start_tick` defaults to zero. Supply `name`
+  and a fresh `id` to override the default label and generated ID. The
+  result gives the saved revision, placement, rate, frame count and IDs
+  for selecting the new clip, track, sample and pattern.
+
+- `--midi-dir` exposes `sig_midi_import` for plain .mid basenames in a
+  separate host-selected directory. Provide `path` and a project `sample`
+  ID. Optional fields include `tick`, `adopt_tempo`, `request_id`,
+  `expected_revision` and `dry_run`.
+- `--library-dir DIR` grants `sig_library_list` and `sig_library_use` for a
+  dedicated sample tree. Use copies a sound into the project. The library
+  stays read-only.
+- `--transport` grants `sig_transport` for the desktop session matching
+  this project. Read `{"op":"status"}` before seeking, playing or changing
+  the loop. See [live controls](control.md#grant-mcp-access).
+  Use `{"op":"click"}` to read the [metronome](click.md), or send
+  `{"op":"click","enabled":true,"db":-18,"expected_revision":4}`.
+  Both settings are optional. The level accepts integers from −60 to 0.
+  Only this operation returns `state.click` with `enabled` and `db`.
+  It leaves the project revision unchanged and cannot start recording.
+
+The flags are host arguments. An agent cannot enable them through the wire.
+Without an import or library grant, add sounds with the CLI or desktop.
+
+The default `sig_midi_export` tool accepts `output` such as `take.mid`,
+optional `one_shot_ticks` and `expected_revision`. The output is always
+a fresh file in the project’s renders folder. See [MIDI limits](commands.md#standard-midi-files).
+
+## Wire protocol
+
+Sig implements [MCP stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio)
+over UTF-8 JSON-RPC 2.0. Send one object per newline, up to 2 MiB including
+the delimiter. Use string or safe integer request IDs. Close stdin to stop.
+Stdout carries protocol messages only.
+
+For [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning),
+each request supplies its protocol version and client capabilities. No
+initialization round trip is needed. A client can start with
+[discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover)
+or call a tool directly.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"sig_inspect","arguments":{}}}
+```
+
+For the [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)
+and [2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle)
+handshakes, send `initialize` with `protocolVersion`, `capabilities` and
+`clientInfo`. Check the negotiated version. Send `notifications/initialized`
+without an ID, then use `tools/list`, `tools/call` or `ping`. Notifications
+receive no response.
+
+## Working with a project
+
+The embedded [tool schemas](../src/mcp/tools.json) use JSON Schema 2020-12.
+`tools/list` returns one page. [Tool results](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
+include the Sig response as `structuredContent` and JSON text for older
+clients. Read either representation. `sig_inspect` and `sig_query` advertise
+an `outputSchema` for their structured replies.
+
+1. Call `sig_capabilities` and `sig_schema` to discover supported operations.
+2. Read the current revision with `sig_inspect`. Supply a pattern ID,
+   offset and limit when only a page of notes is needed.
+3. Send `sig_apply` the same versioned request as `sig apply`. Start with
+   `dry_run: true` and the revision just read as `expected_revision`.
+   To commit, remove the dry-run flag and keep the revision guard.
+4. Run `sig_analyze` to measure peak and RMS of the full arrangement,
+   or `sig_render` with
+   `{"output":"preview.wav"}` to write a preview under `renders/`
+   (30 seconds maximum). Both accept `expected_revision` and the optional
+   pair `start_tick`, `end_tick`. For example, audition bars 5–8 of a
+   longer arrangement using `{"output":"b.wav","start_tick":15360,"end_tick":30720}`.
+   The duration cap applies to the rendered slice. Earlier reverb tails
+   and dynamics state carry into the selection. With active inserts, up
+   to ten minutes of preceding audio can be processed before the slice.
+   Supply `edits` as a nested `sig_apply` input to hear or measure a
+   proposal without changing the project. The reply identifies the
+   original revision and sets `audition` to true. A stale guard in either
+   the proposal or outer request fails before writing an output file.
+   Both tools accept a temporary `listen` object. For example,
+   `{"listen":{"solo":[{"track":"kit","sample":"kick"}]}}` measures that
+   lane with `sig_analyze`. Add `"bus":"verb"` inside `listen` to isolate
+   its path through the verb bus in place of saved track solos. The
+   optional `mute` array uses the same lane objects and takes precedence.
+   Each array must be nonempty and free of duplicate pairs. IDs resolve
+   against the proposed project after `edits`. A listen request sets
+   `audition` to true and leaves the saved mix unchanged.
+5. `sig_history` supports `{"action":"undo"}` and `{"action":"redo"}`.
+   Guard either operation with `expected_revision` to avoid undoing a
+   concurrent edit.
+
+### Read the arrangement
+
+`sig_inspect` reports `ppq`, `tempo_milli`, the arrangement's
+`duration_ticks` and `clip_count` even when a page contains only one
+clip. With a `pattern` argument it returns a note page and `total`.
+Use `sig_schema` to discover `queries.clips.fields` and `defaults`, then
+pass selected columns to `sig_query` as a comma-separated string.
+
+```json
+{
+  "kind": "clips",
+  "fields": "id,track_name,pattern_name,tick,end_tick,audio",
+  "start_tick": 0,
+  "end_tick": 3840,
+  "limit": 32
+}
+```
+
+The range selects clips overlapping bar one. For notes it selects
+onsets within a pattern. The end tick is exclusive. `audio` describes
+the exact [recording interval and fades](linear.md#timing-and-storage)
+in source frames, or is `null` if there is no separate interval.
+When `has_more` is true, request the next page with `offset` set to
+the previous `offset + returned`. Restart if the revision changes.
+
+### Edit a clip
+
+The [individual clip commands](commands.md#edit-individual-clips) are
+available through `sig_apply`. Omit optional fields when unused. For example,
+this dry run creates an independent clip from `main-0` on its existing
+track at the start of bar nine, then extends the copy to two bars.
+
+```json
+{"version":1,"expected_revision":1,"dry_run":true,"commands":[
+  {"op":"clip.duplicate","source":"main-0","id":"ending","tick":30720},
+  {"op":"clip.resize","id":"ending","length":7680}
+]}
+```
+
+Malformed requests and unknown tools produce JSON-RPC errors. Domain
+failures return `isError: true` with the API error. On conflict, inspect
+again and reconsider the edit. After a lost response, check the project
+before retrying a mutation. The JSON-RPC ID correlates one transport
+exchange. A Sig request ID belongs to the musical operation.
+
+## Current limits
+
+The server processes one complete request at a time. Each request gets a
+fresh arena and calls the same API as the CLI with origin `mcp`. A running
+render blocks subsequent requests and cannot be interrupted by a cancellation
+notification. Progress, subscriptions, HTTP and background jobs are future work.
+No client-specific credentials, model service or network listener are needed.
+
+Run `python3 tests/mcp/test.py build/sig` after building to exercise both
+protocol paths, error recovery, revision guards, disk persistence, and the
+CLI and MCP rendering comparison using a synthetic WAV.
+
+## Optional SDK check
+
+The normal build and test suite have no MCP SDK dependency. To exercise
+the [official Python client](https://modelcontextprotocol.io/docs/sdk)
+from the checkout's pinned Nix packages, run the following after building.
+
+```sh
+nix shell --impure --expr '
+  let pkgs = (builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+  in pkgs.python3.withPackages (p: [ p.mcp ])' \
+  -c python3 -B tests/mcp/sdk.py build/sig
+```
+
+This opens a temporary project over stdio. It tests discovery, unsupported
+version recovery, schema validation, a dry run and preview, a guarded edit,
+and reopening via legacy initialization with fewer grants. It compares
+the preview and committed WAV files without starting playback.

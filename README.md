@@ -1,0 +1,125 @@
+# Sig
+
+Sig is a native, offline music workstation written in Odin. Record audio,
+play a MIDI controller, edit a take by source frame or build an arrangement
+from reusable patterns. The desktop, CLI and MCP server use the same project,
+edits and undo history. Editing and rendering also work without a device.
+
+![Sig showing the Motion session, sample waveforms, spectrum, arrangement, piano roll and note velocities](docs/images/studio.png)
+
+## Get Sig
+
+Choose a [preview build](https://github.com/phongndo/sig/releases) for
+your computer. Keep the extracted files together. The preview is
+experimental. Back up important projects before opening them.
+
+| Platform | Start the editor |
+| --- | --- |
+| [Windows 10 or 11 x64](docs/windows.md) | Extract the ZIP and open **sig-editor.exe**. The binaries are unsigned. |
+| [macOS 14+ on Apple silicon](docs/macos.md) | Extract **Sig.app**. It is ad hoc signed and has no notarization. |
+| [Linux x64 with glibc 2.38+](docs/linux.md) | Extract the tarball and run `./sig-editor` in the folder. |
+
+## Play a session
+
+The packaged editor opens an example when launched without a project.
+From a source checkout with [Nix](docs/development.md), run
+
+```sh
+nix develop
+just studio
+```
+
+Press **Space**. Select a clip to edit it, then press **1** for the
+sequencer, **2** for the piano roll or **3** for the mixer. Click a sound
+to hear it. Enable **Keys** with K and play the Z and Q rows. **Keep take**
+adds your last phrase as a separate track. Edits save immediately.
+**Export** writes a new stereo WAV under the project's `renders/` directory.
+Search commands with **Cmd/Ctrl+K**.
+
+- **Record** with **Cmd/Ctrl+R**. Right-click the record icon to [choose
+  an input](docs/inputs.md). Use **Cmd/Ctrl+Shift+C** for the [click](docs/click.md).
+- **Edit** by dropping a WAV, MP3 or FLAC on the timeline. Drag to seek,
+  [split at the playhead](docs/linear.md) with **Cmd/Ctrl+Shift+X**, trim
+  the edges and pull the top handles inward for fades.
+- **Mix** by routing a strip to a bus, adding parallel sends and adjusting
+  each level. Use **I** in Mixer to add a [compressor, convolver or master
+  limiter](docs/audio-effects.md).
+- **Play** a trusted [CLAP or VST3 instrument](docs/plugins.md) live through
+  a selected mixer strip. Freeze the result to keep it with the project.
+
+`just studio` creates or reopens `Afterglow.sigproj` in this directory.
+Choose **New with these sounds** to start with this kit or **New project**
+for an empty session. For your own [recording](docs/reference.md), press
+**Cmd/Ctrl+Shift+O** and choose a local WAV, MP3 or FLAC. Drag through a
+long waveform to seek. Press **Cmd/Ctrl+0** to fit the arrangement.
+
+Save a [template](docs/templates.md) with **Cmd/Ctrl+Shift+S**. Choose
+**Setup only** for a new song with your sounds, routing and effects in place.
+Open the template browser with **Cmd/Ctrl+Shift+N**.
+
+On macOS, run `just app` then open `build/Sig.app`. Without a path the
+app uses a separate example under `~/Music/Sig`. Both this developer
+build and `result/Applications/Sig.app` depend on their local Nix closure.
+
+## Use it headlessly
+
+```sh
+nix build
+nix flake check
+export PATH="$PWD/result/bin:$PATH"
+
+sig new demo-headless
+sig fixture pulse.wav
+(
+  cd demo-headless.sigproj
+  sig inspect --json
+  sig track add drums
+  sig pattern create intro --bars 4
+  sig sample import ../pulse.wav --id pulse
+  sig apply --dry-run ../examples/edits.json
+  sig apply ../examples/edits.json
+  sig inspect --pattern intro
+  sig render --output renders/mix.wav
+  sig analyze peaks
+  sig undo
+  sig redo
+)
+```
+
+For automation, use `sig --project demo-headless.sigproj inspect --json`.
+Start the stdio server with `sig mcp --project demo-headless.sigproj`.
+Run `sig --help` or `sig schema --json` for the installed control surface.
+
+## Make a workspace
+
+After `just build` and `just editor` in the development shell, try the
+example on a fresh project. The profile preview leaves personal settings
+alone. Musical edits still save.
+
+```sh
+build/sig config check examples/config.lua
+build/sig studio Sketch
+build/sig-editor Sketch.sigproj --config examples/config.lua
+```
+
+Read [the Lua guide](docs/configuration.md) to make a panel or change a
+binding. Use `just watch Sketch.sigproj` for a native development preview
+that rebuilds on source changes.
+
+## Scope
+
+Version 0.3.0 is a preview. Projects use one tempo and 4/4 meter. Audio
+takes have a [ten-minute limit and memory budget](docs/recording-capacity.md).
+Input timing still depends on device latency. Live third-party effects and
+automatic plug-in recall remain open work. See the [verification matrix](docs/development.md#verification-matrix)
+for what has run on each platform.
+
+Sig's source is [MIT licensed](LICENSE). See [third-party notices](THIRD_PARTY.md)
+and the licenses supplied with each distribution.
+
+- [Editor](docs/desktop.md) · [Shortcuts](docs/shortcuts.md) · [MIDI and shared samples](docs/control.md)
+- [Commands](docs/commands.md) · [MCP](docs/agent-protocol.md) · [Design evidence](docs/decisions/002-workflows.md)
+- [Routing](docs/commands.md#route-a-track-to-multiple-outputs) · [Native effects](docs/audio-effects.md) · [Plug-ins](docs/plugins.md)
+- [Project files](docs/project-format.md) · [Audio contracts](docs/audio.md)
+- [Development](docs/development.md) · [Windows](docs/windows.md) · [Architecture](docs/architecture.md) ·
+  [Measurements](docs/performance.md) · [Roadmap](docs/roadmap.md)

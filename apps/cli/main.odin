@@ -1,0 +1,870 @@
+#+feature dynamic-literals
+package main
+
+import "../../src/api"
+import "../../src/files"
+import "../../src/mcp"
+import "core:encoding/json"
+import "core:fmt"
+import vm "core:mem/virtual"
+import "core:os"
+import "core:strconv"
+import "core:strings"
+
+HELP :: `Sig   programmable audio workstation
+
+Usage   sig [--project DIR.sigproj] COMMAND [--json]
+
+  new NAME|PATH                  Create a portable .sigproj directory
+  sketch NAME|PATH               Start fresh with this project’s sounds and mix
+  studio NAME|PATH [--style S]   Create a playable session (afterglow or hyperhouse)
+  inspect [--pattern ID]         Show tracks, samples, clips or a page of notes
+          [--offset N] [--limit N]                     (default 64, max 512)
+  query tracks|patterns|clips|notes|samples|routes|effects [--fields LIST] [--search TEXT]
+        [--pattern ID] [--track ID] [--sample ID] [--start-tick N] [--end-tick N]
+        [--offset N] [--limit N]
+  plugin list [DIRECTORY]        List AU, VST3 and CLAP plugin descriptors
+  reference SOURCE DEST [--bpm BPM]              Start with WAV, MP3 or FLAC
+  template list | save NAME [--setup-only] | new NAME DEST
+  config path | example | schema | show | check [FILE|-] | install FILE|- | export
+  keys list [SEARCH] | set ID CHORD | clear ID | reset [ID]
+  settings show | set KEY VALUE [KEY VALUE ...] | reset KEY...
+  theme list | show [NAME] | use NAME | set FIELD '#rrggbb' | load FILE|- | reset
+  workspace list | show [NAME] | use NAME | save NAME FILE|- | remove NAME | reset
+  clap|vst3 inspect PLUGIN [--plugin-id ID] [--state FILE]
+            save-state PLUGIN --output FILE.sigstate [--state FILE] [--set ID=VALUE,...]
+            bounce PLUGIN [SOURCE.wav] --output OUT.wav [--set ID=VALUE,...] [--plugin-id ID] [--state FILE]
+                   [--notes KEY:VELOCITY:START_MS:DURATION_MS,... | --score FILE] [--rate HZ]
+  au list | inspect MFR SUB | bounce MFR SUB SRC.wav --output DST.wav [--set K=V,...]
+  track add ID [--name TEXT]     Add a mixer track
+  track rename ID NAME           Keep ID and change the label
+  mixer list | mute|solo TRACK on|off | set TRACK [--gain DB] [--pan PAN]
+        output TRACK DEST|@master | send TRACK DEST [--gain DB] | remove-send TRACK DEST
+        bus TRACK --id ID [--name NAME]
+        outputs TRACK DEST[:DB],...   Replace main + parallel outputs with individual levels
+  effect list [TRACK|@master] | insert OWNER KIND --id ID [--asset IR] [--set K=V,...]
+         set ID --set K=V,... | bypass ID on|off | move ID INDEX | remove ID
+  library list [--search TEXT] [--offset N] [--limit N]
+          add FILE [--as REL] | save ID [--as REL] | use REL --id ID
+  track remove ID                Remove an unused track
+  pattern create ID [--bars N] [--name TEXT]
+  pattern rename ID NAME         Rename a shared pattern
+  pattern resize ID --length N   Change length in ticks without deleting notes
+  pattern clone SOURCE ID        Copy notes into a new pattern
+  pattern remove ID              Remove an unused pattern
+  audio import FILE --expected-revision N [--start-tick N] [--name TEXT] [--id ID]
+  sample import FILE.wav --id ID Copy a PCM WAV into the project
+  sample score CLIP (--sample ID | --whole-pattern) --output FILE
+  sample freeze CLIP FILE.wav (--sample ID | --whole-pattern) --id ID --expected-revision N
+  sample loop ID START END       Sustain between WAV frames, 0 0 disables
+  midi import FILE.mid --sample ID [--tick N] [--adopt-tempo] [--dry-run]
+  midi export --output FILE.mid [--one-shot-ticks N]
+  note insert PATTERN ID --sample ID --tick N [--key 60] [--velocity 127] [--duration TICKS]
+  note update PATTERN ID --sample ID --tick N [--key 60] [--velocity 127] [--duration TICKS]
+  note duration PATTERN ID --duration TICKS  Zero restores one-shot playback
+  note remove PATTERN ID
+  note replace-sample PATTERN SOURCE TARGET   Change a sound on every matching note
+  clip create ID --track ID --tick N --length N [--pattern ID] [--name TEXT]
+  clip duplicate SOURCE ID [--track ID] [--tick N | --offset N] [--linked | --pattern ID]
+  clip resize ID --length N [--pattern ID]
+  clip insert ID --track ID --pattern ID --tick N
+  clip move ID --track ID --tick N
+  clip assign ID --pattern ID    Keep the clip's position and identity
+  clip mute ID on|off            Silence one instance of a pattern
+  clip remove ID
+    --dry-run  --expected-revision N   Validate or guard clip edits
+  arrangement repeat --start-tick N --end-tick N [--copies N]
+  apply FILE|--stdin [--dry-run] Validate and apply one JSON transaction
+  undo | redo                    Travel one transaction, advancing revision
+  render --output FILE.wav       Write a new stereo PCM16 file
+    --from BAR --to BAR          Slice from one bar to another, excluding the end
+                                 Use BAR[:BEAT[:TICK]] for exact positions
+    --start-tick N --end-tick N  Alternative absolute tick range [start, end)
+    --expected-revision N        Pin render, analysis or stems to a revision
+    --edits FILE.json             Hear or measure a batch without saving it
+    --listen-bus TRACK            Isolate one bus for render or analysis
+    --solo-lanes TRACK/SAMPLE,... Hear selected sample lanes only
+    --mute-lanes TRACK/SAMPLE,... Exclude selected sample lanes
+  export stems --output DIR      Write one stereo WAV per track into a new directory
+    --tap source|pre-master      Isolate sources (default) or print active master feeds
+    [--rate HZ] [--from BAR --to BAR | --start-tick N --end-tick N]
+  analyze peaks                  Measure peak, RMS and clipped frames
+                                 Both accept --rate HZ (default 48000)
+  fixture FILE.wav [--kind KIND] Generate pulse (default), kick, snare, hat,
+                                 clap, shaker, sub, keys or pluck
+  schema | capabilities          Discover available edits and features
+  transport status|play|pause|stop|clear|seek TICK|loop START END
+  transport click [on [DB]|off|level DB]  Read or set the metronome
+            [--expected-revision N]  Control a live desktop session over local IPC
+  mcp                            Serve MCP over stdin/stdout for one project
+      [--allow-new] [--import-dir DIR] [--midi-dir DIR] [--library-dir DIR] [--transport]
+  --version | --help
+
+Run inside a .sigproj or specify --project. Edits save immediately.
+Use IDs of 1..64 lowercase letters, digits, hyphens or underscores.
+Time is in ticks from zero, with 960 per beat and 3840 per bar.
+Exit 0 success, 1 project/audio failure, 2 invalid input, 3 busy or stale.
+`
+
+main :: proc() {
+	arena: vm.Arena
+	context.allocator = vm.arena_allocator(&arena)
+	context.temp_allocator = context.allocator
+	code := run(os.args[1:])
+	vm.arena_destroy(&arena)
+	if code != 0 {os.exit(code)}
+}
+
+usage :: proc(machine: bool, message: string) -> int {
+	if machine {
+		data, _ := api.failure("usage", message)
+		fmt.println(string(data))
+	} else {
+		fmt.eprintf("sig: %s\nTry 'sig --help'.\n", message)
+	}
+	return 2
+}
+
+run :: proc(args: []string) -> int {
+	if len(args) != 0 && args[0] == "_instrument" {return instrument_child(args[1:])}
+	machine := false
+	for arg in args {
+		if arg == "--" {break}
+		if arg == "--json" {machine = true}
+	}
+	if code, handled := guide(args, machine); handled {return code}
+	pos: [dynamic]string
+	options := make(json.Object)
+	root: string
+	literal := false
+	for i := 0; i < len(args); i += 1 {
+		a := args[i]
+		if literal || !strings.has_prefix(a, "--") {
+			append(&pos, a)
+			continue
+		}
+		key := a[2:]
+		if key in options {return usage(machine, fmt.aprintf("repeated option %s", a))}
+		switch key {
+		case "":
+			literal = true
+		case "json":
+			continue
+		case "help", "version":
+			append(&pos, key)
+		case "stdin",
+		     "setup-only",
+		     "dry-run",
+		     "allow-new",
+		     "adopt-tempo",
+		     "transport",
+		     "whole-pattern",
+		     "linked":
+			options[key] = true
+		case "project",
+		     "bpm",
+		     "expect",
+		     "library-dir",
+		     "as",
+		     "asset",
+		     "plugin-id",
+		     "state",
+		     "notes",
+		     "score",
+		     "import-dir",
+		     "midi-dir",
+		     "one-shot-ticks",
+		     "expected-revision",
+		     "kind",
+		     "style",
+		     "fields",
+		     "search",
+		     "gain",
+		     "pan",
+		     "set",
+		     "name",
+		     "id",
+		     "output",
+		     "edits",
+		     "tap",
+		     "listen-bus",
+		     "solo-lanes",
+		     "mute-lanes",
+		     "track",
+		     "pattern",
+		     "sample",
+		     "offset",
+		     "limit",
+		     "rate",
+		     "tick",
+		     "length",
+		     "from",
+		     "to",
+		     "start-tick",
+		     "end-tick",
+		     "copies",
+		     "bars",
+		     "key",
+		     "duration",
+		     "velocity":
+			i += 1
+			if i >= len(args) ||
+			   args[i] == "" ||
+			   strings.has_prefix(
+				   args[i],
+				   "--",
+			   ) {return usage(machine, fmt.aprintf("expected a value after %s", a))}
+			v := args[i]
+			switch key {
+			case "project":
+				if root != "" {return usage(machine, "multiple projects")}
+				root = v
+			case "offset",
+			     "limit",
+			     "rate",
+			     "tick",
+			     "length",
+			     "start-tick",
+			     "end-tick",
+			     "copies",
+			     "bars",
+			     "key",
+			     "velocity",
+			     "duration",
+			     "one-shot-ticks",
+			     "expected-revision":
+				n, ok := strconv.parse_int(v, 10)
+				if !ok ||
+				   len(v) >
+					   16 {return usage(machine, fmt.aprintf("expected an integer after %s", a))}
+				options[key] = i64(n)
+			case:
+				options[key] = v
+			}
+		case:
+			return usage(machine, fmt.aprintf("unknown option %s", a))
+		}
+	}
+	if len(pos) == 0 {append(&pos, "help")}
+	cmd := pos[0]
+	n := len(pos)
+	if cmd == "help" || cmd == "version" || cmd == "-h" {
+		if n != 1 || len(options) != 0 {return usage(machine, "unexpected arguments")}
+		if machine {
+			data, _ := json.marshal(struct {
+				ok:            bool,
+				version, help: string,
+			}{true, api.VERSION, HELP if cmd != "version" else ""})
+			fmt.println(string(data))
+		} else if cmd == "version" {fmt.printf("Sig %s\n", api.VERSION)} else {fmt.print(HELP)}
+		return 0
+	}
+	if cmd == "config" {
+		if root != "" {return usage(machine, "configuration belongs to the user, omit --project")}
+		return config_command(pos[1:], options, machine)
+	}
+	if "expect" in options {return usage(machine, "--expect requires config install")}
+	if cmd == "reference" {
+		if root != "" {return usage(machine, "reference creates a new project, omit --project")}
+		return reference_command(pos[1:], options, machine)
+	}
+	if "bpm" in options {return usage(machine, "--bpm requires reference")}
+	if cmd == "new" || cmd == "fixture" || cmd == "studio" {
+		if root != "" ||
+		   n != 2 ||
+		   (cmd != "fixture" &&
+				   !(cmd == "studio" && len(options) == 1 && "style" in options) &&
+				   len(options) != 0) {return usage(machine, "specify just one destination path")}
+		root = pos[1]
+		if root == "" {return usage(machine, "empty path")}
+		if cmd != "fixture" {
+			if !strings.has_suffix(root, ".sigproj") {root = fmt.aprintf("%s.sigproj", root)}
+			_, name := os.split_path(root)
+			options["name"] = strings.trim_suffix(name, ".sigproj")
+		}
+	} else if root == "" &&
+	   cmd != "schema" &&
+	   cmd != "capabilities" &&
+	   cmd != "plugin" &&
+	   cmd != "clap" &&
+	   cmd != "vst3" &&
+	   cmd != "keys" &&
+	   cmd != "settings" &&
+	   cmd != "theme" &&
+	   cmd != "workspace" &&
+	   !(cmd == "template" && (n == 1 || pos[1] != "save")) &&
+	   !(cmd == "library" && (n == 1 || pos[1] == "list" || pos[1] == "add")) &&
+	   cmd != "au" {
+		if !os.exists(
+			"project.json",
+		) {return usage(machine, "supply --project DIR.sigproj or run inside a project")}
+		root = "."
+	}
+	sub := ""
+	if n >= 2 {sub = pos[1]}
+	method := cmd
+	if flag, ok := options["setup-only"]; ok {
+		if cmd != "template" {return usage(machine, "--setup-only requires template save")}
+		options["setup_only"] = flag
+		delete_key(&options, "setup-only")
+	}
+	if cmd == "template" {return template_command(pos[1:], options, root, machine)}
+	if "tap" in options && cmd != "export" {return usage(machine, "--tap requires export stems")}
+	offline := cmd == "render" || cmd == "analyze" || cmd == "export"
+	if rev, ok := options["expected-revision"]; (offline || cmd == "audio") && ok {
+		options["expected_revision"] = rev
+		delete_key(&options, "expected-revision")
+	}
+	if "from" in options || "to" in options {
+		if !offline {
+			return usage(machine, "--from and --to require render, analyze peaks or export stems")
+		}
+		if "start-tick" in options || "end-tick" in options {
+			return usage(machine, "choose either musical positions or absolute ticks")
+		}
+		start := api.timeline_tick(options["from"].(string) or_else "")
+		end := api.timeline_tick(options["to"].(string) or_else "")
+		if start < 0 || end <= start {
+			return usage(machine, "use --from BAR[:BEAT[:TICK]] and a later --to position")
+		}
+		delete_key(&options, "from")
+		delete_key(&options, "to")
+		options["start_tick"], options["end_tick"] = i64(start), i64(end)
+	}
+	if "listen-bus" in options || "solo-lanes" in options || "mute-lanes" in options {
+		if cmd != "render" &&
+		   cmd != "analyze" {return usage(machine, "listening requires render or analyze")}
+		listen := make(json.Object)
+		if bus, ok := options["listen-bus"].(string); ok {
+			listen["bus"] = bus
+			delete_key(&options, "listen-bus")
+		}
+		for key in ([2]string{"solo-lanes", "mute-lanes"}) {
+			if list, ok := options[key].(string); ok {
+				rows: json.Array
+				for entry in strings.split(list, ",") {
+					slash := strings.index_byte(entry, '/')
+					if slash <= 0 ||
+					   slash + 1 >=
+						   len(
+							   entry,
+						   ) {return usage(machine, "expected comma-separated TRACK/SAMPLE pairs")}
+					append(
+						&rows,
+						json.Object{"track" = entry[:slash], "sample" = entry[slash + 1:]},
+					)
+				}
+				listen[strings.trim_suffix(key, "-lanes")] = rows
+				delete_key(&options, key)
+			}
+		}
+		options["listen"] = listen
+	}
+	if path, ok := options["edits"].(string); ok {
+		if cmd != "render" &&
+		   cmd != "analyze" {return usage(machine, "--edits requires render or analyze")}
+		raw, err := files.read(path, 2 << 20)
+		if err != "" {return usage(machine, err)}
+		proposal, why := api.parse_object(raw)
+		if why != "" {return usage(machine, why)}
+		options["edits"] = proposal
+	}
+	for key in ([2]string{"start-tick", "end-tick"}) {
+		if value, ok := options[key]; ok {
+			dest := "start_tick" if key == "start-tick" else "end_tick"
+			options[dest] = value
+			delete_key(&options, key)
+		}
+	}
+	switch cmd {
+	case "new", "fixture", "studio":
+	case "mcp":
+		grants := api.Grants {
+			allow_new = "allow-new" in options,
+			transport = "transport" in options,
+		}
+		delete_key(&options, "transport")
+		grants.library_dir, _ = options["library-dir"].(string)
+		delete_key(&options, "library-dir")
+		if grants.library_dir != "" && !files.real_dir(grants.library_dir) {
+			return usage(machine, "--library-dir requires a local directory")
+		}
+		grants.midi_dir, _ = options["midi-dir"].(string)
+		delete_key(&options, "midi-dir")
+		if grants.midi_dir != "" &&
+		   !files.real_dir(
+				   grants.midi_dir,
+			   ) {return usage(machine, "--midi-dir requires a local directory")}
+		grants.import_dir, _ = options["import-dir"].(string)
+		delete_key(&options, "import-dir")
+		delete_key(&options, "allow-new")
+		if grants.allow_new && !strings.has_suffix(root, ".sigproj") {
+			return usage(machine, "--allow-new requires --project PATH.sigproj")
+		}
+		if grants.import_dir != "" && !files.real_dir(grants.import_dir) {
+			return usage(machine, "--import-dir requires a local directory")
+		}
+		if n != 1 ||
+		   len(options) > 0 ||
+		   machine {return usage(machine, "use sig mcp --project DIR")}
+		mcp.serve(root, grants)
+		return 0
+	case "schema", "capabilities", "undo", "redo", "inspect", "render":
+		if n != 1 {return usage(machine, "unexpected positional argument")}
+	case "keys", "settings", "theme", "workspace":
+		if root != "" ||
+		   len(options) > 0 {return usage(machine, "unexpected project or option for preferences")}
+		if cmd == "keys" {return keys_command(pos[1:], machine)}
+		if cmd == "settings" {return settings_command(pos[1:], machine)}
+		if cmd == "theme" {return theme_command(pos[1:], machine)}
+		return workspace_command(pos[1:], machine)
+	case "library":
+		return library_command(pos[1:], options, root, machine)
+	case "effect":
+		return effect_command(pos[1:], options, root, machine)
+	case "plugin":
+		if root != "" ||
+		   len(options) > 0 {return usage(machine, "use sig plugin list [DIRECTORY]")}
+		return plugin_list(pos[1:], machine)
+	case "clap", "vst3":
+		if root != "" {return usage(machine, "--project is not used with native plug-ins")}
+		return plugin_command(cmd, pos[1:], options, machine)
+	case "au":
+		if root != "" {return usage(machine, "--project is not used with sig au")}
+		return au_command(pos[1:], options, machine)
+	case "transport":
+		expected: Maybe(int)
+		if rev, ok := options["expected-revision"].(i64); ok {
+			expected = int(rev)
+			delete_key(&options, "expected-revision")
+		}
+		if len(options) > 0 {return usage(machine, "unexpected option for transport")}
+		return transport_command(root, pos[1:], machine, expected)
+	case "query":
+		if err := prepare_query(pos[:], &options); err != "" {return usage(machine, err)}
+	case "export":
+		if sub != "stems" || n != 2 || !("output" in options) {
+			return usage(
+				machine,
+				"use sig export stems --output DIR [--tap source|pre-master] [--rate HZ] [--from BAR --to BAR | --start-tick N --end-tick N]",
+			)
+		}
+		method = "stems"
+	case "analyze":
+		if n != 2 || sub != "peaks" {return usage(machine, "use sig analyze peaks")}
+	case "apply":
+		stdin := "stdin" in options
+		if "dry-run" in options {method = "validate"}
+		delete_key(&options, "stdin")
+		delete_key(&options, "dry-run")
+		if len(options) > 0 ||
+		   stdin && n != 1 ||
+		   !stdin && n != 2 {return usage(machine, "use sig apply FILE or sig apply --stdin")}
+		data: []byte
+		err: string
+		if stdin {
+			buf := make([]byte, (2 << 20) + 1)
+			read := 0
+			for read < len(buf) {
+				count, e := os.read(os.stdin, buf[read:])
+				read += count
+				if e == .EOF {break}
+				if e != nil {return usage(machine, "cannot read stdin")}
+				if count == 0 {break}
+			}
+			data = buf[:read]
+		} else {
+			data, err = files.read(sub, 2 << 20)
+			if err != "" {return usage(machine, err)}
+		}
+		return execute(root, method, data, machine)
+	case "audio":
+		if n != 3 || sub != "import" || "expected_revision" not_in options {
+			return usage(
+				machine,
+				"use sig audio import FILE --expected-revision N [--start-tick N] [--id ID] [--name TEXT]",
+			)
+		}
+		method = "audio_import"
+		options["path"] = pos[2]
+	case "midi":
+		if sub == "import" && n == 3 {
+			method = "midi_import"
+			options["path"] = pos[2]
+			for key in ([2]string{"adopt-tempo", "dry-run"}) {
+				if key in options {
+					dest := "adopt_tempo" if key == "adopt-tempo" else "dry_run"
+					options[dest] = true
+					delete_key(&options, key)
+				}
+			}
+		} else if sub == "export" && n == 2 {
+			method = "midi_export"
+			if duration, ok := options["one-shot-ticks"]; ok {
+				options["one_shot_ticks"] = duration
+				delete_key(&options, "one-shot-ticks")
+			}
+		} else {return usage(
+				machine,
+				"use sig midi import FILE --sample ID or sig midi export --output FILE",
+			)}
+	case "sample":
+		if sub == "score" || sub == "freeze" {
+			if ("sample" in options) == ("whole-pattern" in options) {
+				return usage(machine, "choose either --sample ID or --whole-pattern")
+			}
+			if "whole-pattern" in options {
+				delete_key(&options, "whole-pattern")
+				options["whole_pattern"] = true
+			}
+			if rev, ok := options["expected-revision"].(i64); ok {
+				options["expected_revision"] = rev
+				delete_key(&options, "expected-revision")
+			}
+			if sub == "score" {
+				if n != 3 ||
+				   "output" not_in
+					   options {return usage(machine, "use sig sample score CLIP --output FILE")}
+				method = "clip_score"
+			} else {
+				if n != 4 || "id" not_in options || "expected_revision" not_in options {
+					return usage(
+						machine,
+						"use sig sample freeze CLIP FILE.wav --id ID --expected-revision N",
+					)
+				}
+				method = "clip_freeze"
+				options["path"] = pos[3]
+			}
+			options["clip"] = pos[2]
+			break
+		}
+		if sub == "loop" {
+			if n != 5 ||
+			   len(options) > 0 {return usage(machine, "use sig sample loop ID START END")}
+			first, ok := strconv.parse_int(pos[3], 10)
+			last, valid := strconv.parse_int(pos[4], 10)
+			if !ok ||
+			   !valid ||
+			   len(pos[3]) > 16 ||
+			   len(pos[4]) > 16 {return usage(machine, "expected source frame integers")}
+			method = "apply"
+			options = json.Object {
+				"version"  = i64(1),
+				"commands" = json.Array {
+					json.Object {
+						"op" = "sample.loop",
+						"sample" = pos[2],
+						"loop_start" = i64(first),
+						"loop_end" = i64(last),
+					},
+				},
+			}
+			break
+		}
+		if n != 3 ||
+		   sub != "import" ||
+		   !("id" in options) {return usage(machine, "use sig sample import FILE --id ID")}
+		method = "import"
+		options["path"] = pos[2]
+	case "sketch":
+		if n != 2 ||
+		   len(options) > 0 {return usage(machine, "use sig --project SOURCE sketch DESTINATION")}
+		target := pos[1]
+		if !strings.has_suffix(target, ".sigproj") {target = fmt.aprintf("%s.sigproj", target)}
+		_, name := os.split_path(target)
+		options["name"] = strings.trim_suffix(name, ".sigproj")
+		options["destination"] = target
+	case "mixer":
+		if sub == "outputs" {return mixer_outputs(pos[1:], options, root, machine)}
+		return mixer_command(pos[1:], options, root, machine)
+	case "arrangement":
+		if n != 2 ||
+		   sub !=
+			   "repeat" {return usage(machine, "use sig arrangement repeat --start-tick N --end-tick N [--copies N]")}
+		if "copies" not_in options {options["copies"] = i64(1)}
+		options["op"] = "arrangement.repeat"
+		method = "apply"
+		options = json.Object {
+			"version"  = i64(1),
+			"commands" = json.Array{options},
+		}
+	case "track", "pattern", "note", "clip":
+		if n < 3 || "id" in options {return usage(machine, "expected an action and positional ID")}
+		batch := edit_batch(&options)
+		id := pos[2]
+		options["id"] = id
+		op := fmt.aprintf("%s.%s", cmd, sub)
+		switch op {
+		case "track.add", "pattern.create":
+			if n != 3 {return usage(machine, "one ID required")}
+			if !("name" in options) {options["name"] = id}
+			if cmd ==
+			   "track" {op = "track.create"} else if !("bars" in options) {options["bars"] = i64(1)}
+		case "track.rename", "pattern.rename", "pattern.clone":
+			if n != 4 ||
+			   "name" in options {return usage(machine, "expected source ID and destination")}
+			options["name"] = pos[3]
+			if op == "pattern.clone" {options["source"] = id; options["id"] = pos[3]}
+		case "clip.duplicate":
+			if n != 4 {return usage(machine, "use sig clip duplicate SOURCE ID")}
+			options["source"], options["id"] = id, pos[3]
+		case "clip.mute":
+			if n != 4 ||
+			   (pos[3] != "on" &&
+					   pos[3] != "off") {return usage(machine, "use sig clip mute ID on|off")}
+			options["value"] = pos[3] == "on"
+		case "pattern.remove",
+		     "pattern.resize",
+		     "track.remove",
+		     "clip.create",
+		     "clip.resize",
+		     "clip.insert",
+		     "clip.move",
+		     "clip.assign",
+		     "clip.remove":
+			if n != 3 {return usage(machine, "one ID required")}
+		case "note.replace-sample":
+			if n != 5 ||
+			   len(options) !=
+				   1 {return usage(machine, "expected pattern, source sample and target sample IDs")}
+			op = "note.replace_sample"
+			options = json.Object {
+				"pattern" = id,
+				"source"  = pos[3],
+				"sample"  = pos[4],
+			}
+		case "note.insert", "note.update", "note.remove", "note.duration":
+			if n != 4 ||
+			   "pattern" in options {return usage(machine, "expected pattern and note IDs")}
+			options["pattern"], options["id"] = id, pos[3]
+			if sub == "insert" || sub == "update" {
+				if !("key" in options) {options["key"] = i64(60)}
+				if !("velocity" in options) {options["velocity"] = i64(127)}
+			}
+		case:
+			return usage(machine, "unknown edit action")
+		}
+		options["op"] = op
+		method = "apply"
+		batch["commands"] = json.Array{options}
+		options = batch
+	case:
+		return usage(machine, "unknown command")
+	}
+	return execute_options(root, method, options, machine)
+}
+
+// Move transaction flags out of the individual command before strict decoding.
+edit_batch :: proc(opts: ^json.Object) -> json.Object {
+	batch := json.Object {
+		"version" = i64(1),
+	}
+	if rev, ok := opts^["expected-revision"]; ok {
+		batch["expected_revision"] = rev
+		delete_key(opts, "expected-revision")
+	}
+	if "dry-run" in opts^ {
+		batch["dry_run"] = true
+		delete_key(opts, "dry-run")
+	}
+	return batch
+}
+
+execute_options :: proc(root, method: string, options: json.Object, machine: bool) -> int {
+	encoded, err := json.unparse(options)
+	if err != nil {return usage(machine, "cannot encode arguments")}
+	return execute(root, method, transmute([]byte)encoded, machine)
+}
+
+execute :: proc(root, method: string, args: []byte, machine: bool) -> int {
+	data, ok := api.call(root, method, args, "cli")
+	if machine {fmt.println(string(data))}
+	if machine && ok {return 0}
+	response, err := json.parse(data, .JSON, true)
+	if err != nil {return 1}
+	obj := response.(json.Object)
+	if !ok {
+		problem := obj["error"].(json.Object)
+		if !machine {fmt.eprintf("sig: %s\n", problem["message"].(string))}
+		switch problem["code"].(string) {
+		case "conflict", "busy":
+			return 3
+		case "invalid":
+			return 2
+		}
+		return 1
+	}
+	switch method {
+	case "new", "fixture", "studio", "sketch":
+		fmt.printf("Created %s\n", obj["path"].(string))
+	case "library_list":
+		show_library(obj)
+	case "library_save", "library_add":
+		fmt.printf("Saved %q to the library · %v bytes\n", obj["path"].(string), obj["bytes"])
+	case "clip_score":
+		fmt.printf("Wrote %s · revision %d\n", obj["output"].(string), obj["revision"].(i64))
+	case "undo", "redo", "apply", "import", "validate", "library_use", "clip_freeze":
+		dry, _ := obj["dry_run"].(bool)
+		fmt.printf(
+			"%s · %d command(s) · revision %d\n",
+			"Validated only" if dry else "Saved",
+			obj["commands"].(i64),
+			obj["revision"].(i64),
+		)
+	case "midi_export":
+		fmt.printf(
+			"Wrote %s · %d bytes · %d overlapping notes resolved\n",
+			obj["output"].(string),
+			obj["bytes"].(i64),
+			obj["overlaps"].(i64),
+		)
+	case "stems":
+		fmt.printf(
+			"Wrote %s · %d tracks · %d frames · %d Hz\n",
+			obj["output"].(string),
+			obj["tracks"].(i64),
+			obj["frames"].(i64),
+			obj["rate"].(i64),
+		)
+		if manifest, present := obj["manifest"].(string); present {
+			fmt.printf(
+				"Pre-master · %d omitted · %s\n",
+				len(obj["omitted"].(json.Array)),
+				manifest,
+			)
+			if n := obj["sum_clipped_frames"].(i64); n > 0 {
+				fmt.printf(
+					"Sum exceeds unity in %d frames · peak %.6f\n",
+					n,
+					obj["sum_peak"].(f64),
+				)
+			}
+			for entry in obj["feeds"].(json.Array) {
+				feed := entry.(json.Object)
+				if n := feed["clipped_frames"].(i64); n > 0 {
+					fmt.printf("Warning · %s · %d clipped frames\n", feed["file"].(string), n)
+				}
+			}
+		}
+	case "audio_import":
+		fmt.printf(
+			"Imported %s at tick %d · %d frames at %d Hz · revision %d\n",
+			obj["clip"].(string),
+			obj["start_tick"].(i64),
+			obj["frames"].(i64),
+			obj["rate"].(i64),
+			obj["revision"].(i64),
+		)
+	case "midi_import":
+		fmt.printf(
+			"%s · %d notes across %d tracks · revision %d\n",
+			"Validated" if obj["dry_run"].(bool) else "Imported",
+			obj["notes"].(i64),
+			obj["tracks"].(i64),
+			obj["revision"].(i64),
+		)
+	case "render", "analyze":
+		if audition, _ := obj["audition"].(bool); audition {
+			fmt.printf("Audition · revision %v unchanged\n", obj["revision"])
+		}
+		if method == "render" {fmt.printf("Wrote %s\n", obj["output"].(string))}
+		fmt.printf(
+			"%v frames · %v Hz · peak %v · RMS %v · %v clipped frames\n",
+			obj["frames"],
+			obj["rate"],
+			obj["peak"],
+			obj["rms"],
+			obj["clipped_frames"],
+		)
+	case "inspect":
+		show_project(obj, data)
+	case "query":
+		show_query(obj)
+	case:
+		pretty, _ := json.unparse(response, {pretty = true, sort_maps_by_key = true})
+		fmt.println(pretty)
+	}
+	return 0
+}
+
+show_project :: proc(obj: json.Object, data: []byte) {
+	if "pattern" in obj {
+		fmt.printf(
+			"Pattern %s · revision %d · Notes %d (offset %d)\n",
+			obj["pattern"].(string),
+			obj["revision"].(i64),
+			obj["total"].(i64),
+			obj["offset"].(i64),
+		)
+		fmt.printf(
+			"  %-18s %10s %5s %5s %8s  %s\n",
+			"ID",
+			"TICK",
+			"KEY",
+			"VEL",
+			"DURATION",
+			"SAMPLE",
+		)
+		for value in obj["notes"].(json.Array) {
+			row := value.(json.Object)
+			fmt.printf(
+				"  %-18s %10d %5d %5d %8d  %s\n",
+				row["id"].(string),
+				row["tick"].(i64),
+				row["key"].(i64),
+				row["velocity"].(i64),
+				row["duration"].(i64),
+				row["sample"].(string),
+			)
+		}
+		return
+	}
+	overview: api.Overview
+	if json.unmarshal(data, &overview, .JSON) != nil {fmt.println(string(data)); return}
+	fmt.printf(
+		"%s · revision %d · %.3f BPM\n",
+		overview.name,
+		overview.revision,
+		f64(overview.tempo_milli) / 1000,
+	)
+	fmt.printf(
+		"Tracks %d · Patterns %d · Samples %d · Clips %d\n",
+		len(overview.tracks),
+		len(overview.patterns),
+		len(overview.samples),
+		overview.clip_count,
+	)
+	for t in overview.tracks {
+		fmt.printf(
+			"  track    %-18s %6.1f dB    pan %5.2f    %s%s%s\n",
+			t.id,
+			t.gain_db,
+			t.pan,
+			t.name,
+			"   MUTE" if t.muted else "",
+			"   SOLO" if t.solo else "",
+		)
+	}
+	for pat in overview.patterns {
+		fmt.printf(
+			"  pattern  %-18s %6d ticks  notes %d    %s\n",
+			pat.id,
+			pat.length,
+			pat.notes,
+			pat.name,
+		)
+	}
+	for sample in overview.samples {fmt.printf("  sample   %-18s %s\n", sample.id, sample.name)}
+	for clip in overview.clips {
+		fmt.printf(
+			"  clip     %-18s tick %d    %s on %s%s\n",
+			clip.id,
+			clip.tick,
+			clip.pattern,
+			clip.track,
+			"  (muted)" if clip.muted else "",
+		)
+	}
+	for id in overview.missing {fmt.printf("  missing  assets/%s.wav\n", id)}
+}

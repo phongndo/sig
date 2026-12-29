@@ -1,0 +1,154 @@
+package audio
+
+@(private)
+reset_inserts :: proc "contextless" (state: ^Insert_State, full: bool, tracks: int) {
+	for rack in state.tracks[:tracks] {
+		if rack != nil {rack_reset(rack)}
+	}
+	// A wrap cuts upstream tails, but queued samples from the end of the
+	// previous lap are still in flight through the final master limiter.
+	rack_reset_stages(state.master, full)
+}
+
+// Hold post-fader taps for the same duration as the master audio. Consume
+// before overwriting, including tiles without active voices and the EOF drain.
+// During priming every slot is overwritten exactly once without reading it.
+@(private)
+meter_delay_begin :: proc "contextless" (
+	plan: ^Plan,
+	state: ^Insert_State,
+	levels: ^Levels,
+	n: int,
+	priming: bool,
+) {
+	for t in 0 ..< plan.tracks {
+		i := t * plan.latency + state.meter_pos
+		queued := state.meter_delay[i:i + n]
+		if !priming {accumulate_meter(levels, t, queued)}
+		for &s in queued {s = {}}
+	}
+}
+
+// cursor.frame is the audible timeline position. Lane indices instead follow
+// input_frame, ahead by exactly the final limiter delay. Prime once per seek,
+// even if the loop is much shorter than the lookahead window.
+@(private)
+run_inserts :: proc "contextless" (
+	plan: ^Plan,
+	cursor: ^Cursor,
+	out: [][2]f32,
+	loop: Region,
+	meter: ^Levels,
+) {
+	run_insert_core(plan, cursor, out, loop, meter, false)
+}
+
+@(private)
+run_insert_core :: proc "contextless" (
+	plan: ^Plan,
+	cursor: ^Cursor,
+	out: [][2]f32,
+	loop: Region,
+	meter: ^Levels,
+	$armed: bool,
+	feed := Live_Feed{},
+) {
+	if len(out) == 0 {return}
+	state := cursor.inserts
+	// An unprepared or stale cursor must never silently bypass a limiter.
+	if state == nil || state.plan != plan.inserts || !armed && plan.frames == 0 {
+		for &s in out {s = {}}
+		return
+	}
+	levels := meter if meter != nil else &state.scratch
+	looping := loop.end > loop.start
+	if looping && (cursor.frame < loop.start || cursor.frame >= loop.end) {
+		seek(plan, cursor, loop.start)
+	}
+	audible := cursor.frame
+	n := len(out) if armed || looping else min(len(out), plan.frames - audible)
+	prime := 0
+	// Entering pause discards any song already queued in the master
+	// lookahead. At natural EOF keep draining the live input instead.
+	when armed {
+		holding := !feed.playing || !looping && audible >= plan.frames
+		if state.holding != holding {cursor.reset = true}
+	}
+	if cursor.reset || state.window != loop {
+		reset_inserts(state, true, plan.tracks)
+		state.window = loop
+		if looping {
+			seek(plan, cursor, loop.start)
+			state.wrap_next = cursor.next
+		}
+		seek(plan, cursor, audible)
+		cursor.reset = false
+		state.input_frame = audible
+		prime = plan.latency
+		state.meter_pos = 0
+	}
+	cursor.frame = state.input_frame
+	discard: [TILE][2]f32
+	at := 0
+	for prime > 0 || at < n {
+		if looping && cursor.frame == loop.end {
+			reset_inserts(state, false, plan.tracks)
+			cursor.frame = loop.start
+			cursor.next = state.wrap_next
+		}
+		count := min(prime, TILE) if prime > 0 else n - at
+		if looping {count = min(count, loop.end - cursor.frame)}
+		if plan.latency > 0 {
+			// One source tile at a time, never split inside a delay-ring write.
+			count = min(count, TILE, plan.latency - state.meter_pos)
+			meter_delay_begin(plan, state, levels, count, prime > 0)
+		}
+		buf := discard[:count] if prime > 0 else out[at:at + count]
+		when armed {
+			// Lookahead can read future song samples, never future live
+			// input. Consume each real input frame once, after priming.
+			part := Live_Feed {
+				playing = feed.playing,
+			}
+			if prime == 0 && len(feed.samples) != 0 {part.samples = feed.samples[at:at + count]}
+			run_routed_core(
+				plan,
+				cursor,
+				buf,
+				false,
+				&levels.buses,
+				&levels.touched,
+				true,
+				levels,
+				true,
+				true,
+				part,
+			)
+		} else {
+			// run_metered zero-fills after EOF, flushing queued limiter audio.
+			run_metered(plan, cursor, buf, false, levels)
+		}
+		if state.master != nil {rack_process(state.master, buf)}
+		if plan.latency > 0 {
+			state.meter_pos += count
+			if state.meter_pos == plan.latency {state.meter_pos = 0}
+		}
+		if prime > 0 {
+			prime -= count
+		} else {
+			at += count
+		}
+	}
+	for &s in out[n:] {s = {}}
+	if n < len(out) {advance_mix(&levels.mix, len(out) - n)}
+	state.input_frame = cursor.frame
+	cursor.frame = audible + n
+	if looping {
+		cursor.frame = loop.start + (cursor.frame - loop.start) % (loop.end - loop.start)
+	}
+	when armed {
+		if !feed.playing {cursor.frame = audible}
+		cursor.frame = min(cursor.frame, plan.frames)
+		state.holding = !feed.playing || !looping && cursor.frame >= plan.frames
+	}
+}

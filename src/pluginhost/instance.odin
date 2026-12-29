@@ -1,0 +1,324 @@
+// Explicit hosting for trusted native code. The caller owns a request
+// arena for all metadata and scratch, and calls close before releasing it.
+// Modules and instances belong exclusively to the host, never the mixer.
+package pluginhost
+
+import clap "../claphost"
+import "../model"
+import vst "../vst3host"
+import "core:fmt"
+import "core:math"
+import "core:strings"
+
+BLOCK_FRAMES :: 1024
+MAX_SETTINGS :: 512
+MAX_NOTES :: model.MAX_SCORE_NOTES
+MAX_MS :: 600_000
+
+Class :: vst.Class
+
+Parameter :: struct {
+	id:                u32,
+	name:              string,
+	min, max:          f64,
+	default_value:     f64 `json:"default"`,
+	value:             f64,
+	writable, stepped: bool,
+	step:              f64,
+}
+
+Info :: struct {
+	state_kind:                      string,
+	state_controls:                  int,
+	ok:                              bool,
+	format, id, name, vendor:        string,
+	classes:                         []Class,
+	has_audio_input, has_note_input: bool,
+	parameter_count:                 int,
+	parameters:                      []Parameter,
+}
+
+Setting :: vst.Setting
+
+Event :: struct {
+	offset, note_id, key, velocity: int,
+}
+
+Instance :: struct {
+	saved:                        []Setting,
+	info:                         Info,
+	latency, tail:                int,
+	clap_module:                  clap.Module,
+	clap_instance:                ^clap.Instance,
+	vst_instance:                 ^vst.Instance,
+	clap_events:                  []clap.Event,
+	vst_events:                   []vst.Event,
+	live:                         bool,
+	rate, max_frames, next_frame: int,
+	controls:                     map[u32]^Parameter,
+}
+
+@(private)
+open_native :: proc(
+	format, path, id: string,
+	state: ^Snapshot,
+	live: bool,
+) -> (
+	^Instance,
+	string,
+) {
+	inst := new(Instance)
+	inst.info.format = format
+	inst.live = live
+	ok := false
+	defer if !ok {close(inst)}
+	if format == "vst3" {
+		p, why := vst.open(path, id, &state.blobs if state.native else nil, live)
+		if why != "" {return nil, why}
+		inst.vst_instance = p
+		params := make([]Parameter, len(p.parameters))
+		for param, i in p.parameters {
+			params[i] = {
+				id            = param.id,
+				name          = param.name,
+				min           = 0,
+				max           = 1,
+				default_value = param.default_value,
+				value         = param.value,
+				writable      = param.writable,
+				stepped       = param.steps > 0,
+				step          = 1 / f64(param.steps) if param.steps > 0 else 0,
+			}
+		}
+		inst.info = {
+			ok              = true,
+			format          = format,
+			id              = p.selected.id,
+			name            = p.selected.name,
+			vendor          = p.vendor,
+			classes         = p.classes,
+			has_audio_input = p.audio_input,
+			has_note_input  = p.note_input,
+			parameters      = params,
+			parameter_count = len(params),
+		}
+		ok = true
+		return inst, ""
+	}
+	if format != "clap" {return nil, "unsupported native plug-in format"}
+	mod, err := clap.open(path)
+	if err != .None {return nil, fmt.aprintf("cannot load CLAP module (%v)", err)}
+	inst.clap_module = mod
+	info := &inst.info
+	info.classes = make([]Class, len(mod.descriptors))
+	for desc, i in mod.descriptors {
+		info.classes[i] = {desc.id, desc.name}
+		if desc.id == id || (id == "" && i == 0) {
+			info.id, info.name, info.vendor = desc.id, desc.name, desc.vendor
+		}
+	}
+	if info.id == "" {return nil, "unknown plug-in ID"}
+	p, init_err := clap.create(&inst.clap_module, info.id)
+	if init_err != .None {return nil, fmt.aprintf("cannot create CLAP instance (%v)", init_err)}
+	inst.clap_instance = p
+	if state.native {
+		if why := clap.restore_native(p, state.blobs.component); why != "" {return nil, why}
+	}
+	if live {clap.begin_discovery(p)}
+	info.has_audio_input = p.ports.audio_in_count != 0
+	info.has_note_input = clap.accepts_notes(p)
+	n, count_err := clap.param_count(p)
+	if count_err != .None && count_err != .Unsupported_Extension {
+		return nil, "invalid CLAP parameter count"
+	}
+	info.parameters = make([]Parameter, n)
+	seen := make(map[u32]bool)
+	for i in 0 ..< n {
+		param, query_err := clap.param_info(p, i)
+		if query_err != .None || param.id in seen {return nil, "invalid CLAP parameter"}
+		seen[param.id] = true
+		v, get_err := clap.param_value(p, param.id)
+		if get_err != .None {return nil, "cannot read CLAP parameter"}
+		stepped := param.flags & clap.PARAM_IS_STEPPED != 0
+		info.parameters[i] = {
+			id            = param.id,
+			name          = strings.clone(clap.param_info_name(&param)),
+			min           = param.min_value,
+			max           = param.max_value,
+			default_value = param.default_value,
+			value         = v,
+			writable      = param.flags & (clap.PARAM_IS_HIDDEN | clap.PARAM_IS_READONLY) == 0,
+			stepped       = stepped,
+			step          = 1 if stepped else 0,
+		}
+	}
+	info.parameter_count = n
+	info.ok = true
+	ok = true
+	return inst, ""
+}
+
+close :: proc(inst: ^Instance) {
+	if inst == nil {return}
+	if inst.vst_instance != nil {vst.close(inst.vst_instance)}
+	if inst.clap_instance != nil {_ = clap.teardown(inst.clap_instance)}
+	if inst.clap_module.loaded {_ = clap.close(&inst.clap_module)}
+	inst^ = {}
+}
+
+@(private)
+validate_settings :: proc(info: ^Info, settings: []Setting) -> string {
+	if len(settings) > MAX_SETTINGS {return "too many parameter settings"}
+	seen := make(map[u32]bool)
+	for s in settings {
+		if s.id in seen {return fmt.aprintf("duplicate parameter ID %d", s.id)}
+		seen[s.id] = true
+		valid := false
+		for p in info.parameters {
+			if p.id != s.id {continue}
+			if !p.writable {return fmt.aprintf("parameter %d is read-only", p.id)}
+			if !(s.value >= p.min && s.value <= p.max) {
+				return fmt.aprintf("parameter %d outside [%g, %g]", p.id, p.min, p.max)
+			}
+			if !valid_step(p, s.value) {return fmt.aprintf("invalid step for parameter %d", p.id)}
+			valid = true
+			break
+		}
+		if !valid {return fmt.aprintf("unknown parameter ID %d", s.id)}
+	}
+	return ""
+}
+
+@(private)
+valid_step :: proc(p: Parameter, value: f64) -> bool {
+	if !p.stepped {return true}
+	steps := (value - p.min) / p.step
+	return abs(steps - math.round(steps)) <= 1e-6
+}
+
+prepare :: proc(inst: ^Instance, rate: int, overrides: []Setting) -> string {
+	if inst == nil || inst.live {return "invalid offline plug-in instance"}
+	return prepare_native(inst, rate, BLOCK_FRAMES, overrides)
+}
+
+@(private)
+prepare_native :: proc(inst: ^Instance, rate, max_frames: int, overrides: []Setting) -> string {
+	if inst == nil || !inst.info.ok {return "invalid plug-in instance"}
+	settings, problem := merge_controls(inst, overrides)
+	if problem != "" {return problem}
+	if p := inst.vst_instance; p != nil {
+		inst.vst_events = make([]vst.Event, MAX_NOTES * 2)
+		if why := vst.prepare(p, rate, max_frames, settings); why != "" {return why}
+		inst.latency, inst.tail = p.latency, p.tail
+		return ""
+	}
+	p := inst.clap_instance
+	inst.clap_events = make([]clap.Event, clap.MAX_EVENTS_PER_BLOCK)
+	if clap.set_render_mode(p, !inst.live) != .None {
+		if inst.live {return "CLAP plug-in does not support real-time processing"}
+		return "CLAP plug-in does not support offline rendering"
+	}
+	if len(settings) > 0 {
+		changes: [MAX_SETTINGS]clap.Param_Event
+		for s, i in settings {changes[i] = {
+				param_id = s.id,
+				value    = s.value,
+			}}
+		_, _, why := clap.flush_params(p, changes[:len(settings)])
+		if why != .None {return "cannot apply CLAP parameters"}
+	}
+	req := clap.take_host_requests(p)
+	if inst.live && clap.requires_reopen(req) {return "CLAP configuration changed during setup"}
+	if req.callback_requested {_ = clap.dispatch_main_thread_callback(p)}
+	if req.params_flush_requested {_, _, _ = clap.flush_params(p, nil)}
+	if clap.activate(p, f64(rate), 1, u32(max_frames)) !=
+	   .None {return "cannot activate CLAP plug-in"}
+	inst.latency, inst.tail = clap.timing(p)
+	if clap.start_processing(p) != .None {return "cannot start CLAP processing"}
+	return ""
+}
+
+@(private)
+valid_events :: proc(events: []Event, frames, n_settings: int) -> bool {
+	if len(events) > MAX_NOTES * 2 ||
+	   len(events) + n_settings > clap.MAX_EVENTS_PER_BLOCK {return false}
+	for e, i in events {
+		if e.key < 0 ||
+		   e.key > 127 ||
+		   e.velocity < 0 ||
+		   e.velocity > 127 ||
+		   e.offset < 0 ||
+		   (i > 0 && e.offset < events[i - 1].offset) ||
+		   e.offset >= frames ||
+		   e.note_id < 0 ||
+		   e.note_id >= MAX_NOTES {return false}
+	}
+	return true
+}
+
+// Planar f32, one independent pair of buffers per bus. No allocation.
+@(private)
+process :: proc(
+	inst: ^Instance,
+	input, output: [2][]f32,
+	events: []Event,
+	pos: Position,
+	settings: []Setting = nil,
+) -> bool {
+	if !inst.live && !valid_events(events, len(output[0]), 0) {return false}
+	if p := inst.vst_instance; p != nil {
+		notes := inst.vst_events[:len(events)]
+		for e, i in events {
+			notes[i] = {
+				offset = i32(e.offset),
+				flags  = u16(inst.live),
+			}
+			if e.velocity > 0 {
+				notes[i].data.on = {
+					pitch    = i16(e.key),
+					id       = i32(e.note_id),
+					velocity = f32(e.velocity) / 127,
+				}
+			} else {
+				notes[i].kind = 1
+				notes[i].data.off = {
+					pitch = i16(e.key),
+					id    = i32(e.note_id),
+				}
+			}
+		}
+		p.transport.tempo = pos.tempo
+		p.transport.project_frame = pos.frame
+		p.transport.continuous_frame = pos.frame
+		return vst.process(p, input, output, notes, pos.beat, settings)
+	}
+	if inst.live && !clap.service_live(inst.clap_instance) {return false}
+	notes := inst.clap_events[:len(settings) + len(events)]
+	for s, i in settings {
+		notes[i] = clap.Param_Event {
+			param_id = s.id,
+			value    = s.value,
+			flags    = clap.EVENT_IS_LIVE,
+		}
+	}
+	for e, i in events {
+		notes[len(settings) + i] = clap.Note_Event {
+			flags         = clap.EVENT_IS_LIVE if inst.live else 0,
+			sample_offset = u32(e.offset),
+			note_id       = i32(e.note_id),
+			key           = i16(e.key),
+			kind          = .Note_On if e.velocity > 0 else .Note_Off,
+			velocity      = f64(e.velocity) / 127,
+		}
+	}
+	clock := clap_transport(pos)
+	_, err := clap.process(
+		inst.clap_instance,
+		u32(len(output[0])),
+		{input[0], input[1]},
+		{output[0], output[1]},
+		notes,
+		transport = &clock,
+	)
+	return err == .None
+}

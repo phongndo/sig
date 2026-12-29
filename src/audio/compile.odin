@@ -1,0 +1,449 @@
+package audio
+
+import "../model"
+import "core:fmt"
+import "core:math"
+import vm "core:mem/virtual"
+import "core:slice"
+import "core:strings"
+
+MAX_EVENTS :: 262144
+
+@(private)
+Sample_Slot :: struct {
+	data:       Sample,
+	generation: u64,
+	index:      int,
+	loop_start: int,
+	loop_end:   int,
+}
+
+// Lower a validated project to scheduled one-shots. The project may be freed
+// on return. Allocate plan data from the caller's arena and keep indices,
+// sorted events and lane-assignment scratch local to this compilation.
+compile :: proc(
+	p: ^model.Project,
+	root: string,
+	rate: int,
+	listen := Listen{},
+	lease: ^Asset_Lease = nil,
+) -> (
+	^Plan,
+	string,
+) {
+	return compile_plan(p, root, rate, listen, -1, lease)
+}
+
+@(private)
+compile_plan :: proc(
+	p: ^model.Project,
+	root: string,
+	rate: int,
+	listen: Listen,
+	input: int,
+	lease: ^Asset_Lease,
+) -> (
+	result: ^Plan,
+	issue: string,
+) {
+	if lease != nil && lease.count != 0 {return nil, "asset lease still in use"}
+	defer if result == nil {release_assets(lease)}
+	if p == nil {return nil, "missing project"}
+	if len(p.samples) > model.MAX_ITEMS {return nil, "too many samples"}
+	if model.frame(0, p.tempo_milli, rate) < 0 {
+		return nil, "invalid tempo or sample rate"
+	}
+	scratch: vm.Arena
+	defer vm.arena_destroy(&scratch)
+	temp := vm.arena_allocator(&scratch)
+
+	#assert(METER_TRACKS == model.MAX_ITEMS)
+	#assert(MAX_ROUTE_EDGES == model.MAX_ROUTES)
+	if len(p.tracks) > METER_TRACKS {return nil, "too many tracks"}
+	mask, listen_err := listen_mask(p, listen, temp)
+	if listen_err != "" {return nil, listen_err}
+	mix_tracks := p.tracks
+	if listen.bus != "" {
+		mix_tracks = slice.clone(p.tracks, temp)
+		for &track in mix_tracks {track.solo = track.id == listen.bus}
+	}
+	routed := input >= 0 || len(p.routes) > 0
+	for t in mix_tracks {if t.output_gain_db != 0 {routed = true; break}}
+	if len(p.effects) > 0 {
+		if why := model.validate_effects(p.tracks, p.samples, p.effects);
+		   why != "" {return nil, why}
+		for fx in p.effects {
+			if !fx.bypassed && fx.track != "" {routed = true; break}
+		}
+	}
+	topo: model.Topology
+	if routed {
+		rerr: string
+		topo, rerr = model.compile_routing(mix_tracks, p.routes)
+		if rerr != "" {return nil, rerr}
+	}
+	tracks := make(map[string]^model.Track, len(p.tracks), temp)
+	any_solo := false
+	for &track in mix_tracks {
+		if !(track.gain_db >= -120 && track.gain_db <= 60 && track.pan >= -1 && track.pan <= 1) {
+			return nil, "invalid gain or pan"
+		}
+		if track.solo {any_solo = true}
+		tracks[track.id] = &track
+	}
+	audible: [METER_TRACKS]bool
+	for track, i in mix_tracks {
+		audible[i] = topo.audible[i] if routed else (!track.muted && (!any_solo || track.solo))
+	}
+	patterns := make(map[string]^model.Pattern, len(p.patterns), temp)
+	for &pattern in p.patterns {
+		patterns[pattern.id] = &pattern
+	}
+	samples := make(map[string]Sample_Slot, len(p.samples), temp)
+	for sample, i in p.samples {
+		if !model.valid_loop(sample.loop_start, sample.loop_end) {
+			return nil, "invalid sample loop bounds"
+		}
+		samples[sample.id] = {
+			index      = i,
+			loop_start = sample.loop_start,
+			loop_end   = sample.loop_end,
+		}
+	}
+
+	if len(p.audio_clips) > len(p.clips) {return nil, "too many audio clips"}
+	count, length, edits := 0, 0, 0
+	for clip in p.clips {
+		track, pattern := tracks[clip.track], patterns[clip.pattern]
+		if pattern == nil || track == nil {
+			return nil, "clip references unknown track or pattern"
+		}
+		if a, ok := model.audio_clip(p, clip.id); ok {
+			edits += 1
+			if !model.valid_audio_clip(a, clip, pattern^, p.tempo_milli) {
+				return nil, "invalid audio clip"
+			}
+			step := u64(4294967296.0 * f64(a.rate) / f64(rate) + 0.5)
+			origin := model.frame(a.origin_tick, p.tempo_milli, rate)
+			length = max(length, origin + source_boundary(a, step, a.end_frame))
+			// The old tick grid can round slightly past the resampled
+			// last frame. Preserve that original length on a pure split.
+			if a.origin_frame == 0 && a.end_frame == a.frames {
+				ticks := model.tick_at_frame(a.frames, p.tempo_milli, a.rate)
+				length = max(length, model.frame(a.origin_tick + ticks, p.tempo_milli, rate))
+			}
+		} else {
+			if clip.tick < 0 ||
+			   pattern.length <= 0 ||
+			   clip.tick > model.MAX_TICK - pattern.length {
+				return nil, "invalid clip bounds"
+			}
+			length = max(length, model.frame(clip.tick + pattern.length, p.tempo_milli, rate))
+		}
+		track_index := model.index(p.tracks, clip.track)
+		if clip.muted || !audible[track_index] {continue}
+		selected := len(pattern.notes)
+		if mask != nil {
+			selected = 0
+			for note in pattern.notes {
+				slot, ok := samples[note.sample]
+				if !ok {return nil, "note references unknown sample"}
+				if lane_enabled(mask, track_index, slot.index) {selected += 1}
+			}
+		}
+		if selected > MAX_EVENTS - count {
+			return nil, "arrangement exceeds 262144 scheduled notes"
+		}
+		count += selected
+	}
+
+	if edits != len(p.audio_clips) {return nil, "unknown audio clip"}
+	events := make([]Event, count, temp)
+	budget := MAX_PROJECT_WAVE
+	recording :=
+		len(p.audio_clips) > 0 &&
+		len(p.audio_clips) == len(p.clips) &&
+		length >= model.frame(8 * model.BAR, p.tempo_milli, rate)
+	index := 0
+	for clip in p.clips {
+		track, pattern := tracks[clip.track], patterns[clip.pattern]
+		track_index := model.index(p.tracks, clip.track)
+		enabled := !clip.muted && audible[track_index]
+		bal := balance(track.gain_db, track.pan)
+		a, edited := model.audio_clip(p, clip.id)
+		for note in pattern.notes {
+			if note.tick < 0 ||
+			   note.tick >= pattern.length ||
+			   note.duration < 0 ||
+			   note.duration > pattern.length - note.tick ||
+			   note.key < 0 ||
+			   note.key > 127 ||
+			   note.velocity < 1 ||
+			   note.velocity > 127 {
+				return nil, "invalid note"
+			}
+			slot, ok := samples[note.sample]
+			if !ok {
+				return nil, "note references unknown sample"
+			}
+			if !enabled || !lane_enabled(mask, track_index, slot.index) {continue}
+			if slot.data.frames == nil {
+				loaded, err := load_sample(root, note.sample, &budget, lease, &slot.generation)
+				if err != "" {
+					return nil, fmt.aprintf("assets/%s.wav: %s", note.sample, err)
+				}
+				actual_frames := len(loaded.frames) - 1
+				if slot.loop_end > actual_frames {
+					return nil, fmt.aprintf(
+						"assets/%s.wav: sample loop exceeds frame count",
+						note.sample,
+					)
+				}
+				slot.data = loaded
+				samples[note.sample] = slot
+			}
+			if !edited &&
+			   len(p.clips) == 1 &&
+			   len(pattern.notes) == 1 &&
+			   clip.tick == 0 &&
+			   note.tick == 0 &&
+			   note.key == 60 &&
+			   note.duration == 0 &&
+			   pattern.length >= 8 * model.BAR {
+				recording =
+					model.tick_at_frame(
+						len(slot.data.frames) - 1,
+						p.tempo_milli,
+						slot.data.rate,
+					) ==
+					pattern.length
+			}
+			start_tick := clip.tick + note.tick
+			start := model.frame(start_tick, p.tempo_milli, rate)
+			vel := f32(note.velocity) / 127
+			ev_gain := [2]f32{vel, vel} if routed else bal * vel
+			ev := one_shot(slot.data, note.key, rate, start, ev_gain)
+			ev.track = track_index
+			ev.velocity = vel
+			if edited {
+				if a.rate != slot.data.rate || a.frames != len(slot.data.frames) - 1 {
+					return nil, "recording rate or frame count changed"
+				}
+				clip_event(&ev, a, p.tempo_milli, rate)
+				// A sub-frame interval can be empty when downsampling.
+				if ev.start == ev.end {continue}
+			} else if note.duration > 0 {
+				gate_end := model.frame(start_tick + note.duration, p.tempo_milli, rate)
+				if gate_end < start {
+					return nil, "invalid note duration"
+				}
+				if slot.loop_end > 0 {
+					ev.end = gate_end
+					ev.loop_start = slot.loop_start
+					ev.loop_end = slot.loop_end
+					ev.loop_xfade = loop_xfade_frames(
+						slot.data.rate,
+						slot.loop_start,
+						slot.loop_end,
+					)
+					ev.fade = min(taper_frames(rate), (ev.end - ev.start) / 2)
+				} else if ev.end >= gate_end {
+					ev.end = gate_end
+					ev.fade = min(taper_frames(rate), (ev.end - ev.start) / 2)
+				}
+			}
+			events[index] = ev
+			index += 1
+		}
+	}
+
+	events = events[:index]
+	// Stable sort preserves clip order then note order at simultaneous onsets.
+	// Assign the lowest free lane. Overflow is a compile error, never a
+	// dropped live event or unbounded work in the callback.
+	slice.sort_by(events, proc(a, b: Event) -> bool {return a.start < b.start})
+	plan := new(Plan)
+	if mask == nil {
+		plan.source_audible = audible
+	} else {
+		// Arrangement and mixer dim lanes excluded by the monitor. A
+		// receiving bus can still be lit without any clips of its own.
+		for e in events {plan.source_audible[e.track] = true}
+	}
+	plan.tracks = len(p.tracks)
+	for track, i in p.tracks {
+		plan.balances[i] = balance(track.gain_db, track.pan)
+	}
+	if routed {
+		rt := new(Routing)
+		rt.live_row = input + 1
+		// Sample-specific mutes do not address the live input. An
+		// exclusive sample solo excludes it, even on the same track.
+		if input >= 0 && audible[input] && (mask == nil || !mask.any_solo) {
+			rt.live_enabled = true
+			plan.source_audible[input] = true
+		}
+		rt.track_count = topo.track_count
+		rt.order = topo.order
+		rt.edge_start = topo.edge_start
+		rt.edge_len = topo.edge_len
+		rt.to_master = topo.to_master
+		for track, i in mix_tracks {
+			rt.master_gain[i] = f32(math.pow(10.0, track.output_gain_db / 20.0))
+		}
+		rt.bus_active = topo.bus_active
+		if topo.edge_count > 0 {
+			rt.links = make([]Route_Link, topo.edge_count)
+			for i in 0 ..< topo.edge_count {
+				e := topo.edges[i]
+				rt.links[i] = Route_Link {
+					destination = e.destination,
+					gain        = f32(math.pow(10.0, e.gain_db / 20.0)),
+					send        = e.send,
+				}
+			}
+		}
+		if mask != nil {
+			rt.bus_active = plan.source_audible
+			for u in rt.order[:rt.track_count] {
+				if !rt.bus_active[u] {continue}
+				begin := rt.edge_start[u]
+				for edge in rt.links[begin:begin + rt.edge_len[u]] {rt.bus_active[edge.destination] = true}
+			}
+		}
+		plan.routing = rt
+	}
+	plan.rate, plan.tempo_milli = rate, p.tempo_milli
+	plan.length, plan.frames = length, length
+	ends, sizes: [MAX_VOICES]int
+	lanes := make([]int, count, temp)
+	for e, i in events {
+		v := 0
+		for v < MAX_VOICES && ends[v] > e.start {v += 1}
+		if v == MAX_VOICES {
+			return nil, "more than 64 overlapping voices"
+		}
+		ends[v] = e.end
+		sizes[v] += 1
+		lanes[i] = v
+		plan.voices = max(plan.voices, v + 1)
+		plan.frames = max(plan.frames, e.end)
+	}
+	for v in 0 ..< plan.voices {
+		plan.lanes[v] = make([]Event, sizes[v])
+	}
+	written: [MAX_VOICES]int
+	for e, i in events {
+		v := lanes[i]
+		plan.lanes[v][written[v]] = e
+		written[v] += 1
+	}
+	cache := Rack_Cache {
+		samples = samples,
+		budget  = budget,
+		temp    = temp,
+	}
+	if why := compile_inserts(plan, p, root, events, &cache); why != "" {return nil, why}
+	// The project and scratch lookup table expire on return. Retain just the
+	// loaded IDs and references to existing plan storage for editor waveforms.
+	plan.recording = recording
+	sources := make([]Plan_Source, len(p.samples))
+	used := 0
+	for sample in p.samples {
+		if slot := samples[sample.id]; slot.data.frames != nil {
+			sources[used] = {strings.clone(sample.id), slot.data, slot.generation}
+			used += 1
+		}
+	}
+	plan.sources = sources[:used]
+	return plan, ""
+}
+
+// Post-fader stereo linear balance for track gain in dB and pan in [-1, 1].
+balance :: proc(gain_db, pan: f64) -> [2]f32 {
+	gain := math.pow(10.0, gain_db / 20)
+	return {f32(gain * min(1.0, 1 - pan)), f32(gain * min(1.0, 1 + pan))}
+}
+
+@(private)
+loop_xfade_frames :: proc(sample_rate, loop_start, loop_end: int) -> int {
+	if loop_start == 0 && loop_end == 0 {return 0}
+	width := loop_end - loop_start
+	return min(taper_frames(sample_rate), width / 4)
+}
+
+// All pitch conversion and sample allocation happens on the producer.
+one_shot :: proc(sample: Sample, key, rate, start: int, gain: [2]f32) -> Event {
+	speed := math.pow(2.0, f64(key - 60) / 12)
+	step := u64(4294967296.0 * speed * f64(sample.rate) / f64(rate) + 0.5)
+	extent := u64(len(sample.frames) - 1) << 32
+	duration := int((extent + step - 1) / step)
+	return Event {
+		start = start,
+		end = start + duration,
+		step = step,
+		gain = gain,
+		velocity = 1,
+		source = sample.frames,
+	}
+}
+
+Keyboard :: struct {
+	notes:      [128]Event,
+	rate:       int,
+	loop_start: int,
+	loop_end:   int,
+	loop_xfade: int,
+}
+Live_Voice :: struct {
+	event:    Event,
+	offset:   int,
+	rate:     int,
+	infinite: bool,
+	released: bool,
+}
+
+prepare_keyboard :: proc(
+	root, id: string,
+	rate: int,
+	loop_start := 0,
+	loop_end := 0,
+) -> (
+	^Keyboard,
+	string,
+) {
+	if rate < MIN_RATE || rate > MAX_RATE {return nil, "invalid rate"}
+	if !model.valid_loop(loop_start, loop_end) {return nil, "invalid sample loop bounds"}
+	budget := 32 << 20
+	sample, err := load_sample(root, id, &budget)
+	if err == WAVE_BUDGET_ERROR {return nil, "sample exceeds 32 MiB keyboard budget"}
+	if err != "" {return nil, err}
+	if loop_end > len(sample.frames) - 1 {return nil, "sample loop exceeds frame count"}
+	keys := new(Keyboard)
+	keys.rate = rate
+	keys.loop_start = loop_start
+	keys.loop_end = loop_end
+	keys.loop_xfade = loop_xfade_frames(sample.rate, loop_start, loop_end)
+	for &note, key in keys.notes {note = one_shot(sample, key, rate, 0, {1, 1})}
+	return keys, ""
+}
+
+trigger :: proc "contextless" (
+	keys: ^Keyboard,
+	key: int,
+	gain: f32,
+	gated := false,
+) -> Live_Voice {
+	v := Live_Voice {
+		event = keys.notes[key],
+		rate  = keys.rate,
+	}
+	v.event.gain *= gain
+	if gated && keys.loop_xfade > 0 {
+		v.event.loop_start = keys.loop_start
+		v.event.loop_end = keys.loop_end
+		v.event.loop_xfade = keys.loop_xfade
+		v.infinite = true
+	}
+	return v
+}

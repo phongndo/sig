@@ -1,0 +1,161 @@
+// One private, ephemeral, pointer-free mapping per explicitly armed instrument.
+// The CLI owns the native module. No module calls enter the editor.
+package monitor
+
+import "core:crypto"
+import "core:sync"
+
+RATE :: 48000
+BLOCK :: 128
+CAPACITY :: 8192
+MAX_PARAMS :: 512
+MAX_CHANGES :: 64
+MAX_VOICES :: 64
+EVENTS :: 128
+
+// Version + layout size reject a stale CLI from another build.
+@(private)
+SIGNATURE :: u64(0x5349474d_00000001)
+@(private)
+PREFIX :: "sig-p-"
+
+Control :: struct {
+	id:    u32,
+	value: f64,
+}
+
+Commands :: struct {
+	messages:    [EVENTS]u32,
+	write, read: u32,
+}
+
+Phase :: enum u32 {
+	Opening,
+	Playing,
+	Failed,
+	Stopped,
+}
+
+Page :: struct {
+	signature:                   u64,
+	size:                        int,
+	lead, tempo_milli:           int,
+	initial_count:               int,
+	initial:                     [MAX_PARAMS]Control,
+
+	// Published by the child and observed by the supervisor and UI.
+	phase:                       Phase,
+	error:                       [256]byte,
+	latency:                     u32,
+	progress:                    u32,
+	// UI and physical MIDI are independent producers.
+	keyboard, midi:              Commands,
+	controls:                    [MAX_PARAMS]Control,
+	control_write, control_read: u32,
+	panic, stop:                 bool,
+	heart:                       u32,
+
+	// Child -> callback stereo ring. Counters wrap modulo 2^32. Only
+	// producer and consumer may write their own counter.
+	samples:                     [CAPACITY][2]f32,
+	write, read:                 u32,
+	underruns, dropped:          u32,
+	held:                        u32,
+}
+
+Mapping :: struct {
+	name:  [32]byte,
+	page:  ^Page,
+	owner: bool,
+}
+
+name :: proc(m: ^Mapping) -> string {return string(m.name[:len(PREFIX) + 24])}
+
+create :: proc(frames, tempo: int, initial: []Control) -> (m: Mapping, ok: bool) {
+	if len(initial) > MAX_PARAMS || tempo < 20_000 || tempo > 400_000 {return}
+	raw: [12]byte
+	crypto.rand_bytes(raw[:])
+	digits := "0123456789abcdef"
+	copy(m.name[:], PREFIX)
+	for b, i in raw {
+		m.name[len(PREFIX) + i * 2] = digits[b >> 4]
+		m.name[len(PREFIX) + i * 2 + 1] = digits[b & 15]
+	}
+	m.owner = true
+	p := map_page(&m)
+	if p == nil {return}
+	m.page = p
+	p^ = {}
+	p.size = size_of(Page)
+	p.tempo_milli = tempo
+	p.lead = clamp(frames, BLOCK, CAPACITY / 2) + BLOCK
+	p.initial_count = copy(p.initial[:], initial)
+	sync.atomic_store(&p.signature, SIGNATURE)
+	ok = true
+	return
+}
+
+attach :: proc(token: string) -> (m: Mapping, ok: bool) {
+	if len(token) != len(PREFIX) + 24 || token[:len(PREFIX)] != PREFIX {return}
+	for c in transmute([]byte)token[len(PREFIX):] {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {return}
+	}
+	copy(m.name[:], token)
+	p := map_page(&m)
+	if p == nil {return}
+	m.page = p
+	if sync.atomic_load(&p.signature) != SIGNATURE ||
+	   p.size != size_of(Page) ||
+	   p.initial_count < 0 ||
+	   p.initial_count > MAX_PARAMS ||
+	   p.lead < BLOCK ||
+	   p.lead > CAPACITY - BLOCK ||
+	   p.tempo_milli < 20_000 ||
+	   p.tempo_milli > 400_000 {
+		close(&m)
+		return
+	}
+	ok = true
+	return
+}
+
+close :: proc(m: ^Mapping) {
+	if m.page != nil {unmap_page(m)}
+	m^ = {}
+}
+
+// Hide the name as soon as the child confirms attachment. Each process
+// keeps its own view until the last reader in that process has finished.
+unlink :: proc(m: ^Mapping) {
+	if m.owner && m.page != nil && unlink_name(m) {m.owner = false}
+}
+
+fail :: proc(p: ^Page, message: string) {
+	copy(p.error[:len(p.error) - 1], message)
+	sync.atomic_store(&p.phase, .Failed)
+}
+
+send_control :: proc(p: ^Page, control: Control) -> bool {
+	w := sync.atomic_load(&p.control_write)
+	if w - sync.atomic_load(&p.control_read) >= MAX_PARAMS {return false}
+	p.controls[w & (MAX_PARAMS - 1)] = control
+	sync.atomic_store(&p.control_write, w + 1)
+	return true
+}
+
+drain_controls :: proc(p: ^Page, dest: ^[MAX_CHANGES]Control) -> int {
+	r := sync.atomic_load(&p.control_read)
+	n := min(sync.atomic_load(&p.control_write) - r, MAX_CHANGES)
+	count := 0
+	for i in 0 ..< n {
+		v := p.controls[(r + i) & (MAX_PARAMS - 1)]
+		index := count
+		for old, j in dest[:count] {
+			if old.id == v.id {index = j; break}
+		}
+		dest[index] = v
+		if count == index {count += 1}
+	}
+	if n > 0 {sync.atomic_store(&p.control_read, r + n)}
+	return count
+}

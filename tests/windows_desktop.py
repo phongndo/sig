@@ -100,12 +100,12 @@ def exercise_window(process, commands, check):
         check(offset, tempo)
 
     # Keep hover outside the list. A fractional packet scrolls immediately
-    # to Mixer + 1/4 row without depending on viewport height, DPI or easing.
-    # Once the selection scrolls offscreen, Down picks the first visible row.
+    # to 1/4 row before Mixer, independent of viewport height, DPI or easing.
+    # Down skips the clipped row to avoid scrolling the list backwards.
     post(0x0200, 0, (1 << 16) | 1)  # WM_MOUSEMOVE, client (1, 1)
     post(0x0111, 0x4000 + ids.index("view.commands"))
     wait_menu("view.commands", enabled=False)
-    delta = -120 * ids.index("view.mixer") - 30
+    delta = -120 * ids.index("view.mixer") + 30
     post(0x020A, (delta & 0xFFFF) << 16)  # WM_MOUSEWHEEL
     check(2, 137000)  # round trip through the UI loop before keyboard selection
     key(0x28)  # Down

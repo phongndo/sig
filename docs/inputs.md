@@ -82,8 +82,88 @@ original recording always retains those frames. Leave a little room before
 the first note when using a negative offset.
 
 Check the result after changing devices or buffer sizes. The correction
-shifts placement by an exact number of frames. Sig does not measure
-hardware latency, variable callback timing or drift between device clocks.
+shifts placement by an exact number of frames. A fixed offset cannot
+compensate for variable callback timing or drift between device clocks.
+
+## Measure a cable loopback
+
+**Prevent feedback.** Disconnect headphones and speakers. Turn off software
+input monitoring and direct monitoring on the interface. Start with low
+levels and connect matching
+[line outputs and line inputs](https://support.focusrite.com/hc/en-gb/articles/115004171025-What-are-the-differences-between-mic-line-and-instrument-level).
+The count-in uses the
+[Click level](click.md) even with Click off, and can be louder than the
+test signal.
+
+The two local commands below work on WAV files only. They never play audio,
+open an input or change your preferences. To make a fresh calibration project,
+choose unused names and run
+
+```sh
+sig loopback reference Probe.wav
+sig reference Probe.wav Test --linear
+```
+
+1. Connect output 1 to input 1 and output 2 to input 2. For a single
+   cable, connect one output to a line input. Keep monitoring off.
+2. Open `Test.sigproj` in Sig. Select the devices and buffer size you
+   intend to use. In **Settings → Recording**, choose **Stereo 1 + 2**,
+   or the connected **Mono** input for one cable. Set **Count-in** to
+   **1 bar**. Note your recording offset and click **Apply**.
+3. Leave the track at unity. Turn off Loop and Click. With playback
+   stopped at frame zero, press **Record**. The backing starts after
+   the count. Record the full seven seconds and stop the recording.
+   Discard any interrupted take. Undo the added track before repeating
+   so only the original probe plays.
+4. Measure the original 48 kHz PCM16 file from `recordings`. Replace the
+   example name with the saved filename. Avoid trimming, moving, mixing
+   or exporting the take first.
+
+```sh
+sig loopback measure "Test.sigproj/recordings/Take-1.wav" --json
+```
+
+For a mono take add `--channel 1` or `--channel 2` for the connected
+**output**, even if the cable runs to a different input. For stereo,
+both paths must work independently. A duplicated mono signal cannot
+calibrate two channels.
+
+A positive `delay_frames` means the captured audio arrived late. Use
+`recommended_offset_frames` as the **new absolute value**. The raw take
+has already lost the count-in, but the recording offset affects only
+the arrangement. To check placement, supply the setting used for this
+take with `--offset N`. For example, 240 frames of delay with
+`--offset -211` gives a `placed_error_frames` of 29 frames late.
+Set the offset to −240, then check another take. Keep the setting
+unchanged if repeated measurements disagree. Restore your count-in,
+Click and Loop choices when finished.
+
+### Reading the measurement
+
+The stereo reference contains five short coded bursts per output at
+−30.1 dBFS peak. Sig checks their identity and polarity, measures
+integer-frame delays on the 48 kHz grid and takes the median for each
+path. A consistent polarity inversion is flagged. The stereo result
+averages both medians, rounding a half frame toward zero. Each channel
+reports the five delays in `probe_frames`, their spread, linear peak and
+minimum normalized correlation. `max_echo_ratio` and `max_other_ratio`
+compare competing matches with the strongest one on a two-frame grid.
+They can be nonzero on a clean signal and do not measure physical bleed.
+
+The analysis accepts 6–20 seconds with every burst intact and at least
+10 ms of audio after the last burst. It rejects missing or weak probes,
+near-full-scale PCM, correlations below 0.75,
+strong competing echoes or mixed channels, polarity changes, delays
+outside ±48,000 frames, a spread above 16 frames or stereo medians
+more than eight frames apart. Check cable routing and gain, turn off
+all input monitoring and use a shared device clock if possible.
+
+This estimates the combined delay of a counted take. Punching in during
+playback can give a different result because the first input packet
+samples a moving output playhead. The WAV cannot distinguish a shifted
+start or a single delayed copy from genuine latency, or prove that the
+devices stayed synchronized. Always start from zero with the count-in
+and repeat after changes.
 
 ## Devices and permissions
 

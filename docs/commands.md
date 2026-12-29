@@ -682,6 +682,11 @@ with no clips can still have an audible return.
   filename and an automatically generated ID.
 - `sig sample import PATH --id ID` consolidates a WAV as one transaction.
   `sig fixture PATH --kind kick` creates a synthetic sample outside history.
+- [`sig loopback reference FILE.wav`](inputs.md#measure-a-cable-loopback)
+  creates a new low-level stereo calibration WAV.
+  `sig loopback measure TAKE.wav [--channel 1|2] [--offset N] --json`
+  measures the original 48 kHz take and suggests an absolute recording
+  offset. Both local commands operate on files only and leave settings unchanged.
 - [`sig analyze loudness`](loudness.md) also measures integrated LUFS,
   the highest 400 ms and 3 s readings, and estimated 4× true peak in dBTP.
   Use `--edits` to compare an uncommitted proposal.

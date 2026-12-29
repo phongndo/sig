@@ -29,6 +29,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
         [--min-key N] [--max-key N] [--min-velocity N] [--max-velocity N]
         [--offset N] [--limit N]
   plugin list [DIRECTORY]        List AU, VST3 and CLAP plugin descriptors
+  loopback reference FILE.wav | measure TAKE.wav [--channel 1|2] [--offset N]
   reference SOURCE DEST [--bpm BPM] [--linear]   Start with WAV, MP3 or FLAC
   template list | save NAME [--setup-only] | new NAME DEST
   config path | example | schema | show | check [FILE|-] | install FILE|- | export
@@ -374,6 +375,10 @@ run :: proc(args: []string) -> int {
 		return config_command(pos[1:], options, machine)
 	}
 	if "expect" in options {return usage(machine, "--expect requires config install")}
+	if cmd == "loopback" {
+		if root != "" {return usage(machine, "loopback works on WAV files, omit --project")}
+		return loopback_command(pos[1:], options, machine)
+	}
 	if cmd == "reference" {
 		if root != "" {return usage(machine, "reference creates a new project, omit --project")}
 		return reference_command(pos[1:], options, machine)

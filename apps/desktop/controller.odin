@@ -13,6 +13,7 @@ import s "vendor:sdl3"
 import "../../src/api"
 import "../../src/audio"
 import "../../src/model"
+import pref "../../src/preferences"
 import "core:strings"
 
 notice :: proc(e: ^Report, message: string, failed := false) {
@@ -607,6 +608,44 @@ dispatch :: proc(e: ^Editor, a: Action) {
 		} else {
 			e.settings.current.guide_mode = .Off
 			e.hide_guides = true
+		}
+	case .ScaleToggle:
+		next := (int(e.settings.current.scale_mode) + 1) % len(pref.Scale_Mode)
+		e.settings.current.scale_mode = pref.Scale_Mode(next)
+	case .ToggleSlide:
+		if g.pattern != nil && e.roll.selection.count > 0 {
+			for note, ni in g.pattern.notes {
+				if !has_note(&e.roll.selection, ni) {continue}
+				cur, _ := model.note_detail(e.current.project, g.pattern.id, note.id)
+				edit(e, encode(struct {
+						op, pattern, id: string,
+						pan, fine_pitch: f64,
+						slide:           bool,
+					}{"note.detail", g.pattern.id, note.id, cur.pan, cur.fine_pitch, !cur.slide}))
+				break
+			}
+		}
+	case .CycleArticulation:
+		if g.pattern != nil && e.roll.selection.count > 0 {
+			track_id :=
+				g.clip.track if g.clip != nil else (p.tracks[0].id if len(p.tracks) > 0 else "")
+			arts := make([dynamic]string, 0, 16, context.temp_allocator)
+			append(&arts, "")
+			for art in e.current.project.articulations {
+				if art.track == track_id {append(&arts, art.id)}
+			}
+			if len(arts) > 1 {
+				for note, ni in g.pattern.notes {
+					if !has_note(&e.roll.selection, ni) {continue}
+					cur_idx := 0
+					for aid, ai in arts {if aid == note.articulation {cur_idx = ai; break}}
+					next_art := arts[(cur_idx + 1) % len(arts)]
+					edit(e, encode(struct {
+							op, pattern, id, articulation: string,
+						}{"note.articulation", g.pattern.id, note.id, next_art}))
+					break
+				}
+			}
 		}
 	case .Recent:
 		if recent_available(e) {starter_open(e, .Recent)}

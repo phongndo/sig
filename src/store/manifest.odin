@@ -67,6 +67,9 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 			if elem == model.Track_Delay && count > model.MAX_ITEMS {return false}
 			if elem == model.Articulation && count > model.MAX_ARTICULATIONS {return false}
 			if elem == model.CC_Fanout && count > model.MAX_CC_FANOUT {return false}
+			if elem == model.Track_Color && count > model.MAX_ITEMS {return false}
+			if elem == model.Track_Group && count > model.MAX_TRACK_GROUPS {return false}
+			if elem == model.Note_Detail && count > model.MAX_NOTE_DETAILS {return false}
 			if elem == model.Automation_Lane && count > model.MAX_AUTOMATION_LANES {return false}
 			if elem == model.Expression_Event {
 				ms.expression_events += 1
@@ -192,10 +195,13 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 			   name != "articulations" &&
 			   name != "cc_fanout" &&
 			   name != "macros" &&
-			   name != "plugin_slots" {continue}
+			   name != "plugin_slots" &&
+			   name != "track_colors" &&
+			   name != "track_groups" &&
+			   name != "note_details" {continue}
 			bit := u64(1) << uint(i)
 			since :=
-				19 if (name == "track_delays" || name == "articulations" || name == "cc_fanout" || name == "macros" || name == "plugin_slots") else 18 if name == "meter_points" else 17 if name == "tempo_points" else 16
+				19 if (name == "track_delays" || name == "articulations" || name == "cc_fanout" || name == "macros" || name == "plugin_slots" || name == "track_colors" || name == "track_groups" || name == "note_details") else 18 if name == "meter_points" else 17 if name == "tempo_points" else 16
 			if seen & bit != 0 {ms.oldest = max(ms.oldest, since)}
 			seen &~= bit
 			all &~= bit

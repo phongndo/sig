@@ -17,18 +17,21 @@ Rack_Kind :: enum {
 	Limiter,
 	Convolver,
 	EQ,
+	Custom_DSP,
 }
 
 Rack_Stage :: struct {
-	id:         string,
-	kind:       Rack_Kind,
-	compressor: dsp.Compressor_Params,
-	limiter:    dsp.Limiter_Config,
-	convolver:  dsp.Convolver_Params,
-	eq:         dsp.EQ_Params,
-	kernel:     ^dsp.Convolver_Kernel, // immutable; shared across Rack_State instances
-	latency:    int,
-	tail:       int,
+	id:           string,
+	kind:         Rack_Kind,
+	compressor:   dsp.Compressor_Params,
+	limiter:      dsp.Limiter_Config,
+	convolver:    dsp.Convolver_Params,
+	eq:           dsp.EQ_Params,
+	custom_dsp:   dsp.Custom_DSP_Params,
+	custom_asset: string,
+	kernel:       ^dsp.Convolver_Kernel, // immutable; shared across Rack_State instances
+	latency:      int,
+	tail:         int,
 }
 
 // Immutable compiled effects chain for one owner ("" = master, else track ID).
@@ -49,6 +52,7 @@ Rack_State :: struct {
 	limiters:          [model.MAX_TRACK_EFFECTS]^dsp.Limiter,
 	convolvers:        [model.MAX_TRACK_EFFECTS]^dsp.Convolver_State,
 	eqs:               [model.MAX_TRACK_EFFECTS]dsp.EQ,
+	custom_dsps:       [model.MAX_TRACK_EFFECTS]^dsp.Custom_DSP,
 	gain_reduction_db: [model.MAX_TRACK_EFFECTS]f32, // per-stage peak GR in last block (<= 0 dB)
 	last_reduction_db: f32, // deepest GR across all stages in last block (<= 0 dB)
 }
@@ -528,6 +532,26 @@ compile_owner :: proc(
 				stage.tail = max(0, kernel.total_frames - 1)
 			}
 
+		case "custom_dsp":
+			stage.kind = .Custom_DSP
+			stage.custom_asset = fx.asset
+			stage.custom_dsp = dsp.Custom_DSP_Params {
+				drive     = model.effect_value(&fx, "drive"),
+				bias      = model.effect_value(&fx, "bias"),
+				fold      = model.effect_value(&fx, "fold"),
+				crush     = model.effect_value(&fx, "crush"),
+				bits      = model.effect_value(&fx, "bits"),
+				width     = model.effect_value(&fx, "width"),
+				tone_hz   = model.effect_value(&fx, "tone_hz"),
+				mix       = model.effect_value(&fx, "mix"),
+				output_db = model.effect_value(&fx, "output_db"),
+			}
+			if _, cerr := dsp.custom_dsp_compile(fx.asset); cerr != "" {
+				return nil, cerr
+			}
+			stage.latency = 0
+			stage.tail = 0
+
 		case:
 			return nil, "unknown effect kind"
 		}
@@ -570,6 +594,12 @@ new_rack_state :: proc(r: ^Rack, allocator := context.allocator) -> (^Rack_State
 			if !dsp.eq_init(&st.eqs[i], r.rate, stg.eq) {
 				return nil, "cannot initialize EQ state"
 			}
+		case .Custom_DSP:
+			cd, cd_err := new(dsp.Custom_DSP, allocator)
+			if cd_err != nil {return nil, "cannot allocate custom DSP state"}
+			if perr := dsp.custom_dsp_prepare(cd, f64(r.rate), stg.custom_asset, stg.custom_dsp);
+			   perr != "" {return nil, perr}
+			st.custom_dsps[i] = cd
 		}
 	}
 	return st, ""
@@ -596,6 +626,8 @@ rack_reset_stages :: proc "contextless" (state: ^Rack_State, reset_limiter: bool
 			dsp.convolver_reset(state.convolvers[i])
 		case .EQ:
 			dsp.eq_reset(&state.eqs[i])
+		case .Custom_DSP:
+			dsp.custom_dsp_reset(state.custom_dsps[i])
 		}
 		state.gain_reduction_db[i] = 0.0
 	}
@@ -629,6 +661,9 @@ rack_process :: proc "contextless" (state: ^Rack_State, buf: [][2]f32) {
 			state.gain_reduction_db[i] = 0.0
 		case .EQ:
 			dsp.eq_process(&state.eqs[i], buf)
+			state.gain_reduction_db[i] = 0.0
+		case .Custom_DSP:
+			dsp.custom_dsp_process(state.custom_dsps[i], buf)
 			state.gain_reduction_db[i] = 0.0
 		}
 	}

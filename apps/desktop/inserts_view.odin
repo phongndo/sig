@@ -19,6 +19,8 @@ mix_title :: proc(p: ^model.Project, fx: ^model.Effect) -> string {
 		return "Limiter"
 	case "eq":
 		return "EQ"
+	case "custom_dsp":
+		return "Custom DSP"
 	case "convolver":
 		switch fx.asset {
 		case ":studio":
@@ -36,7 +38,7 @@ mix_title :: proc(p: ^model.Project, fx: ^model.Effect) -> string {
 @(private)
 mix_header :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, a: ^Action) {
 	p := e.current.project
-	color := track_color(c, ch.row) if ch.row >= 0 else c.theme.accent
+	color := project_track_color(c, p, ch.row) if ch.row >= 0 else c.theme.accent
 	fill(c, b, c.theme.focus)
 	fill(c, {b.x, b.y, b.w, 2}, color)
 	if ch.row >=
@@ -142,6 +144,29 @@ mix_channel_view :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, a: 
 		}
 		y += row
 	}
+	// Render persistent live VST3/CLAP Plugin_Slots owned by this channel.
+	for sl, si in p.plugin_slots {
+		if sl.track != ch.id {continue}
+		if y + row > b.y + b.h - 90 {break}
+		sbox := Box{b.x, y, b.w, row - 1}
+		fill(c, sbox, c.theme.strip)
+		if tool(c, {b.x, y, 28, row - 1}, .Power, !sl.bypassed) {a^ = mix_button(.Slot_Bypass, si)}
+		tag := "CLAP" if sl.format == "clap" else "VST3"
+		open_b := Box{b.x + 30, y, b.w - 86, row - 1}
+		if over(c, open_b) {fill(c, open_b, c.theme.focus); a^ = mix_button(.Slot_Open_GUI, si)}
+		fitted_label(
+			c,
+			{open_b.x + 4, y, open_b.w - 30, row - 1},
+			fmt.tprintf("%s · %s", tag, sl.name),
+			c.theme.soft if sl.bypassed else c.theme.accent,
+			.Body,
+		)
+		gui_b := Box{right - 54, y + 2, 26, row - 5}
+		if over(c, gui_b) {fill(c, gui_b, c.theme.hover); a^ = mix_button(.Slot_Open_GUI, si)}
+		label(c, gui_b, "UI", c.theme.dim, .Small, true)
+		if tool(c, {right - 26, y, 26, row - 1}, .Trash) {a^ = mix_button(.Slot_Remove, si)}
+		y += row
+	}
 	if ch.row < 0 {
 		m.count, m.rows = 0, 0
 		mix_section(c, {b.x, y + 4, b.w, 24}, "OUTPUT")
@@ -170,8 +195,28 @@ mix_channel_view :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, a: 
 	icon(c, {b.x + main.w - 26, y, 24, row}, .Down, c.theme.dim)
 	mix_control(c, e, {right - 82, y, 82, row}, "", .Output_Level, ch.row, 0, a)
 	y += row
-	// Native per-track negative/positive delay (-500..+500 ms) right in the channel inspector.
-	mix_control(c, e, {b.x, y + 1, b.w, row - 1}, "Track delay", .Track_Delay, ch.row, 0, a)
+	// Native per-track negative/positive delay (-500..+500 ms) + Macros/Rack button.
+	macro_btn_w := min(104, max(76, b.w / 3))
+	mix_control(
+		c,
+		e,
+		{b.x, y + 1, b.w - macro_btn_w - 4, row - 1},
+		"Delay",
+		.Track_Delay,
+		ch.row,
+		0,
+		a,
+	)
+	mb := Box{right - macro_btn_w, y + 1, macro_btn_w, row - 1}
+	mhot := over(c, mb)
+	frame_box(
+		c,
+		mb,
+		c.theme.hover if mhot else c.theme.strip,
+		c.theme.accent if mhot else c.theme.rule,
+	)
+	label(c, mb, "Macros / Rack", c.theme.accent if mhot else c.theme.fg, .Small, true)
+	if mhot {a^ = mix_button(.Page, int(Mixer_Page.Macros))}
 	y += row
 	fill(c, {b.x, y, b.w, 1}, c.theme.rule)
 	mix_section(c, {b.x, y + 1, b.w, 24}, "SENDS")
@@ -230,6 +275,16 @@ mix_inspector :: proc(c: ^Canvas, e: ^Editor, panel: Box, ch: ^Mixer_Channel, a:
 	body := Box{b.x, b.y + 34, b.w, b.h - 34}
 	if m.page == .Source {source_panel(c, e, b, body, ch, a); return}
 	if m.page == .Loudness {measurement_panel(c, e, b, body, a); return}
+	if m.page == .Macros {
+		label(c, {b.x + 32, b.y, b.w - 40, 30}, "Macros & Track Rack", c.theme.fg, .Bold)
+		mix_macros_panel(c, e, body, ch, a)
+		return
+	}
+	if m.page == .Plugins {
+		label(c, {b.x + 32, b.y, b.w - 40, 30}, "Add VST3 / CLAP Slot", c.theme.fg, .Bold)
+		mix_plugins_picker(c, e, body, ch, a)
+		return
+	}
 	p := e.current.project
 	title: string
 	#partial switch m.page {
@@ -343,6 +398,20 @@ mix_field_name :: proc(name: string) -> string {
 		return "Lookahead"
 	case "true_peak":
 		return "True peak"
+	case "drive":
+		return "Drive"
+	case "bias":
+		return "Bias"
+	case "fold":
+		return "Wavefold"
+	case "crush":
+		return "Crush"
+	case "bits":
+		return "Bits"
+	case "width":
+		return "Width"
+	case "tone_hz":
+		return "Tone"
 	}
 	return name
 }
@@ -354,6 +423,14 @@ mix_value_text :: proc(info: model.Parameter_Info, value: f64) -> string {
 		return "On" if value > 0 else "Off"
 	case "0..1":
 		return fmt.tprintf("%.0f %%", value * 100)
+	case "0..2":
+		return fmt.tprintf("%.0f %%", value * 100)
+	case "-1..1":
+		return fmt.tprintf("%+.2f", value)
+	case "x":
+		return fmt.tprintf("%.1fx", value)
+	case "bits":
+		return fmt.tprintf("%.0f bit", value)
 	case "Hz":
 		return "Off" if value == 0 else fmt.tprintf("%.0f Hz", value)
 	case ":1":
@@ -523,6 +600,9 @@ mix_effect_view :: proc(c: ^Canvas, e: ^Editor, b: Box, index: int, a: ^Action) 
 		wf_h := clamp(b.h / 3, 76, 118)
 		convolver_waveform_view(c, e, {b.x, b.y, b.w, wf_h}, fx, a)
 		area = {b.x, b.y + wf_h + 4, b.w, b.h - wf_h - 4}
+	} else if fx.kind == "custom_dsp" && b.h >= 90 {
+		custom_dsp_mode_bar(c, {b.x, b.y, b.w, 24}, fx, a)
+		area = {b.x, b.y + 28, b.w, b.h - 28}
 	}
 	specs := model.effect_parameters(fx.kind)
 	e.mix.field = clamp(e.mix.field, 0, len(specs) - 1)
@@ -546,7 +626,7 @@ mix_choices :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, a: ^Acti
 	asset := m.page == .Impulse
 	count := len(p.tracks) + (1 if output else 0)
 	if asset {count = impulse_count(p)}
-	if add {count = 4}
+	if add {count = 6}
 	h := min(35, max(24, b.h / max(1, min(6, count))))
 	if output && m.count == 0 {m.offset = max(0, m.field - max(1, b.h / h) / 2)}
 	r := mixer_rows(m, b, h, count)
@@ -608,7 +688,14 @@ mix_choice :: proc(e: ^Editor, ch: ^Mixer_Channel, i: int) -> (Action, string, b
 		if stage.kind == "convolver" {convolvers += 1}
 		if stage.track == ch.id && stage.kind == "limiter" && !stage.bypassed {limiter = true}
 	}
-	add_titles := [4]string{"Compressor", "Convolver", "EQ", "Limiter"}
+	add_titles := [6]string {
+		"Compressor",
+		"Convolver",
+		"EQ",
+		"Limiter",
+		"Custom DSP",
+		"VST3 / CLAP Plug-in…",
+	}
 	title: string
 	button := mix_button(.Insert, i)
 	enabled := true

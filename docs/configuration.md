@@ -115,6 +115,8 @@ return sig.config({
     on_launch = "sketchpad",
     mixer_density = "compact", -- "normal" | "compact" | "wide"
     guide_mode = "off",        -- "off" (strict pattern isolation) | "pattern" | "arrangement"
+    scale_mode = "none",       -- "none" | "major" | "minor" | "dorian" | "phrygian" | "lydian" | "mixolydian" | "pentatonic" | "blues" | "harmonic_minor"
+    scale_root = 0,            -- 0..11 (C..B)
   },
   keys = { ["keys.keep_take"] = "F6" },
   theme = { base = "graphite", accent = "#78CFF8" },

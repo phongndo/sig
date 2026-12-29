@@ -56,6 +56,9 @@ def exercise(root):
     assert schema["constraints"]["mixer_density"] == ["normal", "compact", "wide"]
     assert schema["settings"]["guide_mode"] == "off"
     assert schema["constraints"]["guide_mode"] == ["off", "pattern", "arrangement"]
+    assert schema["settings"]["scale_mode"] == "none"
+    assert "minor" in schema["constraints"]["scale_mode"]
+    assert schema["settings"]["scale_root"] == 0
     assert schema["settings"]["recording_count_in_bars"] == 0
     assert schema["constraints"]["recording_count_in_bars"] == [0, 1, 2]
     assert schema["settings"]["wheel_glide"] == "normal"

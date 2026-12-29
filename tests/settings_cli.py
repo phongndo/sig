@@ -56,6 +56,8 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
         show_guides=False,
         guide_mode="off",
         mixer_density="normal",
+        scale_mode="none",
+        scale_root=0,
         follow_playhead=False,
         sample_library="",
         plugin_folder="",
@@ -81,6 +83,7 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
     assert "recording_count_in_bars" not in stored and "recording_offset_frames" not in stored
     assert "on_launch" not in stored and "wheel_glide" not in stored
     assert "mixer_density" not in stored and "guide_mode" not in stored
+    assert "scale_mode" not in stored and "scale_root" not in stored
     assert (
         dict(
             stored,
@@ -90,6 +93,8 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
             wheel_glide="normal",
             mixer_density="normal",
             guide_mode="off",
+            scale_mode="none",
+            scale_root=0,
         )
         == default
     )
@@ -127,6 +132,10 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
         "compact",
         "guide_mode",
         "pattern",
+        "scale_mode",
+        "minor",
+        "scale_root",
+        "2",
     )
     saved = run("settings", "show")
     assert saved["sources"] == dict(sample_library="user", plugin_folder="user")
@@ -141,6 +150,8 @@ with tempfile.TemporaryDirectory(prefix="sig settings ") as tmp:
         show_guides=True,
         guide_mode="pattern",
         mixer_density="compact",
+        scale_mode="minor",
+        scale_root=2,
         follow_playhead=True,
         preview_gain_db=-12,
         recording_count_in_bars=2,

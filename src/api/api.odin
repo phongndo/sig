@@ -903,6 +903,9 @@ Overview :: struct {
 	cc_fanout:                                      []model.CC_Fanout `json:",omitempty"`,
 	macros:                                         []model.Macro `json:",omitempty"`,
 	plugin_slots:                                   []model.Plugin_Slot `json:",omitempty"`,
+	track_colors:                                   []model.Track_Color `json:",omitempty"`,
+	track_groups:                                   []model.Track_Group `json:",omitempty"`,
+	note_details:                                   []model.Note_Detail `json:",omitempty"`,
 	missing:                                        []string,
 }
 
@@ -954,6 +957,9 @@ inspect :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([
 		cc_fanout       = p.cc_fanout,
 		macros          = p.macros,
 		plugin_slots    = p.plugin_slots,
+		track_colors    = p.track_colors,
+		track_groups    = p.track_groups,
+		note_details    = p.note_details,
 	}
 	out.returned = len(out.clips)
 	out.has_more = offset + out.returned < n

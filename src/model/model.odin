@@ -23,6 +23,9 @@ Project :: struct {
 	cc_fanout:      []CC_Fanout `json:",omitempty"`,
 	macros:         []Macro `json:",omitempty"`,
 	plugin_slots:   []Plugin_Slot `json:",omitempty"`,
+	track_colors:   []Track_Color `json:",omitempty"`,
+	track_groups:   []Track_Group `json:",omitempty"`,
+	note_details:   []Note_Detail `json:",omitempty"`,
 }
 
 Track :: struct {

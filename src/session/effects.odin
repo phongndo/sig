@@ -92,8 +92,14 @@ edit_effect_move :: proc(d: ^Draft, c: Effect_Move) -> string {
 edit_effect_asset :: proc(d: ^Draft, c: Effect_Asset) -> string {
 	i := model.index(d.effects[:], c.id)
 	if i < 0 {return "unknown effect"}
-	if d.effects[i].kind != "convolver" {return "only convolver supports switching impulse assets"}
-	if c.asset == "" {return "convolver requires an impulse asset"}
+	kind := d.effects[i].kind
+	if kind != "convolver" && kind != "custom_dsp" {
+		return "only convolver and custom_dsp support switching assets"
+	}
+	if kind == "convolver" && c.asset == "" {return "convolver requires an impulse asset"}
+	if kind == "custom_dsp" && !model.effect_valid_custom_dsp_asset(c.asset) {
+		return "invalid custom_dsp mode or formula"
+	}
 	d.effects[i].asset = c.asset
 	return ""
 }

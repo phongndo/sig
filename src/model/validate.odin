@@ -184,5 +184,14 @@ validate :: proc(p: ^Project) -> string {
 	if len(p.macros) > 0 {
 		if err := validate_macros(p); err != "" {return err}
 	}
+	if len(p.track_colors) > 0 {
+		if err := validate_track_colors(p.tracks, p.track_colors); err != "" {return err}
+	}
+	if len(p.track_groups) > 0 {
+		if err := validate_track_groups(p.tracks, p.track_groups); err != "" {return err}
+	}
+	if len(p.note_details) > 0 {
+		if err := validate_note_details(p); err != "" {return err}
+	}
 	return ""
 }

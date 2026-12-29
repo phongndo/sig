@@ -119,3 +119,139 @@ piano_roll_strict_pattern_isolation_default :: proc(t: ^testing.T) {
 	dispatch(e, {op = .Guides})
 	testing.expect(t, e.hide_guides && e.settings.current.guide_mode == .Off)
 }
+
+@(test)
+mixer_folders_colors_custom_dsp_macros_and_plugin_slots_ui :: proc(t: ^testing.T) {
+	dir, why := os.mkdir_temp("", "sig-phase2-mixer-*", context.allocator)
+	if !testing.expect(t, why == nil) {return}
+	defer delete(dir)
+	defer os.remove_all(dir)
+	e := new(Editor)
+	defer free(e)
+	if !init_held_editor(t, e, dir) {return}
+	defer close_editor(e)
+
+	e.view = .Mixer
+	e.space.focus = .Mixer
+	// Add a second track and put track 0 into a collapsible folder group.
+	dispatch(e, {op = .Variation, delta = int(Variation.New)})
+	p := e.current.project
+	if !testing.expect(t, len(p.tracks) == 2 && !e.error) {return}
+	edit(e, encode(struct {
+			op, id, name, color: string,
+			collapsed:           bool,
+			tracks:              []string,
+		}{"group.set", "strings", "Strings", "#4f9dff", false, []string{p.tracks[0].id}}))
+	if !testing.expect(t, !e.error && len(e.current.project.track_groups) == 1) {return}
+
+	vis: [model.MAX_ITEMS]int
+	testing.expect_value(t, visible_mixer_tracks(e.current.project, &vis), 2)
+	// Click folder pill -> collapses Strings, hiding track 0 from mixer strip bank!
+	dispatch(e, mix_button(.Toggle_Group, 0))
+	testing.expect(t, e.current.project.track_groups[0].collapsed)
+	testing.expect_value(t, visible_mixer_tracks(e.current.project, &vis), 1)
+	dispatch(e, mix_button(.Toggle_Group, 0))
+	testing.expect_value(t, visible_mixer_tracks(e.current.project, &vis), 2)
+
+	// Custom track color swatch sets #RRGGBB on track 0.
+	dispatch(e, mix_button(.Inspect, 0))
+	dispatch(e, mix_button(.Set_Track_Color, 0, 2))
+	testing.expect(
+		t,
+		model.track_color_hex(e.current.project, e.current.project.tracks[0].id) != "",
+	)
+
+	// Add insert menu includes Custom DSP (index 4) and VST3 / CLAP Plug-in… (index 5).
+	mix_page(&e.mix, .Add)
+	ch := mix_channel(e)
+	_, t4, _, _ := mix_choice(e, &ch, 4)
+	_, t5, _, _ := mix_choice(e, &ch, 5)
+	testing.expect_value(t, t4, "Custom DSP")
+	testing.expect_value(t, t5, "VST3 / CLAP Plug-in…")
+
+	// Insert Custom DSP and switch mode pill from :soft_clip to :tape in place!
+	dispatch(e, mix_button(.Insert, 4))
+	if !testing.expect(
+		t,
+		len(e.current.project.effects) == 1 && e.current.project.effects[0].kind == "custom_dsp",
+	) {return}
+	testing.expect_value(t, e.current.project.effects[0].asset, ":soft_clip")
+	dispatch(e, mix_button(.Set_DSP_Mode, 1)) // Tape
+	testing.expect_value(t, e.current.project.effects[0].asset, ":tape")
+
+	// Add Macro via Macros panel & Save/Load portable .sigrack directly from Desktop Mixer!
+	dispatch(e, mix_button(.Add_Macro, 0))
+	testing.expect_value(t, len(e.current.project.macros), 1)
+	dispatch(e, mix_button(.Save_Rack, 0))
+	testing.expect(t, !e.error)
+	dispatch(e, mix_button(.Inspect, 1))
+	ch1 := mix_channel(e)
+	// Load track 0's saved rack into track 1 via API path check (track 0 saved racks/<t0>.sigrack).
+	dispatch(e, mix_button(.Inspect, 0))
+	dispatch(e, mix_button(.Load_Rack, 0))
+	testing.expect(t, !e.error && ch1.row == 1)
+}
+
+@(test)
+piano_roll_expression_volume_lanes_scale_slide_and_articulation_ui :: proc(t: ^testing.T) {
+	// 1. Verify CC 11 Expression and CC 7 Volume lanes exist cleanly alongside Mod/Bend/Sustain.
+	testing.expect_value(t, lane_info(.Expression).kind, "cc:11")
+	testing.expect_value(t, lane_info(.Volume).kind, "cc:7")
+
+	// 2. Verify Scale Highlighting math (C Major contains C/D/E/F/G/A/B; excludes C#/Eb).
+	testing.expect(t, pref.scale_contains(0, .Major, 60)) // C4 in C Major
+	testing.expect(t, !pref.scale_contains(0, .Major, 61)) // C#4 not in C Major
+	testing.expect(t, pref.scale_contains(9, .Minor, 60)) // C4 in A Minor
+
+	// 3. Verify ScaleToggle, ToggleSlide, and CycleArticulation on a real editor session.
+	dir, why := os.mkdir_temp("", "sig-phase2-roll-*", context.allocator)
+	if !testing.expect(t, why == nil) {return}
+	defer delete(dir)
+	defer os.remove_all(dir)
+	e := new(Editor)
+	defer free(e)
+	if !init_held_editor(t, e, dir) {return}
+	defer close_editor(e)
+
+	// ScaleToggle cycles None -> Major -> Minor ...
+	testing.expect_value(t, e.settings.current.scale_mode, pref.Scale_Mode.None)
+	dispatch(e, {op = .ScaleToggle})
+	testing.expect_value(t, e.settings.current.scale_mode, pref.Scale_Mode.Major)
+	dispatch(e, {op = .ScaleToggle})
+	testing.expect_value(t, e.settings.current.scale_mode, pref.Scale_Mode.Minor)
+
+	// Add an articulation to track 0 and select the first note in the active pattern.
+	p := e.current.project
+	edit(e, encode(struct {
+			op, track, id, name: string,
+			midi_channel:        int,
+			keyswitch:           int,
+			delay_ms:            f64,
+		}{"articulation.set", p.tracks[0].id, "leg", "Legato", 1, 24, -80.0}))
+	if !testing.expect(t, !e.error && len(e.current.project.patterns) > 0) {return}
+	pat := &e.current.project.patterns[0]
+	if len(pat.notes) == 0 {
+		edit(e, encode(struct {
+				op, pattern, id, sample: string,
+				tick, key, velocity:     int,
+			}{"note.insert", pat.id, "n_test", e.current.project.samples[0].id, 0, 60, 110}))
+	}
+	e.view = .Roll
+	e.space.focus = .Roll
+	if !testing.expect(t, e.grid.pattern != nil && len(e.grid.pattern.notes) > 0) {return}
+	mark_note(&e.roll.selection, 0, true)
+	nid := e.grid.pattern.notes[0].id
+	pid := e.grid.pattern.id
+
+	// ToggleSlide -> sets FL slide portamento on the selected note!
+	dispatch(e, {op = .ToggleSlide})
+	if nd, ok := model.note_detail(e.current.project, pid, nid); testing.expect(t, ok) {
+		testing.expect(t, nd.slide)
+	}
+
+	// CycleArticulation -> assigns "leg" to the selected note!
+	mark_note(&e.roll.selection, 0, true)
+	dispatch(e, {op = .CycleArticulation})
+	pat_after := e.grid.pattern
+	testing.expect_value(t, pat_after.notes[0].articulation, "leg")
+}

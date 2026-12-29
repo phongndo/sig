@@ -41,6 +41,7 @@ effect_command :: proc(args: []string, options: json.Object, root: string, machi
 		asset := opts["asset"].(string) or_else ""
 		delete_key(&opts, "asset")
 		if args[2] == "convolver" && asset == "" {asset = ":studio"}
+		if args[2] == "custom_dsp" && asset == "" {asset = ":soft_clip"}
 		append(
 			&commands,
 			json.Object {

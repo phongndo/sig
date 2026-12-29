@@ -77,6 +77,32 @@ Plugin_Slot_Preset :: struct {
 	id, preset: string,
 }
 
+Track_Color_Set :: struct {
+	id, color: string,
+}
+
+Group_Set :: struct {
+	id, name, color: string,
+	collapsed:       bool,
+	tracks:          []string,
+}
+
+Group_Remove :: struct {
+	id: string,
+}
+
+Group_Collapse :: struct {
+	id:        string,
+	collapsed: bool,
+}
+
+Note_Detail_Set :: struct {
+	pattern, id: string,
+	pan:         f64,
+	fine_pitch:  f64,
+	slide:       bool,
+}
+
 @(private)
 edit_track_delay :: proc(d: ^Draft, c: Track_Delay) -> string {
 	if model.index(d.tracks[:], c.id) < 0 {return "unknown track"}
@@ -376,5 +402,96 @@ edit_plugin_slot_preset :: proc(d: ^Draft, c: Plugin_Slot_Preset) -> string {
 		return "unknown project preset"
 	}
 	d.plugin_slots[i].preset = c.preset
+	return ""
+}
+
+@(private)
+edit_track_color :: proc(d: ^Draft, c: Track_Color_Set) -> string {
+	if model.index(d.tracks[:], c.id) < 0 {return "unknown track"}
+	found := -1
+	for existing, i in d.track_colors {
+		if existing.track == c.id {found = i; break}
+	}
+	if c.color == "" {
+		if found >= 0 {ordered_remove(&d.track_colors, found)}
+		return ""
+	}
+	if !model.valid_hex_color(c.color) {return "track color must be #RRGGBB hex"}
+	entry := model.Track_Color {
+		track = c.id,
+		color = c.color,
+	}
+	if found >= 0 {d.track_colors[found] = entry} else {append(&d.track_colors, entry)}
+	return ""
+}
+
+@(private)
+edit_group_set :: proc(d: ^Draft, c: Group_Set) -> string {
+	if !model.valid_id(c.id) {return "invalid track group ID"}
+	if !model.valid_name(c.name) {return "invalid track group name"}
+	if c.color != "" &&
+	   !model.valid_hex_color(c.color) {return "track group color must be #RRGGBB hex"}
+	tracks := make([]string, len(c.tracks))
+	copy(tracks, c.tracks)
+	entry := model.Track_Group {
+		id        = c.id,
+		name      = c.name,
+		color     = c.color,
+		collapsed = c.collapsed,
+		tracks    = tracks,
+	}
+	found := -1
+	for existing, i in d.track_groups {
+		if existing.id == c.id {found = i; break}
+	}
+	if found >= 0 {d.track_groups[found] = entry} else {append(&d.track_groups, entry)}
+	return model.validate_track_groups(d.tracks[:], d.track_groups[:])
+}
+
+@(private)
+edit_group_remove :: proc(d: ^Draft, c: Group_Remove) -> string {
+	found := -1
+	for existing, i in d.track_groups {
+		if existing.id == c.id {found = i; break}
+	}
+	if found < 0 {return "unknown track group"}
+	ordered_remove(&d.track_groups, found)
+	return ""
+}
+
+@(private)
+edit_group_collapse :: proc(d: ^Draft, c: Group_Collapse) -> string {
+	for &existing in d.track_groups {
+		if existing.id == c.id {
+			existing.collapsed = c.collapsed
+			return ""
+		}
+	}
+	return "unknown track group"
+}
+
+@(private)
+edit_note_detail :: proc(d: ^Draft, c: Note_Detail_Set) -> string {
+	l := d.lanes[c.pattern]
+	if l == nil {return "unknown pattern"}
+	if _, exists := l.by_id[c.id]; !exists {return "unknown note"}
+	found := -1
+	for existing, i in d.note_details {
+		if existing.pattern == c.pattern && existing.note == c.id {found = i; break}
+	}
+	pan := 0.0 if c.pan == 0 else c.pan
+	pitch := 0.0 if c.fine_pitch == 0 else c.fine_pitch
+	if pan == 0 && pitch == 0 && !c.slide {
+		if found >= 0 {ordered_remove(&d.note_details, found)}
+		return ""
+	}
+	entry := model.Note_Detail {
+		pattern    = c.pattern,
+		note       = c.id,
+		pan        = pan,
+		fine_pitch = pitch,
+		slide      = c.slide,
+	}
+	if found >= 0 {d.note_details[found] = entry} else {append(&d.note_details, entry)}
 	return ""
 }

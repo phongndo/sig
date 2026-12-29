@@ -9,7 +9,7 @@ import "core:unicode/utf8"
 prepare_query :: proc(pos: []string, options: ^json.Object) -> string {
 	if len(pos) != 2 {
 		return(
-			"use sig query tracks|patterns|clips|blends|notes|expression|samples|routes|effects|automation|presets|freezes|prints|tempos|meters|track_delays|articulations|cc_fanout|macros|plugin_slots" \
+			"use sig query tracks|patterns|clips|blends|notes|expression|samples|routes|effects|automation|presets|freezes|prints|tempos|meters|track_delays|articulations|cc_fanout|macros|plugin_slots|track_colors|track_groups|note_details" \
 		)
 	}
 	if "kind" in options^ {
@@ -131,6 +131,12 @@ query_title :: proc(kind: string) -> string {
 		return "Macros"
 	case "plugin_slots":
 		return "Plug-in slots"
+	case "track_colors":
+		return "Track colors"
+	case "track_groups":
+		return "Track groups"
+	case "note_details":
+		return "Note details"
 	}
 	return kind
 }
@@ -162,7 +168,8 @@ query_is_numeric_field :: proc(name: string) -> bool {
 	     "delay_ms",
 	     "keyswitch",
 	     "cc",
-	     "multi_out_bus":
+	     "multi_out_bus",
+	     "fine_pitch":
 		return true
 	}
 	return false

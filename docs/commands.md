@@ -118,18 +118,23 @@ parametric EQ, unified convolver IR shaping, macro control surfaces,
 persistent live VST3/CLAP slots and portable `.sigrack` presets.
 
 ```sh
-# Native negative track delay (-500..+500 ms) with automatic bar-1 lead compensation
+# Native negative track delay (-500..+500 ms) with automatic bar-1 lead compensation, custom colors & collapsible folder groups
 sig track delay vln -80
+sig track color vln '#4f9dff'
+sig group set strings --name "Strings" --color '#4f9dff' --tracks vln,vln2
+sig group collapse strings on
 
-# Articulation map (per-articulation MIDI channel, keyswitch, and delay) + CC fan-out
+# Articulation map (per-articulation MIDI channel, keyswitch, and delay) + CC fan-out + per-note FL slide/pan/pitch
 sig track cc-fanout vln 1,11
 sig articulation set vln leg --name "Legato" --channel 1 --keyswitch 24 --delay -110
 sig articulation set vln spic --name "Spiccato" --channel 9 --keyswitch 26 --delay -45
 sig note articulation p_vln n1 leg
+sig note detail p_vln n1 --pan -0.25 --fine-pitch 8 --slide
 sig expression insert p_vln e1 --kind cc:11 --tick 480 --value 108 --phase before
 
-# Built-in 4-band Parametric EQ + unified Convolver (in-place IR switching & waveform shaping)
+# Built-in 4-band Parametric EQ + RT-safe Custom DSP sandbox + unified Convolver (in-place IR switching & waveform shaping)
 sig effect insert vln eq --id air --set high_pass_hz=80,band4_freq=10000,band4_gain=4.5
+sig effect insert vln custom_dsp --id sat --asset "expr:tanh(x * drive) * 0.9" --set drive=2.4,mix=0.7
 sig effect insert vln convolver --id room --asset :hall --set ir_start=0.05,ir_end=0.85,fade_in_ms=10,fade_out_ms=60,reverse=0
 sig effect asset room :plate
 
@@ -150,6 +155,9 @@ sig rack load vln2 Violins1.sigrack
 
 # Query all new entities with CLI/MCP parity
 sig query track_delays --track vln --json
+sig query track_colors --track vln --json
+sig query track_groups --json
+sig query note_details --pattern p_vln --json
 sig query articulations --track vln --json
 sig query cc_fanout --track vln --json
 sig query macros --track vln --json

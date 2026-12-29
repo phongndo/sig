@@ -462,7 +462,77 @@ def main():
         assert m_save["output"] == "racks/violins_mcp.sigrack"
         assert m_load["ok"] and m_arts["total"] == 2
 
-        # 8. Verify settings & Lua config parity for mixer_density + guide_mode
+        # 8. Phase 2: Track colors, collapsible folder groups, Custom DSP formula VM, FL note slide/pan/pitch!
+        run_cli(*pflag, "track", "color", "vln", "#4f9dff")
+        run_cli(
+            *pflag,
+            "group",
+            "set",
+            "strings",
+            "--name",
+            "Strings",
+            "--color",
+            "#4f9dff",
+            "--tracks",
+            "vln,vln_mcp",
+        )
+        run_cli(*pflag, "group", "collapse", "strings", "on")
+        run_cli(
+            *pflag,
+            "note",
+            "detail",
+            "p_vln",
+            "n1",
+            "--pan",
+            "-0.4",
+            "--fine-pitch",
+            "15",
+            "--slide",
+        )
+        run_cli(
+            *pflag,
+            "effect",
+            "insert",
+            "vln",
+            "custom_dsp",
+            "--id",
+            "sat",
+            "--asset",
+            "expr:tanh(x * drive) * 0.9",
+            "--set",
+            "drive=2.5,mix=0.8",
+        )
+        # Verify CLI == MCP query parity for track_colors, track_groups, note_details!
+        for kind, extra in (
+            ("track_colors", {"track": "vln"}),
+            ("track_groups", {}),
+            ("note_details", {"pattern": "p_vln"}),
+        ):
+            cli_args = ["query", kind]
+            if "track" in extra:
+                cli_args += ["--track", extra["track"]]
+            if "pattern" in extra:
+                cli_args += ["--pattern", extra["pattern"]]
+            cli_q = run_cli(*pflag, *cli_args)
+            (mcp_q,) = mcp_call(proj, ("query", {"kind": kind, **extra}))
+            assert cli_q == mcp_q and cli_q["total"] == 1, (kind, cli_q, mcp_q)
+        assert (
+            run_cli(*pflag, "query", "track_colors", "--track", "vln")["items"][0]["color"]
+            == "#4f9dff"
+        )
+        assert run_cli(*pflag, "query", "track_groups")["items"][0]["collapsed"] is True
+        nd_item = run_cli(*pflag, "query", "note_details", "--pattern", "p_vln")["items"][0]
+        assert (
+            nd_item["slide"] is True
+            and abs(nd_item["pan"] - (-0.4)) < 1e-6
+            and abs(nd_item["fine_pitch"] - 15.0) < 1e-6
+        )
+        # Render offline audio with Custom DSP formula VM + FL slide note cleanly!
+        p2_wav = root / "phase2_mix.wav"
+        p2_render = run_cli(*pflag, "render", "--output", p2_wav)
+        assert p2_render["ok"] and p2_wav.exists()
+
+        # 9. Verify settings & Lua config parity for mixer_density, guide_mode, scale_mode, scale_root
         cfg_env = dict(os.environ, SIG_CONFIG_HOME=str(root / "cfg"))
         p_set = subprocess.run(
             [
@@ -473,6 +543,10 @@ def main():
                 "compact",
                 "guide_mode",
                 "pattern",
+                "scale_mode",
+                "minor",
+                "scale_root",
+                "2",
                 "--json",
             ],
             env=cfg_env,
@@ -486,9 +560,11 @@ def main():
             sdata["mixer_density"] == "compact"
             and sdata["guide_mode"] == "pattern"
             and sdata["show_guides"] is True
+            and sdata["scale_mode"] == "minor"
+            and sdata["scale_root"] == 2
         )
 
-        lua_src = 'return sig.config { settings = { mixer_density = "wide", guide_mode = "arrangement" } }'
+        lua_src = 'return sig.config { settings = { mixer_density = "wide", guide_mode = "arrangement", scale_mode = "dorian", scale_root = 9 } }'
         p_lua = subprocess.run(
             [str(sig), "config", "check", "-", "--json"],
             input=lua_src,

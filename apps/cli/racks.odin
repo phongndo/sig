@@ -9,6 +9,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:math"
 import "core:strconv"
+import "core:strings"
 
 @(private = "file")
 opt_f64 :: proc(opts: ^json.Object, key: string, fallback: f64) -> (f64, bool) {
@@ -341,4 +342,55 @@ plugin_render_graph :: proc(options: json.Object, root: string, machine: bool) -
 		report.peak,
 	)
 	return 0
+}
+
+group_command :: proc(args: []string, options: json.Object, root: string, machine: bool) -> int {
+	if len(args) < 2 {
+		return usage(
+			machine,
+			"use sig group set ID --name NAME [--color '#RRGGBB'] [--tracks T1,T2] [--collapsed] | collapse ID on|off | remove ID",
+		)
+	}
+	opts := options
+	batch := edit_batch(&opts)
+	cmds := make(json.Array)
+	switch args[0] {
+	case "set":
+		if len(args) != 2 {return usage(machine, "use sig group set ID --name NAME ...")}
+		name := opt_str(&opts, "name", args[1])
+		color := opt_str(&opts, "color", "")
+		collapsed := opt_bool(&opts, "collapsed", false)
+		tracks_raw := opt_str(&opts, "tracks", "")
+		if len(opts) != 0 {return usage(machine, "invalid group set options")}
+		tracks := make(json.Array)
+		if tracks_raw != "" && tracks_raw != "none" && tracks_raw != "-" {
+			for part in strings.split(tracks_raw, ",") {append(&tracks, part)}
+		}
+		append(
+			&cmds,
+			json.Object {
+				"op" = "group.set",
+				"id" = args[1],
+				"name" = name,
+				"color" = color,
+				"collapsed" = collapsed,
+				"tracks" = tracks,
+			},
+		)
+	case "collapse":
+		if len(args) != 3 || (args[2] != "on" && args[2] != "off") || len(opts) != 0 {
+			return usage(machine, "use sig group collapse ID on|off")
+		}
+		append(
+			&cmds,
+			json.Object{"op" = "group.collapse", "id" = args[1], "collapsed" = args[2] == "on"},
+		)
+	case "remove":
+		if len(args) != 2 || len(opts) != 0 {return usage(machine, "use sig group remove ID")}
+		append(&cmds, json.Object{"op" = "group.remove", "id" = args[1]})
+	case:
+		return usage(machine, "use sig group set|collapse|remove ...")
+	}
+	batch["commands"] = cmds
+	return execute_options(root, "apply", batch, machine)
 }

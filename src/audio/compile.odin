@@ -330,6 +330,16 @@ compile_plan :: proc(
 		bal := balance(track.gain_db, track.pan)
 		bend: ^Bend_Clip
 		a, edited := model.audio_clip(p, clip.id)
+		clip_event_start := index
+		has_details := len(p.note_details) > 0
+		Slide_Marker :: struct {
+			sample:     string,
+			start, end: int,
+			key:        int,
+			fine_pitch: f64,
+		}
+		slides: [dynamic]Slide_Marker
+		if has_details {slides = make([dynamic]Slide_Marker, 0, 4, temp)}
 		for note in pattern.scheduled {
 			if !valid_note(note, pattern.length) {
 				return nil, "invalid note"
@@ -345,13 +355,36 @@ compile_plan :: proc(
 			   note.duration != 0 ||
 			   note.tick != 0 ||
 			   note.key != 60 {continue}
+			nd: model.Note_Detail
+			has_nd := false
+			if has_details {nd, has_nd = model.note_detail(p, pattern.id, note.id)}
 			start_tick := clip.tick + note.tick
 			start := model.frame(start_tick, tempo, rate)
 			delay_ms :=
 				model.track_delay_ms(p, track.id) if edited else model.note_delay_ms(p, track^, note.articulation)
 			delay_frames := int(math.round(delay_ms * f64(rate) / 1000.0))
+			if has_nd && nd.slide && !edited && slot.kind == "" {
+				dur :=
+					note.duration if note.duration > 0 else min(model.PPQ / 4, pattern.length - note.tick)
+				s_end := model.frame(start_tick + dur, tempo, rate)
+				append(
+					&slides,
+					Slide_Marker {
+						sample = note.sample,
+						start = start + delay_frames,
+						end = max(start + delay_frames + 1, s_end + delay_frames),
+						key = note.key,
+						fine_pitch = nd.fine_pitch,
+					},
+				)
+				continue
+			}
 			vel := f32(note.velocity) / 127
 			ev_gain := [2]f32{vel, vel} if routed else bal * vel
+			if has_nd && nd.pan != 0 {
+				ev_gain[0] *= f32(min(1.0, 1.0 - nd.pan))
+				ev_gain[1] *= f32(min(1.0, 1.0 + nd.pan))
+			}
 			if slot.kind == model.SOUND_KEYS {
 				if keys == nil {keys = keys_bank(rate)}
 				end := model.frame(clip.tick + keys_release(note, pattern.length), tempo, rate)
@@ -403,6 +436,15 @@ compile_plan :: proc(
 			}
 			if !enabled {continue}
 			ev := one_shot(slot.data, note.key, rate, start, ev_gain)
+			if has_nd && nd.fine_pitch != 0 && !edited {
+				ratio := math.pow(2.0, nd.fine_pitch / 1200.0)
+				ev.step = max(u64(1), u64(math.round(f64(ev.step) * ratio)))
+				src_len := len(slot.data.frames) - 1
+				if src_len > 0 {
+					frames_out := max(1, int((u128(src_len) << 32) / u128(ev.step)))
+					ev.end = start + frames_out
+				}
+			}
 			ev.track = track_index
 			ev.velocity = vel
 			if edited {
@@ -437,6 +479,29 @@ compile_plan :: proc(
 			ev.end += delay_frames
 			events[index] = ev
 			index += 1
+		}
+		// Attach FL-style portamento slide markers to overlapping notes on the same clip & sample.
+		for sm in slides {
+			slot := samples[sm.sample]
+			if slot.data.frames == nil {continue}
+			target_step := u64(
+				4294967296.0 *
+					(f64(slot.data.rate) / f64(rate)) *
+					math.pow(2.0, (f64(sm.key - 60) + sm.fine_pitch / 100.0) / 12.0) +
+				0.5,
+			)
+			for ei in clip_event_start ..< index {
+				ev := &events[ei]
+				if raw_data(ev.source) != raw_data(slot.data.frames) {continue}
+				if sm.start >= ev.end || sm.end <= ev.start {continue}
+				s0 := max(0, sm.start - ev.start)
+				s1 := min(ev.end - ev.start, sm.end - ev.start)
+				if s1 > s0 {
+					ev.slide_start = s0
+					ev.slide_end = s1
+					ev.slide_step = max(u64(1), target_step)
+				}
+			}
 		}
 	}
 

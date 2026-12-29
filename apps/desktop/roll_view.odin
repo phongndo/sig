@@ -1,6 +1,7 @@
 package main
 
 import "../../src/model"
+import pref "../../src/preferences"
 
 import "core:fmt"
 import s "vendor:sdl3"
@@ -101,12 +102,35 @@ roll_toolbar :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 			delta = 100,
 		}}
 	label(c, b, "Quantize", c.theme.dim, .Caption, true)
-	fill(c, {b.x + b.w + 8, b.y + 3, 1, b.h - 6}, c.theme.hover)
+	// Scale highlighting pill right in the Piano Roll toolbar (Off / C Maj / C Min / ...).
+	sb := Box{b.x + b.w + 6, y + 4, 96, 26}
+	if sb.x + sb.w < c.w - PAD - 120 {
+		smode := e.settings.current.scale_mode
+		sroot := e.settings.current.scale_root
+		stext :=
+			"Scale: Off" if smode == .None else fmt.tprintf("%s %s", pref.scale_root_name(sroot), pref.scale_mode_name(smode))
+		if over(c, sb) {
+			fill(c, sb, c.theme.hover)
+			a^ = {
+				op = .ScaleToggle,
+			}
+		} else if smode != .None {
+			fill(c, sb, c.theme.focus)
+		}
+		fitted_label(
+			c,
+			{sb.x + 6, sb.y, sb.w - 12, sb.h},
+			stext,
+			c.theme.accent if smode != .None else c.theme.dim,
+			.Small,
+		)
+	}
+	fill(c, {sb.x + sb.w + 6, b.y + 3, 1, b.h - 6}, c.theme.hover)
 	n := e.roll.selection.count
 	if n > 0 {
 		label(
 			c,
-			{b.x + 110, b.y, 100, b.h},
+			{sb.x + sb.w + 14, b.y, 92, b.h},
 			fmt.tprintf("%d selected", n),
 			c.theme.accent,
 			.Caption,
@@ -123,10 +147,45 @@ roll_toolbar :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 				op = .ToShot,
 			}}
 		label(c, shot, "One-shot", c.theme.dim, .Caption, true)
+		slide_b := Box{right - 210, b.y, 54, b.h}
+		if slide_b.x > sb.x + sb.w + 108 {
+			if over(c, slide_b) {fill(c, slide_b, c.theme.hover); a^ = {
+					op = .ToggleSlide,
+				}}
+			label(
+				c,
+				slide_b,
+				"Slide",
+				c.theme.accent if over(c, slide_b) else c.theme.dim,
+				.Caption,
+				true,
+			)
+		}
+		// If the current track has articulations, offer a one-click Art cycle button.
+		art_b := Box{right - 268, b.y, 52, b.h}
+		if e.grid.clip != nil && art_b.x > sb.x + sb.w + 108 {
+			has_arts := false
+			for art in e.current.project.articulations {
+				if art.track == e.grid.clip.track {has_arts = true; break}
+			}
+			if has_arts {
+				if over(c, art_b) {fill(c, art_b, c.theme.hover); a^ = {
+						op = .CycleArticulation,
+					}}
+				label(
+					c,
+					art_b,
+					"Art",
+					c.theme.accent if over(c, art_b) else c.theme.dim,
+					.Caption,
+					true,
+				)
+			}
+		}
 	} else {
 		label(
 			c,
-			{b.x + 110, b.y, c.w - SIDE - 533, b.h},
+			{sb.x + sb.w + 14, b.y, max(0, c.w - PAD - (sb.x + sb.w + 18)), b.h},
 			"Cmd drag to select    ·    Shift drag to copy",
 			c.theme.soft,
 			.Caption,
@@ -271,8 +330,34 @@ paint_note :: proc(
 		b = inset(b, 1)
 	}
 	fill(c, b, col)
-	if b.w > 28 {label(c, {b.x + 5, b.y, b.w - 8, b.h}, key_name(n.key), c.theme.ink, .Small)}
-	if n.duration == 0 && b.w >= 13 {
+	is_slide := false
+	art_tag := ""
+	if !ghost && e.grid.pattern != nil && i >= 0 && i < len(e.grid.pattern.notes) {
+		orig := e.grid.pattern.notes[i]
+		art_tag = orig.articulation
+		if nd, ok := model.note_detail(e.current.project, e.grid.pattern.id, orig.id);
+		   ok && nd.slide {
+			is_slide = true
+		}
+	}
+	if b.w > 28 {
+		txt :=
+			fmt.tprintf("%s · %s", key_name(n.key), art_tag) if art_tag != "" && b.w > 54 else key_name(n.key)
+		label(c, {b.x + 5, b.y, b.w - 14, b.h}, txt, c.theme.ink, .Small)
+	}
+	if is_slide && b.w >= 13 {
+		// FL-style slide triangle badge on the right side of the note.
+		tri(
+			c,
+			b.x + b.w - 11,
+			b.y + b.h - 3,
+			b.x + b.w - 3,
+			b.y + b.h - 3,
+			b.x + b.w - 3,
+			b.y + 3,
+			c.theme.ink,
+		)
+	} else if n.duration == 0 && b.w >= 13 {
 		tri(
 			c,
 			b.x + b.w - 9,

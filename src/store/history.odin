@@ -113,6 +113,9 @@ check_lengths :: proc(
 	   len(p.cc_fanout) > model.MAX_CC_FANOUT ||
 	   len(p.macros) > model.MAX_MACROS ||
 	   len(p.plugin_slots) > model.MAX_PLUGIN_SLOTS ||
+	   len(p.track_colors) > model.MAX_ITEMS ||
+	   len(p.track_groups) > model.MAX_TRACK_GROUPS ||
+	   len(p.note_details) > model.MAX_NOTE_DETAILS ||
 	   !automation_fits(p.automation) {
 		return {}, "project entity limit exceeded"
 	}

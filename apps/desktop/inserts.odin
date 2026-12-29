@@ -31,6 +31,8 @@ Mixer_Page :: enum {
 	Impulse,
 	Output,
 	Send,
+	Macros,
+	Plugins,
 }
 
 IR_Wave_Cache :: struct {
@@ -72,8 +74,20 @@ Mix_Op :: enum {
 	Remove,
 	Move,
 	Set_Asset,
+	Set_DSP_Mode,
 	Import_IR,
 	Density,
+	Toggle_Group,
+	Set_Track_Color,
+	Macro_Value,
+	Add_Macro,
+	Remove_Macro,
+	Save_Rack,
+	Load_Rack,
+	Slot_Insert,
+	Slot_Bypass,
+	Slot_Remove,
+	Slot_Open_GUI,
 	Output_Picker,
 	New_Bus,
 	Parallel,
@@ -269,6 +283,10 @@ mix_field :: proc(e: ^Editor, a: Action) -> (info: model.Parameter_Info, value: 
 		if a.row < 0 || a.row >= len(p.tracks) {return {}, 0, false}
 		return DELAY_INFO, model.track_delay_ms(p, p.tracks[a.row].id), true
 	}
+	if Mix_Op(a.delta) == .Macro_Value {
+		if a.row < 0 || a.row >= len(p.macros) {return {}, 0, false}
+		return MACRO_INFO, p.macros[a.row].value, true
+	}
 	if Mix_Op(a.delta) == .Send_Level {
 		if a.row < 0 || a.row >= len(p.routes) || !p.routes[a.row].send {return {}, 0, false}
 		send := SEND_INFO
@@ -303,6 +321,11 @@ mix_write :: proc(e: ^Editor, a: Action, requested: f64) {
 				op, id:   string,
 				delay_ms: f64,
 			}{"track.delay", p.tracks[a.row].id, value}))
+	} else if info.name == "macro" {
+		edit(e, encode(struct {
+				op, id: string,
+				value:  f64,
+			}{"macro.value", p.macros[a.row].id, value}))
 	} else if info.name == "send" {
 		r := p.routes[a.row]
 		edit(e, encode(struct {
@@ -417,6 +440,13 @@ mix_action :: proc(e: ^Editor, a: Action) {
 				mix_add(e, &ch, "eq", "")
 			case 3:
 				mix_add(e, &ch, "limiter", "")
+			case 4:
+				mix_add(e, &ch, "custom_dsp", ":soft_clip")
+			case 5:
+				if e.plugin.catalog == nil || len(e.plugin.catalog.catalog.items) == 0 {
+					plugin_scan(e)
+				}
+				mix_page(m, .Plugins)
 			}
 		}
 	case .Set_Asset:
@@ -428,6 +458,22 @@ mix_action :: proc(e: ^Editor, a: Action) {
 					op, id, asset: string,
 				}{"effect.asset", p.effects[stage_idx].id, rooms[a.row]}))
 		}
+	case .Set_DSP_Mode:
+		stage_idx := mix_stage(e, &ch)
+		if stage_idx < 0 || p.effects[stage_idx].kind != "custom_dsp" {return}
+		modes := [6]string {
+			":soft_clip",
+			":tape",
+			":wavefold",
+			":bitcrush",
+			":ring_mod",
+			":mid_side",
+		}
+		if a.row >= 0 && a.row < len(modes) {
+			edit(e, encode(struct {
+					op, id, asset: string,
+				}{"effect.asset", p.effects[stage_idx].id, modes[a.row]}))
+		}
 	case .Import_IR:
 		// Open WAV import dialog so user can import an IR sample and pick it directly.
 		dispatch(e, {op = .Import})
@@ -436,6 +482,55 @@ mix_action :: proc(e: ^Editor, a: Action) {
 			(int(e.settings.current.mixer_density) + 1) % len(pref.Mixer_Density),
 		)
 		m.bank = {}
+	case .Toggle_Group:
+		if a.row >= 0 && a.row < len(p.track_groups) {
+			g := p.track_groups[a.row]
+			edit(e, encode(struct {
+					op, id:    string,
+					collapsed: bool,
+				}{"group.collapse", g.id, !g.collapsed}))
+			m.bank = {}
+		}
+	case .Set_Track_Color:
+		tracks_palette := e.settings.theme.tracks
+		if a.row >= 0 && a.row < len(p.tracks) && a.col >= 0 && a.col < len(tracks_palette) {
+			rgb := tracks_palette[a.col]
+			if rgb == 0 {rgb = pref.theme_default().tracks[a.col]}
+			hex := format_hex_rgb(rgb)
+			edit(e, encode(struct {
+					op, id, color: string,
+				}{"track.color", p.tracks[a.row].id, hex}))
+		}
+	case .Add_Macro:
+		mix_add_default_macro(e, &ch)
+	case .Remove_Macro:
+		if a.row >= 0 && a.row < len(p.macros) {
+			edit(e, encode(struct {
+					op, id: string,
+				}{"macro.remove", p.macros[a.row].id}))
+		}
+	case .Save_Rack:
+		mix_rack_save_action(e, &ch)
+	case .Load_Rack:
+		mix_rack_load_action(e, &ch)
+	case .Slot_Insert:
+		mix_slot_insert_from_catalog(e, &ch, a.row)
+	case .Slot_Bypass:
+		if a.row >= 0 && a.row < len(p.plugin_slots) {
+			sl := p.plugin_slots[a.row]
+			edit(e, encode(struct {
+					op, id: string,
+					value:  bool,
+				}{"plugin_slot.bypass", sl.id, !sl.bypassed}))
+		}
+	case .Slot_Remove:
+		if a.row >= 0 && a.row < len(p.plugin_slots) {
+			edit(e, encode(struct {
+					op, id: string,
+				}{"plugin_slot.remove", p.plugin_slots[a.row].id}))
+		}
+	case .Slot_Open_GUI:
+		dispatch(e, {op = .Plugin})
 	case .Output_Picker:
 		if a.row < 0 || a.row >= len(p.tracks) {return}
 		mix_focus(e, a.row)
@@ -451,18 +546,40 @@ mix_action :: proc(e: ^Editor, a: Action) {
 		if r.send && r.source == ch.id {edit(e, encode(struct {
 					op, track, output: string,
 				}{"mixer.remove_send", r.source, r.destination}))}
-	case .Parameter, .Send_Level, .Output_Level, .Track_Delay:
+	case .Parameter, .Send_Level, .Output_Level, .Track_Delay, .Macro_Value:
 	}
 }
 
 mixer_help :: proc(a: Action) -> string {
 	#partial switch Mix_Op(a.delta) {
-	case .Parameter, .Send_Level, .Output_Level, .Track_Delay:
+	case .Parameter, .Send_Level, .Output_Level, .Track_Delay, .Macro_Value:
 		return(
 			"Drag up or right to increase    ·    Release to apply    ·    Right click to reset" \
 		)
 	case .Set_Asset:
 		return "Switch convolver impulse response preset in place"
+	case .Set_DSP_Mode:
+		return(
+			"Switch Custom DSP sandbox mode (Soft Clip / Tape / Wavefold / Bitcrush / Ring / M-S)" \
+		)
+	case .Toggle_Group:
+		return "Collapse or expand this orchestral folder group in the mixer"
+	case .Set_Track_Color:
+		return "Set track color for visual section grouping"
+	case .Save_Rack:
+		return(
+			"Save this channel's full rack (delay, articulations, FX, slots, macros) as .sigrack" \
+		)
+	case .Load_Rack:
+		return "Recall this channel's saved .sigrack preset atomically"
+	case .Slot_Insert:
+		return "Insert persistent live VST3/CLAP plug-in slot on this channel"
+	case .Slot_Bypass:
+		return "Toggle live VST3/CLAP plug-in slot bypass"
+	case .Slot_Remove:
+		return "Remove live VST3/CLAP plug-in slot"
+	case .Slot_Open_GUI:
+		return "Open plug-in controls and native GUI window"
 	case .Import_IR:
 		return "Import a WAV impulse response into this project"
 	case .Density:
@@ -610,6 +727,8 @@ mixer_key :: proc(e: ^Editor, event: s.KeyboardEvent) -> bool {
 			return true
 		}
 		if confirm && ch.count == 0 {mix_page(m, .Add); return true}
+	case .Macros, .Plugins:
+		return false
 	case .Output, .Send, .Impulse, .Add:
 		if m.page == .Output && k == s.K_N {
 			if !event.repeat {mix_new_bus(e, &ch)}

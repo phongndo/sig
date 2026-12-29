@@ -400,3 +400,186 @@ orchestral_256_track_scale_and_macro_propagation :: proc(t: ^testing.T) {
 	eq_idx = model.index(s.project.effects, "eq0")
 	testing.expect_value(t, model.effect_value(&s.project.effects[eq_idx], "band4_gain"), 0.0)
 }
+
+@(test)
+custom_dsp_modes_formula_vm_and_block_equivalence :: proc(t: ^testing.T) {
+	rate :: 48000
+	n :: 1024
+	src := make([][2]f32, n)
+	defer delete(src)
+	for &s, i in src {
+		l := f32(0.6 * math.sin(2.0 * math.PI * 220.0 * f64(i) / f64(rate)))
+		r := f32(0.4 * math.sin(2.0 * math.PI * 330.0 * f64(i) / f64(rate)))
+		s = {l, r}
+	}
+
+	params := dsp.Custom_DSP_Params {
+		drive     = 3.0,
+		bias      = 0.05,
+		fold      = 0.6,
+		bits      = 6.0,
+		crush     = 4.0,
+		tone_hz   = 4000.0,
+		width     = 1.4,
+		mix       = 1.0,
+		output_db = 0.0,
+	}
+
+	// 1. All 6 built-in modes + custom math formula VM compile cleanly and transform audio.
+	assets := [7]string {
+		":soft_clip",
+		":tape",
+		":wavefold",
+		":bitcrush",
+		":ring_mod",
+		":mid_side",
+		"expr:tanh(x * drive + bias) * 0.85",
+	}
+	for asset in assets {
+		fx: dsp.Custom_DSP
+		if !testing.expectf(
+			t,
+			dsp.custom_dsp_prepare(&fx, f64(rate), asset, params) == "",
+			"custom_dsp_prepare failed for %s",
+			asset,
+		) {continue}
+		ref := make([][2]f32, n)
+		defer delete(ref)
+		copy(ref, src)
+		dsp.custom_dsp_process(&fx, ref)
+
+		// Must be finite and actually modify the signal (not a no-op).
+		diff := 0.0
+		for i in 0 ..< n {
+			testing.expect(t, !math.is_nan(ref[i].x) && !math.is_inf(ref[i].x, 0))
+			testing.expect(t, !math.is_nan(ref[i].y) && !math.is_inf(ref[i].y, 0))
+			diff += math.abs(f64(ref[i].x - src[i].x))
+		}
+		testing.expectf(t, diff > 1.0, "expected %s to process signal, diff=%f", asset, diff)
+
+		// Strict block-size invariance (1, 17, 64 vs 1024 frames).
+		for bs in ([3]int{1, 17, 64}) {
+			chunked := make([][2]f32, n)
+			defer delete(chunked)
+			copy(chunked, src)
+			fx_c: dsp.Custom_DSP
+			dsp.custom_dsp_prepare(&fx_c, f64(rate), asset, params)
+			for at := 0; at < n; at += bs {
+				dsp.custom_dsp_process(&fx_c, chunked[at:min(n, at + bs)])
+			}
+			for i in 0 ..< n {
+				testing.expect_value(t, chunked[i], ref[i])
+			}
+		}
+	}
+
+	// 2. Malformed formulas and unknown modes are strictly rejected.
+	bad: dsp.Custom_DSP
+	testing.expect(t, dsp.custom_dsp_prepare(&bad, f64(rate), ":unknown_mode", params) != "")
+	testing.expect(t, dsp.custom_dsp_prepare(&bad, f64(rate), "expr:", params) != "")
+	testing.expect(t, dsp.custom_dsp_prepare(&bad, f64(rate), "expr:unknown_fn(x)", params) != "")
+	testing.expect(t, dsp.custom_dsp_prepare(&bad, f64(rate), "expr:(x + 1", params) != "")
+}
+
+@(test)
+fl_style_per_note_pan_fine_pitch_and_slide_portamento :: proc(t: ^testing.T) {
+	arena: vm.Arena
+	defer vm.arena_destroy(&arena)
+	context.allocator = vm.arena_allocator(&arena)
+
+	rate :: 48000
+	tmp, err := os.mkdir_temp("", "sig-fl-slide-*", context.allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer os.remove_all(tmp)
+	assets := fmt.aprintf("%s/assets", tmp)
+	_ = os.mkdir(assets)
+
+	// Deterministic 440 Hz sine WAV (0.5 s) so slide_phase_at glides pitch smoothly.
+	tone_pcm := make([][2]f32, 24000)
+	for &fr, i in tone_pcm {
+		v := f32(0.5 * math.sin(2.0 * math.PI * 440.0 * f64(i) / f64(rate)))
+		fr = {v, v}
+	}
+	testing.expect(
+		t,
+		os.write_entire_file(
+			fmt.aprintf("%s/lead.wav", assets),
+			rack_make_wav_stereo16(rate, tone_pcm),
+		) ==
+		nil,
+	)
+
+	s := session.create("FLSlide")
+	s.project.samples = []model.Sample{{id = "lead", name = "Lead"}}
+	// Short 480-tick (250 ms) pattern: base note C4 panned hard left, FL slide note C5 (+50c) glides across [120..360].
+	cmds := []session.Command {
+		session.Track_Create{"lead", "Lead"},
+		session.Track_Color_Set{"lead", "#4f9dff"},
+		session.Group_Set{"synths", "Synths", "#4f9dff", false, []string{"lead"}},
+		session.Pattern_Create{"p1", "Main", 480},
+		session.Note_Insert{"p1", "n1", "lead", 0, 60, 110, 480},
+		session.Note_Insert{"p1", "n2", "lead", 120, 72, 110, 240},
+		session.Note_Detail_Set{"p1", "n1", -0.8, 0.0, false},
+		session.Note_Detail_Set{"p1", "n2", 0.8, 50.0, true},
+		session.Clip_Insert{id = "c1", track = "lead", pattern = "p1", tick = 0},
+		session.Effect_Insert{"sat", "lead", "custom_dsp", "expr:tanh(x * drive) * 0.9"},
+	}
+	if !testing.expect_value(t, session.apply(&s, {commands = cmds, origin = "test"}), "") {return}
+
+	testing.expect_value(t, model.track_color_hex(&s.project, "lead"), "#4f9dff")
+	testing.expect_value(t, len(s.project.track_groups), 1)
+	testing.expect_value(t, len(s.project.note_details), 2)
+
+	// Render with FL slide active.
+	plan, cerr := audio.compile(&s.project, tmp, rate)
+	if !testing.expect_value(t, cerr, "") {return}
+	ref := make([][2]f32, plan.frames)
+	cur, perr := audio.prepare_cursor(plan)
+	if !testing.expect_value(t, perr, "") {return}
+	audio.process(plan, &cur, ref, false)
+
+	// Verify note n1 is panned hard left (left energy > right energy * 2).
+	l_energy, r_energy := 0.0, 0.0
+	for i in 0 ..< min(3000, len(ref)) {
+		l_energy += f64(ref[i].x) * f64(ref[i].x)
+		r_energy += f64(ref[i].y) * f64(ref[i].y)
+	}
+	testing.expectf(
+		t,
+		l_energy > r_energy * 2.0,
+		"expected left-panned base note, L=%f R=%f",
+		l_energy,
+		r_energy,
+	)
+
+	// Strict block-size equivalence for slide portamento + custom_dsp formula VM!
+	for bs in ([3]int{7, 64, 256}) {
+		chunked := make([][2]f32, plan.frames)
+		c2, e2 := audio.prepare_cursor(plan)
+		if !testing.expect_value(t, e2, "") {return}
+		for at := 0; at < plan.frames; at += bs {
+			audio.process(plan, &c2, chunked[at:min(plan.frames, at + bs)], false)
+		}
+		for i in 0 ..< plan.frames {
+			testing.expect_value(t, chunked[i], ref[i])
+		}
+	}
+
+	// Collapsing group & clearing color validate cleanly.
+	if !testing.expect_value(
+		t,
+		session.apply(
+			&s,
+			{
+				commands = []session.Command {
+					session.Group_Collapse{"synths", true},
+					session.Track_Color_Set{"lead", ""},
+				},
+				origin = "test",
+			},
+		),
+		"",
+	) {return}
+	testing.expect(t, s.project.track_groups[0].collapsed)
+	testing.expect_value(t, model.track_color_hex(&s.project, "lead"), "")
+}

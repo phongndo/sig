@@ -1,6 +1,7 @@
 package main
 
 import "../../src/model"
+import pref "../../src/preferences"
 import "core:fmt"
 
 detail :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
@@ -393,15 +394,23 @@ piano :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 			delta = hot,
 			row   = g.row,
 		}}
+	smode := e.settings.current.scale_mode
+	sroot := e.settings.current.scale_root
 	for row in rows.first ..< rows.end {
 		key := 127 - row
 		black := key % 12 in bit_set[0 ..= 11]{1, 3, 6, 8, 10}
 		y := row_y(rows, row)
-		fill(
-			c,
-			{LEFT, y, c.w - LEFT - PAD, l.height - 1},
-			c.theme.panel if black else c.theme.focus,
-		)
+		row_bg := c.theme.panel if black else c.theme.focus
+		if smode != .None {
+			in_scale := pref.scale_contains(sroot, smode, key)
+			if in_scale {
+				is_root := ((key - sroot) % 12 + 12) % 12 == 0
+				row_bg = tint(row_bg, c.theme.accent, 14 if is_root else 6)
+			} else {
+				row_bg = tint(c.theme.bg, row_bg, 50)
+			}
+		}
+		fill(c, {LEFT, y, c.w - LEFT - PAD, l.height - 1}, row_bg)
 		b := Box{SIDE + 18, y, GUTTER - 26, l.height - 1}
 		if !black {fill(c, b, c.theme.hover if key % 12 == 0 else c.theme.rule)}
 		w := b.w * 2 / 3 if black else b.w
@@ -409,6 +418,9 @@ piano :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		if black || lit || hot == key {
 			col := c.theme.accent if lit else (color if hot == key else c.theme.strip)
 			fill(c, {b.x, y, w, b.h}, col)
+		}
+		if smode != .None && ((key - sroot) % 12 + 12) % 12 == 0 {
+			fill(c, {b.x, y, 3, b.h}, c.theme.accent)
 		}
 		label(
 			c,

@@ -93,15 +93,20 @@ MIDI CCs via `"kind": "cc:0"` through `"cc:127"`.
 Agents also have full parity over Schema 19 orchestral and rack primitives:
 
 - `sig_query` supports `track_delays`, `articulations`, `cc_fanout`,
-  `macros` and `plugin_slots` (all filterable by `track`, and `@master`
-  for master `plugin_slots`), plus `delay_ms` on `tracks` and `articulation`
-  on `notes`.
+  `macros`, `plugin_slots`, `track_colors`, `track_groups` and `note_details`
+  (track-scoped kinds filterable by `track`, `@master` for master
+  `plugin_slots`, `note_details` by `pattern`), plus `delay_ms`/`color` on
+  `tracks` and `articulation` on `notes`.
 - `sig_apply` supports `track.delay` (`-500..+500` ms with automatic bar-1
-  lead compensation), `track.cc_fanout`, `articulation.set/remove`,
-  `note.articulation`, `effect.asset` (in-place Convolver IR switching),
-  4-band `eq`, Convolver IR waveform shaping (`ir_start`, `ir_end`,
-  `fade_in_ms`, `fade_out_ms`, `reverse`), `macro.set/remove/link/unlink/value`,
-  `macro:<id>` automation lanes, and `plugin_slot.insert/remove/bypass/param/preset`.
+  lead compensation), `track.color`, `group.set/remove/collapse`,
+  `track.cc_fanout`, `articulation.set/remove`, `note.articulation`,
+  `note.detail` (per-note `pan`, `fine_pitch` cents, FL-style `slide`),
+  `effect.asset` (in-place Convolver IR & Custom DSP mode/formula switching),
+  4-band `eq`, RT-safe `custom_dsp` (`:soft_clip`, `:tape`, `:wavefold`,
+  `:bitcrush`, `:ring_mod`, `:mid_side`, `expr:<formula>`), Convolver IR
+  waveform shaping (`ir_start`, `ir_end`, `fade_in_ms`, `fade_out_ms`,
+  `reverse`), `macro.set/remove/link/unlink/value`, `macro:<id>` automation
+  lanes, and `plugin_slot.insert/remove/bypass/param/preset`.
 - `sig_rack_save` and `sig_rack_load` save and recall portable `.sigrack`
   presets sandboxed to the project's `racks/` directory (`^[a-z0-9_-]{1,64}\.sigrack$`).
 

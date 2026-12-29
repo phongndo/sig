@@ -54,6 +54,50 @@ detach_project :: proc(p: ^model.Project) -> model.Project {
 		prints         = slice.clone(p.prints),
 		tempo_points   = slice.clone(p.tempo_points),
 		meter_points   = slice.clone(p.meter_points),
+		track_delays   = slice.clone(p.track_delays),
+		articulations  = slice.clone(p.articulations),
+		cc_fanout      = slice.clone(p.cc_fanout),
+		macros         = slice.clone(p.macros),
+		plugin_slots   = slice.clone(p.plugin_slots),
+		track_colors   = slice.clone(p.track_colors),
+		track_groups   = slice.clone(p.track_groups),
+		note_details   = slice.clone(p.note_details),
+	}
+	for &td in result.track_delays {td.track = strings.clone(td.track)}
+	for &art in result.articulations {
+		art.track, art.id, art.name =
+			strings.clone(art.track), strings.clone(art.id), strings.clone(art.name)
+	}
+	for &cf in result.cc_fanout {cf.track = strings.clone(cf.track)}
+	for &m in result.macros {
+		m.id, m.name, m.track = strings.clone(m.id), strings.clone(m.name), strings.clone(m.track)
+		m.targets = slice.clone(m.targets)
+		for &tgt in m.targets {
+			tgt.kind, tgt.track = strings.clone(tgt.kind), strings.clone(tgt.track)
+			tgt.target, tgt.param = strings.clone(tgt.target), strings.clone(tgt.param)
+			tgt.curve = strings.clone(tgt.curve)
+		}
+	}
+	for &sl in result.plugin_slots {
+		sl.id, sl.track, sl.name =
+			strings.clone(sl.id), strings.clone(sl.track), strings.clone(sl.name)
+		sl.role, sl.format = strings.clone(sl.role), strings.clone(sl.format)
+		sl.module_path, sl.class_id = strings.clone(sl.module_path), strings.clone(sl.class_id)
+		sl.preset = strings.clone(sl.preset)
+		sl.parameters = slice.clone(sl.parameters)
+		for &prm in sl.parameters {prm.name = strings.clone(prm.name)}
+	}
+	for &tc in result.track_colors {
+		tc.track, tc.color = strings.clone(tc.track), strings.clone(tc.color)
+	}
+	for &tg in result.track_groups {
+		tg.id, tg.name, tg.color =
+			strings.clone(tg.id), strings.clone(tg.name), strings.clone(tg.color)
+		tg.tracks = slice.clone(tg.tracks)
+		for &tid in tg.tracks {tid = strings.clone(tid)}
+	}
+	for &nd in result.note_details {
+		nd.pattern, nd.note = strings.clone(nd.pattern), strings.clone(nd.note)
 	}
 	for &t in result.tracks {t.id, t.name = strings.clone(t.id), strings.clone(t.name)}
 	for &s in result.samples {
@@ -106,7 +150,10 @@ detach_project :: proc(p: ^model.Project) -> model.Project {
 				strings.clone(e.id), strings.clone(e.kind), strings.clone(e.phase)
 		}
 		pat.notes = slice.clone(pat.notes)
-		for &n in pat.notes {n.id, n.sample = strings.clone(n.id), strings.clone(n.sample)}
+		for &n in pat.notes {
+			n.id, n.sample = strings.clone(n.id), strings.clone(n.sample)
+			n.articulation = strings.clone(n.articulation)
+		}
 	}
 	return result
 }

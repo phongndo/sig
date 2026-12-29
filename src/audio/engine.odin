@@ -10,18 +10,21 @@ Sample :: struct {
 
 @(private)
 Event :: struct {
-	start, end: int, // half-open output frame range
-	step:       u64, // 32.32 source frames per output frame
-	gain:       [2]f32,
-	velocity:   f32, // linear velocity scale so live preview can re-apply balance
-	source:     [][2]f32,
-	keys:       ^Keys_Voice, // native Keys when source is nil, both nil for silent live MIDI
-	track:      int,
-	fade:       int, // de-click release taper length in output frames (0 = none)
-	loop_start: int, // source frame loop start (inclusive)
-	loop_end:   int, // source frame loop end (exclusive)
-	loop_xfade: int, // source frame loop crossfade width (0 = loop off)
-	window:     ^Clip_Window,
+	start, end:  int, // half-open output frame range
+	step:        u64, // 32.32 source frames per output frame
+	gain:        [2]f32,
+	velocity:    f32, // linear velocity scale so live preview can re-apply balance
+	source:      [][2]f32,
+	keys:        ^Keys_Voice, // native Keys when source is nil, both nil for silent live MIDI
+	track:       int,
+	fade:        int, // de-click release taper length in output frames (0 = none)
+	loop_start:  int, // source frame loop start (inclusive)
+	loop_end:    int, // source frame loop end (exclusive)
+	loop_xfade:  int, // source frame loop crossfade width (0 = loop off)
+	slide_start: int, // FL-style portamento slide start offset (relative to event.start)
+	slide_end:   int, // FL-style portamento slide end offset (0 = no slide)
+	slide_step:  u64, // target 32.32 source step reached at slide_end
+	window:      ^Clip_Window,
 }
 
 // Immutable after compilation. Each lane contains non-overlapping events in
@@ -88,6 +91,28 @@ release_gain :: proc "contextless" (rem, fade: int) -> f32 {
 	return t * t * (3 - 2 * t)
 }
 
+// Closed-form 32.32 source phase at event-local frame `off` under linear
+// portamento slide from event.step -> event.slide_step over [slide_start, slide_end).
+// Block-size invariant and seek-exact with zero per-block state.
+@(private = "file")
+slide_phase_at :: #force_inline proc "contextless" (event: ^Event, off: int) -> u64 {
+	s0 := f64(event.step)
+	s1 := f64(event.slide_step)
+	ss := event.slide_start
+	se := event.slide_end
+	if off <= ss {return u64(off) * event.step}
+	base := f64(ss) * s0
+	dur := f64(se - ss)
+	if off < se {
+		u := f64(off - ss)
+		p := base + u * s0 + 0.5 * (s1 - s0) * u * u / dur
+		return u64(max(0.0, p))
+	}
+	p_end := base + 0.5 * (s0 + s1) * dur
+	p := p_end + f64(off - se) * s1
+	return u64(max(0.0, p))
+}
+
 // Share the ordinary interpolator, envelope and live fader. A span keeps
 // its original indices into all three, even when seeking into the return.
 @(private)
@@ -105,11 +130,16 @@ mix_linear :: proc "contextless" (
 	ramping :: Gain == [][2]f32
 	event_len := event.end - event.start
 	fade_start := event_len - event.fade
+	sliding := event.slide_end > event.slide_start
+	max_src := len(event.source) - 2
 	phase := u64(offset + lo) * event.step
 	if event.window != nil {phase += event.window.phase}
 	for j in lo ..< hi {
-		i := int(phase >> 32)
-		f := f32(u32(phase)) / 4294967296
+		off := offset + j
+		cur_phase := slide_phase_at(event, off) if sliding else phase
+		i := int(cur_phase >> 32)
+		if i > max_src {break}
+		f := f32(u32(cur_phase)) / 4294967296
 		a, b := event.source[i], event.source[i + 1]
 		sample_val := a + (b - a) * f
 		when ramping {
@@ -117,7 +147,6 @@ mix_linear :: proc "contextless" (
 		} else {
 			value := sample_val * gain
 		}
-		off := offset + j
 		if event.window != nil {
 			value *= clip_gain(event.window, off)
 		} else if off >= fade_start {

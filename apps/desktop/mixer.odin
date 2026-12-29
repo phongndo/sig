@@ -192,11 +192,14 @@ mixer_geometry :: proc(c: ^Canvas, e: ^Editor, l: Layout) -> (Mixer_Layout, Box,
 	width := c.w - SIDE
 	wide := width >= 830
 	reserve := clamp(width / 3, 332, 384) if wide else 0
+	p := e.current.project
+	vis_tracks: [model.MAX_ITEMS]int
+	vis_count := visible_mixer_tracks(p, &vis_tracks)
 	ml := mixer_layout(
 		c.w - reserve,
 		l.split,
 		l.bottom,
-		len(e.current.project.tracks),
+		vis_count,
 		e.mix.first,
 		e.settings.current.mixer_density,
 	)
@@ -208,7 +211,34 @@ mixer_geometry :: proc(c: ^Canvas, e: ^Editor, l: Layout) -> (Mixer_Layout, Box,
 mixer_bar :: proc(c: ^Canvas, e: ^Editor, ml: Mixer_Layout, a: ^Action) -> bool {
 	right := c.w - 60
 	if right - SIDE - c.tab_end < 146 {return false}
-	count := len(e.current.project.tracks)
+	p := e.current.project
+	vis_tracks: [model.MAX_ITEMS]int
+	count := visible_mixer_tracks(p, &vis_tracks)
+	// Collapsible orchestral folder group pills (e.g. Strings, Brass, Woodwinds).
+	gx := SIDE + c.tab_end + 8
+	g_limit := right - 232
+	for g, gi in p.track_groups {
+		gw := clamp(len(g.name) * 7 + 26, 56, 118)
+		if gx + gw > g_limit {break}
+		gb := Box{gx, 3, gw, 26}
+		hot := over(c, gb)
+		frame_box(
+			c,
+			gb,
+			c.theme.armed if g.collapsed else (c.theme.hover if hot else c.theme.strip),
+			c.theme.accent if g.collapsed || hot else c.theme.rule,
+		)
+		prefix := "▸ " if g.collapsed else "▾ "
+		fitted_label(
+			c,
+			{gb.x + 6, gb.y, gb.w - 10, gb.h},
+			fmt.tprintf("%s%s", prefix, g.name),
+			c.theme.accent if g.collapsed else c.theme.fg,
+			.Small,
+		)
+		if hot {a^ = mix_button(.Toggle_Group, gi)}
+		gx += gw + 4
+	}
 	// Density switcher pill (Compact / Normal / Wide) for orchestral multi-channel visibility.
 	if right - SIDE - c.tab_end >= 230 {
 		dens := e.settings.current.mixer_density
@@ -280,6 +310,11 @@ mixer_inspect :: proc(c: ^Canvas, e: ^Editor, row: int, b: Box, selected: bool, 
 	active := false
 	for fx in p.effects {
 		if fx.track == id && !fx.bypassed {active = true; break}
+	}
+	if !active {
+		for sl in p.plugin_slots {
+			if sl.track == id && !sl.bypassed {active = true; break}
+		}
 	}
 	hot := over(c, b)
 	fill(c, b, c.theme.armed if selected else (c.theme.hover if hot else c.theme.focus))
@@ -502,10 +537,14 @@ mixer :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		if t.solo {any_solo = true; break}
 	}
 
+	vis_tracks: [model.MAX_ITEMS]int
+	vis_count := visible_mixer_tracks(p, &vis_tracks)
 	clipped := ml.slide != 0 || ml.pixels != 0 || bank.w < ml.count * ml.step
 	clip := list_clip(c, bank, clipped, ml.first * ml.step + ml.slide, ml.pixels, true)
 	for col in 0 ..< ml.count {
-		i := ml.first + col
+		vis_idx := ml.first + col
+		if vis_idx < 0 || vis_idx >= vis_count {continue}
+		i := vis_tracks[vis_idx]
 		t := p.tracks[i]
 		parts := mixer_strip_parts(ml, col)
 		sbox := parts.strip
@@ -514,7 +553,7 @@ mixer :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		if plan := e.current.plan; plan != nil {
 			audible = plan.source_audible[i] || audio.routed_bus_active(plan, i)
 		}
-		base_col := track_color(c, i)
+		base_col := project_track_color(c, p, i)
 		col_ink := base_col if audible else tint(c.theme.strip, base_col, 32)
 
 		frame_box(

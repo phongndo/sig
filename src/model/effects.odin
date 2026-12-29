@@ -76,6 +76,19 @@ EQ_PARAM_INFO := [12]Parameter_Info {
 	{name = "output_db", unit = "dB", minimum = -24.0, maximum = 24.0, initial = 0.0},
 }
 
+@(private = "file", rodata)
+CUSTOM_DSP_PARAM_INFO := [9]Parameter_Info {
+	{name = "bias", unit = "-1..1", minimum = -1.0, maximum = 1.0, initial = 0.0},
+	{name = "bits", unit = "bits", minimum = 2.0, maximum = 24.0, initial = 24.0},
+	{name = "crush", unit = "x", minimum = 1.0, maximum = 64.0, initial = 1.0},
+	{name = "drive", unit = "x", minimum = 0.1, maximum = 20.0, initial = 2.0},
+	{name = "fold", unit = "x", minimum = 0.0, maximum = 10.0, initial = 1.0},
+	{name = "mix", unit = "0..1", minimum = 0.0, maximum = 1.0, initial = 1.0},
+	{name = "output_db", unit = "dB", minimum = -24.0, maximum = 24.0, initial = 0.0},
+	{name = "tone_hz", unit = "Hz", minimum = 200.0, maximum = 20000.0, initial = 18000.0},
+	{name = "width", unit = "0..2", minimum = 0.0, maximum = 2.0, initial = 1.0},
+}
+
 // Return the static read-only parameter table for a known effect kind, or nil.
 effect_parameters :: proc(kind: string) -> []Parameter_Info {
 	switch kind {
@@ -87,6 +100,8 @@ effect_parameters :: proc(kind: string) -> []Parameter_Info {
 		return CONVOLVER_PARAM_INFO[:]
 	case "eq":
 		return EQ_PARAM_INFO[:]
+	case "custom_dsp":
+		return CUSTOM_DSP_PARAM_INFO[:]
 	}
 	return nil
 }
@@ -123,6 +138,21 @@ effect_valid_value :: proc(kind: string, spec: Parameter_Info, value: f64) -> bo
 @(private = "file")
 effect_valid_builtin_ir :: proc(asset: string) -> bool {
 	return asset == ":studio" || asset == ":hall" || asset == ":plate"
+}
+
+effect_valid_custom_dsp_asset :: proc(asset: string) -> bool {
+	switch asset {
+	case "", ":soft_clip", ":tape", ":wavefold", ":bitcrush", ":ring_mod", ":mid_side":
+		return true
+	}
+	if len(asset) > 5 && asset[:5] == "expr:" && len(asset) <= 133 {
+		for i in 5 ..< len(asset) {
+			c := asset[i]
+			if c < 32 || c > 126 {return false}
+		}
+		return true
+	}
+	return false
 }
 
 @(private = "file")
@@ -248,6 +278,12 @@ validate_effects :: proc(tracks: []Track, samples: []Sample, effects: []Effect) 
 			if fx.asset != "" {return "compressor does not accept an asset"}
 		case "eq":
 			if fx.asset != "" {return "eq does not accept an asset"}
+		case "custom_dsp":
+			if !effect_valid_custom_dsp_asset(fx.asset) {
+				return(
+					"custom_dsp requires :soft_clip, :tape, :wavefold, :bitcrush, :ring_mod, :mid_side, or expr:<formula>" \
+				)
+			}
 		case "convolver":
 			convolver_count += 1
 			if convolver_count > MAX_CONVOLVERS {return "too many convolvers"}

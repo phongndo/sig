@@ -27,7 +27,10 @@
             "articulations",
             "cc_fanout",
             "macros",
-            "plugin_slots"
+            "plugin_slots",
+            "track_colors",
+            "track_groups",
+            "note_details"
           ]
         },
         "fields": {
@@ -35,10 +38,10 @@
           "minLength": 1,
           "description": "Comma-separated column names without spaces. For clips try id,track_name,pattern_name,tick,end_tick,audio. Audio contains source frame bounds and fades for edited recordings, otherwise null."
         },
-        "pattern": {"type": "string", "description": "Filter clips, notes or expression by pattern ID."},
+        "pattern": {"type": "string", "description": "Filter clips, notes, expression or note_details by pattern ID."},
         "track": {
           "type": "string",
-          "description": "Filter clips, routes, effects, presets, freezes, prints, automation, track_delays, articulations, cc_fanout, macros or plugin_slots by track ID. For blends either track matches. For master effects or master plug-in slots use @master."
+          "description": "Filter clips, routes, effects, presets, freezes, prints, automation, track_delays, articulations, cc_fanout, macros, plugin_slots, track_colors or track_groups by track ID. For blends either track matches. For master effects or master plug-in slots use @master."
         },
         "parameter": {"type": "string", "description": "Filter automation by parameter (gain_db, pan, or macro:<id>)."},
         "sample": {"type": "string", "description": "Filter notes or frozen lanes by sample ID."},
@@ -98,7 +101,10 @@
             "articulations",
             "cc_fanout",
             "macros",
-            "plugin_slots"
+            "plugin_slots",
+            "track_colors",
+            "track_groups",
+            "note_details"
           ]
         },
         "fields": {"type": "array", "items": {"type": "string"}},
@@ -190,6 +196,9 @@
         "cc_fanout": {"type": "array", "items": {"type": "object"}},
         "macros": {"type": "array", "items": {"type": "object"}},
         "plugin_slots": {"type": "array", "items": {"type": "object"}},
+        "track_colors": {"type": "array", "items": {"type": "object"}},
+        "track_groups": {"type": "array", "items": {"type": "object"}},
+        "note_details": {"type": "array", "items": {"type": "object"}},
         "plugin_presets": {"type": "array", "items": {"type": "object"}},
         "freezes": {"type": "array", "items": {"type": "object"}},
         "prints": {
@@ -238,7 +247,7 @@
   },
   {
     "name": "sig_apply",
-    "description": "Validate and commit one atomic edit batch. Use dry_run to preview and expected_revision to guard against concurrent edits. Discover command fields with sig_schema. Supports tracks, delays (track.delay -500..+500 ms with auto bar-1 PDC), MIDI CC fan-out (track.cc_fanout), articulations (articulation.set/remove, note.articulation), arbitrary MIDI CCs (cc:0..127 in expression.insert/update), 4-band parametric EQ (kind eq), unified Convolver IR asset switching (effect.asset) & IR waveform shaping (ir_start/ir_end/fade_in_ms/fade_out_ms/reverse), macro control surfaces (macro.set/remove/link/unlink/value, macro:<id> automation), and persistent live VST3/CLAP slots (plugin_slot.insert/remove/bypass/param/preset). clip.comp chooses a winning recording id from ids (2–32 clip IDs on distinct tracks) over [start_tick,end_tick). The middle pieces keep their IDs. For two takes, supply from_take (audible clip ID) and crossfade_ms (1–100) to fade into the muted winner and back. Allow twice the fade time plus 2 ms. Repeat that range to adjust, or omit both fields for a hard cut. clip.retrack takes id and track to change tracks without snapping audio to a tick. track.midi_channel takes id and channel (1–16 or 0 to clear). expression.insert and expression.update take pattern, id, tick, kind, value and phase. note.patch needs pattern and id plus at least one of sample, tick, key, velocity, duration. It preserves omitted fields. note.transform selects explicit IDs and note.phrase selects onsets by range in a pattern. sound.create uses id, name and kind (keys-v1 or midi). sound.preset links a MIDI sample ID to a project preset ID without loading code. Both sample and preset strings are required. An empty preset detaches. lane.bypass sets bypassed for a track and sample. lane.thaw removes their frozen print and preserves the score. print.bypass takes track and boolean value. print.remove detaches a channel print by track. Printing requires a local plug-in host. automation.set replaces a whole lane of absolute tick/value/shape points. automation.splice replaces only points in [start_tick,end_tick). Supply [] to erase points.",
+    "description": "Validate and commit one atomic edit batch. Use dry_run to preview and expected_revision to guard against concurrent edits. Discover command fields with sig_schema. Supports tracks, custom track colors (track.color), collapsible mixer folder groups (group.set/remove/collapse), delays (track.delay -500..+500 ms with auto bar-1 PDC), MIDI CC fan-out (track.cc_fanout), articulations (articulation.set/remove, note.articulation), per-note pan/fine-pitch/FL-style slide portamento (note.detail), arbitrary MIDI CCs (cc:0..127 in expression.insert/update), 4-band parametric EQ (kind eq), RT-safe Custom DSP waveshaper/formula sandbox (kind custom_dsp with :soft_clip/:tape/:wavefold/:bitcrush/:ring_mod/:mid_side or expr:<formula>), unified Convolver IR asset switching (effect.asset) & IR waveform shaping (ir_start/ir_end/fade_in_ms/fade_out_ms/reverse), macro control surfaces (macro.set/remove/link/unlink/value, macro:<id> automation), and persistent live VST3/CLAP slots (plugin_slot.insert/remove/bypass/param/preset). clip.comp chooses a winning recording id from ids (2–32 clip IDs on distinct tracks) over [start_tick,end_tick). The middle pieces keep their IDs. For two takes, supply from_take (audible clip ID) and crossfade_ms (1–100) to fade into the muted winner and back. Allow twice the fade time plus 2 ms. Repeat that range to adjust, or omit both fields for a hard cut. clip.retrack takes id and track to change tracks without snapping audio to a tick. track.midi_channel takes id and channel (1–16 or 0 to clear). expression.insert and expression.update take pattern, id, tick, kind, value and phase. note.patch needs pattern and id plus at least one of sample, tick, key, velocity, duration. It preserves omitted fields. note.transform selects explicit IDs and note.phrase selects onsets by range in a pattern. sound.create uses id, name and kind (keys-v1 or midi). sound.preset links a MIDI sample ID to a project preset ID without loading code. Both sample and preset strings are required. An empty preset detaches. lane.bypass sets bypassed for a track and sample. lane.thaw removes their frozen print and preserves the score. print.bypass takes track and boolean value. print.remove detaches a channel print by track. Printing requires a local plug-in host. automation.set replaces a whole lane of absolute tick/value/shape points. automation.splice replaces only points in [start_tick,end_tick). Supply [] to erase points.",
     "inputSchema": {
       "type": "object",
       "properties": {

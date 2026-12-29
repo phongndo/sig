@@ -23,7 +23,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
           [--offset N] [--limit N]                     (default 64, max 512)
   watch [--after N] [--after-id HEX] [--limit N] [--timeout-ms MS]
                                  Report the current or next committed revisions
-  query tracks|patterns|clips|blends|notes|expression|samples|routes|effects|automation|presets|freezes|prints|tempos|meters|track_delays|articulations|cc_fanout|macros|plugin_slots
+  query tracks|patterns|clips|blends|notes|expression|samples|routes|effects|automation|presets|freezes|prints|tempos|meters|track_delays|articulations|cc_fanout|macros|plugin_slots|track_colors|track_groups|note_details
         [--fields LIST] [--search TEXT] [--parameter gain_db|pan|macro:ID]
         [--pattern ID] [--track ID] [--sample ID] [--start-tick N] [--end-tick N]
         [--min-key N] [--max-key N] [--min-velocity N] [--max-velocity N]
@@ -69,7 +69,9 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   track rename ID NAME           Keep ID and change the label
   track set-channel ID N         Set MIDI export channel 1..16 or 0 to clear
   track delay ID MS              Set native track delay (-500..+500 ms, auto bar-1 PDC)
+  track color ID '#RRGGBB'|none  Set or clear custom track color
   track cc-fanout ID CC,CC,...   Auto-fan-out MIDI CCs across track articulation channels
+  group set ID --name TEXT [--color '#RRGGBB'] [--tracks T1,T2] [--collapsed] | collapse ID on|off | remove ID
   mixer list | mute|solo TRACK on|off | set TRACK [--gain DB] [--pan PAN]
         output TRACK DEST|@master | send TRACK DEST [--gain DB] | remove-send TRACK DEST
         bus TRACK --id ID [--name NAME]
@@ -117,6 +119,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
         [--min-key N] [--max-key N] [--min-velocity N] [--max-velocity N]
   note duration PATTERN ID --duration TICKS  Zero restores one-shot playback
   note articulation PATTERN ID ARTICULATION  Assign/clear note articulation ("" clears)
+  note detail PATTERN ID [--pan P] [--fine-pitch C] [--slide]  Per-note pan, cents & FL slide
   note remove PATTERN ID
   note replace-sample PATTERN SOURCE TARGET   Change a sound on every matching note
   clip create ID --track ID --tick N --length N [--pattern ID] [--name TEXT]
@@ -237,7 +240,9 @@ run :: proc(args: []string) -> int {
 		     "in-mix",
 		     "whole-pattern",
 		     "linked",
-		     "bipolar":
+		     "bipolar",
+		     "collapsed",
+		     "slide":
 			options[key] = true
 		case "project",
 		     "after",
@@ -316,7 +321,10 @@ run :: proc(args: []string) -> int {
 		     "module",
 		     "bus",
 		     "target",
-		     "param":
+		     "param",
+		     "color",
+		     "tracks",
+		     "fine-pitch":
 			i += 1
 			if i >= len(args) ||
 			   args[i] == "" ||
@@ -607,6 +615,8 @@ run :: proc(args: []string) -> int {
 		return macro_command(pos[1:], options, root, machine)
 	case "slot":
 		return slot_command(pos[1:], options, root, machine)
+	case "group":
+		return group_command(pos[1:], options, root, machine)
 	case "plugin":
 		if n >= 2 && pos[1] == "render-graph" {
 			if n !=
@@ -912,6 +922,9 @@ run :: proc(args: []string) -> int {
 			ms, ok := strconv.parse_f64(pos[3])
 			if !ok {return usage(machine, "expected numeric delay in milliseconds")}
 			options["delay_ms"] = ms
+		case "track.color":
+			if n != 4 {return usage(machine, "use sig track color ID '#RRGGBB'|none")}
+			options["color"] = "" if pos[3] == "none" || pos[3] == "-" else pos[3]
 		case "track.cc-fanout":
 			if n != 4 {return usage(machine, "use sig track cc-fanout ID CC,CC,... (or none)")}
 			op = "track.cc_fanout"
@@ -993,6 +1006,30 @@ run :: proc(args: []string) -> int {
 			}
 			options["pattern"], options["id"] = id, pos[3]
 			options["articulation"] = "" if pos[4] == "none" || pos[4] == "-" else pos[4]
+		case "note.detail":
+			if n != 4 || "pattern" in options {
+				return usage(
+					machine,
+					"use sig note detail PATTERN NOTE_ID [--pan -1..1] [--fine-pitch -1200..1200] [--slide]",
+				)
+			}
+			options["pattern"], options["id"] = id, pos[3]
+			pan_v := 0.0
+			if raw, ok := options["pan"].(string); ok {
+				parsed, pok := strconv.parse_f64(raw)
+				if !pok {return usage(machine, "expected numeric --pan -1..1")}
+				pan_v = parsed
+			}
+			options["pan"] = pan_v
+			pitch_v := 0.0
+			if raw, ok := options["fine-pitch"].(string); ok {
+				parsed, pok := strconv.parse_f64(raw)
+				if !pok {return usage(machine, "expected numeric --fine-pitch -1200..1200")}
+				pitch_v = parsed
+				delete_key(&options, "fine-pitch")
+			}
+			options["fine_pitch"] = pitch_v
+			if "slide" not_in options {options["slide"] = false}
 		case "note.insert", "note.update", "note.patch", "note.remove", "note.duration":
 			if n != 4 ||
 			   "pattern" in options {return usage(machine, "expected pattern and note IDs")}

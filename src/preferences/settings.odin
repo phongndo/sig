@@ -50,6 +50,60 @@ GUIDE_MODES := [Guide_Mode]string {
 	.Arrangement = "arrangement",
 }
 
+Scale_Mode :: enum u8 {
+	None,
+	Major,
+	Minor,
+	Dorian,
+	Phrygian,
+	Lydian,
+	Mixolydian,
+	Pentatonic,
+	Blues,
+	Harmonic_Minor,
+}
+@(private, rodata)
+SCALE_MODES := [Scale_Mode]string {
+	.None           = "none",
+	.Major          = "major",
+	.Minor          = "minor",
+	.Dorian         = "dorian",
+	.Phrygian       = "phrygian",
+	.Lydian         = "lydian",
+	.Mixolydian     = "mixolydian",
+	.Pentatonic     = "pentatonic",
+	.Blues          = "blues",
+	.Harmonic_Minor = "harmonic_minor",
+}
+
+scale_mode_name :: proc(m: Scale_Mode) -> string {
+	return SCALE_MODES[m]
+}
+
+scale_root_name :: proc(root: int) -> string {
+	names := [12]string{"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"}
+	return names[((root % 12) + 12) % 12]
+}
+
+// Return true if MIDI key belongs to the selected scale (or true when scale is None).
+scale_contains :: proc "contextless" (root: int, mode: Scale_Mode, midi_key: int) -> bool {
+	if mode == .None {return true}
+	semi := ((midi_key - root) % 12 + 12) % 12
+	masks := [Scale_Mode]u16 {
+		.None           = 0b1111_1111_1111,
+		.Major          = 0b1010_1011_0101, // 0,2,4,5,7,9,11
+		.Minor          = 0b0101_1010_1101, // 0,2,3,5,7,8,10
+		.Dorian         = 0b0110_1010_1101, // 0,2,3,5,7,9,10
+		.Phrygian       = 0b0101_1010_1011, // 0,1,3,5,7,8,10
+		.Lydian         = 0b1010_1101_0101, // 0,2,4,6,7,9,11
+		.Mixolydian     = 0b0110_1011_0101, // 0,2,4,5,7,9,10
+		.Pentatonic     = 0b0100_1010_1001, // 0,3,5,7,10 (minor pent)
+		.Blues          = 0b0100_1110_1001, // 0,3,5,6,7,10
+		.Harmonic_Minor = 0b1001_1010_1101, // 0,2,3,5,7,8,11
+	}
+	return (masks[mode] & (u16(1) << uint(semi))) != 0
+}
+
 // One second in either direction at the desktop capture rate.
 MAX_RECORDING_OFFSET :: 48_000
 Settings :: struct {
@@ -60,6 +114,8 @@ Settings :: struct {
 	follow_playhead, show_guides:   bool,
 	guide_mode:                     Guide_Mode,
 	mixer_density:                  Mixer_Density,
+	scale_mode:                     Scale_Mode,
+	scale_root:                     int,
 	new_velocity:                   int,
 	clip_snap:                      [4]byte,
 	wheel_glide:                    Wheel_Glide,
@@ -81,6 +137,8 @@ SETTING_KEYS :: [?]string {
 	"show_guides",
 	"guide_mode",
 	"mixer_density",
+	"scale_mode",
+	"scale_root",
 	"new_velocity",
 	"clip_snap",
 	"wheel_glide",
@@ -145,6 +203,10 @@ get :: proc(s: ^Settings, key: string) -> string {
 		return MIXER_DENSITIES[s.mixer_density]
 	case "guide_mode":
 		return GUIDE_MODES[s.guide_mode]
+	case "scale_mode":
+		return SCALE_MODES[s.scale_mode]
+	case "scale_root":
+		return fmt.tprintf("%d", s.scale_root)
 	case "show_guides":
 		return "true" if s.show_guides else "false"
 	}
@@ -176,6 +238,14 @@ setting_text :: proc(s: ^Settings, key, value: string) -> string {
 			}
 		}
 		return "guide_mode must be off, pattern or arrangement"
+	}
+	if key == "scale_mode" {
+		for name, mode in SCALE_MODES {
+			if value == name {s.scale_mode = mode; return ""}
+		}
+		return(
+			"scale_mode must be none, major, minor, dorian, phrygian, lydian, mixolydian, pentatonic, blues or harmonic_minor" \
+		)
 	}
 	buf := text_field(s, key)
 	if len(buf) == 0 {return "unknown setting"}
@@ -227,6 +297,9 @@ setting_number :: proc(s: ^Settings, key: string, n: int) -> string {
 	case "new_velocity":
 		if n < 1 || n > 127 {return "new_velocity must be 1..127"}
 		s.new_velocity = n
+	case "scale_root":
+		if n < 0 || n > 11 {return "scale_root must be 0..11"}
+		s.scale_root = n
 	case:
 		return "unknown numeric setting"
 	}
@@ -248,6 +321,7 @@ change_settings :: proc(s: ^Settings, changes: []Setting_Change) -> string {
 		case "buffer_frames",
 		     "preview_gain_db",
 		     "new_velocity",
+		     "scale_root",
 		     "recording_offset_frames",
 		     "recording_count_in_bars":
 			if len(value) > 6 {return "expected a decimal integer"}
@@ -291,6 +365,8 @@ settings_object :: proc(s: ^Settings) -> json.Object {
 			obj[k] = i64(s.preview_gain_db)
 		case "new_velocity":
 			obj[k] = i64(s.new_velocity)
+		case "scale_root":
+			obj[k] = i64(s.scale_root)
 		case "show_guides":
 			obj[k] = s.show_guides
 		case "follow_playhead":
@@ -319,6 +395,7 @@ settings_decode :: proc(data: []byte) -> (Settings, string) {
 		case "version":
 		case "buffer_frames",
 		     "new_velocity",
+		     "scale_root",
 		     "preview_gain_db",
 		     "recording_offset_frames",
 		     "recording_count_in_bars":
@@ -442,6 +519,8 @@ patch_settings_at :: proc(
 	if s.wheel_glide == .Normal {delete_key(&obj, "wheel_glide")}
 	if s.mixer_density == .Normal {delete_key(&obj, "mixer_density")}
 	if s.guide_mode == .Off {delete_key(&obj, "guide_mode")}
+	if s.scale_mode == .None {delete_key(&obj, "scale_mode")}
+	if s.scale_root == 0 {delete_key(&obj, "scale_root")}
 	if get(&s, "on_launch") == "resume" {delete_key(&obj, "on_launch")}
 	if s.recording_count_in_bars == 0 {delete_key(&obj, "recording_count_in_bars")}
 	if s.recording_offset_frames == 0 {delete_key(&obj, "recording_offset_frames")}

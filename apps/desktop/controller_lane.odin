@@ -11,6 +11,8 @@ Data_Lane :: enum {
 	Velocity,
 	Bend,
 	Mod,
+	Expression,
+	Volume,
 	Pressure,
 	Pedal,
 }
@@ -20,11 +22,13 @@ Lane_Info :: struct {
 
 lane_info :: proc(k: Data_Lane) -> Lane_Info {
 	lanes := [Data_Lane]Lane_Info {
-		.Velocity = {"Velocity", "", ""},
-		.Bend     = {"Pitch bend", "bend", "Bend"},
-		.Mod      = {"Modulation", "mod", "CC 1"},
-		.Pressure = {"Pressure", "pressure", "Pressure"},
-		.Pedal    = {"Sustain", "sustain", "CC 64"},
+		.Velocity   = {"Velocity", "", ""},
+		.Bend       = {"Pitch bend", "bend", "Bend"},
+		.Mod        = {"Modulation", "mod", "CC 1"},
+		.Expression = {"Expression", "cc:11", "CC 11"},
+		.Volume     = {"Volume", "cc:7", "CC 7"},
+		.Pressure   = {"Pressure", "pressure", "Pressure"},
+		.Pedal      = {"Sustain", "sustain", "CC 64"},
 	}
 	return lanes[k]
 }

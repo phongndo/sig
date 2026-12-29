@@ -264,6 +264,11 @@ Command :: union {
 	Plugin_Slot_Bypass,
 	Plugin_Slot_Param,
 	Plugin_Slot_Preset,
+	Track_Color_Set,
+	Group_Set,
+	Group_Remove,
+	Group_Collapse,
+	Note_Detail_Set,
 	Tempo,
 	Tempo_Set,
 	Tempo_Remove,
@@ -373,6 +378,9 @@ Draft :: struct {
 	cc_fanout:            [dynamic]model.CC_Fanout,
 	macros:               [dynamic]model.Macro,
 	plugin_slots:         [dynamic]model.Plugin_Slot,
+	track_colors:         [dynamic]model.Track_Color,
+	track_groups:         [dynamic]model.Track_Group,
+	note_details:         [dynamic]model.Note_Detail,
 	submitted_points:     int,
 	curve_buffers:        map[Curve_Key][]model.Automation_Point,
 	lanes:                map[string]^Lane,
@@ -430,6 +438,9 @@ apply :: proc(
 		cc_fanout      = slice.clone_to_dynamic(p.cc_fanout),
 		macros         = slice.clone_to_dynamic(p.macros),
 		plugin_slots   = slice.clone_to_dynamic(p.plugin_slots),
+		track_colors   = slice.clone_to_dynamic(p.track_colors),
+		track_groups   = slice.clone_to_dynamic(p.track_groups),
+		note_details   = slice.clone_to_dynamic(p.note_details),
 		lanes          = make(map[string]^Lane),
 		lookup         = lookup,
 		audio          = make(map[string]model.Audio_Clip, len(p.audio_clips)),
@@ -498,6 +509,9 @@ apply :: proc(
 		d.cc_fanout[:],
 		d.macros[:],
 		d.plugin_slots[:],
+		d.track_colors[:],
+		d.track_groups[:],
+		d.note_details[:],
 	}
 	// Dropping a lane's last placement cannot strand an unselectable
 	// print. Compact only the draft, once after all moves and inserts.
@@ -585,6 +599,16 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		return edit_track_delay(d, c)
 	case Track_CC_Fanout:
 		return edit_track_cc_fanout(d, c)
+	case Track_Color_Set:
+		return edit_track_color(d, c)
+	case Group_Set:
+		return edit_group_set(d, c)
+	case Group_Remove:
+		return edit_group_remove(d, c)
+	case Group_Collapse:
+		return edit_group_collapse(d, c)
+	case Note_Detail_Set:
+		return edit_note_detail(d, c)
 	case Articulation_Set:
 		return edit_articulation_set(d, c)
 	case Articulation_Remove:
@@ -608,6 +632,14 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		}
 		for k := len(d.cc_fanout) - 1; k >= 0; k -= 1 {
 			if d.cc_fanout[k].track == c.id {ordered_remove(&d.cc_fanout, k)}
+		}
+		for k := len(d.track_colors) - 1; k >= 0; k -= 1 {
+			if d.track_colors[k].track == c.id {ordered_remove(&d.track_colors, k)}
+		}
+		for &g in d.track_groups {
+			kept := make([dynamic]string, 0, len(g.tracks))
+			for tid in g.tracks {if tid != c.id {append(&kept, tid)}}
+			g.tracks = kept[:]
 		}
 	case Mixer_Set:
 		i := model.index(d.tracks[:], c.track)
@@ -709,6 +741,9 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		if i < 0 {return "unknown pattern"}
 		delete_key(&d.lanes, c.id)
 		ordered_remove(&d.patterns, i)
+		for k := len(d.note_details) - 1; k >= 0; k -= 1 {
+			if d.note_details[k].pattern == c.id {ordered_remove(&d.note_details, k)}
+		}
 	case Expression_Import:
 		return copy_expression(d, c.pattern, c.events)
 	case Expression_Insert, Expression_Update:
@@ -843,6 +878,11 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 		if !exists {return "unknown note"}
 		delete_key(&l.by_id, c.id)
 		l.notes[i].id = ""
+		for k := len(d.note_details) - 1; k >= 0; k -= 1 {
+			if d.note_details[k].pattern == c.pattern && d.note_details[k].note == c.id {
+				ordered_remove(&d.note_details, k)
+			}
+		}
 	case Clip_Create:
 		return create_clip(d, c)
 	case Clip_Duplicate:

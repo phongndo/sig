@@ -15,6 +15,30 @@ MAX_MACROS :: 128
 MAX_MACRO_TARGETS :: 16
 MAX_PLUGIN_SLOTS :: 256
 MAX_SLOT_PARAMS :: 512
+MAX_TRACK_GROUPS :: 64
+MAX_NOTE_DETAILS :: MAX_NOTES
+
+// Per-track display color (#rrggbb lowercase hex) for orchestral section visual grouping.
+Track_Color :: struct {
+	track: string,
+	color: string,
+}
+
+// Collapsible orchestral folder group in the Mixer (e.g. Strings, Brass, Woodwinds).
+Track_Group :: struct {
+	id, name, color: string,
+	collapsed:       bool,
+	tracks:          []string,
+}
+
+// FL-style per-note expression details: per-note stereo pan (-1..+1), fine pitch
+// (-1200..+1200 cents), and portamento slide flag (smooth pitch glide to this note).
+Note_Detail :: struct {
+	pattern, note: string,
+	pan:           f64,
+	fine_pitch:    f64,
+	slide:         bool,
+}
 
 // Per-track native negative or positive timing offset (-500..+500 ms).
 // Stored sparsely at the project level so Track stays schema-14 compatible
@@ -344,6 +368,88 @@ validate_macros :: proc(p: ^Project) -> string {
 				if !ok || cc < 0 || cc > 127 {return "macro MIDI CC target must be 0..127"}
 			case:
 				return "unknown macro target kind"
+			}
+		}
+	}
+	return ""
+}
+
+valid_hex_color :: proc(s: string) -> bool {
+	if len(s) != 7 || s[0] != '#' {return false}
+	for ch in s[1:] {
+		ok := (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
+		if !ok {return false}
+	}
+	return true
+}
+
+track_color_hex :: proc(p: ^Project, track_id: string) -> string {
+	if p == nil {return ""}
+	for tc in p.track_colors {
+		if tc.track == track_id {return tc.color}
+	}
+	return ""
+}
+
+note_detail :: proc(p: ^Project, pattern_id, note_id: string) -> (Note_Detail, bool) {
+	if p == nil {return {}, false}
+	for nd in p.note_details {
+		if nd.pattern == pattern_id && nd.note == note_id {return nd, true}
+	}
+	return {}, false
+}
+
+validate_track_colors :: proc(tracks: []Track, colors: []Track_Color) -> string {
+	if len(colors) > MAX_ITEMS {return "too many track colors"}
+	for tc, i in colors {
+		if index(tracks, tc.track) < 0 {return "track color refers to missing track"}
+		if !valid_hex_color(tc.color) {return "track color must be #RRGGBB hex"}
+		for j in 0 ..< i {
+			if colors[j].track == tc.track {return "duplicate track color entry"}
+		}
+	}
+	return ""
+}
+
+validate_track_groups :: proc(tracks: []Track, groups: []Track_Group) -> string {
+	if len(groups) > MAX_TRACK_GROUPS {return "too many track groups"}
+	for g, i in groups {
+		if !valid_id(g.id) {return "invalid track group ID"}
+		if !valid_name(g.name) {return "invalid track group name"}
+		if g.color != "" &&
+		   !valid_hex_color(g.color) {return "track group color must be #RRGGBB hex"}
+		for j in 0 ..< i {
+			if groups[j].id == g.id {return "duplicate track group ID"}
+		}
+		if len(g.tracks) > MAX_ITEMS {return "too many tracks in group"}
+		for tid, ti in g.tracks {
+			if index(tracks, tid) < 0 {return "track group refers to missing track"}
+			for tj in 0 ..< ti {
+				if g.tracks[tj] == tid {return "duplicate track in group"}
+			}
+		}
+	}
+	return ""
+}
+
+validate_note_details :: proc(p: ^Project) -> string {
+	if len(p.note_details) > MAX_NOTE_DETAILS {return "too many note details"}
+	for nd, i in p.note_details {
+		pi := index(p.patterns, nd.pattern)
+		if pi < 0 {return "note detail refers to missing pattern"}
+		if index(p.patterns[pi].notes, nd.note) < 0 {return "note detail refers to missing note"}
+		if math.is_nan(nd.pan) || math.is_inf(nd.pan, 0) || nd.pan < -1.0 || nd.pan > 1.0 {
+			return "note detail pan must be -1..1"
+		}
+		if math.is_nan(nd.fine_pitch) ||
+		   math.is_inf(nd.fine_pitch, 0) ||
+		   nd.fine_pitch < -1200.0 ||
+		   nd.fine_pitch > 1200.0 {
+			return "note detail fine_pitch must be -1200..1200 cents"
+		}
+		for j in 0 ..< i {
+			if p.note_details[j].pattern == nd.pattern && p.note_details[j].note == nd.note {
+				return "duplicate note detail entry"
 			}
 		}
 	}

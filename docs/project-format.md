@@ -33,7 +33,8 @@ platform data. A blank bundle has this logical content.
 
 Sample `kind`, MIDI sound `preset`, track `midi_channel`, note `articulation` and pattern
 `expression` are optional. The writer omits empty `prints`, `tempo_points`, `meter_points`,
-`track_delays`, `articulations`, `cc_fanout`, `macros` and `plugin_slots`.
+`track_delays`, `articulations`, `cc_fanout`, `macros`, `plugin_slots`, `track_colors`,
+`track_groups` and `note_details`.
 Other fields are required exactly once.
 Use literal ASCII keys. Unknown
 fields, nulls, quoted numeric values and unsupported schemas are rejected.
@@ -62,7 +63,7 @@ these defaults for fields absent from older schemas.
 | 16 | Project `blends` for crossfades and optional `prints` for channel effects | Empty arrays |
 | 17 | Optional `tempo_points` with a tick and milli-BPM for each change | Empty array |
 | 18 | Optional `meter_points` with `tick`, `numerator` and `denominator` | Empty array |
-| 19 | Optional `track_delays` (`-500..+500` ms), `articulations`, `cc_fanout`, `macros`, `plugin_slots`, note `articulation`, 4-band `eq`, Convolver IR shaping parameters, `cc:0..127` expression events, `macro:<id>` automation, and orchestral ceilings (`256` tracks/effects, `16` inserts/track, `65,536` notes, `8,192` clips, `1,024` routes) | Empty arrays / empty articulation |
+| 19 | Optional `track_delays` (`-500..+500` ms), `articulations`, `cc_fanout`, `macros`, `plugin_slots`, `track_colors` (`#RRGGBB`), `track_groups` (collapsible mixer folders), `note_details` (per-note `pan`, `fine_pitch` cents, FL-style `slide` portamento), note `articulation`, 4-band `eq`, RT-safe `custom_dsp` waveshaper/formula VM, Convolver IR shaping parameters, `cc:0..127` expression events, `macro:<id>` automation, and orchestral ceilings (`256` tracks/effects, `16` inserts/track, `65,536` notes, `8,192` clips, `1,024` routes) | Empty arrays / empty articulation |
 
 Only a successful write upgrades the manifest to schema 19. Keep a copy
 before editing if you need to reopen a project with an older binary.

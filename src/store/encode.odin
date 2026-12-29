@@ -15,7 +15,7 @@ MAX_ENCODE_CONTAINERS :: 320_000
 #assert(session.SCHEMA == 19)
 #assert(intrinsics.type_struct_field_count(Disk_State) == 7)
 #assert(intrinsics.type_struct_field_count(Disk_Snapshot) == 4)
-#assert(intrinsics.type_struct_field_count(model.Project) == 22)
+#assert(intrinsics.type_struct_field_count(model.Project) == 25)
 #assert(intrinsics.type_struct_field_count(model.Tempo_Point) == 3)
 #assert(intrinsics.type_struct_field_count(model.Channel_Print) == 7)
 #assert(intrinsics.type_struct_field_count(model.Blend) == 5)
@@ -123,6 +123,21 @@ preflight_project :: proc(p: ^model.Project, containers, min_bytes, est: ^int) -
 				160 + len(slot.module_path) + len(slot.class_id) + len(slot.parameters) * 48,
 			)
 		}
+	}
+	if len(p.track_colors) > 0 {
+		if len(p.track_colors) > model.MAX_ITEMS ||
+		   !add_cap(containers, 1 + len(p.track_colors), MAX_ENCODE_CONTAINERS) {return false}
+		add_clamped(est, 16 + len(p.track_colors) * 48)
+	}
+	if len(p.track_groups) > 0 {
+		if len(p.track_groups) > model.MAX_TRACK_GROUPS ||
+		   !add_cap(containers, 1 + 2 * len(p.track_groups), MAX_ENCODE_CONTAINERS) {return false}
+		add_clamped(est, 16 + len(p.track_groups) * 128)
+	}
+	if len(p.note_details) > 0 {
+		if len(p.note_details) > model.MAX_NOTE_DETAILS ||
+		   !add_cap(containers, 1 + len(p.note_details), MAX_ENCODE_CONTAINERS) {return false}
+		add_clamped(est, 16 + len(p.note_details) * 80)
 	}
 	if len(p.tempo_points) > 0 {
 		n := len(p.tempo_points)
@@ -518,6 +533,9 @@ write_project :: proc(e: ^Encoder, p: ^model.Project) {
 	if len(p.cc_fanout) > 0 {write_raw(e, `,"cc_fanout":`); write_json(e, p.cc_fanout)}
 	if len(p.macros) > 0 {write_raw(e, `,"macros":`); write_json(e, p.macros)}
 	if len(p.plugin_slots) > 0 {write_raw(e, `,"plugin_slots":`); write_json(e, p.plugin_slots)}
+	if len(p.track_colors) > 0 {write_raw(e, `,"track_colors":`); write_json(e, p.track_colors)}
+	if len(p.track_groups) > 0 {write_raw(e, `,"track_groups":`); write_json(e, p.track_groups)}
+	if len(p.note_details) > 0 {write_raw(e, `,"note_details":`); write_json(e, p.note_details)}
 	write_byte(e, '}')
 }
 

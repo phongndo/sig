@@ -1,4 +1,4 @@
-# Project format 15
+# Project format 16
 
 A portable project is a directory ending in `.sigproj`. Copy it as a unit.
 `project.json` is UTF-8 JSON with a stable field order on save and no
@@ -32,7 +32,7 @@ platform data. A blank bundle has this logical content.
 ```
 
 Sample `kind`, MIDI sound `preset`, track `midi_channel` and pattern
-`expression` are optional.
+`expression` are optional. Project `prints` is omitted when empty.
 Other fields are required exactly once.
 Use literal ASCII keys. Unknown
 fields, nulls, quoted numeric values and unsupported schemas are rejected.
@@ -58,7 +58,7 @@ these defaults for fields absent from older schemas.
 | 13 | Optional sample `kind` | Empty string, backed by WAV |
 | 14 | Optional track `midi_channel`, pattern `expression` and MIDI sound `preset` | Unassigned channel, no controller events or preset link |
 | 15 | Project `freezes` and [negative audio anchors](linear.md) for exact repeats | Empty array, anchors inside the recording |
-| 16 | Project `blends` for crossfades between two takes | Empty array |
+| 16 | Project `blends` for crossfades and optional `prints` for channel effects | Empty arrays |
 
 Only a successful write upgrades the manifest to schema 16. Keep a copy
 before editing if you need to reopen a project with an older binary.
@@ -126,6 +126,32 @@ A digest detects accidental edits. It cannot establish trust in a project.
 Opaque state may include sample paths, personal settings or other private
 data. Check before sharing. Plug-in binaries and external libraries are
 never bundled. See [using presets](plugins.md#project-presets).
+
+## Channel effects
+
+A `prints` entry identifies one pre-insert effect by `track` and `preset`.
+Both reference stable IDs. Up to 16 distinct tracks may have one print
+apiece. History diffs use `print` and the track ID. A full template keeps
+these entries. A setup-only template keeps the presets and discards
+rendered performances.
+
+- `source_sha256` describes the preset, tempo, meter and audible source
+  events on the track, including cuts, fades, controller data and
+  frozen instruments. Incoming routes invalidate a source print.
+- `media_sha256` covers the exact WAV files used by those events. The
+  digest input starts with the ASCII bytes of `Sig print media v1`.
+  For each distinct WAV sample in ascending ID order append its ID
+  length as one byte, the ASCII ID, and the 32 raw bytes of its file's
+  SHA-256. File names elsewhere in the library have no effect.
+- `wav_sha256`, `frames` and `bypassed` follow the storage rules below.
+  Both kinds of print share one file for the same output digest.
+
+A matching print replaces the original voices once, before track inserts,
+automation and routes. Bypass plays the originals. Isolating individual
+sounds can also require those voices. Stale or missing active prints fall
+back to the originals in the editor. Offline export reports the affected
+track so the user can reprint, bypass or remove its effect. A valid print
+can play on another machine without loading the plug-in or its state.
 
 ## Frozen MIDI lanes
 

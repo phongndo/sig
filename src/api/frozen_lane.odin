@@ -26,7 +26,8 @@ lane_source :: proc(p: ^model.Project, track, sample, preset: string) -> (string
 // well as revision. Only the host can supply a stamp for the completed
 // pre-fader print. No project or wire field names an executable.
 @(private)
-import_lane :: proc(
+import_print :: proc(
+	channel: ^model.Channel_Print,
 	s: ^session.State,
 	b: session.Batch,
 	obj: json.Object,
@@ -42,7 +43,15 @@ import_lane :: proc(
 	f.sample, _ = obj["sample"].(string)
 	preset, _ := obj["preset"].(string)
 	why: string
-	f.source_sha256, why = lane_source(&s.project, f.track, f.sample, preset)
+	if channel == nil {
+		f.source_sha256, why = lane_source(&s.project, f.track, f.sample, preset)
+	} else {
+		channel^, why = prepare_channel(assets, &s.project, f.track, preset)
+		expected, _ := obj["media_sha256"].(string)
+		if why == "" && expected != channel.media_sha256 {
+			return {}, "", PRINT_CHANGED
+		}
+	}
 	if why != "" {return {}, "", why}
 
 	// The CLI borrows its private staging handle. The desktop worker
@@ -51,23 +60,30 @@ import_lane :: proc(
 	r := grants.staged_lane
 	file: files.Reader
 	if r == nil {
-		if path == "" {return {}, "", "missing instrument print"}
+		if path == "" {return {}, "", "missing plug-in print"}
 		file, why = files.open_reader(path, 44 + LANE_MAX_FRAMES * 4)
 		if why != "" {return {}, "", why}
 		r = &file
-	} else if path != "" {return {}, "", "expected a single instrument print"}
+	} else if path != "" {return {}, "", "expected a single plug-in print"}
 	defer if grants.staged_lane == nil {files.close_reader(&file)}
 	if actual, valid := files.reader_stamp(r); !valid || actual != grants.take_stamp^ {
-		return {}, "", "instrument print changed before freeze"
+		if channel == nil {return {}, "", "instrument print changed before freeze"}
+		return {}, "", "plug-in print changed before commit"
 	}
 	f.frames = (r.size - 44) / 4
 	f.wav_sha256, why = audio.frozen_wave_digest(r, f.frames)
 	if why != "" {return {}, "", why}
 	if actual, valid := files.reader_stamp(r); !valid || actual != grants.take_stamp^ {
-		return {}, "", "instrument print changed during freeze"
+		if channel == nil {return {}, "", "instrument print changed during freeze"}
+		return {}, "", "plug-in print changed during commit"
 	}
 	work := b
-	work.commands = []session.Command{session.Lane_Freeze{f}}
+	if channel == nil {
+		work.commands = []session.Command{session.Lane_Freeze{f}}
+	} else {
+		channel.frames, channel.wav_sha256 = f.frames, f.wav_sha256
+		work.commands = []session.Command{session.Track_Print{channel^}}
+	}
 	if issue := session.apply(s, work); issue != "" {return {}, "", issue}
 	// The replacement has displaced the previous print in this private
 	// draft. Include the new PCM once in the total working set.

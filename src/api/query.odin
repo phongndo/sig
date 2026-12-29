@@ -1,5 +1,6 @@
 package api
 
+import "../files"
 import "../model"
 import "../session"
 import "core:encoding/json"
@@ -22,6 +23,7 @@ Query_Kind :: enum {
 	Effects,
 	Presets,
 	Freezes,
+	Prints,
 	Automation,
 	Expression,
 }
@@ -79,7 +81,9 @@ Query_Field :: enum {
 	Frames,
 	State,
 	Current,
+	Missing,
 	Source_SHA256,
+	Media_SHA256,
 	WAV_SHA256,
 }
 
@@ -127,7 +131,7 @@ query_arguments :: proc(obj: json.Object) -> string {
 }
 
 // Read-only filtered, projected, paginated entity query over a validated project.
-query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
+query :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([]byte, bool) {
 	if p == nil {return failure("project", "no project", r)}
 	if why := query_arguments(obj); why != "" {
 		return failure("invalid", why, r)
@@ -138,7 +142,7 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 	if !kind_ok {
 		return failure(
 			"invalid",
-			"expected kind: tracks, patterns, clips, blends, notes, expression, samples, routes, effects, presets, freezes or automation",
+			"expected kind: tracks, patterns, clips, blends, notes, expression, samples, routes, effects, presets, freezes, prints or automation",
 			r,
 		)
 	}
@@ -194,10 +198,11 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 	   kind != .Effects &&
 	   kind != .Presets &&
 	   kind != .Freezes &&
+	   kind != .Prints &&
 	   kind != .Automation {
 		return failure(
 			"invalid",
-			"track filter is only supported for clips, blends, routes, effects, presets, freezes and automation",
+			"track filter is only supported for clips, blends, routes, effects, presets, freezes, prints and automation",
 			r,
 		)
 	}
@@ -581,6 +586,56 @@ query :: proc(p: ^model.Project, r: int, obj: json.Object) -> ([]byte, bool) {
 			total += 1
 		}
 
+	case .Prints:
+		// Only live status columns need to read and verify the media.
+		view: ^Print_Inspector
+		defer if view != nil {files.close(view.assets)}
+		check_source := .State in selected || .Current in selected
+		check_file := .State in selected || .Missing in selected
+		for &effect in p.prints {
+			if has_track && effect.track != track_id {continue}
+			if has_search &&
+			   !query_contains_fold(effect.track, search) &&
+			   !query_contains_fold(effect.preset, search) {continue}
+			if total >= offset && len(items) < limit {
+				status: Print_Info
+				if check_source || check_file {
+					if view == nil {
+						view = new(Print_Inspector)
+						view.assets = files.subdir(root, "assets")
+					}
+					status = inspect_print(view, p, &effect, check_source, check_file)
+				}
+				row := make(json.Object, len(field_ids))
+				for field, i in field_ids {
+					key := field_names[i]
+					#partial switch field {
+					case .Track:
+						row[key] = effect.track
+					case .Preset:
+						row[key] = effect.preset
+					case .State:
+						row[key] = status.state
+					case .Frames:
+						row[key] = i64(effect.frames)
+					case .Bypassed:
+						row[key] = effect.bypassed
+					case .Current:
+						row[key] = status.current
+					case .Missing:
+						row[key] = status.missing
+					case .WAV_SHA256:
+						row[key] = effect.wav_sha256
+					case .Source_SHA256:
+						row[key] = effect.source_sha256
+					case .Media_SHA256:
+						row[key] = effect.media_sha256
+					}
+				}
+				append(&items, row)
+			}
+			total += 1
+		}
 	case .Freezes:
 		for &f in p.freezes {
 			if has_track && f.track != track_id || has_sample && f.sample != sample_id {continue}
@@ -748,6 +803,7 @@ QUERY_NAMES := [Query_Kind]string {
 	.Expression = "expression",
 	.Presets    = "presets",
 	.Freezes    = "freezes",
+	.Prints     = "prints",
 }
 
 @(private = "file")
@@ -882,6 +938,18 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		{"wav_sha256", .WAV_SHA256},
 		{"source_sha256", .Source_SHA256},
 	}
+	@(static) print_specs := [?]Query_Field_Spec {
+		{"track", .Track},
+		{"preset", .Preset},
+		{"state", .State},
+		{"frames", .Frames},
+		{"bypassed", .Bypassed},
+		{"current", .Current},
+		{"missing", .Missing},
+		{"wav_sha256", .WAV_SHA256},
+		{"source_sha256", .Source_SHA256},
+		{"media_sha256", .Media_SHA256},
+	}
 	@(static) preset_specs := [?]Query_Field_Spec {
 		{"id", .Id},
 		{"name", .Name},
@@ -926,6 +994,8 @@ query_kind_specs :: proc(kind: Query_Kind) -> (allowed: []Query_Field_Spec, defa
 		return effect_specs[:], len(effect_specs)
 	case .Freezes:
 		return freeze_specs[:], 6
+	case .Prints:
+		return print_specs[:], 7
 	case .Presets:
 		return preset_specs[:], 5
 	case .Automation:

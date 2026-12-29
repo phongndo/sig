@@ -42,6 +42,7 @@ check: test editor
     python3 -B tests/watch.py
     odin test apps/desktop -out:build/editor-tests -define:ODIN_TEST_THREADS=1
     python3 tests/pluginhost.py build/sig --desktop
+    python3 tests/track_print.py build/sig
     odin check apps/desktop -vet
     odin check apps/cli -vet
     odin check benchmarks -vet

@@ -3,8 +3,8 @@
 Save a project once and start as many independent sessions from it as you
 like. The default template includes the full arrangement, linked patterns,
 notes, tempo, samples and loop points, mixer levels, mute and solo settings,
-bus routing, sends, native effects, saved plug-in presets and frozen MIDI
-lanes. Every copy starts at revision 0 with fresh undo and redo history.
+bus routing, sends, native effects, saved plug-in presets, frozen MIDI
+lanes and printed channel effects. Every copy starts at revision 0 with fresh undo and redo history.
 
 Choose **File > Save template…** (Cmd/Ctrl+Shift+S), give the template a
 name and choose **Full project** or **Setup only**. Tab or either horizontal
@@ -57,8 +57,8 @@ sig template new "Live band v2" "Third take.sigproj" --json
 The save response includes the source revision, template path, name and
 `setup_only`. List returns a sorted `templates` array with each name, path,
 `tempo_milli` and counts of tracks, samples, effects, routes, patterns,
-clips, notes, plug-in presets and frozen lanes. The `freezes` count includes
-bypassed and stale lanes. Notes count pattern events once, regardless of how many
+clips, notes, plug-in presets, frozen lanes and channel effects. The
+`freezes` and `prints` counts include bypassed and stale entries. Notes count pattern events once, regardless of how many
 clips use them. Check each entry's `error` for manifest problems. Sig checks
 the actual audio when it makes a copy. The new response includes the
 destination path and the new revision.
@@ -86,6 +86,7 @@ its file size or decoded stereo buffer. WAVs larger than 16 MiB can be up
 to ten minutes long.
 
 Full templates also copy [frozen MIDI lanes](project-format.md#frozen-midi-lanes)
+and [channel effects](project-format.md#channel-effects)
 from the current revision, including bypassed and stale prints. Each unique
 print counts once toward the same audio budget. Sig verifies the format,
 length and SHA-256 of the copied audio. A setup-only template works even

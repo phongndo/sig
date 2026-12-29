@@ -45,7 +45,7 @@ template_command :: proc(
 			for t in items {
 				if t.error != "" {fmt.printf("%s   %s\n", t.name, t.error); continue}
 				fmt.printf(
-					"%s   %.3f BPM   %d tracks   %d sounds   %d effects   %d notes\n",
+					"%s   %.3f BPM   %d tracks   %d sounds   %d effects   %d notes",
 					t.name,
 					f64(t.tempo_milli) / 1000,
 					t.tracks,
@@ -53,6 +53,8 @@ template_command :: proc(
 					t.effects,
 					t.notes,
 				)
+				if t.prints != 0 {fmt.printf("   Channel prints %d", t.prints)}
+				fmt.println()
 			}
 		}
 		return 0

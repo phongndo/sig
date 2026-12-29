@@ -23,7 +23,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
           [--offset N] [--limit N]                     (default 64, max 512)
   watch [--after N] [--after-id HEX] [--limit N] [--timeout-ms MS]
                                  Report the current or next committed revisions
-  query tracks|patterns|clips|blends|notes|expression|samples|routes|effects|automation|presets|freezes
+  query tracks|patterns|clips|blends|notes|expression|samples|routes|effects|automation|presets|freezes|prints
         [--fields LIST] [--search TEXT] [--parameter gain_db|pan]
         [--pattern ID] [--track ID] [--sample ID] [--start-tick N] [--end-tick N]
         [--min-key N] [--max-key N] [--min-velocity N] [--max-velocity N]
@@ -46,6 +46,9 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
               --state FILE | --project DIR.sigproj --preset ID [--expected-revision N]
             bounce PLUGIN --project DIR.sigproj --track ID --expected-revision N
                    --lane MIDI_SOUND_ID --preset LINKED_ID --freeze
+            bounce PLUGIN --project DIR.sigproj --track ID --expected-revision N
+                   --preset ID (--print-effect | --pre-insert --output OUT.wav) [--rate 48000]
+  print bypass|enable|remove TRACK      Control an existing channel effect print
   lane bypass|enable|thaw TRACK SOUND   Control an existing instrument print
   au list | inspect MFR SUB | bounce MFR SUB SRC.wav --output DST.wav [--set K=V,...]
   track add ID [--name TEXT]     Add a mixer track
@@ -207,6 +210,8 @@ run :: proc(args: []string) -> int {
 		     "adopt-meter",
 		     "transport",
 		     "freeze",
+		     "print-effect",
+		     "pre-insert",
 		     "in-mix",
 		     "whole-pattern",
 		     "linked":
@@ -335,6 +340,12 @@ run :: proc(args: []string) -> int {
 	}
 	if "lane" in options && (cmd != "clap" && cmd != "vst3" || "track" not_in options) {
 		return usage(machine, "--lane requires a CLAP or VST3 bounce with --track")
+	}
+	if ("print-effect" in options || "pre-insert" in options) && cmd != "clap" && cmd != "vst3" {
+		return usage(
+			machine,
+			"--print-effect and --pre-insert require a CLAP or VST3 effect bounce",
+		)
 	}
 	if "freeze" in options &&
 	   cmd != "clap" &&
@@ -766,7 +777,7 @@ run :: proc(args: []string) -> int {
 		}
 		batch["commands"] = json.Array{options}
 		options, method = batch, "apply"
-	case "track", "pattern", "note", "clip", "sound", "expression", "lane":
+	case "track", "pattern", "note", "clip", "sound", "expression", "lane", "print":
 		if n < 3 || "id" in options {return usage(machine, "expected an action and positional ID")}
 		batch := edit_batch(&options)
 		id := pos[2]
@@ -780,6 +791,16 @@ run :: proc(args: []string) -> int {
 				if "bars" not_in options {options["bars"] = i64(1)}
 			} else {
 				op = fmt.aprintf("%s.create", cmd)
+			}
+		case "print.bypass", "print.enable", "print.remove":
+			if len(options) != 1 ||
+			   n != 3 {return usage(machine, "use sig print bypass|enable|remove TRACK")}
+			options = json.Object {
+				"track" = id,
+			}
+			if sub != "remove" {
+				op = "print.bypass"
+				options["value"] = sub == "bypass"
 			}
 		case "lane.bypass", "lane.enable", "lane.thaw":
 			if len(options) != 1 ||
@@ -968,6 +989,14 @@ show_response :: proc(method: string, data: []byte, ok, machine: bool) -> int {
 		show_library(obj)
 	case "library_save", "library_add":
 		fmt.printf("Saved %q to the library · %v bytes\n", obj["path"].(string), obj["bytes"])
+	case "track_print":
+		fmt.printf(
+			"Printed %s with %s · %d frames at 48 kHz · revision %d\n",
+			obj["track"].(string),
+			obj["preset"].(string),
+			obj["frames"].(i64),
+			obj["revision"].(i64),
+		)
 	case "lane_freeze":
 		fmt.printf(
 			"Frozen %s/%s · %d frames at 48 kHz · revision %d\n",
@@ -1231,6 +1260,15 @@ show_project :: proc(obj: json.Object, data: []byte) {
 			f.state,
 			f64(f.frames) / api.LANE_RATE,
 			" · WAV missing or changed" if f.missing else "",
+		)
+	}
+	for effect in overview.prints {
+		fmt.printf(
+			"  print    %s with %s · %s · %.2f s\n",
+			effect.track,
+			effect.preset,
+			effect.state,
+			f64(effect.frames) / api.LANE_RATE,
 		)
 	}
 	for id in overview.missing_presets {fmt.printf("  missing  preset %s\n", id)}

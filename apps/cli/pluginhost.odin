@@ -36,6 +36,31 @@ plugin_command :: proc(
 	track, printing := options["track"].(string)
 	lane, instrument := options["lane"].(string)
 	freeze := "freeze" in options
+	commit_print := "print-effect" in options
+	preinsert := commit_print || "pre-insert" in options
+	if preinsert {
+		if !printing ||
+		   !selected ||
+		   instrument ||
+		   freeze ||
+		   "in-mix" in options ||
+		   "set" in options ||
+		   "state" in options {
+			return usage(
+				machine,
+				"a channel effect requires --track and --preset without overrides",
+			)
+		}
+		if commit_print && ("pre-insert" in options || "output" in options) {
+			return usage(
+				machine,
+				"use --print-effect alone or --pre-insert with --output FILE.wav",
+			)
+		}
+		if hz, ok := options["rate"].(i64); ok && hz != api.LANE_RATE {
+			return usage(machine, "channel effect prints require --rate 48000")
+		}
+	}
 	if freeze &&
 	   (!printing ||
 			   !instrument ||
@@ -74,6 +99,7 @@ plugin_command :: proc(
 	for key in options {
 		if (selected || printing) && key == "expected-revision" {continue}
 		if freeze && key == "freeze" {continue}
+		if preinsert && (key == "pre-insert" || key == "print-effect") {continue}
 		if selected && key == "preset" ||
 		   printing && (key == "track" || key == "lane" || key == "in-mix") {continue}
 		if key == "plugin-id" || key == "state" {continue}
@@ -82,11 +108,12 @@ plugin_command :: proc(
 		return usage(machine, fmt.aprintf("unexpected --%s for %s %s", key, format, args[0]))
 	}
 	req := host.Request {
-		format = format,
-		path   = args[1],
-		track  = track,
-		lane   = lane,
-		in_mix = "in-mix" in options,
+		format    = format,
+		path      = args[1],
+		track     = track,
+		lane      = lane,
+		in_mix    = "in-mix" in options,
+		preinsert = preinsert,
 	}
 	req.id, _ = options["plugin-id"].(string)
 	keep: api.Validated
@@ -141,10 +168,13 @@ plugin_command :: proc(
 		if _, why := api.lane_source(req.project, track, lane, preset); why != "" {
 			return plugin_failure(machine, why, "invalid", req.revision)
 		}
+		req.freeze = true
+	}
+	if freeze || commit_print {
 		// Only the temporary writer in this project directory is used.
 		// Its placeholder leaf is never committed or opened by path.
 		req.output = fmt.aprintf("%s/print.wav", root)
-		req.rate, req.freeze = api.LANE_RATE, true
+		req.rate = api.LANE_RATE
 	} else if req.output == "" {return usage(machine, "--output FILE is required")}
 	if save {
 		if len(args) != 2 {return usage(machine, "save-state accepts one trusted plug-in path")}
@@ -215,44 +245,61 @@ plugin_command :: proc(
 		)
 		return 0
 	}
+	media_sha256: string
+	if preinsert {
+		why: string
+		media_sha256, why = api.print_input(root, req.project, track, preset)
+		if why != "" {return plugin_failure(machine, why, "invalid", req.revision)}
+	}
 	writer: files.Writer
 	defer files.discard(&writer)
 	rep, err := host.stage_bounce(req, &writer)
 	if err != "" {return plugin_failure(machine, err, "audio", req.revision if printing else -1)}
-	if freeze {
+	if freeze || preinsert {
+		tap := "pre-fader" if freeze else "pre-insert"
 		if rep.sample_rate != api.LANE_RATE ||
-		   rep.tap != "pre-fader" ||
+		   rep.tap != tap ||
 		   rep.rendered_frames < 1 ||
 		   rep.rendered_frames > api.LANE_MAX_FRAMES {
-			return plugin_failure(
-				machine,
-				"freeze requires a 48 kHz print up to ten minutes",
-				"audio",
-				req.revision,
-			)
+			message := "freeze requires a 48 kHz print up to ten minutes"
+			if preinsert {message = "channel effects require a 48 kHz print up to ten minutes"}
+			return plugin_failure(machine, message, "audio", req.revision)
 		}
 		if rep.clipped_frames > 0 {
 			return plugin_failure(
 				machine,
-				fmt.aprintf("%d clipped frames. Reduce instrument gain.", rep.clipped_frames),
+				fmt.aprintf(
+					"%d clipped frames. Reduce %s gain.",
+					rep.clipped_frames,
+					"instrument" if freeze else "effect output",
+				),
 				"audio",
 				req.revision,
 			)
 		}
+		rep.media_sha256 = media_sha256
+	}
+	if freeze || commit_print {
 		r, stamp, ok := files.borrow_staged(&writer, 44 + rep.rendered_frames * 4)
 		if !ok {return plugin_failure(machine, "cannot inspect staged print", "io", req.revision)}
-		args := make(json.Object)
-		args["track"], args["sample"], args["preset"], args["expected_revision"] =
-			track, lane, preset, i64(req.revision)
+		args := make(json.Object, 4)
+		args["track"], args["preset"], args["expected_revision"] = track, preset, i64(req.revision)
+		method := "lane_freeze"
+		if freeze {
+			args["sample"] = lane
+		} else {
+			method = "track_print"
+			args["media_sha256"] = media_sha256
+		}
 		result, success := api.call_object(
 			root,
-			"lane_freeze",
+			method,
 			args,
 			"cli",
 			{take_stamp = &stamp, staged_lane = &r},
 			previous = &keep,
 		)
-		return show_response("lane_freeze", result, success, machine)
+		return show_response(method, result, success, machine)
 	}
 	if code := publish_bounce(&writer, root, keep.manifest, machine); code != 0 {return code}
 	if machine {return plugin_json(rep)}
@@ -265,7 +312,7 @@ plugin_command :: proc(
 			rep.revision,
 		)
 	} else if printing {
-		fmt.printf("Track %s · post-fader · revision %d\n", rep.track, rep.revision)
+		fmt.printf("Track %s · %s · revision %d\n", rep.track, rep.tap, rep.revision)
 	}
 	if req.in_mix {
 		fmt.printf(

@@ -241,6 +241,16 @@ silence or remove one print. Enabling a bypassed lane checks the audio
 against the saved digest. A new instrument pass requires the user to
 choose a module in the editor or CLI. No MCP tool loads the plug-in.
 
+For [printed channel effects](commands.md#print-a-channel-effect), use
+`sig_query` with `{"kind":"prints","track":"keys"}`. A row gives the
+preset, frame count, state, bypass flag, source validity and output file
+availability. The presence check covers file type and length. Playback
+and rendering verify the complete output digest. Fetch
+`track,preset,source_sha256,media_sha256,wav_sha256` via `fields` to
+compare known identities without reading audio. Use `sig_apply` with
+`print.bypass` or `print.remove` and a revision guard. Creating a new
+print requires an explicit local plug-in choice outside MCP.
+
 For [fader automation](commands.md#automate-a-fader), read the `automation`
 summary in `sig_inspect` and the parameter ranges and point fields in
 `sig_schema.automation`. Request `kind: "automation"`, a track and

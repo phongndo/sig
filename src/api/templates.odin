@@ -162,7 +162,7 @@ template_copy :: proc(
 	state.project.name = title
 	if err := session.validate(&state); err != "" {return err}
 	assets := files.INVALID
-	if has_wav(p.samples) || len(p.plugin_presets) > 0 || len(p.freezes) > 0 {
+	if has_wav(p.samples) || len(p.plugin_presets) > 0 || len(p.freezes) > 0 || len(p.prints) > 0 {
 		assets = files.directory_child(src, "assets")
 		if assets == files.INVALID {return "missing or symlinked source assets"}
 	}
@@ -180,7 +180,10 @@ template_copy :: proc(
 	output := files.directory_child(dst, "assets")
 	if output == files.INVALID {return "cannot open new assets directory"}
 	defer files.close(output)
-	copied := make(map[string]bool, len(p.samples) + len(p.plugin_presets) + len(p.freezes))
+	copied := make(
+		map[string]bool,
+		len(p.samples) + len(p.plugin_presets) + len(p.freezes) + len(p.prints),
+	)
 	remaining := audio.MAX_PROJECT_WAVE
 	defer if !complete {
 		for filename in copied {files.remove_leaf(output, filename)}
@@ -204,7 +207,14 @@ template_copy :: proc(
 	}
 	// Preserve every referenced print, including stale or bypassed lanes.
 	// The model guarantees equal frame counts for a shared digest.
-	for &f in p.freezes {
+	for i in 0 ..< len(p.freezes) + len(p.prints) {
+		f: model.Frozen_Lane
+		if i < len(p.freezes) {
+			f = p.freezes[i]
+		} else {
+			c := &p.prints[i - len(p.freezes)]
+			f.wav_sha256, f.frames = c.wav_sha256, c.frames
+		}
 		filename := audio.freeze_leaf(&f)
 		if filename in copied {continue}
 		size := 44 + f.frames * 4
@@ -294,7 +304,7 @@ template_source :: proc(config, name: string) -> (files.Directory, string) {
 Template_Info :: struct {
 	name, path, error:                                                     string,
 	tempo_milli, tracks, patterns, clips, notes, samples, routes, effects: int,
-	plugin_presets, freezes:                                               int,
+	plugin_presets, freezes, prints:                                       int,
 	meter:                                                                 model.Meter,
 }
 
@@ -320,6 +330,7 @@ template_info :: proc(config, name: string) -> (info: Template_Info) {
 	info.samples, info.routes, info.effects = len(p.samples), len(p.routes), len(p.effects)
 	info.plugin_presets = len(p.plugin_presets)
 	info.freezes = len(p.freezes)
+	info.prints = len(p.prints)
 	for pattern in p.patterns {info.notes += len(pattern.notes)}
 	return
 }

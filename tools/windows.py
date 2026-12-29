@@ -940,6 +940,7 @@ def native(test):
         for suite in ("library_cli", "effect_cli", "keys_cli", "settings_cli"):
             run(sys.executable, ROOT / "tests" / f"{suite}.py", cli, env=env)
         run(sys.executable, ROOT / "tests/pluginhost.py", cli, "--desktop", env=env)
+        run(sys.executable, ROOT / "tests/track_print.py", cli, env=env)
     smoke(OUTPUT, font=font)
 
 

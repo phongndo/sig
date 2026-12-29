@@ -9,7 +9,7 @@ import "core:unicode/utf8"
 prepare_query :: proc(pos: []string, options: ^json.Object) -> string {
 	if len(pos) != 2 {
 		return(
-			"use sig query tracks|patterns|clips|blends|notes|expression|samples|routes|effects|automation|presets|freezes" \
+			"use sig query tracks|patterns|clips|blends|notes|expression|samples|routes|effects|automation|presets|freezes|prints" \
 		)
 	}
 	if "kind" in options^ {
@@ -88,6 +88,8 @@ query_title :: proc(kind: string) -> string {
 		return "Automation points"
 	case "presets":
 		return "Plug-in presets"
+	case "prints":
+		return "Channel effect prints"
 	case "freezes":
 		return "Frozen instruments"
 	case "effects":

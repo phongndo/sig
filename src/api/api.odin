@@ -232,6 +232,7 @@ call_object :: proc(
 		     "library_save",
 		     "clip_score",
 		     "lane_freeze",
+		     "track_print",
 		     "clip_freeze":
 			return failure("denied", "local operation only")
 		}
@@ -318,8 +319,12 @@ call_object :: proc(
 		)
 	case "clip_score":
 		why = arguments(obj, "clip", "sample", "whole_pattern", "output", "expected_revision")
-	case "lane_freeze":
-		why = arguments(obj, "track", "sample", "preset", "path", "expected_revision")
+	case "lane_freeze", "track_print":
+		if method == "track_print" {
+			why = arguments(obj, "track", "preset", "path", "media_sha256", "expected_revision")
+		} else {
+			why = arguments(obj, "track", "sample", "preset", "path", "expected_revision")
+		}
 		if previous == nil ||
 		   len(previous.manifest) == 0 ||
 		   grants.take_stamp == nil ||
@@ -330,7 +335,7 @@ call_object :: proc(
 			)
 		}
 		if "expected_revision" not_in
-		   obj {return failure("invalid", "expected_revision is required to freeze a lane")}
+		   obj {return failure("invalid", "expected_revision is required for a plug-in print")}
 	case "clip_freeze":
 		why = arguments(obj, "clip", "sample", "whole_pattern", "path", "id", "expected_revision")
 		if "expected_revision" not_in
@@ -507,7 +512,7 @@ call_object :: proc(
 			return failure("conflict", "project changed before reading snapshot", r)
 		}
 		if method == "inspect" {return inspect(p, r, obj, root)}
-		if method == "query" {return query(p, r, obj)}
+		if method == "query" {return query(p, r, obj, root)}
 		if method == "preset_export" {return preset_export(root, p, r, obj)}
 		if method == "clip_score" {return write_score(p, r, obj)}
 		if method == "midi_export" {return write_midi(p, r, root, obj, origin)}
@@ -584,16 +589,25 @@ mutate :: proc(
 	defer files.close(assets)
 	data: []byte
 	print: model.Frozen_Lane
+	channel: model.Channel_Print
 	take: Audio_Import
 	switch method {
-	case "lane_freeze":
+	case "lane_freeze", "track_print":
 		assets = files.directory_child(fd, "assets")
 		if assets ==
 		   files.INVALID {return failure("io", "missing or symlinked assets directory", r)}
-		print, asset, err = import_lane(s, b, obj, assets, grants)
+		print, asset, err = import_print(
+			&channel if method == "track_print" else nil,
+			s,
+			b,
+			obj,
+			assets,
+			grants,
+		)
+		if err == PRINT_CHANGED {return failure("conflict", err, r)}
 		if err == "" && !files.matches(assets, fmt.aprintf("%s/assets", root)) {
 			if asset != "" {files.remove_leaf(assets, asset)}
-			return failure("conflict", "project assets changed before lane freeze", r)
+			return failure("conflict", "project assets changed before plug-in print", r)
 		}
 	case "preset_import":
 		assets = files.directory_child(fd, "assets")
@@ -619,7 +633,9 @@ mutate :: proc(
 	case "library_save":
 		return library_save(grants.library_dir, fd, &s.project, r, obj)
 	case "undo", "redo":
+		before := s.project
 		err = session.travel(s, method == "redo", b.expected_revision, origin)
+		if err == "" {err = validate_enabled_prints(fd, &before, &s.project)}
 	case "import", "library_use", "clip_freeze":
 		id, _ := obj["id"].(string)
 		path, _ := obj["path"].(string)
@@ -698,6 +714,24 @@ mutate :: proc(
 				committed.inode, committed.modified = info.inode, info.modification_time
 			}
 		}
+	}
+	if method == "track_print" {
+		return reply(struct {
+			ok:                                                     bool,
+			revision, commands:                                     int,
+			track, preset, source_sha256, media_sha256, wav_sha256: string,
+			frames:                                                 int,
+		} {
+			true,
+			s.revision,
+			count,
+			channel.track,
+			channel.preset,
+			channel.source_sha256,
+			channel.media_sha256,
+			channel.wav_sha256,
+			channel.frames,
+		})
 	}
 	if method == "lane_freeze" {
 		return reply(struct {
@@ -792,6 +826,7 @@ Overview :: struct {
 	plugin_presets:          []model.Plugin_Preset,
 	missing_presets:         []string,
 	freezes:                 []Freeze_Info,
+	prints:                  []Print_Info,
 	patterns:                []Pattern_Info,
 	samples:                 []model.Sample,
 	clips:                   []model.Clip,
@@ -838,6 +873,7 @@ inspect :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([
 		plugin_presets  = p.plugin_presets,
 		missing_presets = preset_unavailable(root, p.plugin_presets),
 		freezes         = freeze_overview(root, p),
+		prints          = print_overview(root, p),
 		samples         = p.samples,
 		patterns        = make([]Pattern_Info, len(p.patterns)),
 		clips           = p.clips[min(offset, n):min(offset + limit, n)],

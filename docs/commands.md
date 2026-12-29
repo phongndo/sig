@@ -326,6 +326,38 @@ removes only the print. Query `freezes` for the track, sound, state,
 length in frames, bypass and source validity. Request `wav_sha256` and
 `source_sha256` explicitly when comparing print identities.
 
+## Print a channel effect
+
+Use a trusted local stereo effect, a project preset for that effect and a
+track without incoming routes. Replace `12` with the current revision.
+Use `vst3` in place of `clap` for a VST3 effect.
+
+```sh
+sig --project Song.sigproj clap bounce ./Tape.clap --track keys \
+  --preset warm --expected-revision 12 --pre-insert --output trial.wav
+sig --project Song.sigproj clap bounce ./Tape.clap --track keys \
+  --preset warm --expected-revision 12 --print-effect
+sig --project Song.sigproj query prints --track keys --json
+sig --project Song.sigproj print bypass keys
+sig --project Song.sigproj print enable keys
+sig --project Song.sigproj print remove keys
+```
+
+The trial renders only the processed source. The second command attaches
+that preset's result in one undo step. Either command starts from the
+original voices, including active frozen MIDI lanes. Save changed controls
+as a preset first. A print uses stereo 48 kHz PCM16, with reported latency
+removed and up to ten seconds of tail. The total must fit ten minutes.
+Clipping or an intervening edit prevents attachment. An ordinary
+[track bounce](plugins.md#print-a-track-or-bus-through-an-effect) takes
+its input later, after the track's fader.
+
+Use `{"op":"print.bypass","track":"keys","value":true}` in a batch.
+Use `false` to restore a valid print or
+`{"op":"print.remove","track":"keys"}` to detach it. All three preserve
+the source clips, preset, inserts and sends. You can keep one effect
+print per track and [16 per project](project-format.md#channel-effects).
+
 ## Automate a fader
 
 Run these from a project with a `kit` track. The first command fades the

@@ -14,7 +14,7 @@ History_Entry :: struct {
 	tempo_milli:                                                                             int,
 	meter:                                                                                   model.Meter,
 	tracks, samples, patterns, clips, notes, routes, effects, audio_clips, automation_lanes: int,
-	plugin_presets, freezes, blends:                                                         int,
+	plugin_presets, freezes, blends, prints:                                                 int,
 }
 
 @(private)
@@ -44,6 +44,7 @@ describe_snapshot :: proc(
 		len(p.plugin_presets),
 		len(p.freezes),
 		len(p.blends),
+		len(p.prints),
 	}
 }
 

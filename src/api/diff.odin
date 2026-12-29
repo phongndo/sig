@@ -38,6 +38,7 @@ Diff_Point :: struct {
 Diff_Value :: union {
 	model.Plugin_Preset,
 	model.Frozen_Lane,
+	model.Channel_Print,
 	Diff_Lane,
 	Diff_Point,
 	Diff_Project,
@@ -100,6 +101,8 @@ diff_key :: proc(row: $T) -> string {
 		return fmt.aprintf("%s/%s", row.track, row.parameter)
 	} else when T == model.Frozen_Lane {
 		return fmt.aprintf("%s/%s", row.track, row.sample)
+	} else when T == model.Channel_Print {
+		return row.track
 	} else when T == model.Blend {
 		return fmt.aprintf("%s>%s", row.from, row.to)
 	} else when T == model.Route {
@@ -245,6 +248,7 @@ project_diff :: proc(p, q: ^model.Project, offset, limit: int) -> Diff {
 	diff_rows(&d, "sample", p.samples, q.samples)
 	diff_rows(&d, "plugin_preset", p.plugin_presets, q.plugin_presets)
 	diff_rows(&d, "freeze", p.freezes, q.freezes)
+	diff_rows(&d, "print", p.prints, q.prints)
 	diff_rows(&d, "route", p.routes, q.routes)
 	diff_rows(&d, "effect", p.effects, q.effects)
 	diff_rows(&d, "automation", p.automation, q.automation)

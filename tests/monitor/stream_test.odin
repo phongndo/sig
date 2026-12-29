@@ -326,3 +326,46 @@ instrument_page_layout :: proc(t: ^testing.T) {
 	testing.expect_value(t, m.notes(&keys, child.page, &events), 2)
 	testing.expect(t, events[1].offset == 48 && p.midi.read == 2)
 }
+
+@(test)
+project_clock :: proc(t: ^testing.T) {
+	p: m.Page
+	port: m.Port
+	m.connect(&port, &p)
+	p.read, p.write = max(u32) - 63, 64
+	// A wrapped ring still has 128 genuine samples. A 77-frame read
+	// crosses a 73-frame cycle. The producer is 51 samples ahead.
+	song := m.Motion{257, 200, 273, true, true}
+	tile: [77][2]f32
+	{
+		context.allocator, context.temp_allocator = mem.panic_allocator(), mem.panic_allocator()
+		m.mix(&port, tile[:], 1, motion = &song)
+	}
+	at, ok := m.motion_at(&p, p.write)
+	testing.expect(t, ok && p.read == 13)
+	testing.expect_value(t, at, m.Motion{239, 200, 273, true, true})
+	// Pause while some material is still queued. A partial read, then
+	// complete starvation, should advance song time by the full tile.
+	song = {
+		frame = 121,
+	}
+	m.mix(&port, tile[:7], 1, motion = &song)
+	at, ok = m.motion_at(&p, p.write)
+	testing.expect(t, ok && at == song)
+	song = {
+		frame   = 1234,
+		end     = 1334,
+		playing = true,
+	}
+	m.mix(&port, tile[:], 1, motion = &song)
+	at, ok = m.motion_at(&p, p.write)
+	testing.expect(t, ok && p.underruns == 1 && p.read == 64 && at.frame == 1311 && at.playing)
+	m.mix(&port, tile[:], 1, motion = &at)
+	at, ok = m.motion_at(&p, p.write)
+	testing.expect(t, ok && p.underruns == 2 && p.read == 64 && at.frame == 1334 && !at.playing)
+	_, ok = m.motion_at(&p, p.write - 1)
+	testing.expect(t, !ok)
+	m.publish_motion(&p, 64, {5, 7, 7, true, true})
+	_, ok = m.motion_at(&p, p.write)
+	testing.expect(t, !ok)
+}

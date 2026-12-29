@@ -147,6 +147,7 @@ hot += Path("src/audio/routes.odin").read_text()
 automation = Path("src/audio/automation.odin").read_text()
 hot += automation[automation.index("segment :: proc") :]
 hot += Path("src/monitor/stream.odin").read_text()
+hot += Path("src/monitor/transport.odin").read_text()
 hot += Path("src/monitor/notes.odin").read_text()
 hot += Path("src/monitor/expression.odin").read_text()
 hot += Path("src/monitor/performance.odin").read_text()

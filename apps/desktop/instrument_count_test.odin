@@ -90,6 +90,11 @@ instrument_count_split :: proc(t: ^testing.T) {
 			at := page.read
 			device_output(rt, out[:])
 			if !testing.expect(t, page.read - at == len(out)) {return}
+			song, coherent := bridge.motion_at(page, page.read)
+			if !testing.expect(
+				t,
+				coherent && song.frame == rt.cursor.frame && song.playing == rt.playing,
+			) {return}
 			if int(page.read) <= downbeat &&
 			   !testing.expect(t, sync.atomic_load(&c.job.produced) == 0) {return}
 		}
@@ -125,4 +130,52 @@ instrument_count_split :: proc(t: ^testing.T) {
 			) {return}
 		}
 	}
+}
+
+// A loop-internal seek, pause, EOF and underrun exercise the callback
+// clock against the actual live renderer.
+@(test)
+instrument_transport :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+	slot := prime_fixture(t, &a, count = 2, live = true)
+	if !testing.expect(t, slot != nil) {return}
+	e := new(Editor)
+	e.current = slot
+	rt := &e.rt
+	p := new(bridge.Page)
+	p.write = 193
+	bridge.connect(&slot.input, p)
+	bridge.connect(&rt.monitor, p)
+	publish(rt, slot)
+	rt.loop_ticks = u64(4) << 32 | 7 // [100,175)
+	transport_play(rt)
+	transport_seek(rt, 131)
+	monitor_seed_motion(e, p)
+	first, valid := bridge.motion_at(p, 0)
+	testing.expect(t, valid && first == bridge.Motion{131, 100, 175, true, true})
+	tile: [93][2]f32
+	for want, i in ([?]int{149, 149, 100, slot.plan.frames}) {
+		switch i {
+		case 1:
+			transport_pause(rt)
+		case 2:
+			transport_play(rt)
+			transport_seek(rt, 157)
+		case 3:
+			rt.once = true
+			transport_seek(rt, slot.plan.frames - 42)
+		}
+		process(rt, tile[:])
+		song, ok := bridge.motion_at(p, p.read)
+		testing.expect_value(t, rt.cursor.frame, want)
+		testing.expect(t, ok && song.playing == rt.playing && song.frame == rt.cursor.frame)
+		if i == 0 {
+			testing.expect(t, song.loop && song.start == 100 && song.end == 175)
+			ahead, ahead_ok := bridge.motion_at(p, p.write)
+			testing.expect(t, ahead_ok && ahead.frame == 174)
+		}
+	}
+	testing.expect(t, !rt.playing && p.read == 193 && p.underruns == 2)
 }

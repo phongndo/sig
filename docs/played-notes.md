@@ -78,9 +78,11 @@ zero notes. The slices are read-only and borrowed from the job until
 
 ## Limits and ownership
 
-Mapping version 7 adds a controller snapshot and messages beside each
-128-frame PCM block. The editor and worker must have matching signatures
-and sizes. The whole mapping occupies 259,216 bytes on 64-bit platforms.
+Mapping version 8 adds the project meter and a transport position tied
+to the read cursor. Each 128-frame PCM block retains its own controller
+snapshot and messages even when a loop edge splits processing. The editor
+and worker must have matching signatures and sizes. The mapping occupies
+259,280 bytes on 64-bit platforms.
 The worker snapshots up to 64 held keys and all 48 controller values
 before each block, then publishes up to 256 note events and 174 controller
 messages with the PCM write head. The input queue admits at most 63

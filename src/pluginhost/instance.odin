@@ -342,7 +342,12 @@ process :: proc(
 		p.transport.numerator = i32(pos.meter.numerator)
 		p.transport.denominator = i32(pos.meter.denominator)
 		p.transport.project_frame = pos.frame
-		p.transport.continuous_frame = pos.frame
+		p.transport.continuous_frame = pos.continuous
+		p.transport.cycle_start = beat_at(pos, pos.cycle[0])
+		p.transport.cycle_end = beat_at(pos, pos.cycle[1])
+		p.transport.flags &~= 1 << 1 | 1 << 2 | 1 << 12
+		if !pos.paused {p.transport.flags |= 1 << 1}
+		if pos.cycle[1] > pos.cycle[0] {p.transport.flags |= 1 << 2 | 1 << 12}
 		ok := vst.process(p, input, output, notes[:n], pos.beat, settings, inst.vst_midi[:mapped])
 		if !ok && inst.live {
 			inst.live_error = .VST3_Restart if vst.reopen_requested(p) else .VST3_Process

@@ -283,11 +283,33 @@ live_window :: proc "contextless" (
 }
 
 @(private)
-read_instrument :: proc "contextless" (slot: ^Snapshot, j: ^Capture_Job, tile: [][2]f32) -> int {
+instrument_motion :: proc "contextless" (
+	slot: ^Snapshot,
+	frame: int,
+	window: audio.Region,
+	play: bool,
+) -> bridge.Motion {
+	if slot.plan == nil {return {frame = frame}}
+	if play && window.end > window.start {
+		return {frame = frame, start = window.start, end = window.end, playing = true, loop = true}
+	}
+	return {frame = frame, end = slot.plan.frames, playing = play}
+}
+
+@(private)
+read_instrument :: proc "contextless" (
+	rt: ^Playback,
+	j: ^Capture_Job,
+	tile: [][2]f32,
+	window: audio.Region,
+	play: bool,
+) -> int {
+	slot := rt.active
+	motion := instrument_motion(slot, rt.cursor.frame, window, play)
 	for &frame in tile {frame = {}}
 	transcript := j.transcript if j != nil && !sync.atomic_load(&j.stop) else nil
 	consumed: int
-	bridge.mix(&slot.input, tile, audio.CONTROLLER_GAIN, &consumed, transcript)
+	bridge.mix(&slot.input, tile, audio.CONTROLLER_GAIN, &consumed, transcript, &motion)
 	return consumed
 }
 
@@ -308,7 +330,7 @@ process_armed :: proc "contextless" (
 	consumed := first
 	for at := 0; at < len(out); at += len(scratch) {
 		n := min(len(out) - at, len(scratch))
-		if at > 0 {consumed = read_instrument(slot, j, scratch[:n])}
+		if at > 0 {consumed = read_instrument(rt, j, scratch[:n], window, play)}
 		for v in scratch[:consumed] {input_peak = max(input_peak, abs(v.x), abs(v.y))}
 		if j != nil {
 			frame := rt.cursor.frame
@@ -494,7 +516,13 @@ play_block :: proc "contextless" (rt: ^Playback, out: [][2]f32, change: Transpor
 			sync.atomic_store(&active.tap.writing, false)
 			job = nil
 		}
-		first = read_instrument(active, job, rt.instrument[:min(len(out), len(rt.instrument))])
+		first = read_instrument(
+			rt,
+			job,
+			rt.instrument[:min(len(out), len(rt.instrument))],
+			live_window(active.plan, rt.window, loop),
+			play,
+		)
 	}
 	if fading {
 		saved := rt.levels.mix

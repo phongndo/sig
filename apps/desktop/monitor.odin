@@ -105,6 +105,18 @@ monitor_rerouted :: proc(e: ^Editor) {
 	}
 }
 
+// Supply the current position even when a slow library opens mid-song.
+// After the first queue is ready the callback owns the anchor exclusively.
+@(private)
+monitor_seed_motion :: proc(e: ^Editor, p: ^bridge.Page) {
+	rt := &e.rt
+	once := sync.atomic_load(&rt.once)
+	window := playback_window(rt, e.current, once)
+	if e.current.plan != nil {window = live_window(e.current.plan, window, !once)}
+	motion := instrument_motion(e.current, transport_position(rt), window, transport_running(rt))
+	bridge.publish_motion(p, 0, motion)
+}
+
 @(private)
 monitor_start_or_stop :: proc(e: ^Editor, audition: bool) {
 	b, m := &e.plugin, &e.monitor
@@ -160,11 +172,19 @@ monitor_start_or_stop :: proc(e: ^Editor, audition: bool) {
 		)
 		return
 	}
-	region, ok := bridge.create(size, e.current.project.tempo_milli, initial[:count], audition)
+	meter := model.resolved_meter(e.current.project.meter)
+	region, ok := bridge.create(
+		size,
+		e.current.project.tempo_milli,
+		initial[:count],
+		audition,
+		{meter.numerator, meter.denominator},
+	)
 	if !ok {
 		notice(&b.status, "Cannot prepare plug-in audio", true)
 		return
 	}
+	if !audition {monitor_seed_motion(e, region.page)}
 	job := new(Monitor_Job)
 	job.region = region
 	job.audition = audition
@@ -399,7 +419,12 @@ monitor_update :: proc(e: ^Editor) -> bool {
 		monitor_reap(e, false)
 		return true
 	}
-	if phase != .Playing {return false}
+	if phase != .Playing {
+		if !m.ready &&
+		   !m.job.audition &&
+		   sync.atomic_load(&p.write) == 0 {monitor_seed_motion(e, p)}
+		return false
+	}
 	refresh := !m.ready || retired
 	if m.job.audition {
 		if !m.ready {

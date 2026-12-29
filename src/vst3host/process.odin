@@ -215,6 +215,9 @@ process :: proc(
 	quarters_per_bar := f64(t.numerator) * 4 / f64(t.denominator)
 	t.bar = f64(i64(t.beat / quarters_per_bar)) * quarters_per_bar
 	t.flags |= 1 << 11
+	// The song clock holds during monitoring at rest. Continuous DSP
+	// sample time still advances through pauses, loops and seeks.
+	if t.flags & (1 << 1) == 0 {beats_per_frame = 0}
 	for &e, i in events {
 		if e.offset < 0 ||
 		   int(e.offset) >= n ||
@@ -267,7 +270,7 @@ process :: proc(
 	inst.events.events = nil
 	if len(midi) > 0 {for &q in inst.changes.queues {q.count = 0}}
 	inst.changes.queues = nil
-	t.project_frame += i64(n)
-	t.continuous_frame = t.project_frame
+	if t.flags & (1 << 1) != 0 {t.project_frame += i64(n)}
+	t.continuous_frame += i64(n)
 	return status == 0
 }

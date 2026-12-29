@@ -77,24 +77,36 @@ controller_blocks :: proc(t: ^testing.T, p: ^h.Instance, start: int) {
 
 // Real process, shared timing and note transcript. No device I/O.
 @(private)
-controller_child :: proc(t: ^testing.T, kind, path, id: string) {
+controller_child :: proc(t: ^testing.T, kind, path, id: string, delayed := false) {
 	arena: vm.Arena
 	defer vm.arena_destroy(&arena)
 	context.allocator = vm.arena_allocator(&arena)
 	cli, ok := os.lookup_env("SIG_LISTEN_TEST_CLI", context.allocator)
 	if !ok || cli == "" {return}
-	region, created := m.create(256, 120000, {{10, 0.25}})
+	region: m.Mapping
+	created: bool
+	if delayed {
+		region, created = m.create(128, 100000, {{10, 0.25}})
+	} else {
+		region, created = m.create(128, 66100, {{10, 0.25}}, meter = {7, 8})
+	}
 	if !testing.expect(t, created) {return}
 	defer m.close(&region)
 	p := region.page
+	// The first loop edge coincides with CC1 exactly. The native fixtures
+	// independently check song time, bar, play/cycle flags and steady time.
+	BAR :: 100800000
 	port: m.Port
 	m.connect(&port, p)
-	m.midi(&port, 0x7f3c9f, 100)
-	m.midi(&port, 0x7f01bf, 101)
-	m.midi(&port, 0x4000ef, 102)
-	m.midi(&port, 0x0000df, 103)
-	m.midi(&port, 0x7f01bf, 104)
-	m.midi(&port, 0x003c8f, 105)
+	if !delayed {
+		m.publish_motion(p, 0, {BAR + 80, BAR, BAR + 128, true, true})
+		m.midi(&port, 0x7f3c9f, 100)
+		m.midi(&port, 0x7f01bf, 101)
+		m.midi(&port, 0x4000ef, 102)
+		m.midi(&port, 0x0000df, 103)
+		m.midi(&port, 0x7f01bf, 104)
+		m.midi(&port, 0x003c8f, 105)
+	}
 	root, why := os.mkdir_temp("", "sig-expression-*", context.allocator)
 	if !testing.expect(t, why == nil) {return}
 	defer os.remove_all(root)
@@ -108,6 +120,40 @@ controller_child :: proc(t: ^testing.T, kind, path, id: string) {
 		sync.atomic_add(&p.heart, 1)
 		time.sleep(time.Millisecond)
 	}
+	transcript := new(m.Transcript)
+	transcript.expression = new(m.Expression_Take)
+	// Two blocks of lead. Park the cursor, seek inside an asymmetric
+	// loop, then let the song end 44 frames into a processing block.
+	steps := [?]m.Motion {
+		{frame = BAR + 217},
+		{BAR + 257, BAR + 200, BAR + 273, true, true},
+		{frame = BAR - 300, end = BAR, playing = true},
+	}
+	if delayed {
+		// No arrangement. The first silent process reported 301 frames
+		// latency. Play and release after priming, still parked throughout.
+		steps = {}
+		m.midi(&port, 0x7f3c90, 100)
+		m.midi(&port, 0x003c80, 101)
+	}
+	for &step, i in steps {
+		if sync.atomic_load(&p.phase) != .Playing {break}
+		if i == 2 && !delayed {
+			// Sustain across EOF. The release 96 frames later must reach
+			// the parked span at offset 52 without retrigger or truncation.
+			m.midi(&port, 0x7f3c9f, 200)
+			m.midi(&port, 0x003c8f, 202)
+		}
+		discard: [128][2]f32
+		m.mix(&port, discard[:], 1, nil, transcript if delayed || i < 2 else nil, &step)
+		target := u32(384 + i * 128)
+		for sync.atomic_load(&p.write) < target &&
+		    sync.atomic_load(&p.phase) == .Playing &&
+		    time.tick_since(start) < 5 * time.Second {
+			sync.atomic_add(&p.heart, 1)
+			time.sleep(time.Millisecond)
+		}
+	}
 	sync.atomic_store(&p.stop, true)
 	state, result := os.process_wait(child, 2 * time.Second)
 	if result != nil {
@@ -116,20 +162,34 @@ controller_child :: proc(t: ^testing.T, kind, path, id: string) {
 	}
 	if !testing.expectf(
 		t,
-		result == nil && state.success && p.write >= 256,
+		result == nil && state.success && p.write == 640,
 		"%s instrument exit %d, processed %d frames",
 		kind,
 		state.exit_code,
 		p.write,
 	) {return}
+	if delayed {
+		testing.expect_value(t, p.latency, u32(301))
+		for x, i in p.samples[:640] {
+			want: f32 = 0.25 if i >= 557 && i < 605 else 0
+			if !testing.expect_value(t, x[0], want) {return}
+		}
+		m.finish_performance(transcript, 0, 384)
+		take, problem := m.performance(transcript)
+		if !testing.expect_value(t, problem, "") ||
+		   !testing.expect_value(t, len(take.notes), 1) {return}
+		testing.expect_value(t, take.latency, 301)
+		testing.expect_value(t, take.notes[0], m.Played_Note{256, 48, 60, 127, 0, false, false})
+		return
+	}
 	levels := [6]f32{0.25, 1, 0.5, 0, 1, 0}
 	for x, i in p.samples[:256] {
 		if !testing.expect_value(t, x[0], levels[i / 48]) {return}
 	}
-	transcript := new(m.Transcript)
-	transcript.expression = new(m.Expression_Take)
-	discard: [256][2]f32
-	m.mix(&port, discard[:], 1, transcript = transcript)
+	for x, i in p.samples[512:640] {
+		want: f32 = 1 if i < 96 else 0
+		if !testing.expect_value(t, x[0], want) {return}
+	}
 	m.finish_performance(transcript, 0, 256)
 	take, problem := m.performance(transcript)
 	if !testing.expect_value(t, problem, "") ||

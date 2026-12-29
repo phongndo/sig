@@ -32,6 +32,7 @@ instrument_child :: proc(args: []string) -> int {
 @(private)
 stream_instrument :: proc(p: ^m.Page, format, path, id, state, staged: string) -> string {
 	if sync.atomic_load(&p.stop) {return ""}
+	if !host.valid_song_time({meter = p.meter}) {return "Invalid instrument meter"}
 	inst, reason := host.open(format, path, id, state, live = true)
 	if reason != "" {return reason}
 	defer host.close(inst)
@@ -42,7 +43,6 @@ stream_instrument :: proc(p: ^m.Page, format, path, id, state, staged: string) -
 	for v, i in p.initial[:n] {initial[i] = {v.id, v.value}}
 	if why := host.prepare_live(inst, m.RATE, m.BLOCK, initial[:n]); why != "" {return why}
 	if inst.latency > m.RATE * 10 {return "Instrument delay exceeds ten seconds"}
-	sync.atomic_store(&p.latency, u32(max(inst.latency, 0)))
 	sync.atomic_store(&p.progress, 1)
 	if why := instrument_blocks(p, inst); why != "" {return why}
 	if !p.capture {return ""}
@@ -74,6 +74,8 @@ instrument_blocks :: proc(p: ^m.Page, inst: ^host.Instance) -> string {
 	heart := sync.atomic_load(&p.heart)
 	last := time.tick_now()
 	primed := false
+	motion: m.Motion
+	retries := 0
 	for !sync.atomic_load(&p.stop) {
 		// A disconnected editor must not leave a child spinning or sounding.
 		if next := sync.atomic_load(&p.heart); next != heart {
@@ -89,14 +91,40 @@ instrument_blocks :: proc(p: ^m.Page, inst: ^host.Instance) -> string {
 			time.sleep(500 * time.Microsecond)
 			continue
 		}
+		// Freeze the opening estimate for the initial fill. A slow first
+		// native call must not introduce a jump between priming blocks.
+		if frame == 0 || primed {
+			next, ok := m.motion_at(p, head)
+			if !ok {
+				// A simultaneous callback publication cannot cost any
+				// pending MIDI or control messages. Retry off the audio thread.
+				retries += 1
+				if retries > 32 {return "Invalid instrument transport"}
+				time.sleep(100 * time.Microsecond)
+				continue
+			}
+			retries = 0
+			motion = next
+		} else {
+			motion = m.advance(motion, m.BLOCK)
+		}
 		count := m.notes(&keys, p, &notes)
 		gestures := m.gestures(&keys)
 		packet := instrument_events(notes[:count], gestures, &events)
 		n := m.drain_controls(p, &values)
 		for v, i in values[:n] {changes[i] = {v.id, v.value}}
-		if !host.process_live(inst, input, output, packet, changes[:n], frame, tempo) {
-			return host.live_error_message(inst.live_error)
-		}
+		if why := instrument_spans(
+			inst,
+			input,
+			output,
+			packet,
+			changes[:n],
+			frame,
+			tempo,
+			p.meter,
+			motion,
+		); why != "" {return why}
+		if frame == 0 {sync.atomic_store(&p.latency, u32(inst.latency))}
 		// Capacity is a multiple of the block size. The block cannot straddle
 		// the end even when a counter wraps.
 		m.publish_played(p, &keys_at_head, head, notes[:count], gestures)
@@ -107,6 +135,58 @@ instrument_blocks :: proc(p: ^m.Page, inst: ^host.Instance) -> string {
 		head += m.BLOCK
 		frame += m.BLOCK
 		sync.atomic_store(&p.write, head)
+	}
+	return ""
+}
+
+// A ring packet remains 128 frames, including its single transcript.
+// Split only the native calls on project discontinuities. Each note
+// or controller belongs to exactly one half-open span, even at a tie.
+@(private)
+instrument_spans :: proc(
+	inst: ^host.Instance,
+	input, output: [2][]f32,
+	packet: []host.Event,
+	changes: []host.Setting,
+	frame: int,
+	tempo: f64,
+	meter: [2]int,
+	motion: m.Motion,
+) -> string {
+	s := motion
+	first := 0
+	for at := 0; at < m.BLOCK; {
+		n := m.BLOCK - at
+		if s.playing {n = min(n, s.end - s.frame)}
+		if n <= 0 {return "Invalid live transport position"}
+		last := first
+		for last < len(packet) && packet[last].offset < at + n {
+			packet[last].offset -= at
+			last += 1
+		}
+		song := host.Song_Time {
+			frame   = s.frame,
+			meter   = meter,
+			playing = s.playing,
+		}
+		if s.loop {song.cycle = {s.start, s.end}}
+		source: [2][]f32
+		if inst.info.has_audio_input {source = {input[0][at:at + n], input[1][at:at + n]}}
+		out := [2][]f32{output[0][at:at + n], output[1][at:at + n]}
+		controls := changes if at == 0 else nil
+		if why := host.process_instrument(
+			inst,
+			source,
+			out,
+			packet[first:last],
+			controls,
+			frame + at,
+			tempo,
+			song,
+		); why != "" {return why}
+		at += n
+		first = last
+		s = m.advance(s, n)
 	}
 	return ""
 }

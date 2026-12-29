@@ -55,7 +55,9 @@ read_score :: proc(
 
 @(private)
 Position :: struct {
-	frame:                   i64,
+	frame, continuous:       i64,
+	paused:                  bool,
+	cycle:                   [2]int,
 	tempo, beat, rate:       f64,
 	meter:                   model.Meter,
 	start_tick, tempo_milli: int,
@@ -82,6 +84,7 @@ score_position :: proc(score: ^model.Clip_Score, rate: int) -> Position {
 at_frame :: proc(origin: Position, offset: int) -> Position {
 	pos := origin
 	pos.frame += i64(offset)
+	pos.continuous = pos.frame
 	pos.meter = model.resolved_meter(origin.meter)
 	if origin.tempo_milli == 0 {
 		pos.beat += f64(offset) * pos.tempo / (60 * pos.rate)
@@ -102,7 +105,7 @@ clap_transport :: proc(pos: Position) -> clap.Event_Transport {
 	quarters := i64(math.round(pos.beat * FACTOR))
 	bar_length := i64(pos.meter.numerator) * 4 * FACTOR / i64(pos.meter.denominator)
 	bar := quarters / bar_length
-	return {
+	clock := clap.Event_Transport {
 		header = {size = size_of(clap.Event_Transport), type = clap.EVENT_TRANSPORT},
 		// tempo, beats and seconds timelines, time signature, playing
 		flags = 1 << 0 | 1 << 1 | 1 << 2 | 1 << 3 | 1 << 4,
@@ -114,4 +117,20 @@ clap_transport :: proc(pos: Position) -> clap.Event_Transport {
 		tsig_num = u16(pos.meter.numerator),
 		tsig_denom = u16(pos.meter.denominator),
 	}
+	if pos.paused {clock.flags &~= 1 << 4}
+	if pos.cycle[1] > pos.cycle[0] {
+		clock.flags |= 1 << 6
+		clock.loop_start_beats = i64(math.round(beat_at(pos, pos.cycle[0]) * FACTOR))
+		clock.loop_end_beats = i64(math.round(beat_at(pos, pos.cycle[1]) * FACTOR))
+		clock.loop_start_seconds = i64(math.round(f64(pos.cycle[0]) * FACTOR / pos.rate))
+		clock.loop_end_seconds = i64(math.round(f64(pos.cycle[1]) * FACTOR / pos.rate))
+	}
+	return clock
+}
+
+@(private)
+beat_at :: proc(pos: Position, frame: int) -> f64 {
+	// The project tempo is integral in milli-BPM. Form one ratio so
+	// exact bar lines survive fractional tempos such as 66.1 BPM.
+	return f64(frame) * math.round(pos.tempo * 1000) / (60000 * pos.rate)
 }

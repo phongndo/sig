@@ -1,6 +1,7 @@
 package pluginhost
 
 import clap "../claphost"
+import "../model"
 import vst "../vst3host"
 import "core:math"
 
@@ -125,6 +126,29 @@ reject_live :: proc(inst: ^Instance, reason: Live_Error) -> bool {
 	return false
 }
 
+// One contiguous project span. The worker splits at loop and EOF
+// boundaries. A nil clock retains the standalone running 4/4 stream.
+Song_Time :: struct {
+	frame:   int,
+	meter:   [2]int,
+	playing: bool,
+	cycle:   [2]int,
+}
+
+valid_song_time :: proc(song: Song_Time) -> bool {
+	if !model.valid_meter({song.meter[0], song.meter[1]}) ||
+	   song.frame < 0 ||
+	   song.frame > 1 << 40 {return false}
+	return(
+		song.cycle == {} ||
+		(song.playing &&
+				song.cycle[0] >= 0 &&
+				song.cycle[0] <= song.frame &&
+				song.frame < song.cycle[1] &&
+				song.cycle[1] <= 1 << 40) \
+	)
+}
+
 // The first frame can be nonzero. Each subsequent block starts where the
 // previous one ended. Changes precede all notes at offset zero. A native
 // failure or a reconfiguration request ends the stream until reopened.
@@ -139,6 +163,48 @@ process_live :: proc(
 	return process_live_at(inst, input, output, events, settings, frame, {tempo = tempo})
 }
 
+// One span of an explicitly armed instrument. Publication happens only
+// after timing is known. Never retry a performed note, gesture or edit.
+process_instrument :: proc(
+	inst: ^Instance,
+	input, output: [2][]f32,
+	events: []Event,
+	settings: []Setting,
+	frame: int,
+	tempo: f64,
+	song: Song_Time,
+) -> string {
+	clock := song
+	if !process_live_at(inst, input, output, events, settings, frame, {tempo = tempo}, &clock) {
+		return "Invalid instrument" if inst == nil else live_error_message(inst.live_error)
+	}
+	if p := inst.vst_instance; p != nil && vst.reopen_requested(p) {
+		// A latency-only notification on the initial silent span may
+		// require reactivation. Restore prepared parameter queues once.
+		if frame != 0 || len(events) + len(settings) != 0 {
+			return live_error_message(.VST3_Restart)
+		}
+		for channel in 0 ..< 2 {
+			for value in input[channel] {if value != 0 {return live_error_message(.VST3_Restart)}}
+			for value in output[channel] {if value != 0 {return live_error_message(.VST3_Restart)}}
+		}
+		delay, tail := vst.timing(p)
+		if delay > inst.rate * 10 {return "Instrument delay exceeds ten seconds"}
+		if !vst.restart_latency(p) {return live_error_message(.VST3_Restart)}
+		inst.next_frame = 0
+		if !process_live_at(inst, input, output, nil, nil, 0, {tempo = tempo}, &clock) {
+			return live_error_message(inst.live_error)
+		}
+		if !vst.confirm_latency(p, delay, tail) {return live_error_message(.VST3_Restart)}
+	}
+	latency, _ := processor_timing(inst)
+	if latency > inst.rate * 10 {return "Instrument delay exceeds ten seconds"}
+	if frame != 0 &&
+	   latency != inst.latency {return "Instrument latency changed. Reopen the instrument."}
+	inst.latency = latency
+	return ""
+}
+
 @(private)
 process_live_at :: proc(
 	inst: ^Instance,
@@ -147,6 +213,7 @@ process_live_at :: proc(
 	settings: []Setting,
 	frame: int,
 	clock: Position,
+	song: ^Song_Time = nil,
 ) -> bool {
 	n := len(output[0])
 	if inst == nil {return false}
@@ -165,9 +232,22 @@ process_live_at :: proc(
 	origin := clock
 	origin.rate = f64(inst.rate)
 	pos := at_frame(origin, frame)
+	if song != nil {
+		if !valid_song_time(song^) || song.cycle[1] != 0 && song.frame + n > song.cycle[1] {
+			return reject_live(inst, .Bad_Block)
+		}
+		pos.frame = i64(song.frame)
+		pos.beat = beat_at(pos, song.frame)
+		pos.meter = {song.meter[0], song.meter[1]}
+		pos.paused = !song.playing
+		pos.cycle = song.cycle
+	}
 	// CLAP timestamps are signed 33.31 fixed point. Bound seconds as well
 	// as beats before rounding, including when a worker gets a bad frame.
-	if pos.beat >= 1 << 32 || f64(frame) / pos.rate >= 1 << 32 {
+	bar_length := f64(pos.meter.numerator * 4) / f64(pos.meter.denominator)
+	if pos.beat >= 1 << 32 ||
+	   pos.beat >= (1 << 31) * bar_length ||
+	   f64(frame) / pos.rate >= 1 << 32 {
 		return reject_live(inst, .Bad_Block)
 	}
 	if len(settings) > MAX_LIVE_SETTINGS {return reject_live(inst, .Bad_Parameter)}

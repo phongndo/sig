@@ -18,7 +18,7 @@ EVENTS :: 128
 
 // Version + layout size reject a stale CLI from another build.
 @(private)
-SIGNATURE :: u64(0x5349474d_00000007)
+SIGNATURE :: u64(0x5349474d_00000008)
 @(private)
 PREFIX :: "sig-p-"
 
@@ -57,6 +57,8 @@ Page :: struct {
 	signature:                   u64,
 	size:                        int,
 	lead, tempo_milli:           int,
+	meter:                       [2]int,
+	anchor:                      Anchor,
 	initial_count:               int,
 	initial:                     [MAX_PARAMS]Control,
 
@@ -122,6 +124,7 @@ create :: proc(
 	frames, tempo: int,
 	initial: []Control,
 	audition := false,
+	meter := [2]int{4, 4},
 ) -> (
 	m: Mapping,
 	ok: bool,
@@ -142,6 +145,7 @@ create :: proc(
 	p^ = {}
 	p.size = size_of(Page)
 	p.tempo_milli = tempo
+	p.meter = meter
 	p.audition = audition
 	p.wet = 1000
 	p.lead = clamp(frames, BLOCK, MAX_BURST) + BLOCK

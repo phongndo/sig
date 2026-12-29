@@ -120,6 +120,7 @@ instrument :: proc(t: ^testing.T, kind, path, id: string) {
 
 	controller_blocks(t, p, start + 392)
 	controller_child(t, kind, path, id)
+	if id != "dev.sig.test.midi" {controller_child(t, kind, path, id, true)}
 	// A restart or structural rescan invalidates the prepared instance.
 	message := "VST3 configuration changed. Reopen the plug-in."
 	if kind == "clap" {
@@ -233,6 +234,9 @@ live_native_blocks :: proc(t: ^testing.T) {
 		fh, ok := acquire_fixture(t, kind)
 		if !ok {return}
 		defer release_fixture(&fh)
+		id := "dev.sig.test.tone" if kind == "clap" else "BA43010274724D0EA6ED32719D412F71"
+		for rate in ([?]int{44001, 44003, 44005}) {instrument_delay(t, kind, fh.path, id, rate)}
+		if kind == "vst3" {instrument_delay(t, kind, fh.path, id, 44001, true)}
 		if kind == "clap" {
 			effect(t, kind, fh.path, "dev.sig.test.separate")
 			controls_only_save(t, fh.path)
@@ -242,6 +246,62 @@ live_native_blocks :: proc(t: ^testing.T) {
 			effect(t, kind, fh.path, "")
 			effect(t, kind, fh.path, "BA43010574724D0EA6ED32719D412F71", true)
 			instrument(t, kind, fh.path, "BA43010274724D0EA6ED32719D412F71")
+		}
+	}
+}
+
+// Delay is discovered on first process, after activation. Keep the first
+// note at its exact input offset plus delay. Never replay performed input.
+@(private)
+instrument_delay :: proc(t: ^testing.T, kind, path, id: string, rate: int, immediate := false) {
+	arena: vm.Arena
+	defer vm.arena_destroy(&arena)
+	context.allocator = vm.arena_allocator(&arena)
+	p, err := h.open(kind, path, id, live = true)
+	if !testing.expect_value(t, err, "") {return}
+	defer h.close(p)
+	if !testing.expect_value(t, h.prepare_live(p, rate, 128, {{10, 0.25}}), "") {return}
+	testing.expect_value(t, p.latency, 0)
+	data: [2][128]f32
+	out := [2][]f32{data[0][:], data[1][:]}
+	// Malformed meter and an unsplit loop must be rejected before DSP.
+	for invalid in ([]h.Song_Time{{meter = {4, 3}}, {meter = {4, 4}, playing = true, cycle = {0, 127}}}) {
+		testing.expect_value(
+			t,
+			h.process_instrument(p, {}, out, nil, nil, 0, 120, invalid),
+			"Invalid live audio buffers or timing",
+		)
+	}
+	notes := [?]h.Event{{offset = 17, key = 60, velocity = 127}, {offset = 19, key = 60}}
+	for block_index in 0 ..< 6 {
+		at := block_index * 128
+		song := h.Song_Time {
+			frame   = at,
+			playing = true,
+			meter   = {4, 4},
+		}
+		packet := notes[:] if block_index == 1 || immediate else nil
+		why: string
+		{
+			context.allocator, context.temp_allocator =
+				mem.panic_allocator(), mem.panic_allocator()
+			why = h.process_instrument(p, {}, out, packet, nil, at, 120, song)
+		}
+		if immediate || rate == 44003 && block_index == 1 {
+			msg :=
+				"Instrument latency changed. Reopen the instrument." if kind == "clap" else "VST3 configuration changed. Reopen the plug-in."
+			testing.expect_value(t, why, msg)
+			return
+		}
+		if rate == 44005 {
+			testing.expect_value(t, why, "Instrument delay exceeds ten seconds")
+			return
+		}
+		if !testing.expect_value(t, why, "") {return}
+		testing.expect_value(t, p.latency, 512 if rate == 44001 else 0)
+		for value, i in out[0] {
+			want: f32 = 0.25 if at + i >= 657 && at + i < 659 else 0
+			if !testing.expect_value(t, value, want) {return}
 		}
 	}
 }

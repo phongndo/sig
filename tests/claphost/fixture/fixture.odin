@@ -557,10 +557,47 @@ plugin_process :: proc "c" (
 		s.sample_rate == 32770
 	if probe && proc_data.transport == nil {return .Error}
 	if clock := proc_data.transport; clock != nil {
-		if clock.flags & 31 != 31 ||
+		if clock.flags & 15 != 15 || clock.header.type != claphost.EVENT_TRANSPORT {return .Error}
+		if s.kind == .Tone_Instrument && s.max_frames == 128 && s.sample_rate == 48000 {
+			if fixture.listening(&s.timing, clock.tempo) {
+				if clock.tsig_num != 4 ||
+				   clock.tsig_denom != 4 ||
+				   clock.flags & (16 | 64) != 0 ||
+				   clock.song_pos_beats != 0 ||
+				   clock.song_pos_seconds != 0 {return .Error}
+			} else if clock.tempo == 66.1 {
+				factor :: 1 << 31
+				seconds := f64(clock.song_pos_seconds) / factor
+				frame := i64(seconds * 48000 + 0.5)
+				if clock.tsig_num != 7 ||
+				   clock.tsig_denom != 8 ||
+				   abs(seconds - f64(frame) / 48000) > 1e-9 ||
+				   abs(
+					   f64(clock.loop_start_seconds) / factor * 66.1 / 60 -
+					   f64(clock.loop_start_beats) / factor,
+				   ) >
+					   1e-9 ||
+				   abs(
+					   f64(clock.loop_end_seconds) / factor * 66.1 / 60 -
+					   f64(clock.loop_end_beats) / factor,
+				   ) >
+					   1e-9 ||
+				   clock.bar_start != i64(clock.bar_number) * 7 * (factor / 2) ||
+				   !fixture.motion(
+						   proc_data.steady_time,
+						   frame,
+						   int(proc_data.frames_count),
+						   f64(clock.song_pos_beats) / factor,
+						   f64(clock.bar_start) / factor,
+						   f64(clock.loop_start_beats) / factor,
+						   f64(clock.loop_end_beats) / factor,
+						   clock.flags & 16 != 0,
+						   clock.flags & 64 != 0,
+					   ) {return .Error}
+			}
+		} else if clock.flags & 16 == 0 ||
 		   clock.tsig_num != (7 if probe else 4) ||
-		   clock.tsig_denom != (8 if probe else 4) ||
-		   clock.header.type != claphost.EVENT_TRANSPORT {return .Error}
+		   clock.tsig_denom != (8 if probe else 4) {return .Error}
 		if probe || s.sample_rate == 32000 && clock.tempo == 106 {
 			tempo := 120.0 if probe else 106.0
 			bar := 3.5 if probe else 4.0

@@ -209,7 +209,10 @@ component_table := v.Component_VTable {
 		if !initialized || active == state || processing {return 1}
 		// Some processors (e.g. Nebula) announce zero delay on reset and
 		// discover it all over again in their next first block.
-		if !state && mode == v.REALTIME && timing.latency == 301 && handler != nil {
+		if !state &&
+		   mode == v.REALTIME &&
+		   (timing.latency == 301 || rate == 44001 && timing.latency == 512) &&
+		   handler != nil {
 			frame = 0
 			fixture.timing_setup(&timing, rate)
 			h := (^^v.Handler_VTable)(handler)^
@@ -297,9 +300,10 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 	   data.output[1].buffers == nil ||
 	   data.output[1].buffers[0] != nil ||
 	   data.transport == nil ||
-	   data.transport.rate != rate ||
-	   data.transport.continuous_frame != data.transport.project_frame {return 1}
+	   data.transport.rate != rate {return 1}
 	clock := data.transport
+	armed := mode == v.REALTIME && tone && max_frames == 128
+	if !armed && clock.continuous_frame != clock.project_frame {return 1}
 	fractional := mode == v.OFFLINE && rate == 31728
 	dense := mode == v.OFFLINE && rate == 8000 && clock.tempo == 400
 	from_track :=
@@ -313,8 +317,37 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 		dense ||
 		fractional ||
 		mode == v.OFFLINE && (rate == 32766 || rate == 32768 || rate == 32770)
-	clock_fields :: 1 << 1 | 1 << 17 | 1 << 9 | 1 << 10 | 1 << 11 | 1 << 13
-	if clock.flags & clock_fields != clock_fields ||
+	clock_fields :: 1 << 17 | 1 << 9 | 1 << 10 | 1 << 11 | 1 << 13
+	if clock.flags & clock_fields != clock_fields {return 1}
+	playing := clock.flags & 2 != 0
+	delayed := armed && fixture.listening(&timing, clock.tempo)
+	if armed {
+		if clock.continuous_frame != frame {return 1}
+		if delayed {
+			if clock.numerator != 4 ||
+			   clock.denominator != 4 ||
+			   playing ||
+			   clock.flags & 4 != 0 ||
+			   clock.project_frame != 0 ||
+			   clock.beat != 0 {return 1}
+		} else if clock.tempo == 66.1 {
+			cycle := clock.flags & 4 != 0
+			if clock.numerator != 7 ||
+			   clock.denominator != 8 ||
+			   cycle != (clock.flags & (1 << 12) != 0) ||
+			   !fixture.motion(
+					   frame,
+					   clock.project_frame,
+					   int(data.frames),
+					   clock.beat,
+					   clock.bar,
+					   clock.cycle_start,
+					   clock.cycle_end,
+					   playing,
+					   cycle,
+				   ) {return 1}
+		}
+	} else if !playing ||
 	   clock.numerator != (7 if probe else 4) ||
 	   clock.denominator != (8 if probe else 4) {return 1}
 	bar := 3.5 if probe else 4.0
@@ -346,7 +379,9 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 	} else {
 		beat += f64(frame) * clock.tempo / (60 * rate)
 	}
-	if clock.project_frame != origin + frame ||
+	if armed {
+		beat = f64(clock.project_frame) * clock.tempo / (60 * rate)
+	} else if clock.project_frame != origin + frame ||
 	   abs(clock.beat - beat) > 1e-9 ||
 	   clock.bar != f64(i64(beat / bar)) * bar {return 1}
 	changes := data.params_in
@@ -384,7 +419,11 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 			if ev.get(list, index, &event) != 0 ||
 			   event.offset < at ||
 			   event.offset >= data.frames ||
-			   abs(event.beat - beat - f64(event.offset) * clock.tempo / (60 * rate)) >
+			   abs(
+				   event.beat -
+				   beat -
+				   (f64(event.offset) * clock.tempo / (60 * rate) if playing else 0),
+			   ) >
 				   1e-9 {return 1}
 			for at < event.offset {
 				out[0][at] = velocity
@@ -432,7 +471,8 @@ process :: proc "c" (self: ^v.Processor, data: ^v.Process_Data) -> i32 {
 		}
 	}
 	changed := fixture.timing_process(&timing, out[0], out[1], int(data.frames))
-	if (changed || (from_track && mode == v.REALTIME && frame == 0)) && handler != nil {
+	if (changed || ((delayed || from_track) && mode == v.REALTIME && frame == 0)) &&
+	   handler != nil {
 		h := (^^v.Handler_VTable)(handler)^
 		_ = h.restart(handler, 1 << 3)
 	}

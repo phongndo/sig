@@ -83,6 +83,7 @@ mix :: proc "contextless" (
 	gain: f32,
 	consumed: ^int = nil,
 	transcript: ^Transcript = nil,
+	motion: ^Motion = nil,
 ) -> bool {
 	if consumed != nil {consumed^ = 0}
 	if sync.atomic_load(&port.current) == nil && port.warm == 0 {return false}
@@ -98,6 +99,9 @@ mix :: proc "contextless" (
 			port.warm = min(port.warm + 1, RAMP)
 			port.last = [2]f32{safe(src[0]), safe(src[1])} * gain
 			dst += port.last * (f32(port.warm) / RAMP)
+		}
+		if motion != nil {
+			publish_motion(p, r + u32(n), advance(motion^, len(out)))
 		}
 		if n > 0 {
 			// Consume the corresponding note metadata while these blocks

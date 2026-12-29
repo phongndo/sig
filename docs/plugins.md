@@ -77,7 +77,19 @@ an existing pattern, or **Add sample** to reuse a sound. A project change
 outside the take, rescan, class switch, state change or offline job disarms
 the current instance.
 
-A separate process runs one instrument at 48 kHz in blocks of 128 frames.
+A separate process runs one instrument at 48 kHz. It sends the project
+tempo, meter, play state and song position to the plug-in. While paused
+or counting in, the song position stays put and the instrument keeps
+processing keys, pedals and releases. The worker splits its 128-frame
+blocks exactly at a loop wrap or the end of playback. A seek affects
+the next unrendered audio. Frames already in the queue still play out.
+
+Sig checks the plug-in delay again after the first processing call,
+before publishing any audio or recording a take. A VST3 requesting a
+latency change can reactivate once on silent startup, before any
+performance input. A later delay change or a delay over ten seconds
+stops the instrument. The displayed delay excludes the queue and device.
+
 The desktop sends up to 128 queued events per input and 512 queued
 parameter changes. Overflow releases the held notes. The bounded stereo
 ring holds 8,192 frames. The worker converts one device period to whole
@@ -92,8 +104,8 @@ available block. Sig preserves short timestamp intervals up to 10 ms from
 the first event, including across blocks. Controllers that report identical
 timestamps can still produce simultaneous notes. Panic releases earlier
 notes and lets you play again immediately.
-The displayed plug-in delay excludes device and queue latency. An underrun
-ramps down the last sample, and a nonresponsive process is stopped.
+An underrun ramps down the last sample. The song clock advances over
+the missing frames. Sig stops a nonresponsive process.
 The editor does not execute plug-in code in its callback.
 Try the [pitch wheel, modulation and channel pressure](midi-expression.md)
 on a compatible instrument. Only the WAV captures how those gestures sound.

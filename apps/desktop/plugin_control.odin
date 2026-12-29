@@ -44,6 +44,7 @@ Plugin_Cmd :: enum {
 	PresetCapture,
 	PresetEdit,
 	PresetDelete,
+	PresetLink,
 	PresetRecall,
 	PresetBack,
 	PresetAccept,
@@ -348,7 +349,7 @@ plugin_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool) {
 		return
 	}
 	if b.bank.saving {return}
-	if double && cmd == .PresetRecall {return}
+	if double && (cmd == .PresetRecall || cmd == .PresetLink) {return}
 	if b.bank.mode != .Closed && cmd < .PresetToggle {
 		b.bank.confirm = false
 		if b.bank.mode != .Browse ||
@@ -368,6 +369,7 @@ plugin_press :: proc(c: ^Canvas, e: ^Editor, a: Action, right, double: bool) {
 	     .PresetCapture,
 	     .PresetEdit,
 	     .PresetDelete,
+	     .PresetLink,
 	     .PresetRecall,
 	     .PresetBack,
 	     .PresetAccept,

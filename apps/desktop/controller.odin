@@ -436,7 +436,7 @@ dispatch :: proc(e: ^Editor, a: Action) {
 	case .Settings, .SettingsAction, .ShortcutAction:
 		settings_action(e, a)
 	case .Plugin:
-		plugin_open(e)
+		plugin_open(e, a.grip)
 	case .PluginAction:
 	case .MidiDevice:
 		midi_action(e, a)

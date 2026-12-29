@@ -129,8 +129,8 @@ plugin_launch :: proc(e: ^Editor, job: ^Plugin_Job) {
 	// instance borrow it across a job, including a change of class or state.
 	monitor_stop(e)
 	b := &e.plugin
-	if job.track != "" {
-		// Pin the document bytes until the worker checks both ends of the render.
+	if job.track != "" || job.preset.id != "" {
+		// Pin the exact manifest for both checks on the worker.
 		job.base = e.current
 		sync.atomic_add(&job.base.borrows, 1)
 	}
@@ -152,7 +152,7 @@ plugin_scan :: proc(e: ^Editor) {
 	plugin_launch(e, job)
 }
 
-plugin_open :: proc(e: ^Editor) {
+plugin_open :: proc(e: ^Editor, from_sound := false) {
 	if e.plugin.active || e.swap.active || e.rename.active || e.drag.action.op != .None {return}
 	cancel_lists(e)
 	browser_blur(e)
@@ -179,6 +179,9 @@ plugin_open :: proc(e: ^Editor) {
 		b.virtual_source = sound.kind != ""
 		if sound.kind == model.SOUND_MIDI && e.grid.clip != nil {
 			b.song_track = mix_id(e.grid.clip.track)
+		}
+		if from_sound && sound.kind == model.SOUND_MIDI && sound.preset != "" {
+			preset_browse(e)
 		}
 	}
 	if e.window != nil {_ = s.StartTextInput(e.window)}
@@ -213,6 +216,18 @@ plugin_inspect :: proc(
 	b := &e.plugin
 	item := plugin_item(b)
 	if item == nil || b.job != nil || !os.is_absolute_path(item.path) {return}
+	if preset != nil {
+		row := -1
+		if plugin_current(e) {row = model.index(e.current.project.plugin_presets, preset.id)}
+		if row < 0 || e.current.project.plugin_presets[row] != preset^ {
+			notice(&b.status, PRESET_CHANGED, true)
+			return
+		}
+		if preset.class_id != id || preset.format != plugins.format_name(item.format) {
+			notice(&b.status, "Select a matching plug-in on the left", true)
+			return
+		}
+	}
 	job := new(Plugin_Job)
 	alloc := vm.arena_allocator(&job.arena)
 	job.task = .Inspect
@@ -221,6 +236,7 @@ plugin_inspect :: proc(
 	job.id = strings.clone(id, alloc)
 	job.state_path = strings.clone(state_path, alloc)
 	if preset != nil {
+		job.inode, job.modified = b.inode, b.modified
 		job.root = strings.clone(e.root, alloc)
 		job.preset = {
 			id       = strings.clone(preset.id, alloc),
@@ -525,8 +541,13 @@ plugin_commit :: proc(e: ^Editor, job: ^Plugin_Job) -> bool {
 plugin_poll :: proc(e: ^Editor) -> bool {
 	b := &e.plugin
 	if b.worker == nil {return false}
+	// All disk checks run on the worker. Also reject a result queued for
+	// an earlier editor snapshot even if its revision and file stamp match.
+	stale_preset :=
+		b.job.preset.id != "" &&
+		(!plugin_current(e) || e.root != b.job.root || e.current != b.job.base)
 	if !thread.is_done(b.worker) {
-		if b.job.track != "" && (!plugin_current(e) || e.root != b.job.root) {
+		if stale_preset || b.job.track != "" && (!plugin_current(e) || e.root != b.job.root) {
 			sync.atomic_store(&b.job.cancel, true)
 		}
 		if b.job.task == .Window {
@@ -539,6 +560,11 @@ plugin_poll :: proc(e: ^Editor) -> bool {
 	thread.destroy(b.worker)
 	job := b.job
 	b.job, b.worker = nil, nil
+	if stale_preset {
+		notice(&b.status, PRESET_CHANGED, true)
+		plugin_release(job)
+		return true
+	}
 	plugin_drop_base(job)
 	if job.track != "" && job.saved == "" && (!plugin_current(e) || e.root != job.root) {
 		notice(&b.status, "Project changed during rendering. Reopen Plug-ins.", true)
@@ -566,13 +592,9 @@ plugin_poll :: proc(e: ^Editor) -> bool {
 			matches = make([]int, len(job.catalog.items), vm.arena_allocator(&job.arena)),
 		}
 		plugin_filter(b, false)
+		if b.bank.mode == .Browse {b.controls = true}
 	case .Inspect, .Window:
 		if job.preset.id != "" {
-			if !plugin_current(e) {
-				notice(&b.status, "Project changed. Reopen Plug-ins to recall a preset.", true)
-				plugin_release(job)
-				return true
-			}
 			b.bank = {}
 			notice(&b.status, fmt.tprintf("Recalled %s", job.preset.name))
 		}

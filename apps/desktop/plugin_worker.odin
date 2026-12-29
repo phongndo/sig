@@ -22,6 +22,7 @@ import "core:unicode/utf8"
 
 PLUGIN_JSON_LIMIT :: 8 << 20
 PLUGIN_STATE_LIMIT :: pluginstate.MAX_STATE_BYTES
+PRESET_CHANGED :: "Project changed. Reopen Plug-ins to recall a preset."
 
 Plugin_Task :: enum {
 	Scan,
@@ -258,6 +259,8 @@ plugin_validate :: proc(job: ^Plugin_Job) -> string {
 		   (p.stepped && p.step <= 0) {return "Invalid plug-in parameter"}
 		seen[p.id] = true
 	}
+	// An otherwise valid inspection reply can be stale after a slow load.
+	if job.preset.id != "" && !plugin_same_project(job) {return PRESET_CHANGED}
 	return ""
 }
 
@@ -309,13 +312,19 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 	dir, err := os.mkdir_temp("", "sig-plugin-*", context.allocator)
 	if err != nil {return "Cannot create temporary plug-in folder"}
 	job.dir = dir
+	// Inspections retain bytes only. Also remove scratch on cancellation
+	// and rejection, before handing the job back to the editor.
+	inspect := job.task == .Inspect || job.task == .Window
+	defer if inspect {
+		_ = os.remove_all(job.dir)
+		job.dir = ""
+	}
 	when ODIN_OS != .Windows {
 		if os.chmod(dir, {.Read_User, .Write_User, .Execute_User}) !=
 		   nil {return "Cannot secure temporary folder"}
 	}
 	response := fmt.aprintf("%s/response.json", dir)
 	args: [dynamic]string
-	inspect := job.task == .Inspect || job.task == .Window
 	command := "inspect" if inspect else "save-state" if job.task == .Save else "bounce"
 	append(&args, job.cli, job.format, command, job.path, "--json")
 	if job.id != "" {append(&args, "--plugin-id", job.id)}
@@ -387,6 +396,9 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 		append(&args, "--output", job.output)
 		if job.settings != "" {append(&args, "--set", job.settings)}
 	}
+	// Check the pinned document after reading and staging the state,
+	// before any native module can run. A matching revision is insufficient.
+	if job.preset.id != "" && !plugin_same_project(job) {return PRESET_CHANGED}
 	// Odin passes this handle directly through STARTF_USESTDHANDLES on
 	// Windows. The new process needs an inheritable stdout handle.
 	flags := os.File_Flags{.Read, .Write, .Create, .Excl}
@@ -414,11 +426,7 @@ plugin_execute :: proc(job: ^Plugin_Job) -> string {
 	if job.task == .Save {
 		return plugin_publish_state(job, job.output)
 	}
-	if inspect {
-		_ = os.remove_all(job.dir)
-		job.dir = ""
-		return ""
-	}
+	if inspect {return ""}
 	if job.track != "" {
 		if !plugin_same_project(job) {return "Project changed during rendering. Reopen Plug-ins."}
 		if job.task == .Print {return plugin_print(job)}

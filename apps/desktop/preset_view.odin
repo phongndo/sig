@@ -98,7 +98,9 @@ preset_table :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box) {
 	label(c, {x + 511, y + 54, 20, 30}, "/", t.soft, .Caption, true)
 	total := fmt.tprint(len(p.plugin_presets))
 	figures(c, {x + 531, y + 54, 8 * len(total), 30}, total, t.dim, .Body)
-	label(c, {x + 18, y + 93, 208, 29}, "Preset", t.soft, .Small)
+	sound := preset_sound(e)
+	indent := 22 if sound != nil else 0
+	label(c, {x + 18 + indent, y + 93, 208, 29}, "Preset", t.soft, .Small)
 	label(c, {x + 259, y + 93, 120, 29}, "Track", t.soft, .Small)
 	label(c, {x + 412, y + 93, 64, 29}, "Format", t.soft, .Small, true)
 	label(c, {x + 506, y + 93, 54, 29}, "Size", t.soft, .Small, true)
@@ -114,7 +116,16 @@ preset_table :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box) {
 		if selected || hot {fill(c, box, t.focus if selected else t.hover)}
 		if selected {fill(c, {box.x, box.y, 2, box.h}, t.accent)}
 		ink := t.fg if selected || hot else t.dim
-		fitted_label(c, {x + 18, box.y, 228, box.h}, item.name, ink, .Bold if selected else .Body)
+		if sound != nil && item.id == sound.preset {
+			icon(c, {x + 13, box.y, 24, box.h}, .Link, t.accent)
+		}
+		fitted_label(
+			c,
+			{x + 18 + indent, box.y, 228 - indent, box.h},
+			item.name,
+			ink,
+			.Bold if selected else .Body,
+		)
 		preset_track_label(c, p, {x + 259, box.y, 146, box.h}, item.track, ink)
 		label(
 			c,
@@ -290,7 +301,9 @@ draw_presets :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box) {
 	if bank.mode == .Capture {title = "Save in project"}
 	if bank.mode == .Edit {title = "Edit preset"}
 	if bank.mode == .Remove {title = "Remove preset"}
-	label(c, {x + 16, y, 295, 42}, title, t.fg, .Title)
+	sound := preset_sound(e)
+	if browse && sound != nil {title = fmt.tprintf("MIDI sound   ·   %s", sound.name)}
+	fitted_label(c, {x + 16, y, 251, 42}, title, t.fg, .Title)
 	item: ^model.Plugin_Preset
 	if current {
 		item = preset_selected(e)
@@ -364,6 +377,19 @@ draw_presets :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box) {
 		)
 		preset_button(c, a, {right - 337, footer, 82, 32}, .PresetEdit, .Gear, "Edit", item != nil)
 		right -= 345
+		if sound != nil {
+			linked := item != nil && item.id == sound.preset
+			preset_button(
+				c,
+				a,
+				{right - 96, footer, 96, 32},
+				.PresetLink,
+				.Fork if linked else .Link,
+				"Unlink" if linked else "Link",
+				item != nil && !record_busy(e),
+			)
+			right -= 104
+		}
 	} else {
 		remove := bank.mode == .Remove
 		capture := bank.mode == .Capture
@@ -405,6 +431,9 @@ draw_presets :: proc(c: ^Canvas, e: ^Editor, a: ^Action, panel: Box) {
 		top := f64(bank.row * 31)
 		if top + 31 <= first || top >= first + 8 * 31 {
 			hint = fmt.tprintf("Selected   %s", item.name)
+		} else if sound != nil && b.controls {
+			hint = PRIMARY + "J   Link to sound     ·     Tab   Files"
+			if sound.preset == item.id {hint = PRIMARY + "J   Unlink sound     ·     Tab   Files"}
 		}
 	}
 	if b.status.hint_size > 0 {hint = string(b.status.hint[:b.status.hint_size])}

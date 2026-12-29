@@ -465,8 +465,26 @@ class or ID. Tab switches between files and presets. Enter on a file
 returns focus to the preset list. Check the displayed module path and
 class, then choose **Load preset** or press Enter on a preset. For a file
 that has yet to be inspected, confirm with **Trust & load**. The worker
-verifies the asset before starting a child. If a module has multiple
-classes, the saved class is used. Failure keeps the previous controls.
+checks the project snapshot and asset before starting a child. After
+inspection it checks that the project still matches. If a module has
+multiple classes, the saved class is used. Failure keeps the previous
+controls.
+
+### Link a preset to a MIDI sound
+
+Select a MIDI-only sound and open Plug-ins. Save a preset as above or
+choose one in **Presets**. Click **Link** or press **Cmd/Ctrl+J** with
+the preset list focused. The link icon marks the saved choice. Select
+another preset and link it to replace the choice in one undo step.
+**Unlink** or the same shortcut on the linked row clears the choice.
+Unlink a preset from all sounds before removing it.
+
+The link follows the sound across patterns and template copies. Click
+its name in **Source** to return to that preset. Choose a matching
+module, check its path and load the preset to [listen in the song](#listen-to-a-midi-lane-in-the-song).
+A link remembers the preset ID. It never authorizes native code, stores
+a module path or adds sound to normal transport. Use **Add audio**
+to keep a playable copy without requiring the plug-in.
 
 F2 changes the name and track in a single undo step. Cycle past the
 first track for **Unassigned**. Delete opens a confirmation. Removing

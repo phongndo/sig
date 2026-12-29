@@ -221,7 +221,13 @@ midi_inspector :: proc(c: ^Canvas, e: ^Editor, a: ^Action, name: string) {
 	}
 	bottom := h - 40 if foot else h - 4
 	song := Box{9, bottom - 26, w, 26}
-	if why == "" && len(g.pattern.notes) == 0 {why = "Add notes first"}
+	p := e.current.project
+	variant := ""
+	if g.row >= 0 && g.row < len(p.samples) {
+		if i := model.index(p.plugin_presets, p.samples[g.row].preset);
+		   i >= 0 {variant = p.plugin_presets[i].name}
+	}
+	if why == "" && len(g.pattern.notes) == 0 && variant == "" {why = "Add notes first"}
 	if song.y >= 53 && available {
 		fitted_label(c, {9, 29, w, 22}, g.track.name, t.dim, .Caption)
 	}
@@ -237,7 +243,11 @@ midi_inspector :: proc(c: ^Canvas, e: ^Editor, a: ^Action, name: string) {
 	fill(c, song, t.hover if hot else t.armed if why == "" else t.rule)
 	msg := "Plug-ins → Song" if w >= 114 else "Song"
 	if why != "" {msg = why}
-	label(c, song, msg, t.fg if hot else t.accent if why == "" else t.dim, .Caption, true)
+	ink = t.fg if hot else t.accent if why == "" else t.dim
+	if variant != "" && why == "" {
+		icon(c, {song.x + 3, song.y, 24, song.h}, .Link, ink)
+		fitted_label(c, {song.x + 30, song.y, song.w - 36, song.h}, variant, ink, .Caption)
+	} else {label(c, song, msg, ink, .Caption, true)}
 	if hot {a^ = {
 			op   = .Plugin,
 			grip = true,

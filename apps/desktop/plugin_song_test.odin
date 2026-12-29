@@ -8,6 +8,92 @@ import "core:testing"
 import "core:time"
 import s "vendor:sdl3"
 
+// Link a saved instrument to a MIDI sound via the same inspector, browser,
+// asynchronous writer and confirmation that a musician uses. Verify the
+// recalled parameters by playing the result through plugin_test_song.
+@(private)
+plugin_test_link :: proc(t: ^testing.T, e: ^Editor, c: ^Canvas, format: string) -> bool {
+	before := e.current.revision
+	b := &e.plugin
+	e.writes.enabled = true
+	defer {e.writes.enabled = false}
+	plugin_key(e, {key = s.K_S, mod = TEST_PRIMARY | s.KMOD_SHIFT})
+	if !testing.expect(t, b.bank.mode == .Capture) {return false}
+	plugin_text(e, "Ribbon")
+	plugin_key(e, {key = s.K_RETURN})
+	if !plugin_wait(t, e) ||
+	   !testing.expect(
+			   t,
+			   b.bank.mode == .Closed && len(e.current.project.plugin_presets) == 1,
+		   ) {return false}
+	plugin_key(e, {key = s.K_P, mod = TEST_PRIMARY})
+	if !testing.expect(
+		t,
+		b.bank.mode == .Browse && b.controls && preset_selected(e) != nil,
+	) {return false}
+	panel := plugin_panel(c)
+	c.mx, c.my = panel.x + 449, panel.y + 514
+	hit := draw(c, e)
+	if !testing.expect_value(t, hit, plugin_action(.PresetLink)) {return false}
+	plugin_press(c, e, hit, false, false)
+	if !plugin_wait(t, e) ||
+	   !testing.expect(
+			   t,
+			   e.current.revision == before + 2 &&
+			   e.current.project.samples[0].preset == e.current.project.plugin_presets[0].id,
+		   ) {return false}
+	plugin_press(c, e, hit, false, true)
+	plugin_key(e, {key = s.K_DELETE})
+	if !testing.expect(t, b.bank.mode == .Browse && !edit_busy(e) && b.status.error) {return false}
+	for linked in ([2]bool{false, true}) {
+		plugin_key(e, {key = s.K_J, mod = TEST_PRIMARY})
+		plugin_key(e, {key = s.K_J, mod = TEST_PRIMARY, repeat = true})
+		if !plugin_wait(t, e) ||
+		   !testing.expect(
+				   t,
+				   (e.current.project.samples[0].preset != "") == linked && plugin_current(e),
+			   ) {return false}
+	}
+	plugin_close(e)
+	dispatch(e, {op = .Plugin, grip = true})
+	if !plugin_wait(t, e) ||
+	   !testing.expect(
+			   t,
+			   b.bank.mode == .Browse &&
+			   b.controls &&
+			   !plugin_ready(b) &&
+			   !b.bank.confirm &&
+			   preset_selected(e) == &e.current.project.plugin_presets[0] &&
+			   e.monitor.job == nil &&
+			   e.current.revision == before + 4,
+		   ) {return false}
+	plugin_key(e, {key = s.K_TAB})
+	plugin_text(e, format)
+	plugin_key(e, {key = s.K_RETURN})
+	if shot := os.get_env("SIG_LINK_SNAPSHOT", context.temp_allocator);
+	   shot != "" && format == "vst3" {
+		c.mx, c.my = 0, 0
+		draw(c, e)
+		testing.expect(t, screenshot(c, shot))
+	}
+	plugin_key(e, {key = s.K_RETURN})
+	if !testing.expect(t, b.bank.confirm && b.job == nil) {return false}
+	plugin_key(e, {key = s.K_RETURN})
+	return(
+		plugin_wait(t, e) &&
+		testing.expect(
+			t,
+			plugin_ready(b) &&
+			b.input == .Song &&
+			b.in_mix &&
+			b.page.preset.id == e.current.project.samples[0].preset &&
+			b.values[0] == 0.25 &&
+			e.monitor.job == nil &&
+			e.current.revision == before + 4,
+		) \
+	)
+}
+
 // Run the shipped editor -> CLI -> plug-in path using synthetic callbacks.
 // The selected MIDI clip and the previously selected mixer strip disagree.
 // Only the plug-in can make sound at frame zero. Only Keys can at the fifth eighth of this 5/8 bar.
@@ -53,7 +139,6 @@ plugin_test_song :: proc(t: ^testing.T, c: ^Canvas, dir, format: string) -> bool
 	select_clip(e, 0)
 	e.grid.row = 0
 	e.mix.selected, e.mix.track = true, mix_id("keys")
-	before := e.current.revision
 	b := &e.plugin
 	plugin_open(e)
 	if !plugin_wait(t, e) {return false}
@@ -67,6 +152,8 @@ plugin_test_song :: proc(t: ^testing.T, c: ^Canvas, dir, format: string) -> bool
 			   b.input == .Song && b.in_mix && plugin_can_listen(b) && e.monitor.job == nil,
 		   ) {return false}
 	plugin_set(b, 0, 0.25)
+	if !plugin_test_link(t, e, c, format) {return false}
+	before := e.current.revision
 	plugin_key(e, {key = s.K_3, mod = TEST_PRIMARY})
 	if !testing.expect(t, b.input == .Lane && !b.in_mix) {return false}
 	plugin_key(e, {key = s.K_7, mod = TEST_PRIMARY})

@@ -244,7 +244,10 @@ To hear the part, select its clip and MIDI-only sound. Click
 **Plug-ins → Song** in Source or open **View → Plug-ins**. Choose a trusted CLAP or VST3
 instrument, select **Song** with **Cmd/Ctrl+7**, then use **Cmd/Ctrl+L** to
 [listen in context](plugins.md#listen-to-a-midi-lane-in-the-song). Opening
-the browser alone starts no playback.
+the browser alone starts no playback. After you [link a project
+preset](plugins.md#link-a-preset-to-a-midi-sound), its name replaces
+**Plug-ins → Song**. Clicking it returns to the saved preset. Choose and
+confirm the installed module before listening.
 
 The **Ch** button in Source and **Pattern → Track MIDI channel…** both
 target the selected clip’s track. Choose a number, or type 1–16 and press

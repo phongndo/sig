@@ -81,6 +81,44 @@ preset_compatible :: proc(e: ^Editor) -> bool {
 	return false
 }
 
+// Resolving a link reads only the pinned document. Never infer a module
+// path from the saved class, even if just one installed file has its format.
+@(private)
+preset_sound :: proc(e: ^Editor) -> ^model.Sample {
+	if !plugin_current(e) {return nil}
+	i := plugin_source(e)
+	if i < 0 {return nil}
+	sound := &e.current.project.samples[i]
+	return sound if sound.kind == model.SOUND_MIDI else nil
+}
+
+@(private)
+preset_browse :: proc(e: ^Editor) {
+	b := &e.plugin
+	b.controls, b.status = true, {}
+	b.bank = {
+		mode = .Browse,
+		query = {active = true},
+	}
+	keep := ""
+	if sound := preset_sound(e); sound != nil {keep = sound.preset}
+	if plugin_ready(b) && b.page.preset.id != "" {keep = b.page.preset.id}
+	preset_filter(e, keep)
+}
+
+@(private)
+preset_link :: proc(e: ^Editor) {
+	b := &e.plugin
+	sound, v := preset_sound(e), preset_selected(e)
+	if sound == nil || v == nil || record_busy(e) {return}
+	target := v.id if sound.preset != v.id else ""
+	b.bank.saving = true
+	ok := edit(e, encode(struct {
+			op, sample, preset: string,
+		}{"sound.preset", sound.id, target}))
+	if !ok || !edit_busy(e) {preset_finished(e, ok)}
+}
+
 @(private)
 preset_back :: proc(b: ^Plugin_Browser) {
 	bank := &b.bank
@@ -139,6 +177,15 @@ preset_finished :: proc(e: ^Editor, ok: bool) {
 	}
 	b.revision, b.inode, b.modified = e.current.revision, e.inode, e.modified
 	plugin_unstage(b)
+	if bank.mode == .Browse {
+		// Linking changes no rows, so retain the active query, viewport
+		// and both selections. Loading a module remains a separate action.
+		if sound := preset_sound(e); sound != nil {
+			text := "Unlinked from " if sound.preset == "" else "Linked to "
+			notice(&b.status, fmt.tprint(text, sound.name, sep = ""))
+		}
+		return
+	}
 	if bank.mode == .Capture {
 		page := b.page
 		alloc := vm.arena_allocator(&page.capture.arena)
@@ -295,12 +342,7 @@ preset_action :: proc(e: ^Editor, cmd: Plugin_Cmd, delta := 0) {
 		if cmd == .PresetCapture {preset_capture(e); return}
 		if cmd == .PresetToggle {
 			monitor_panic(e)
-			b.controls, b.status = true, {}
-			bank^ = {
-				mode = .Browse,
-				query = {active = true},
-			}
-			preset_filter(e)
+			preset_browse(e)
 			return
 		}
 	}
@@ -328,9 +370,15 @@ preset_action :: proc(e: ^Editor, cmd: Plugin_Cmd, delta := 0) {
 		preset_filter(e)
 	case .PresetSelect:
 		if delta >= 0 && delta < bank.count {bank.row = delta}
+	case .PresetLink:
+		preset_link(e)
 	case .PresetEdit, .PresetDelete:
 		v := preset_selected(e)
 		if v == nil {return}
+		if cmd == .PresetDelete && model.preset_in_use(e.current.project, v.id) {
+			notice(&b.status, "Unlink this preset from its MIDI sounds first", true)
+			return
+		}
 		bank.selected, bank.track = mix_id(v.id), mix_id(v.track)
 		bank.name = {
 			active = true,
@@ -382,6 +430,10 @@ preset_key :: proc(e: ^Editor, event: s.KeyboardEvent) {
 	if event.key != s.K_RETURN && event.key != s.K_KP_ENTER {bank.confirm = false}
 	if event.key == s.K_BACKSPACE {preset_text(e, "", true); return}
 	if event.mod & (s.KMOD_GUI | s.KMOD_CTRL) != {} {
+		if bank.mode == .Browse &&
+		   b.controls &&
+		   event.key == s.K_J &&
+		   !event.repeat {preset_action(e, .PresetLink)}
 		if event.key == s.K_A {preset_text(e, "", false, true)}
 		if event.key == s.K_V && !event.repeat && e.window != nil {
 			if text := s.GetClipboardText(); text != nil {

@@ -152,11 +152,14 @@ compile_plan :: proc(
 	// Filter once per pattern. Retain the original for recording validation.
 	patterns := make(map[string]Pattern_Slot, len(p.patterns), temp)
 	remaining := model.MAX_NOTES
+	controllers := model.MAX_EXPRESSION_EVENTS
 	for &pattern in p.patterns {
 		notes := pattern.notes
-		if has_midi {
+		if has_midi || len(pattern.expression) > 0 {
 			if len(notes) > remaining {return nil, "too many notes"}
 			remaining -= len(notes)
+		}
+		if has_midi {
 			count := 0
 			for n in notes {
 				if samples[n.sample].kind != model.SOUND_MIDI {
@@ -176,6 +179,15 @@ compile_plan :: proc(
 					i += 1
 				}
 			}
+		}
+		if len(pattern.expression) > 0 {
+			if len(pattern.expression) > controllers {
+				return nil, "too many MIDI expression events"
+			}
+			controllers -= len(pattern.expression)
+			why: string
+			notes, why = pedal_notes(notes, pattern.expression, pattern.length, samples, temp)
+			if why != "" {return nil, why}
 		}
 		patterns[pattern.id] = {&pattern, notes}
 	}
@@ -257,9 +269,11 @@ compile_plan :: proc(
 			ev_gain := [2]f32{vel, vel} if routed else bal * vel
 			if slot.kind == model.SOUND_KEYS {
 				if keys == nil {keys = keys_bank(rate)}
-				duration := note.duration
-				if duration == 0 {duration = min(model.PPQ / 4, pattern.length - note.tick)}
-				end := model.frame(start_tick + duration, p.tempo_milli, rate)
+				end := model.frame(
+					clip.tick + keys_release(note, pattern.length),
+					p.tempo_milli,
+					rate,
+				)
 				events[index] = keys_event(keys, note.key, start, end, ev_gain, vel, track_index)
 				index += 1
 				continue

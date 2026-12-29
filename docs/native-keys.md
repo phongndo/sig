@@ -44,6 +44,23 @@ independently. Changing octave leaves already held pitches alone.
   zero arrangement voices. The compiler skips these notes once per pattern
   even when thousands of clips reuse it.
 
+## Sustain in a pattern
+
+By default, MIDI import lengthens notes held by the pedal. Import with
+[expression](commands.md#edit-midi-expression) to keep the original key
+releases and edit pedal moves separately. In playback and rendering, a
+sustain value of 64 or more holds released Keys notes and looped WAVs
+with positive note durations. The controller leaves one-shots, unlooped
+WAVs and recordings alone. These sounds ignore modulation, bend and pressure.
+
+A held note ends at the first pedal lift, the next strike of that pitch
+on the same sound, or the clip end. A strike only cuts notes already
+released. At a shared tick, only controllers in the `before` phase can
+catch a release. Every placement starts with the pedal up, even when
+clips overlap. Linked placements share one calculation in pattern ticks.
+The compiler converts the resulting gates to frames at each placement,
+so the audio callback needs no controller queue.
+
 ## Sound and timing checks
 
 `keys-v1` fixes the tuning (A4 = 440 Hz), six partials and velocity response.
@@ -82,3 +99,10 @@ A separate compile of 2,048 linked clips sharing one Keys note and 32,767
 MIDI-only notes took 0.39 ms. These synthetic checks exclude device I/O,
 editor work, effects and plug-ins. They do not establish device latency or
 dropout rates.
+
+The same benchmark compares compile time for explicit pedal moves
+against equivalent pre-lengthened notes. On that machine, the median
+of 21 paired trials at 48 kHz with 16 voices and 4,096 CC64 events was
+4.94 ms versus 1.37 ms for a single 32,768-note pattern. For 2,048
+placements of a 16-note pattern it was 1.47 ms versus 1.44 ms.
+These timings cover plan compilation only.

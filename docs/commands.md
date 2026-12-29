@@ -715,9 +715,10 @@ linkage remain in Sig. MIDI interchange is intentionally lossy.
 
 ## Edit MIDI expression
 
-Use `--expression` when preparing a performance for MIDI export. This keeps
-physical key releases, so pedaled chords may sound shorter on Sig's
-built-in instruments. They play the gates and ignore the controller stream.
+Use `--expression` to keep physical key releases and edit the pedal separately.
+[Native Keys and gated loop samples](native-keys.md#sustain-in-a-pattern)
+follow CC64 during playback and rendering. They ignore modulation, bend
+and pressure. MIDI export keeps all four controls.
 
 ```sh
 sig midi import solo.mid --instrument midi --expression --dry-run --json

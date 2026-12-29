@@ -46,7 +46,7 @@ linear_apply :: proc(t: ^testing.T, root, edits: string, valid := true, method :
 	testing.expectf(t, ok == valid, "%s: %s", req, string(out))
 }
 
-@(private = "file")
+@(private)
 linear_mix :: proc(t: ^testing.T, p: ^model.Project, root: string, rate, block: int) -> [][2]f32 {
 	plan, err := audio.compile(p, root, rate)
 	if !testing.expect_value(t, err, "") {return nil}

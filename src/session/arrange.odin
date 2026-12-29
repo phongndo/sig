@@ -9,9 +9,8 @@ Arrangement_Repeat :: struct {
 	start_tick, end_tick, copies: int,
 }
 
-@(private = "file")
-section_id_number :: proc(id: string) -> (int, bool) {
-	prefix :: "section-"
+@(private)
+numbered_id :: proc(id, prefix: string) -> (int, bool) {
 	if len(id) <= len(prefix) || id[:len(prefix)] != prefix {return 0, false}
 	digits := id[len(prefix):]
 	if digits[0] < '1' || digits[0] > '9' {return 0, false}
@@ -65,7 +64,7 @@ repeat_section :: proc(d: ^Draft, op: Arrangement_Repeat) -> string {
 		   c.tick < 0 ||
 		   c.tick > model.MAX_TICK - length {return "clip outside timeline"}
 		clip_end := c.tick + length
-		if n, ok := section_id_number(c.id); ok && n <= model.MAX_CLIPS {used[n] = true}
+		if n, ok := numbered_id(c.id, "section-"); ok && n <= model.MAX_CLIPS {used[n] = true}
 		if clip_end > op.start_tick && c.tick < op.end_tick {
 			if c.tick < op.start_tick ||
 			   clip_end > op.end_tick {return "clip crosses section boundary"}

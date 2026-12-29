@@ -45,6 +45,7 @@ registry :: proc() -> []Registration {
 			{"clip.create", session.Clip_Create{}},
 			{"clip.duplicate", session.Clip_Duplicate{}},
 			{"clip.resize", session.Clip_Resize{}},
+			{"clip.comp", session.Clip_Comp{}},
 			{"clip.split", session.Clip_Split{}},
 			{"clip.trim", session.Clip_Trim{}},
 			{"clip.align", session.Clip_Align{}},

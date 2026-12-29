@@ -799,3 +799,23 @@ After 16 warmups, the same optimized one-thread Odin test measured
 
 This measures work before playback. The instrument itself, physical
 output latency and the cost of creating the print are outside the test.
+
+### Choosing recorded takes
+
+On 29 December 2026, Apple M4 Max, macOS 27.2.1 arm64, Odin
+dev-2026-12 `-o:speed`, one thread. Run `odin run benchmarks -o:speed`.
+Each pass starts with an empty history, one shared 48 kHz stereo recording,
+two seconds per take at 120 BPM and a fixed metadata lookup. It first cuts
+the middle two beats, then chooses the first take over the same interval.
+Every take sits at the end of the clip array. The other clips occupy the
+first generated IDs. Medians and p95 cover 51 passes after five warmups.
+
+| Session edit | Clips before edit | Median µs | p95 µs |
+| --- | ---: | ---: | ---: |
+| Cut 8 takes | 128 | 8.54 | 8.67 |
+| Switch 8 takes | 144 | 6.96 | 7.17 |
+| Cut 32 takes | 1,984 | 165.88 | 169.50 |
+| Switch 32 takes | 2,048 | 152.17 | 161.75 |
+
+These are in-memory transactions, including draft creation and validation.
+WAV inspection, saving, playback compilation and drawing take extra time.

@@ -55,6 +55,24 @@ recording :: proc(d: ^Draft, c: model.Clip) -> (model.Audio_Clip, string) {
 	return a, ""
 }
 
+// A split partitions the same source clock and any ramp that crosses it.
+// Callers assign identities after choosing which piece to retain.
+@(private)
+split_recording :: proc(a: model.Audio_Clip, frame: int) -> (left, right: model.Audio_Clip) {
+	left, right = a, a
+	left.end_frame, right.start_frame = frame, frame
+	in_end, out_start := a.fade_start + a.fade_in, a.fade_end - a.fade_out
+	if frame >= in_end {
+		right.fade_in = 0
+		right.fade_start = min(frame, out_start)
+	}
+	if frame <= out_start {
+		left.fade_out = 0
+		left.fade_end = max(frame, in_end)
+	}
+	return
+}
+
 @(private)
 edit_recording :: proc(d: ^Draft, id: string, cmd: Command) -> string {
 	i := model.index(d.clips[:], id)
@@ -71,20 +89,9 @@ edit_recording :: proc(d: ^Draft, id: string, cmd: Command) -> string {
 		if op.frame <= a.start_frame || op.frame >= a.end_frame {
 			return "split frame must be inside the clip"
 		}
-		right := a
-		right.id, right.start_frame = op.right_id, op.frame
-		a.end_frame = op.frame
-		// Keep any ramp intersecting the cut on both sides, but avoid
-		// carrying a distant fade on an unaffected edge.
-		in_end, out_start := a.fade_start + a.fade_in, a.fade_end - a.fade_out
-		if op.frame >= in_end {
-			right.fade_in = 0
-			right.fade_start = min(op.frame, out_start)
-		}
-		if op.frame <= out_start {
-			a.fade_out = 0
-			a.fade_end = max(op.frame, in_end)
-		}
+		right: model.Audio_Clip
+		a, right = split_recording(a, op.frame)
+		right.id = op.right_id
 		c.id, c.tick = op.right_id, model.tick_at_source(a, d.tempo, op.frame)
 		append(&d.clips, c)
 		d.audio[right.id] = right

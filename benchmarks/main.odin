@@ -153,6 +153,8 @@ main :: proc() {
 	fmt.println("1 thread · 48 kHz · ns                p50       p95       p99       max")
 	for n in ([3]int{100, 1000, 10000}) {edits(n, 1)}
 	edits(10000, 1000)
+	bench_takes(8, 128)
+	bench_takes(session.MAX_TAKES, model.MAX_CLIPS - 2 * session.MAX_TAKES)
 	s := project(10000)
 	storage(root, &s)
 	plan, problem := audio.compile(&s.project, root, RATE)

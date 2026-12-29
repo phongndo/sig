@@ -28,12 +28,12 @@
 // - Supports Sequence/Track Name (FF 03), sanitized to valid printable UTF-8
 //   <= 128 bytes (compatible with model.valid_name when non-empty).
 // - Supports constant Set Tempo (FF 51, 20..400 BPM; default 120_000 milli-BPM)
-//   and 4/4 Time Signature (FF 58; default 4/4 when omitted).
+//   and constant Time Signature (FF 58, default 4/4 when omitted).
 //
 // Unsupported operations (explicitly rejected with an error):
 // - SMF format 2 (asynchronous multi-pattern tracks) and unknown formats.
 // - SMPTE time division (MThd division bit 15 set).
-// - Non-4/4 time signatures (any FF 58 with numerator != 4 or denominator != 4).
+// - Changing or conflicting time signatures and meters outside project limits.
 // - Changing or conflicting tempos (any FF 51 differing from the effective
 //   tick-0 tempo, or tempo outside 20..400 BPM).
 // - Unknown chunk types, non-6-byte MThd headers, missing or trailing data
@@ -79,6 +79,7 @@ Track :: struct {
 
 Song :: struct {
 	tempo_milli: int, // 20_000..400_000 milli-BPM (default 120_000)
+	meter:       model.Meter, // resolved tick-zero signature (default 4/4)
 	tracks:      []Track,
 	name:        string, // optional sanitized sequence name from track 0
 	format:      int, // SMF format 0 or 1
@@ -165,6 +166,7 @@ decode :: proc(data: []byte) -> (Song, string) {
 	temp := vm.arena_allocator(&scratch)
 
 	tempo: Imp_Tempo
+	meter, later_meter: model.Meter
 	staged := make([dynamic]Imp_Staged_Track, 0, min(ntrks, 16), temp)
 	song_name := ""
 	total_notes := 0
@@ -273,9 +275,22 @@ decode :: proc(data: []byte) -> (Song, string) {
 					if meta_len != 4 {
 						return {}, "invalid Time Signature meta event"
 					}
-					if payload[0] != 4 || payload[1] != 2 {
-						return {}, "unsupported non-4/4 time signature; only 4/4 is supported"
+					// The denominator is a power of two. Check the exponent before
+					// shifting. Clocks per click and display notation do not set PPQ.
+					if payload[1] < 1 || payload[1] > 4 {
+						return {}, "unsupported MIDI time signature denominator"
 					}
+					m := model.Meter{int(payload[0]), 1 << payload[1]}
+					if !model.valid_meter(m) {
+						return {}, "unsupported MIDI time signature"
+					}
+					// Format 1 chunks are not in chronological order. A later
+					// chunk may still supply the tick-zero signature.
+					slot := &meter if raw_tick == 0 else &later_meter
+					if slot.numerator != 0 && slot^ != m {
+						return {}, "unsupported changing time signature in MIDI file"
+					}
+					slot^ = m
 				case 0x54:
 					if meta_len != 5 {
 						return {}, "invalid SMPTE Offset meta event"
@@ -467,6 +482,10 @@ decode :: proc(data: []byte) -> (Song, string) {
 	if terr != "" {
 		return {}, terr
 	}
+	meter = model.resolved_meter(meter)
+	if later_meter.numerator != 0 && later_meter != meter {
+		return {}, "unsupported changing time signature in MIDI file"
+	}
 
 	// Copy the validated result into context.allocator only after all checks pass.
 	out_tracks: []Track
@@ -494,6 +513,7 @@ decode :: proc(data: []byte) -> (Song, string) {
 
 	return Song {
 			tempo_milli = tempo_milli,
+			meter = meter,
 			tracks = out_tracks,
 			name = out_name,
 			format = format,

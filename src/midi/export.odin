@@ -54,7 +54,7 @@ Lane_Span :: struct {
 // - Note duration: explicit note.duration (> 0) when set, otherwise
 //   min(one_shot_ticks, pattern.length - note.tick).
 // - Track 0 is the conductor track: UTF-8 sequence name (project name), Set
-//   Tempo (60_000_000_000 / tempo_milli rounded half-up), 4/4 time signature,
+//   Tempo (60_000_000_000 / tempo_milli rounded half-up), project time signature,
 //   and End of Track.
 // - Emits one musical track per active (arrangement track, sample) combination,
 //   ordered deterministically by (track index, sample index), on MIDI channel 0
@@ -202,7 +202,7 @@ encode :: proc(p: ^model.Project, one_shot_ticks: int) -> ([]byte, int, string) 
 	be.unchecked_put_u16be(header[12:14], u16(PPQ))
 	append(&buf, ..header[:])
 
-	// Track 0: conductor track (sequence name, tempo, 4/4 time signature, EOT).
+	// Track 0: conductor track (sequence name, tempo, time signature, EOT).
 	{
 		body_start := begin_track(&buf)
 		if !append_meta(&buf, 0, 0x03, transmute([]byte)p.name) {
@@ -218,8 +218,12 @@ encode :: proc(p: ^model.Project, one_shot_ticks: int) -> ([]byte, int, string) 
 		if !append_meta(&buf, 0, 0x51, tempo_payload[:]) {
 			return nil, 0, "failed to encode tempo"
 		}
-		// 4/4 time signature: nn=4, dd=2 (2^2=4), cc=24 clocks/click, bb=8 32nds/quarter.
-		time_sig := [4]byte{4, 2, 24, 8}
+		// FF 58 uses a base-two exponent for the denominator. One click
+		// per notated beat, 24 clocks and eight 32nd notes per quarter.
+		m := model.resolved_meter(p.meter)
+		power: byte
+		for d := m.denominator; d > 1; d >>= 1 {power += 1}
+		time_sig := [4]byte{byte(m.numerator), power, byte(96 / m.denominator), 8}
 		if !append_meta(&buf, 0, 0x58, time_sig[:]) {
 			return nil, 0, "failed to encode time signature"
 		}

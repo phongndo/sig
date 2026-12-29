@@ -100,7 +100,7 @@ arguments :: proc(obj: json.Object, allowed: ..string) -> string {
 			_, valid = v.(json.Array)
 		case "edits", "listen":
 			_, valid = v.(json.Object)
-		case "dry_run", "adopt_tempo", "whole_pattern":
+		case "dry_run", "adopt_tempo", "adopt_meter", "whole_pattern":
 			_, valid = v.(bool)
 		case:
 			s, ok := v.(string)
@@ -248,6 +248,8 @@ call_object :: proc(
 			"output",
 			"rate",
 			"expected_revision",
+			"from",
+			"to",
 			"start_tick",
 			"end_tick",
 			"edits",
@@ -262,6 +264,7 @@ call_object :: proc(
 			"expected_revision",
 			"dry_run",
 			"adopt_tempo",
+			"adopt_meter",
 			"request_id",
 		)
 	case "midi_export":
@@ -273,6 +276,8 @@ call_object :: proc(
 			"tap",
 			"rate",
 			"expected_revision",
+			"from",
+			"to",
 			"start_tick",
 			"end_tick",
 		)
@@ -281,6 +286,8 @@ call_object :: proc(
 			obj,
 			"rate",
 			"expected_revision",
+			"from",
+			"to",
 			"start_tick",
 			"end_tick",
 			"edits",
@@ -583,6 +590,7 @@ mutate :: proc(
 			dry_run:                           bool,
 			request_id, origin:                string,
 			tracks, notes, source_tempo_milli: int,
+			source_meter:                      model.Meter,
 		} {
 			true,
 			s.revision,
@@ -593,6 +601,7 @@ mutate :: proc(
 			len(song.tracks),
 			song.total_notes,
 			song.tempo_milli,
+			song.meter,
 		})
 	}
 	return reply(struct {
@@ -657,6 +666,8 @@ Overview :: struct {
 	revision:                int,
 	name:                    string,
 	tempo_milli, ppq:        int,
+	meter:                   model.Meter,
+	bar_ticks, beat_ticks:   int,
 	tracks:                  []model.Track,
 	patterns:                []Pattern_Info,
 	samples:                 []model.Sample,
@@ -695,6 +706,9 @@ inspect :: proc(p: ^model.Project, r: int, obj: json.Object, root: string) -> ([
 		name        = p.name,
 		tempo_milli = p.tempo_milli,
 		ppq         = model.PPQ,
+		meter       = model.resolved_meter(p.meter),
+		bar_ticks   = model.bar_ticks(p.meter),
+		beat_ticks  = model.beat_ticks(p.meter),
 		tracks      = p.tracks,
 		samples     = p.samples,
 		patterns    = make([]Pattern_Info, len(p.patterns)),
@@ -749,16 +763,8 @@ bounce :: proc(
 	bool,
 ) {
 	rate := number(obj, "rate", 48000)
-	start, end := number(obj, "start_tick", 0), number(obj, "end_tick", 0)
-	if "start_tick" in obj || "end_tick" in obj {
-		if "start_tick" not_in obj || end <= start || end > model.MAX_TICK {
-			return failure(
-				"invalid",
-				"supply start_tick and a later end_tick within the arrangement",
-				r,
-			)
-		}
-	}
+	start, end, range_err := timeline_range(p.meter, obj)
+	if range_err != "" {return failure("invalid", range_err, r)}
 	output, _ := obj["output"].(string)
 	preview := origin == "mcp" && method == "render"
 	if method == "render" && output == "" {return failure("invalid", "output is required", r)}

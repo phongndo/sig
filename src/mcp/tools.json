@@ -47,7 +47,7 @@
   },
   {
     "name": "sig_inspect",
-    "description": "Read project revision, tempo_milli (BPM × 1000), ppq, duration_ticks, tracks, patterns, samples and missing assets. Pages cover clips, or notes within a supplied pattern. Check has_more and guard against revision changes while paging.",
+    "description": "Read project revision, tempo_milli (BPM × 1000), ppq, meter, bar_ticks, beat_ticks, duration_ticks, tracks, patterns, samples and missing assets. Pages cover clips, or notes within a supplied pattern. Check has_more and guard against revision changes while paging.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -71,6 +71,16 @@
         "name": {"type": "string"},
         "tempo_milli": {"type": "integer", "minimum": 0},
         "ppq": {"type": "integer", "minimum": 0},
+        "meter": {
+          "type": "object",
+          "properties": {
+            "numerator": {"type": "integer", "minimum": 1, "maximum": 16},
+            "denominator": {"type": "integer", "enum": [2, 4, 8, 16]}
+          },
+          "required": ["numerator", "denominator"]
+        },
+        "bar_ticks": {"type": "integer", "minimum": 1},
+        "beat_ticks": {"type": "integer", "minimum": 1},
         "duration_ticks": {"type": "integer", "minimum": 0},
         "tracks": {"type": "array", "items": {"type": "object"}},
         "patterns": {"type": "array", "items": {"type": "object"}},
@@ -209,9 +219,11 @@
         },
         "start_tick": {"type": "integer", "minimum": 0, "maximum": 999999999},
         "end_tick": {"type": "integer", "minimum": 1, "maximum": 1000000000},
+        "from": {"type": "string", "description": "BAR[:BEAT[:TICK]] in the audition meter"},
+        "to": {"type": "string", "description": "Exclusive end, same notation as from"},
         "expected_revision": {"type": "integer", "minimum": 0}
       },
-      "dependentRequired": {"start_tick": ["end_tick"], "end_tick": ["start_tick"]},
+      "dependentRequired": {"start_tick": ["end_tick"], "end_tick": ["start_tick"], "from": ["to"], "to": ["from"]},
       "required": ["output"],
       "additionalProperties": false
     }
@@ -232,7 +244,7 @@
   },
   {
     "name": "sig_midi_import",
-    "description": "Import the notes of a .mid file from the host's MIDI directory. Create tracks using an existing sample. Keep project tempo unless adopt_tempo is set.",
+    "description": "Import the notes of a .mid file from the host's MIDI directory. Assign an existing sample. Set adopt_tempo and adopt_meter independently to change the whole project. Returns source_tempo_milli and source_meter.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -240,6 +252,7 @@
         "sample": {"type": "string"},
         "tick": {"type": "integer", "minimum": 0},
         "adopt_tempo": {"type": "boolean"},
+        "adopt_meter": {"type": "boolean"},
         "dry_run": {"type": "boolean"},
         "request_id": {"type": "string"},
         "expected_revision": {"type": "integer", "minimum": 0}
@@ -314,9 +327,11 @@
         },
         "start_tick": {"type": "integer", "minimum": 0, "maximum": 999999999},
         "end_tick": {"type": "integer", "minimum": 1, "maximum": 1000000000},
+        "from": {"type": "string", "description": "BAR[:BEAT[:TICK]] in the audition meter"},
+        "to": {"type": "string", "description": "Exclusive end, same notation as from"},
         "expected_revision": {"type": "integer", "minimum": 0}
       },
-      "dependentRequired": {"start_tick": ["end_tick"], "end_tick": ["start_tick"]},
+      "dependentRequired": {"start_tick": ["end_tick"], "end_tick": ["start_tick"], "from": ["to"], "to": ["from"]},
       "additionalProperties": false
     },
     "annotations": {"readOnlyHint": true, "openWorldHint": false}

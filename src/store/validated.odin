@@ -39,6 +39,7 @@ detach_project :: proc(p: ^model.Project) -> model.Project {
 	result := model.Project {
 		name        = strings.clone(p.name),
 		tempo_milli = p.tempo_milli,
+		meter       = p.meter,
 		tracks      = slice.clone(p.tracks),
 		patterns    = slice.clone(p.patterns),
 		clips       = slice.clone(p.clips),

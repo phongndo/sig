@@ -6,8 +6,7 @@ import "core:fmt"
 import "core:strings"
 
 // Parse a decimal tempo exactly in the project's thousandths of a BPM.
-@(private = "file")
-reference_tempo :: proc(s: string) -> int {
+parse_tempo_milli :: proc(s: string) -> int {
 	if len(s) < 1 || len(s) > 7 {return 0}
 	whole, fraction, scale := 0, 0, 0
 	for c, i in s {
@@ -34,7 +33,7 @@ reference_command :: proc(args: []string, options: json.Object, machine: bool) -
 	tempo := 120_000
 	for key, value in options {
 		if key != "bpm" {return usage(machine, syntax)}
-		tempo = reference_tempo(value.(string) or_else "")
+		tempo = parse_tempo_milli(value.(string) or_else "")
 		if tempo < 20_000 ||
 		   tempo >
 			   400_000 {return usage(machine, "expected 20 to 400 BPM with up to three decimal places")}

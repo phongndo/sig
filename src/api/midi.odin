@@ -38,8 +38,9 @@ arrange_midi :: proc(
 	p := &s.project
 	if model.index(p.samples, sample) <
 	   0 {return nil, "select a project sample for the imported notes"}
-	adopt, _ := options["adopt_tempo"].(bool)
-	size := int(adopt) + 3 * len(song.tracks) + song.total_notes
+	adopt_tempo, _ := options["adopt_tempo"].(bool)
+	adopt_meter, _ := options["adopt_meter"].(bool)
+	size := int(adopt_tempo) + int(adopt_meter) + 3 * len(song.tracks) + song.total_notes
 	if size >
 	   session.MAX_COMMANDS {return nil, "MIDI file exceeds 4096 commands including tracks and clips"}
 	at := number(options, "tick", 0)
@@ -47,11 +48,15 @@ arrange_midi :: proc(
 	for track in song.tracks {
 		for n in track.notes {end = max(end, n.tick + max(1, n.duration))}
 	}
-	bars := (end + model.BAR - 1) / model.BAR
-	if at >
-	   model.MAX_TICK - bars * model.BAR {return nil, "imported MIDI exceeds project timeline"}
+	// Preserve PPQ positions and the source's trailing rest. Pattern_Create
+	// uses the effective project meter at its position in the batch.
+	bar := model.bar_ticks(song.meter if adopt_meter else p.meter)
+	if bar <= 0 {return nil, "invalid time signature"}
+	bars := (end + bar - 1) / bar
+	if at > model.MAX_TICK - bars * bar {return nil, "imported MIDI exceeds project timeline"}
 	commands := make([dynamic]session.Command, 0, size)
-	if adopt {append(&commands, session.Tempo{song.tempo_milli})}
+	if adopt_tempo {append(&commands, session.Tempo{song.tempo_milli})}
+	if adopt_meter {append(&commands, session.Meter{song.meter.numerator, song.meter.denominator})}
 	seq := 0
 	for lane in song.tracks {
 		id: string

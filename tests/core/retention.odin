@@ -747,7 +747,7 @@ retention_stale_conflict_and_malformed_external_changes :: proc(t: ^testing.T) {
 	if s, ok := strings.replace(
 		good,
 		fmt.aprintf(`"schema":%d`, session.SCHEMA),
-		`"schema":0`,
+		fmt.aprintf(`"schema":%d`, session.SCHEMA + 1),
 		1,
 		base_alloc,
 	); ok {

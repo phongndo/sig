@@ -525,6 +525,7 @@ import_tempo_and_meter_validation :: proc(t: ^testing.T) {
 	s0, err0 := midi.decode(imp_build_smf(0, 960, [][]byte{empty[:]}))
 	testing.expect_value(t, err0, "")
 	testing.expect_value(t, s0.tempo_milli, 120_000)
+	testing.expect_value(t, s0.meter, model.Meter{4, 4})
 	testing.expect_value(t, len(s0.tracks), 0)
 
 	// Boundary valid tempos: 20 BPM (3_000_000 us) and 400 BPM (150_000 us).
@@ -575,13 +576,14 @@ import_tempo_and_meter_validation :: proc(t: ^testing.T) {
 		testing.expect(t, e != "")
 	}
 
-	// Non-4/4 time signatures -> all must fail with explicit error.
-	for bad_sig in ([][2]byte{{3, 2}, {6, 3}, {5, 2}, {2, 2}, {4, 3}, {7, 3}}) {
+	// Invalid numerators, more than 64 sixteenths, and out-of-range
+	// denominator exponents (including a shift wider than the machine word).
+	for bad_sig in ([][2]byte{{0, 2}, {17, 4}, {9, 1}, {4, 0}, {4, 5}, {4, 255}}) {
 		tr := make([dynamic]byte)
 		imp_put_timesig(&tr, 0, bad_sig[0], bad_sig[1])
 		imp_put_eot(&tr, 0)
 		_, e := midi.decode(imp_build_smf(0, 960, [][]byte{tr[:]}))
-		testing.expect(t, strings.contains(e, "4/4"))
+		testing.expect(t, strings.contains(e, "time signature"))
 	}
 
 	// Mid-song meter change from 4/4 to 3/4 -> must fail.
@@ -590,7 +592,33 @@ import_tempo_and_meter_validation :: proc(t: ^testing.T) {
 	imp_put_timesig(&m_change, 3840, 3, 2)
 	imp_put_eot(&m_change, 0)
 	_, err = midi.decode(imp_build_smf(0, 960, [][]byte{m_change[:]}))
-	testing.expect(t, strings.contains(err, "4/4"))
+	testing.expect(t, strings.contains(err, "changing time signature"))
+}
+
+@(test)
+import_constant_meter :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+	// Track order must not decide the effective signature. A raw tick of
+	// one at 32767 PPQ rounds to zero in Sig, but is a later declaration.
+	initial, late, conflict: [dynamic]byte
+	imp_put_timesig(&initial, 0, 7, 3)
+	imp_put_timesig(&initial, 0, 7, 3)
+	imp_put_eot(&initial)
+	imp_put_timesig(&late, 1, 7, 3)
+	imp_put_eot(&late)
+	imp_put_timesig(&conflict, 0, 5, 3)
+	imp_put_eot(&conflict)
+	for tracks in ([][][]byte{{initial[:], late[:]}, {late[:], initial[:]}}) {
+		song, why := midi.decode(imp_build_smf(1, 32767, tracks))
+		testing.expect_value(t, why, "")
+		testing.expect_value(t, song.meter, model.Meter{7, 8})
+	}
+	for tracks in ([][][]byte{{late[:]}, {initial[:], conflict[:]}, {late[:], conflict[:]}}) {
+		_, why := midi.decode(imp_build_smf(1, 32767, tracks))
+		testing.expect(t, strings.contains(why, "changing time signature"))
+	}
 }
 
 @(test)

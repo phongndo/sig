@@ -12,7 +12,7 @@ import "core:reflect"
 // allocating arrays. Intersect the versions allowed by each object so
 // schema may appear anywhere and a mixed head/history cannot pass.
 manifest :: proc(data: []byte) -> bool {
-	#assert(session.SCHEMA == 9)
+	#assert(session.SCHEMA == 10)
 	if !wire.safe(data) {return false}
 	t := json.make_tokenizer(string(data), .JSON, true)
 	ms := Manifest_State {
@@ -100,6 +100,8 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 					ms.schema = 8
 				case "9":
 					ms.schema = 9
+				case "10":
+					ms.schema = 10
 				case:
 					return false
 				}
@@ -114,6 +116,14 @@ matches :: proc(t: ^json.Tokenizer, v: json.Token, id: typeid, ms: ^Manifest_Sta
 	}
 	all := (u64(1) << uint(count)) - 1
 	if id == model.Project {
+		if seen == all {
+			ms.oldest = max(ms.oldest, 10)
+			return true
+		}
+		for name, i in names {
+			if name == "meter" {all &~= u64(1) << uint(i)}
+		}
+		ms.newest = min(ms.newest, 9)
 		if seen == all {
 			ms.oldest = max(ms.oldest, 9)
 			return true

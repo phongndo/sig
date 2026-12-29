@@ -177,10 +177,38 @@ its level. For example, this keeps the existing sends.
 ]}
 ```
 
+## Set the musical grid
+
+```sh
+sig tempo 120.125
+sig meter 7/8 --dry-run
+sig meter 7/8
+sig inspect --json
+sig pattern create bridge --bars 2
+sig render --from 1 --to 2 --output bar.wav
+```
+
+The tempo counts quarter notes per minute in every meter. A signature
+changes the ruler, click and bar-based commands. Existing notes, pattern
+lengths and recordings stay in place. Use `meter`, `bar_ticks` and
+`beat_ticks` from inspection to locate events. Position `1:7:479`
+is the last tick of bar one in 7/8. The end of a render range is exclusive.
+
+In a transaction, each command sees the signature set by earlier commands.
+The following batch creates a 5,760-tick part. During an audition, bar
+ranges use the proposed signature and the saved project stays unchanged.
+
+```json
+{"version":1,"commands":[
+  {"op":"project.meter","numerator":3,"denominator":4},
+  {"op":"pattern.create","id":"waltz","name":"Waltz","bars":2}
+]}
+```
+
 ## Edit individual clips
 
 Use these commands inside a project with a track named `drums`. Times and
-lengths are ticks, with 960 per beat and 3,840 per bar.
+lengths are ticks, with 960 per quarter note.
 
 ```sh
 sig clip create pickup --track drums --tick 0 --length 960 --name Pickup
@@ -386,19 +414,22 @@ sig midi export --output score.mid --one-shot-ticks 240
 
 Import creates one track, pattern and clip per populated file track and
 MIDI channel. All voices use the chosen project sample. The default start
-is tick zero. Keep the project tempo or pass `--adopt-tempo` to change it
-for the entire project. Undo reverses the complete transaction.
+is tick zero. Imports keep project tempo and meter by default. Use
+`--adopt-tempo` or `--adopt-meter` independently to change them across
+the whole project. A missing MIDI signature means 4/4. Undo reverses
+the complete transaction.
 
-Sig reads format 0 and 1 files in PPQ time with constant 4/4 and constant
-tempo. It rounds absolute events to 960 PPQ, incorporates sustain pedal
+Sig reads format 0 and 1 files in PPQ time with a single signature and
+constant tempo. It rounds absolute events to 960 PPQ, incorporates sustain pedal
 into durations, and assigns at least one tick to each note. Pitch bend,
 pressure, program changes, other expression and external instruments are
 not reproduced. The reader bounds files to 1 MiB, 65,536 events, 128
 source tracks, 128 populated parts and 4,090 notes. The transaction must
 also fit 4,096 commands including setup and all project entity limits.
 
-Export writes format 1 at 960 PPQ with a conductor track and one part
-per populated track and sample pair, including muted music. A one-shot
+Export writes format 1 at 960 PPQ with tempo and meter on the conductor
+track. Trailing empty bars after the final note can be lost on reimport.
+There is one part per populated track and sample pair, including muted music. A one-shot
 uses a sixteenth by default, bounded by the pattern end. Use 1–3840 ticks
 to change that. Simultaneous same-pitch notes on the same part merge at
 maximum velocity and length. Later retriggers trim the preceding note.

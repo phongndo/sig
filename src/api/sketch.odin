@@ -80,8 +80,13 @@ sketch :: proc(
 	fallback := [1]model.Track{{id = "track-1", name = "Track 1"}}
 	tracks := project.tracks if len(project.tracks) > 0 else fallback[:]
 
-	edits := make([dynamic]session.Command, 0, 1 + len(project.samples) + 4 * len(tracks))
-	append(&edits, session.Tempo{project.tempo_milli})
+	edits := make([dynamic]session.Command, 0, 2 + len(project.samples) + 4 * len(tracks))
+	meter := model.resolved_meter(project.meter)
+	append(
+		&edits,
+		session.Tempo{project.tempo_milli},
+		session.Meter{meter.numerator, meter.denominator},
+	)
 	for sample in project.samples {
 		append(&edits, session.Import{sample.id, sample.name})
 		if sample.loop_end >

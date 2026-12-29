@@ -29,10 +29,12 @@ Reuse :: struct {
 }
 
 compress :: proc(s: ^session.State) -> Disk_State {
+	project := s.project
+	project.meter = model.resolved_meter(project.meter)
 	return {
 		s.schema,
 		s.revision,
-		s.project,
+		project,
 		compact(s.undo, &s.project),
 		compact(s.redo, &s.project),
 		s.origin,
@@ -47,6 +49,7 @@ compact :: proc(stack: []session.Snapshot, head: ^model.Project) -> []Disk_Snaps
 	for i := len(stack) - 1; i >= 0; i -= 1 {
 		snap := &stack[i]
 		project := snap.project
+		project.meter = model.resolved_meter(project.meter)
 		project.patterns = slice.clone(project.patterns)
 		reuse: [dynamic]Reuse
 		for &pat in project.patterns {

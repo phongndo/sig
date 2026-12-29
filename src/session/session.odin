@@ -6,7 +6,7 @@ import "../model"
 import "core:fmt"
 import "core:slice"
 
-SCHEMA :: 9
+SCHEMA :: 10
 MAX_HISTORY :: 16
 MAX_COMMANDS :: 4096
 // Account for both the initial draft and a full replacement. Repeated
@@ -26,7 +26,11 @@ Snapshot :: struct {
 }
 
 create :: proc(name: string) -> State {
-	return State{schema = SCHEMA, project = {name = name, tempo_milli = 120000}, origin = "create"}
+	return State {
+		schema = SCHEMA,
+		project = {name = name, tempo_milli = 120000, meter = {4, 4}},
+		origin = "create",
+	}
 }
 
 Track_Create :: struct {
@@ -110,6 +114,9 @@ Mixer_Solo :: struct {
 	track: string,
 	value: bool,
 }
+Meter :: struct {
+	numerator, denominator: int,
+}
 Tempo :: struct {
 	tempo_milli: int,
 }
@@ -160,6 +167,7 @@ Command :: union {
 	Effect_Move,
 	Parameter_Set,
 	Tempo,
+	Meter,
 	Import,
 }
 Batch :: struct {
@@ -231,6 +239,7 @@ Lane :: struct {
 }
 Draft :: struct {
 	tempo:           int,
+	meter:           model.Meter,
 	tracks:          [dynamic]model.Track,
 	patterns:        [dynamic]model.Pattern,
 	clips:           [dynamic]model.Clip,
@@ -268,6 +277,7 @@ apply :: proc(s: ^State, b: Batch, lookup := Recording_Lookup{}) -> string {
 	p := s.project
 	d := Draft {
 		tempo    = p.tempo_milli,
+		meter    = model.resolved_meter(p.meter),
 		tracks   = slice.clone_to_dynamic(p.tracks),
 		patterns = slice.clone_to_dynamic(p.patterns),
 		clips    = slice.clone_to_dynamic(p.clips),
@@ -310,6 +320,7 @@ apply :: proc(s: ^State, b: Batch, lookup := Recording_Lookup{}) -> string {
 		d.routes[:],
 		d.effects[:],
 		regions,
+		d.meter,
 	}
 	if err := model.validate(&p); err != "" {return err}
 	if !b.dry_run {
@@ -325,6 +336,14 @@ apply :: proc(s: ^State, b: Batch, lookup := Recording_Lookup{}) -> string {
 edit :: proc(d: ^Draft, cmd: Command) -> string {
 	if cmd == nil {return "empty edit"}
 	switch c in cmd {
+	case Meter:
+		meter := model.Meter{c.numerator, c.denominator}
+		if !model.valid_meter(meter) {
+			return(
+				"meter needs 1..16 beats of 1/2, 1/4, 1/8 or 1/16, up to 64 sixteenth notes per bar" \
+			)
+		}
+		d.meter = meter
 	case Tempo:
 		d.tempo = c.tempo_milli
 		if len(d.audio) != 0 {
@@ -379,8 +398,9 @@ edit :: proc(d: ^Draft, cmd: Command) -> string {
 	case Parameter_Set:
 		return edit_parameter_set(d, c)
 	case Pattern_Create:
-		if c.bars < 1 || c.bars > model.MAX_TICK / model.BAR {return "invalid bar count"}
-		return new_pattern(d, c.id, c.name, c.bars * model.BAR)
+		bar := model.bar_ticks(d.meter)
+		if bar <= 0 || c.bars < 1 || c.bars > model.MAX_TICK / bar {return "invalid bar count"}
+		return new_pattern(d, c.id, c.name, c.bars * bar)
 	case Pattern_Clone:
 		i := model.index(d.patterns[:], c.source)
 		if i < 0 {return "unknown source pattern"}

@@ -12,10 +12,10 @@ import "core:io"
 MAX_ENCODE_BYTES :: 16 << 20
 MAX_ENCODE_CONTAINERS :: 140_000
 
-#assert(session.SCHEMA == 9)
+#assert(session.SCHEMA == 10)
 #assert(intrinsics.type_struct_field_count(Disk_State) == 7)
 #assert(intrinsics.type_struct_field_count(Disk_Snapshot) == 4)
-#assert(intrinsics.type_struct_field_count(model.Project) == 9)
+#assert(intrinsics.type_struct_field_count(model.Project) == 10)
 #assert(intrinsics.type_struct_field_count(model.Pattern) == 4)
 #assert(intrinsics.type_struct_field_count(model.Note) == 6)
 #assert(intrinsics.type_struct_field_count(model.Effect) == 6)
@@ -333,6 +333,8 @@ write_project :: proc(e: ^Encoder, p: ^model.Project) {
 	write_json(e, p.effects)
 	write_raw(e, `,"audio_clips":`)
 	write_json(e, p.audio_clips)
+	write_raw(e, `,"meter":`)
+	write_json(e, p.meter)
 	write_byte(e, '}')
 }
 

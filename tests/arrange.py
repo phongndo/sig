@@ -1,4 +1,4 @@
-"""CLI and MCP stdio equivalence tests for arrangement edits, schema 9,
+"""CLI and MCP stdio equivalence tests for arrangement edits, schema 10,
 clip mute/assign, pattern rename/resize, undo/redo, and ranged render/analyze."""
 
 import json
@@ -69,6 +69,70 @@ def meter(res):
     return (res["rate"], res["frames"], res["peak"], res["rms"], res["clipped_frames"])
 
 
+def time_signatures(root):
+    project = root / "Meter.sigproj"
+    local = ("--project", project)
+    cli("studio", project)
+    cli(*local, "tempo", "120.125")
+    assert mcp(project, "inspect")["tempo_milli"] == 120_125
+    cli(*local, "tempo", "120")
+    path = project / "project.json"
+    before = path.read_bytes()
+    initial = cli(*local, "inspect")
+    assert initial["meter"] == {"numerator": 4, "denominator": 4}
+    for bad in ("0/4", "7/3", "1/0", "17/8", "9/2", "7/8/1", "a"):
+        cli(*local, "meter", bad, exit_code=2)
+    cli(*local, "meter", "5/4", "--expected-revision", 0, exit_code=3)
+    assert cli(*local, "meter", "7/8", "--dry-run")["dry_run"]
+    assert before == path.read_bytes()
+    cli(*local, "meter", "7/8", "--expected-revision", initial["revision"])
+    view = mcp(project, "inspect")
+    assert view == cli(*local, "inspect")
+    assert view["meter"] == {"numerator": 7, "denominator": 8}
+    assert (view["bar_ticks"], view["beat_ticks"]) == (3360, 480)
+    for field in ("clips", "patterns", "tracks", "samples"):
+        assert initial[field] == view[field]
+    saved = path.read_bytes()
+    out = root / "7-8.wav"
+    audio = cli(*local, "render", "--from", 1, "--to", 2, "--output", out)
+    assert audio["frames"] == 84_000 and audio["peak"] > 0
+    pcm = wav_pcm(out, 84_000)
+    assert meter(audio) == meter(mcp(project, "analyze", **{"from": "1", "to": "2"}))
+    tail = mcp(project, "render", output="last.wav", **{"from": "1:7:479", "to": "2"})
+    assert tail["frames"] == 25
+    assert wav_pcm(project / "renders" / "last.wav", 25) == pcm[-100:]
+    for bad in ("1:8", "1:1:480", "0", "1:0", "2", "1:1:-1"):
+        cli(*local, "analyze", "peaks", "--from", bad, "--to", 2, exit_code=2)
+    mcp(project, "analyze", ok=False, **{"from": "1", "to": "2", "start_tick": 0, "end_tick": 10})
+    edits = {"version": 1, "commands": [{"op": "project.meter", "numerator": 3, "denominator": 4}]}
+    draft = root / "change.json"
+    draft.write_text(json.dumps(edits))
+    args = ("--from", 1, "--to", 2, "--edits", draft)
+    preview = cli(*local, "analyze", "peaks", *args)
+    assert preview["frames"] == 72_000
+    assert meter(preview) == meter(mcp(project, "analyze", edits=edits, **{"from": "1", "to": "2"}))
+    assert path.read_bytes() == saved
+    mcp(project, "history", action="undo")
+    assert cli(*local, "inspect")["bar_ticks"] == BAR
+    cli(*local, "redo")
+    assert cli(*local, "inspect")["bar_ticks"] == 3360
+    # Each creation reads the draft's meter at its place in the transaction.
+    edits["commands"].insert(0, {"op": "pattern.create", "id": "odd", "name": "Odd", "bars": 2})
+    edits["commands"].append({"op": "pattern.create", "id": "waltz", "name": "Waltz", "bars": 2})
+    mcp(project, "apply", **edits)
+    assert [p["length"] for p in cli(*local, "inspect")["patterns"][-2:]] == [6720, 5760]
+    cli(*local, "undo")
+    assert cli(*local, "inspect")["patterns"] == initial["patterns"]
+    # Broken signatures must be rejected even if only a redo entry is affected.
+    disk = path.read_bytes()
+    for m in (None, {}, {"numerator": 0, "denominator": 0}, {"numerator": 3, "denominator": 1}):
+        invalid = json.loads(disk)
+        invalid["redo"][0]["project"]["meter"] = m
+        path.write_text(json.dumps(invalid))
+        cli(*local, "inspect", exit_code=1)
+    path.write_bytes(disk)
+
+
 def linear_clips(root):
     # Use both adapters against the same project, including stale command guards.
     project = root / "Linear.sigproj"
@@ -133,16 +197,17 @@ def main():
     with tempfile.TemporaryDirectory(prefix="sig-arrange-") as tmp:
         root = Path(tmp)
         linear_clips(root)
+        time_signatures(root)
         p_cli, p_mcp = root / "cli" / "Afterglow.sigproj", root / "mcp" / "Afterglow.sigproj"
         p_cli.parent.mkdir()
         p_mcp.parent.mkdir()
         cli("studio", p_cli)
         cli("studio", p_mcp)
 
-        # Schema 9 on disk, capabilities, and CLI/MCP schema parity.
+        # Schema 10 on disk, capabilities, and CLI/MCP schema parity.
         for proj in (p_cli, p_mcp):
-            assert json.loads((proj / "project.json").read_bytes())["schema"] == 9
-        assert cli("capabilities")["schema"] == mcp(p_mcp, "capabilities")["schema"] == 9
+            assert json.loads((proj / "project.json").read_bytes())["schema"] == 10
+        assert cli("capabilities")["schema"] == mcp(p_mcp, "capabilities")["schema"] == 10
         schema = cli("schema")["commands"]
         assert schema == mcp(p_mcp, "schema")["commands"]
         assert schema["clip.create"]["pattern"] == "string?"
@@ -250,7 +315,7 @@ def main():
         cli("--project", p_cli, "clip", "assign", "main-2", "--pattern", "fill")
         apply_mcp(p_mcp, {"op": "clip.assign", "id": "main-2", "pattern": "fill"})
 
-        # CLI/MCP equivalence + fresh-process reload + disk schema 9.
+        # CLI/MCP equivalence + fresh-process reload + disk schema 10.
         after = cli("--project", p_cli, "inspect")
         assert after == mcp(p_mcp, "inspect") and [c["id"] for c in after["clips"]] == before_ids
         c_map = {c["id"]: c for c in after["clips"]}
@@ -260,7 +325,7 @@ def main():
         assert p_map["call"]["name"] == "Lead Call" and p_map["call"]["length"] == 4800
         d_cli = json.loads((p_cli / "project.json").read_bytes())
         d_mcp = json.loads((p_mcp / "project.json").read_bytes())
-        assert d_cli["schema"] == d_mcp["schema"] == 9 and d_cli["project"] == d_mcp["project"]
+        assert d_cli["schema"] == d_mcp["schema"] == 10 and d_cli["project"] == d_mcp["project"]
 
         # Undo/redo across all 7 edit transactions on both CLI and MCP.
         for _ in range(7):

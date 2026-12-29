@@ -299,6 +299,39 @@ base_project :: proc(allocator := context.allocator) -> model.Project {
 }
 
 @(test)
+project_meter_conductor :: proc(t: ^testing.T) {
+	a: vm.Arena
+	defer vm.arena_destroy(&a)
+	context.allocator = vm.arena_allocator(&a)
+	p := base_project()
+	// The independent SMF parser checks the exponent, clocks per click
+	// and 32nds per quarter directly, before exercising the Sig decoder.
+	for tc in ([]struct {
+			meter:   model.Meter,
+			payload: [4]u8,
+		}{{{8, 2}, {8, 1, 48, 8}}, {{3, 4}, {3, 2, 24, 8}}, {{16, 4}, {16, 2, 24, 8}}, {{7, 8}, {7, 3, 12, 8}}, {{1, 16}, {1, 4, 6, 8}}, {{16, 16}, {16, 4, 6, 8}}}) {
+		p.meter = tc.meter
+		b, _, why := midi.encode(&p, 240)
+		if !testing.expect_value(t, why, "") {return}
+		smf, err := parse_smf(b)
+		if !testing.expect_value(t, err, "") {return}
+		if !testing.expect_value(t, len(smf.tracks[0].events), 4) {return}
+		sig := smf.tracks[0].events[2]
+		testing.expect_value(t, sig.kind, SMF_Event_Kind.Meta_Time_Sig)
+		testing.expect_value(t, sig.tick, 0)
+		testing.expect_value(t, sig.time_sig, tc.payload)
+		song, issue := midi.decode(b)
+		testing.expect_value(t, issue, "")
+		testing.expect_value(t, song.meter, tc.meter)
+	}
+	for meter in ([]model.Meter{{3, 0}, {0, 4}, {9, 2}, {3, 3}, {17, 4}}) {
+		p.meter = meter
+		b, _, why := midi.encode(&p, 240)
+		testing.expect(t, b == nil && why != "")
+	}
+}
+
+@(test)
 empty_and_tempo_track :: proc(t: ^testing.T) {
 	a: vm.Arena
 	defer vm.arena_destroy(&a)

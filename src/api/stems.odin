@@ -32,16 +32,8 @@ write_stems :: proc(
 	if rate < 8000 || rate > 192000 {
 		return failure("invalid", "rate must be 8000..192000 Hz", revision)
 	}
-	start, end := number(obj, "start_tick", 0), number(obj, "end_tick", 0)
-	if "start_tick" in obj || "end_tick" in obj {
-		if "start_tick" not_in obj || end <= start || end > model.MAX_TICK {
-			return failure(
-				"invalid",
-				"supply start_tick and a later end_tick within the arrangement",
-				revision,
-			)
-		}
-	}
+	start, end, range_err := timeline_range(p.meter, obj)
+	if range_err != "" {return failure("invalid", range_err, revision)}
 
 	dir := files.INVALID
 	defer files.close(dir)

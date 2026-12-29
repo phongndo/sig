@@ -47,6 +47,8 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   library list [--search TEXT] [--offset N] [--limit N]
           add FILE [--as REL] | save ID [--as REL] | use REL --id ID
   track remove ID                Remove an unused track
+  meter N/D           Set the time signature without moving notes or recordings
+  tempo BPM           Set quarter notes per minute (20..400, up to 3 decimals)
   pattern create ID [--bars N] [--name TEXT]
   pattern rename ID NAME         Rename a shared pattern
   pattern resize ID --length N   Change length in ticks without deleting notes
@@ -58,7 +60,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
   sample score CLIP (--sample ID | --whole-pattern) --output FILE
   sample freeze CLIP FILE.wav (--sample ID | --whole-pattern) --id ID --expected-revision N
   sample loop ID START END       Sustain between WAV frames, 0 0 disables
-  midi import FILE.mid --sample ID [--tick N] [--adopt-tempo] [--dry-run]
+  midi import FILE.mid --sample ID [--tick N] [--adopt-tempo] [--adopt-meter] [--dry-run]
   midi export --output FILE.mid [--one-shot-ticks N]
   note insert PATTERN ID --sample ID --tick N [--key 60] [--velocity 127] [--duration TICKS]
   note update PATTERN ID --sample ID --tick N [--key 60] [--velocity 127] [--duration TICKS]
@@ -103,7 +105,7 @@ Usage   sig [--project DIR.sigproj] COMMAND [--json]
 
 Run inside a .sigproj or specify --project. Edits save immediately.
 Use IDs of 1..64 lowercase letters, digits, hyphens or underscores.
-Time is in ticks from zero, with 960 per beat and 3840 per bar.
+Time starts at tick zero. Each quarter note is 960 ticks. See inspect for the meter.
 Exit 0 success, 1 project/audio failure, 2 invalid input, 3 busy or stale.
 `
 
@@ -158,6 +160,7 @@ run :: proc(args: []string) -> int {
 		     "dry-run",
 		     "allow-new",
 		     "adopt-tempo",
+		     "adopt-meter",
 		     "transport",
 		     "whole-pattern",
 		     "linked":
@@ -314,7 +317,8 @@ run :: proc(args: []string) -> int {
 	if cmd == "template" {return template_command(pos[1:], options, root, machine)}
 	if "tap" in options && cmd != "export" {return usage(machine, "--tap requires export stems")}
 	offline := cmd == "render" || cmd == "analyze" || cmd == "export"
-	if rev, ok := options["expected-revision"]; (offline || cmd == "audio") && ok {
+	if rev, ok := options["expected-revision"];
+	   (offline || cmd == "audio" || cmd == "midi") && ok {
 		options["expected_revision"] = rev
 		delete_key(&options, "expected-revision")
 	}
@@ -325,14 +329,9 @@ run :: proc(args: []string) -> int {
 		if "start-tick" in options || "end-tick" in options {
 			return usage(machine, "choose either musical positions or absolute ticks")
 		}
-		start := api.timeline_tick(options["from"].(string) or_else "")
-		end := api.timeline_tick(options["to"].(string) or_else "")
-		if start < 0 || end <= start {
+		if "from" not_in options || "to" not_in options {
 			return usage(machine, "use --from BAR[:BEAT[:TICK]] and a later --to position")
 		}
-		delete_key(&options, "from")
-		delete_key(&options, "to")
-		options["start_tick"], options["end_tick"] = i64(start), i64(end)
 	}
 	if "listen-bus" in options || "solo-lanes" in options || "mute-lanes" in options {
 		if cmd != "render" &&
@@ -498,10 +497,10 @@ run :: proc(args: []string) -> int {
 		if sub == "import" && n == 3 {
 			method = "midi_import"
 			options["path"] = pos[2]
-			for key in ([2]string{"adopt-tempo", "dry-run"}) {
+			for pair in ([3][2]string{{"adopt-tempo", "adopt_tempo"}, {"adopt-meter", "adopt_meter"}, {"dry-run", "dry_run"}}) {
+				key := pair[0]
 				if key in options {
-					dest := "adopt_tempo" if key == "adopt-tempo" else "dry_run"
-					options[dest] = true
+					options[pair[1]] = true
 					delete_key(&options, key)
 				}
 			}
@@ -596,6 +595,33 @@ run :: proc(args: []string) -> int {
 			"version"  = i64(1),
 			"commands" = json.Array{options},
 		}
+	case "meter", "tempo":
+		batch := edit_batch(&options)
+		if n != 2 || len(options) != 0 {
+			return usage(
+				machine,
+				"use sig meter 7/8 or sig tempo 120.5 with optional --expected-revision and --dry-run",
+			)
+		}
+		if cmd == "meter" {
+			a, b, ok := parse_meter(sub)
+			if !ok {return usage(machine, "use sig meter N/D, for example sig meter 7/8")}
+			options = json.Object {
+				"op"          = "project.meter",
+				"numerator"   = i64(a),
+				"denominator" = i64(b),
+			}
+		} else {
+			milli := parse_tempo_milli(sub)
+			if milli ==
+			   0 {return usage(machine, "expected 20..400 BPM with up to 3 decimal places")}
+			options = json.Object {
+				"op"          = "project.tempo",
+				"tempo_milli" = i64(milli),
+			}
+		}
+		batch["commands"] = json.Array{options}
+		options, method = batch, "apply"
 	case "track", "pattern", "note", "clip":
 		if n < 3 || "id" in options {return usage(machine, "expected an action and positional ID")}
 		batch := edit_batch(&options)
@@ -660,6 +686,19 @@ run :: proc(args: []string) -> int {
 		return usage(machine, "unknown command")
 	}
 	return execute_options(root, method, options, machine)
+}
+
+// Parse notation only. The session owns the supported musical range.
+parse_meter :: proc(value: string) -> (int, int, bool) {
+	if len(value) < 3 || len(value) > 5 {return 0, 0, false}
+	n, d := 0, 0
+	second := false
+	for ch in value {
+		if ch == '/' && !second && n > 0 {second = true; continue}
+		if ch < '0' || ch > '9' {return 0, 0, false}
+		if second {d = d * 10 + int(ch - '0')} else {n = n * 10 + int(ch - '0')}
+	}
+	return n, d, second && d > 0
 }
 
 // Move transaction flags out of the individual command before strict decoding.
@@ -831,10 +870,12 @@ show_project :: proc(obj: json.Object, data: []byte) {
 	overview: api.Overview
 	if json.unmarshal(data, &overview, .JSON) != nil {fmt.println(string(data)); return}
 	fmt.printf(
-		"%s · revision %d · %.3f BPM\n",
+		"%s · revision %d · %.3f BPM · %d/%d\n",
 		overview.name,
 		overview.revision,
 		f64(overview.tempo_milli) / 1000,
+		overview.meter.numerator,
+		overview.meter.denominator,
 	)
 	fmt.printf(
 		"Tracks %d · Patterns %d · Samples %d · Clips %d\n",

@@ -1,9 +1,10 @@
-// POSIX bundle adapter. A writer holds the stable directory inode from
+// Bundle adapter. A writer holds a stable directory handle from
 // before reading the head until after atomic replacement. Readers open
 // exactly one immutable manifest and require no lock.
 package store
 
 import "../files"
+import "../model"
 import "../session"
 import "../wire"
 import "core:encoding/json"
@@ -45,6 +46,20 @@ load :: proc(
 	   ) !=
 		   nil {
 		return nil, "malformed or oversized project.json"
+	}
+	// Migrate every snapshot before it can participate in undo or redo.
+	// A v10 manifest must state its meter, even when it uses common time.
+	if disk.schema < 10 {
+		disk.project.meter = {4, 4}
+		for &snap in disk.undo {snap.project.meter = {4, 4}}
+		for &snap in disk.redo {snap.project.meter = {4, 4}}
+	} else {
+		if !model.valid_meter(disk.project.meter) {return nil, "invalid project meter"}
+		for stack in ([2][]Disk_Snapshot{disk.undo, disk.redo}) {
+			for &snap in stack {
+				if !model.valid_meter(snap.project.meter) {return nil, "invalid history meter"}
+			}
+		}
 	}
 	disk.schema = session.SCHEMA
 	s, why := expand(&disk)

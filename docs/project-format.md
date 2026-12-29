@@ -1,4 +1,4 @@
-# Project format 9
+# Project format 10
 
 A portable project is a directory ending in `.sigproj`. Copy it as a unit.
 `project.json` is UTF-8 JSON with a stable field order on save and no
@@ -6,7 +6,7 @@ platform data. A blank bundle has this logical content.
 
 ```json
 {
-  "schema": 9,
+  "schema": 10,
   "revision": 0,
   "project": {
     "name": "Session",
@@ -17,7 +17,8 @@ platform data. A blank bundle has this logical content.
     "samples": [],
     "routes": [],
     "effects": [],
-    "audio_clips": []
+    "audio_clips": [],
+    "meter": {"numerator": 4, "denominator": 4}
   },
   "undo": [],
   "redo": [],
@@ -30,7 +31,7 @@ All fields are required exactly once, with literal ASCII keys. Unknown
 fields, nulls, quoted numeric values and unsupported schemas are rejected.
 The reader checks the manifest shape against the declared value types
 before decoding, then checks invariants on the current and historical
-documents. Schemas 1 through 8 remain readable. Every snapshot must use
+documents. Schemas 1 through 9 remain readable. Every snapshot must use
 the declared schema, including entries in undo and redo. Loading supplies
 these defaults for fields absent from older schemas.
 
@@ -44,8 +45,9 @@ these defaults for fields absent from older schemas.
 | 7 | Project `effects` | Empty array, no inserts |
 | 8 | Track `output_gain_db` | 0 dB, unity on the primary output |
 | 9 | Project `audio_clips` | Empty array, no source ranges or fades |
+| 10 | Project `meter` with integer `numerator` and `denominator` | 4/4 in every snapshot |
 
-Only a successful write upgrades the manifest to schema 9. Keep a copy
+Only a successful write upgrades the manifest to schema 10. Keep a copy
 before editing if you need to reopen a project with an older binary.
 
 ## Musical values
@@ -108,14 +110,22 @@ override name can occur once per effect. See [native inserts](audio-effects.md).
 
 ### Time
 
-Constant 4/4, 960 ticks per quarter, 3,840 per bar. Bars and beats start at
-one, ticks and frames at zero. A sixteenth is 240 ticks. An eighth-note
-triplet subdivision is 320 ticks for each of three equal parts of a beat.
-`tempo_milli` is BPM × 1,000 in 20,000–400,000. Valid absolute positions
-span 0–1,000,000,000 ticks. Products use 128-bit integers.
+One signature applies to the project. Use 1–16 beats per bar, a denominator
+of 2, 4, 8 or 16, and a maximum bar length of 64 sixteenths. The default
+is 4/4. A 7/8 bar has 3,360 ticks and seven 480-tick beats. A signature
+change moves the bar lines and click accents. Existing tick positions,
+pattern lengths, recording offsets and sample data stay fixed.
+
+A quarter note is always 960 ticks. Bars and beats start at one, ticks and
+frames at zero. A sixteenth is 240 ticks and each eighth-note triplet is
+320 ticks. `tempo_milli` counts quarter notes per minute × 1,000 in
+20,000–400,000. Absolute positions span 0–1,000,000,000 ticks. Frame
+conversion uses 128-bit products.
 
 ```text
-tick = (bar - 1) * 3840 + (beat - 1) * 960 + subdivision_ticks
+beat_ticks = 3840 / denominator
+bar_ticks = numerator * beat_ticks
+tick = (bar - 1) * bar_ticks + (beat - 1) * beat_ticks + subdivision_ticks
 seconds = tick * 60000 / (tempo_milli * 960)
 frame = floor(seconds * rate + 1/2)
 ```
@@ -123,8 +133,8 @@ frame = floor(seconds * rate + 1/2)
 Evaluate the rational from the absolute tick including clip start. Round
 once, ties toward the later frame. `model.frame` and `model.position`
 return −1 on invalid inputs. Rendering uses integer frames and half-open
-spans. Subdivisions that cannot be expressed in whole ticks, meter changes,
-swing and tempo maps are future work. See [audio](audio.md) for loop tails.
+spans. Subdivisions that cannot be expressed in whole ticks, changes of meter
+within a song, swing and tempo maps are future work. See [audio](audio.md) for loop tails.
 
 ## Storage, limits and recovery
 

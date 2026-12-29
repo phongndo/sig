@@ -31,11 +31,16 @@ sig mcp --project New.sigproj --allow-new --import-dir ./incoming
 
 - `--midi-dir` exposes `sig_midi_import` for plain .mid basenames in a
   separate host-selected directory. Provide `path` and a project `sample`
-  ID. Optional fields include `tick`, `adopt_tempo`, `request_id`,
+  ID. Optional fields include `tick`, `adopt_tempo`, `adopt_meter`, `request_id`,
   `expected_revision` and `dry_run`.
 - `--library-dir DIR` grants `sig_library_list` and `sig_library_use` for a
   dedicated sample tree. Use copies a sound into the project. The library
   stays read-only.
+- Read `meter`, `bar_ticks` and `beat_ticks` with `sig_inspect`. Change the
+  project grid through `sig_apply` with a [project.meter edit](commands.md#set-the-musical-grid).
+  For `sig_render` and `sig_analyze`, choose musical positions such as
+  `{"from":"3:2","to":"4"}` or a pair of absolute tick values. Endpoints
+  in bar notation use the previewed signature when `edits` is present.
 - `--transport` grants `sig_transport` for the desktop session matching
   this project. Read `{"op":"status"}` before seeking, playing or changing
   the loop. See [live controls](control.md#grant-mcp-access).

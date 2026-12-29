@@ -10,6 +10,7 @@ Project :: struct {
 	routes:      []Route,
 	effects:     []Effect,
 	audio_clips: []Audio_Clip,
+	meter:       Meter,
 }
 
 Track :: struct {
@@ -39,7 +40,7 @@ Sample :: struct {
 }
 
 PPQ :: 960
-BAR :: 4 * PPQ
+BAR :: 4 * PPQ // Common time only. Use bar_ticks for project positions.
 MAX_TICK :: 1_000_000_000
 
 // Absolute tick -> absolute sample frame. Round half up, never accumulate deltas.
@@ -63,13 +64,17 @@ tick_at_frame :: proc "contextless" (sample_frame, tempo_milli, rate: int) -> in
 }
 
 // Bar and beat are one-based. Sub-beat tick is zero-based.
-position :: proc "contextless" (bar, beat, tick: int) -> int {
-	if bar < 1 ||
-	   bar > 1 + MAX_TICK / BAR ||
+position :: proc "contextless" (bar, beat, tick: int, m := Meter{}) -> int {
+	meter := resolved_meter(m)
+	length := bar_ticks(meter)
+	unit := beat_ticks(meter)
+	if length <= 0 ||
+	   bar < 1 ||
+	   bar > 1 + MAX_TICK / length ||
 	   beat < 1 ||
-	   beat > 4 ||
+	   beat > meter.numerator ||
 	   tick < 0 ||
-	   tick >= PPQ {return -1}
-	n := (bar - 1) * BAR + (beat - 1) * PPQ + tick
+	   tick >= unit {return -1}
+	n := (bar - 1) * length + (beat - 1) * unit + tick
 	return n if n <= MAX_TICK else -1
 }

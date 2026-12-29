@@ -9,7 +9,7 @@ edits and undo history. Editing and rendering also work without a device.
 
 ## Get Sig
 
-Choose a [preview build](https://github.com/phongndo/sig/releases) for
+Choose a [release preview](https://github.com/phongndo/sig/releases) for
 your computer. Keep the extracted files together. The preview is
 experimental. Back up important projects before opening them.
 
@@ -37,15 +37,20 @@ adds your last phrase as a separate track. Edits save immediately.
 Search commands with **Cmd/Ctrl+K**.
 
 - **Record** with **Cmd/Ctrl+R**. Right-click the record icon to [choose
-  an input](docs/inputs.md). Use **Cmd/Ctrl+Shift+C** for the [click](docs/click.md).
+  an input](docs/inputs.md). Select the meter next to BPM and set a one-
+  or two-bar count-in under Recording. **Cmd/Ctrl+Shift+C** toggles the
+  [click](docs/click.md).
 - **Edit** by dropping a WAV, MP3 or FLAC on the timeline. Drag to seek,
   [split at the playhead](docs/linear.md) with **Cmd/Ctrl+Shift+X**, trim
   the edges and pull the top handles inward for fades.
 - **Mix** by routing a strip to a bus, adding parallel sends and adjusting
-  each level. Use **I** in Mixer to add a [compressor, convolver or master
+  each level. Use **I** in Mixer to add a [compressor, convolver or
   limiter](docs/audio-effects.md).
+- **Measure** the [saved mix](docs/loudness.md) with **Cmd/Ctrl+Shift+M**.
+  Hover to check a passage, drag the curve to hear it or jump to its peak.
 - **Play** a trusted [CLAP or VST3 instrument](docs/plugins.md) live through
-  a selected mixer strip. Freeze the result to keep it with the project.
+  a selected mixer strip. Save the instrument state for a later session or
+  freeze the result to keep the sound with the project.
 
 `just studio` creates or reopens `Afterglow.sigproj` in this directory.
 Choose **New with these sounds** to start with this kit or **New project**
@@ -81,6 +86,8 @@ sig fixture pulse.wav
   sig inspect --pattern intro
   sig render --output renders/mix.wav
   sig analyze peaks
+  sig analyze loudness
+  sig diff undo
   sig undo
   sig redo
 )
@@ -108,7 +115,7 @@ that rebuilds on source changes.
 
 ## Scope
 
-Version 0.3.1 is a preview. Current source adds a single
+Version 0.4.0 is a preview. It supports one
 [time signature](docs/desktop.md#time-signature) per project and writes
 [format 10](docs/project-format.md). Keep copies for older builds. Audio
 takes have a [ten-minute limit and memory budget](docs/recording-capacity.md).

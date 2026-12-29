@@ -415,6 +415,13 @@ was 107 µs at 1× and 245 µs at 2× for 1,000 library results. It was
 85 µs at 1× and 187 µs at 2× for 74 shortcuts. The fixture excludes
 directory scans, the rest of the frame and display latency.
 
+For the [loudness panel](loudness.md), `just bench` fills a 600-second
+trace with 5,997 synthetic readings, sweeps the pointer across it and
+presents the complete 1440 × 900 mixer workspace on the hidden software
+window. With one track on the same Mac at 1×, 360 frames after 20 warmups
+took 0.573 ms median, 0.603 ms p95, 0.635 ms p99 and 0.660 ms maximum.
+The [scan cost](loudness.md) is measured separately.
+
 ### Preview input and output checks
 
 Use `just bench-recording` for the separate

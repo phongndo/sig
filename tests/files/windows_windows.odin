@@ -544,9 +544,10 @@ windows_reparse_point_junction_and_symlink_rejection :: proc(t: ^testing.T) {
 	child_junc := fmt.aprintf("%s\\assets", target)
 	child_junc_ok := create_junction(child_junc, outside_dir)
 	testing.expect(t, child_junc_ok)
-	if child_junc_ok {
-		defer remove_junction(child_junc)
+	if !child_junc_ok {
+		return
 	}
+	defer remove_junction(child_junc)
 
 	fd, why := files.acquire(target)
 	testing.expect_value(t, why, "")

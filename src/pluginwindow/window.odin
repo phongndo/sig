@@ -50,11 +50,14 @@ resize :: proc "c" (owner: rawptr, w, h: u32) -> bool {
 	window := (^s.Window)(owner)
 	tw, th := i32(w), i32(h)
 	when ODIN_OS == .Windows && !FIXTURE {
-		// VST3 HWND views report physical pixels; SDL3 SetWindowSize uses logical points.
-		scale := s.GetWindowDisplayScale(window)
-		if scale > 1.01 {
-			tw = max(i32(160), i32(f32(w) / scale + 0.5))
-			th = max(i32(120), i32(f32(h) / scale + 0.5))
+		// VST3 HWND views report physical pixels. On Windows SDL3 window coords
+		// are physical pixels whenever pixel density is 1.0; only divide if SDL3
+		// reports a >1.0 pixel-to-point density so HiDPI Windows monitors never
+		// clip Kontakt 8 or Serum 2.
+		density := s.GetWindowPixelDensity(window)
+		if density > 1.01 {
+			tw = max(i32(160), i32(f32(w) / density + 0.5))
+			th = max(i32(120), i32(f32(h) / density + 0.5))
 		}
 	}
 	return s.SetWindowSize(window, tw, th)
@@ -134,6 +137,7 @@ edit :: proc(p: ^m.Page, format, path, id, output, input: string) -> (bool, stri
 	)
 	when !FIXTURE {
 		if !s.ShowWindow(window) {return false, "cannot show plug-in window"}
+		_ = s.RaiseWindow(window)
 	} else {
 		// Both synthetic editors request this size while attaching.
 		w, h: i32

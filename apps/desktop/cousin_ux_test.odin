@@ -4,8 +4,10 @@
 //  3. Strict Pattern Isolation in Piano Roll (Pattern 1 never bleeds into Pattern 2 by default)
 package main
 
+import lib "../../src/library"
 import "../../src/model"
 import pref "../../src/preferences"
+import vm "core:mem/virtual"
 import "core:os"
 import "core:testing"
 
@@ -314,4 +316,140 @@ interactive_fx_visuals_and_convolver_dry_slider :: proc(t: ^testing.T) {
 	// Right-clicking Band 2 resets its gain to 0 dB!
 	testing.expect(t, !mix_begin(&c, e, &d_eq, true))
 	testing.expect_value(t, model.effect_value(&e.current.project.effects[1], "band2_gain"), 0.0)
+
+	// Convolver readouts use real musical units (dB & ms/s) instead of percentages!
+	testing.expect_value(
+		t,
+		mix_value_text(
+			{name = "dry", unit = "0..1", minimum = 0, maximum = 1, initial = 0.75},
+			1.0,
+		),
+		"0.0 dB",
+	)
+	testing.expect_value(
+		t,
+		mix_value_text(
+			{name = "wet", unit = "0..1", minimum = 0, maximum = 1, initial = 0.25},
+			0.0,
+		),
+		"-inf dB",
+	)
+	testing.expect_value(
+		t,
+		mix_value_text(
+			{name = "ir_end", unit = "0..1", minimum = 0.05, maximum = 1, initial = 1.0},
+			0.5,
+			1200.0,
+		),
+		"600 ms",
+	)
+	testing.expect_value(
+		t,
+		mix_value_text(
+			{name = "ir_end", unit = "0..1", minimum = 0.05, maximum = 1, initial = 1.0},
+			1.0,
+			1420.0,
+		),
+		"1.42 s",
+	)
+}
+
+@(test)
+side_library_collapsible_folder_tree_and_convolver_load :: proc(t: ^testing.T) {
+	b := Browser{}
+	defer {
+		if b.list != nil {
+			vm.arena_destroy(&b.list.arena)
+			free(b.list)
+		}
+		for k in b.collapsed_dirs {delete(k)}
+		delete(b.collapsed_dirs)
+	}
+	b.list = new(Sound_List)
+	alloc := vm.arena_allocator(&b.list.arena)
+	entries := make([]lib.Entry, 3, alloc)
+	entries[0] = {
+		path  = "Impulses/Samplicity M7/Hall 01.wav",
+		bytes = 4096,
+	}
+	entries[1] = {
+		path  = "Impulses/Samplicity M7/Hall 02.wav",
+		bytes = 4096,
+	}
+	entries[2] = {
+		path  = "Drums/Kick.wav",
+		bytes = 2048,
+	}
+	b.list.catalog.entries = entries
+	b.list.matches = make([]int, 3, alloc)
+
+	filter_sounds(&b)
+	// Expanded: Impulses (0), Samplicity M7 (1), Hall 01 (2), Hall 02 (3), Drums (4), Kick (5) = 6 rows!
+	testing.expect_value(t, b.list.count, 6)
+	testing.expect(t, b.list.rows[0].is_dir && b.list.rows[0].label == "Impulses")
+	testing.expect(t, b.list.rows[1].is_dir && b.list.rows[1].depth == 1)
+	testing.expect(t, !b.list.rows[2].is_dir && b.list.rows[2].depth == 2)
+
+	// Collapse "Impulses" -> hides Samplicity M7 + both Hall WAVs (leaving Impulses + Drums + Kick = 3 rows)!
+	browser_toggle_dir(&b, 0)
+	testing.expect_value(t, b.list.count, 3)
+
+	// Expand "Impulses" back -> all 6 rows return with zero leaked map keys!
+	browser_toggle_dir(&b, 0)
+	testing.expect_value(t, b.list.count, 6)
+}
+
+@(test)
+convolver_db_fader_mute_and_mixer_stereo_separation :: proc(t: ^testing.T) {
+	// 1. Convolver Dry/Wet dB fader taper: all the way left = 0.0 (-inf dB mute), all the way right = 1.0 (0.0 dB max).
+	dry_spec := model.Parameter_Info {
+		name    = "dry",
+		unit    = "0..1",
+		minimum = 0,
+		maximum = 1,
+		initial = 0.75,
+	}
+	testing.expect_value(t, mix_units(dry_spec, 0.0), 0.0)
+	testing.expect_value(t, mix_units(dry_spec, 1.0), 1.0)
+	testing.expect_value(t, mix_normal(dry_spec, 0.0), 0.0)
+	testing.expect_value(t, mix_normal(dry_spec, 1.0), 1.0)
+	// Halfway across fader is ~-30 dB (~0.0316 linear), proving genuine logarithmic dB taper!
+	mid_val := mix_units(dry_spec, 0.5)
+	testing.expect(t, mid_val > 0.025 && mid_val < 0.04)
+
+	// 2. Mixer strip Stereo Separation control inserts & updates zero-latency :mid_side atomically!
+	dir, why := os.mkdir_temp("", "sig-stereo-sep-*", context.allocator)
+	if !testing.expect(t, why == nil) {return}
+	defer delete(dir)
+	defer os.remove_all(dir)
+	e := new(Editor)
+	defer free(e)
+	if !init_held_editor(t, e, dir) {return}
+	defer close_editor(e)
+
+	// Default stereo width is 1.0 (0 % separation).
+	info, w0, ok := mix_field(e, mix_button(.Stereo_Width, 0))
+	testing.expect(t, ok && w0 == 1.0)
+	testing.expect_value(t, mix_value_text(info, 0.0), "Mono")
+	testing.expect_value(t, mix_value_text(info, 1.0), "0 %")
+	testing.expect_value(t, mix_value_text(info, 2.0), "+100 %")
+
+	// Drag stereo separation to pure Mono (0.0) -> creates :mid_side insert with width=0.0 in 1 undo step!
+	mix_write(e, mix_button(.Stereo_Width, 0), 0.0)
+	testing.expect_value(t, len(e.current.project.effects), 1)
+	testing.expect_value(t, e.current.project.effects[0].asset, ":mid_side")
+	testing.expect_value(
+		t,
+		track_stereo_width(e.current.project, e.current.project.tracks[0].id),
+		0.0,
+	)
+
+	// Widen to +60% (width = 1.6) -> updates the same :mid_side insert in place!
+	mix_write(e, mix_button(.Stereo_Width, 0), 1.6)
+	testing.expect_value(t, len(e.current.project.effects), 1)
+	testing.expect_value(
+		t,
+		track_stereo_width(e.current.project, e.current.project.tracks[0].id),
+		1.6,
+	)
 }

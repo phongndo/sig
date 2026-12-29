@@ -313,9 +313,34 @@ settings_scroll :: proc(e: ^Editor, dir: int) {
 }
 
 settings_folder :: proc(e: ^Editor, kind: Dialog_Kind, path: string) {
-	if !e.settings.active || (kind != .LibraryDir && kind != .PluginDir) {return}
+	if kind != .LibraryDir && kind != .PluginDir {return}
+	from_browser := !e.settings.active && kind == .LibraryDir && e.browser.library
+	if !e.settings.active && !from_browser {return}
 	if info, err := os.stat(path, context.temp_allocator); err != nil || info.type != .Directory {
-		settings_report(&e.settings, "Select an accessible folder.", true)
+		if from_browser {
+			notice(e, "Select an accessible folder.", true)
+		} else {
+			settings_report(&e.settings, "Select an accessible folder.", true)
+		}
+		return
+	}
+	if from_browser {
+		// Persist sample_library cleanly and immediately rescan the side folder tree.
+		updated, err := pref.patch_settings_at(
+			e.settings.dir,
+			[]pref.Setting_Change{{"sample_library", path}},
+		)
+		if err != "" {
+			notice(e, err, true)
+			return
+		}
+		e.settings.current = updated
+		e.settings.draft = updated
+		browser_library_changed(e)
+		e.browser.dir = strings.clone(path)
+		e.browser.library = true
+		e.browser.rescan = true
+		browser_tick(e)
 		return
 	}
 	settings_change(e, "sample_library" if kind == .LibraryDir else "plugin_folder", path)

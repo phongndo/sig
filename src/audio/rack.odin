@@ -180,6 +180,44 @@ Convolver_Shape :: struct {
 	fade_in_ms:  f64,
 	fade_out_ms: f64,
 	reverse:     bool,
+	env_pts:     [3][2]f64, // optional multipoint envelope breakpoints {x in (0,1), y in [0,1]}
+}
+
+// Evaluate custom multipoint envelope gain at normalized position frac in [0, 1]
+// along the trimmed impulse. Active points (x > 0) are sorted by x and connected
+// with smooth cosine segments from (0, 1) through each point to (1, 1).
+convolver_multipoint_gain :: proc "contextless" (pts: [3][2]f64, frac: f64) -> f64 {
+	// Collect and insertion-sort up to 3 active breakpoints.
+	active: [5][2]f64
+	n := 0
+	active[n] = {0.0, 1.0}; n += 1
+	for p in pts {
+		if p[0] <= 0.001 || p[0] >= 0.999 {continue}
+		x := clamp(p[0], 0.001, 0.999)
+		y := clamp(p[1], 0.0, 1.0)
+		// Insert sorted by x
+		ins := n
+		for ins > 1 && active[ins - 1][0] > x {
+			active[ins] = active[ins - 1]
+			ins -= 1
+		}
+		active[ins] = {x, y}
+		n += 1
+	}
+	if n == 1 {return 1.0}
+	active[n] = {1.0, 1.0}; n += 1
+	f := clamp(frac, 0.0, 1.0)
+	for i in 0 ..< n - 1 {
+		x0, y0 := active[i][0], active[i][1]
+		x1, y1 := active[i + 1][0], active[i + 1][1]
+		if f <= x1 || i == n - 2 {
+			span := max(1e-6, x1 - x0)
+			u := clamp((f - x0) / span, 0.0, 1.0)
+			s := 0.5 - 0.5 * math.cos(math.PI * u)
+			return y0 + (y1 - y0) * s
+		}
+	}
+	return 1.0
 }
 
 // Non-destructively trim, reverse, and fade an impulse response, then L2-normalize.
@@ -222,6 +260,15 @@ shape_impulse :: proc(
 			t := f32(i) / f32(fade_out)
 			g := t * t * (3.0 - 2.0 * t)
 			out[n - 1 - i] *= g
+		}
+	}
+	has_env := false
+	for p in shape.env_pts {if p[0] > 0.001 && p[0] < 0.999 {has_env = true; break}}
+	if has_env && n > 1 {
+		inv := 1.0 / f64(n - 1)
+		for i in 0 ..< n {
+			g := f32(convolver_multipoint_gain(shape.env_pts, f64(i) * inv))
+			out[i] *= g
 		}
 	}
 	rack_normalize_wav_ir(out)
@@ -565,6 +612,11 @@ compile_owner :: proc(
 				fade_in_ms  = model.effect_value(&fx, "fade_in_ms"),
 				fade_out_ms = model.effect_value(&fx, "fade_out_ms"),
 				reverse     = model.effect_value(&fx, "reverse") >= 0.5,
+				env_pts     = {
+					{model.effect_value(&fx, "env1_x"), model.effect_value(&fx, "env1_y")},
+					{model.effect_value(&fx, "env2_x"), model.effect_value(&fx, "env2_y")},
+					{model.effect_value(&fx, "env3_x"), model.effect_value(&fx, "env3_y")},
+				},
 			}
 			stage.convolver = dsp.Convolver_Params {
 				wet     = wet,

@@ -25,12 +25,22 @@ Browser :: struct {
 	generation:                     u64,
 	worker:                         ^thread.Thread,
 	job:                            Sound_Job,
+	collapsed_dirs:                 map[string]bool,
+}
+
+Browser_Row :: struct {
+	is_dir:    bool,
+	depth:     int,
+	entry_idx: int,
+	label:     string,
+	path:      string,
 }
 
 Sound_List :: struct {
 	arena:   vm.Arena,
 	catalog: lib.Catalog,
 	matches: []int,
+	rows:    [dynamic]Browser_Row,
 	count:   int,
 }
 
@@ -48,6 +58,8 @@ Browser_Op :: enum {
 	Refresh,
 	Hear,
 	Use,
+	Toggle_Dir,
+	Pick_Folder,
 }
 
 @(private = "file")
@@ -76,26 +88,141 @@ load_sound :: proc(job: ^Sound_Job) {
 }
 
 @(private = "file")
+dir_ancestors_collapsed :: proc(b: ^Browser, dir_path: string) -> bool {
+	if len(b.collapsed_dirs) == 0 || dir_path == "" {return false}
+	cur := dir_path
+	for {
+		if b.collapsed_dirs[cur] {return true}
+		slash := strings.last_index_byte(cur, '/')
+		if slash < 0 {break}
+		cur = cur[:slash]
+	}
+	return false
+}
+
+@(private)
 filter_sounds :: proc(b: ^Browser) {
 	b.library_scroll = {}
 	b.row, b.first, b.audition = -1, 0, false
 	b.generation += 1
 	list := b.list
 	if list == nil {return}
+	alloc := vm.arena_allocator(&list.arena)
+	if list.rows == nil {
+		list.rows = make([dynamic]Browser_Row, 0, len(list.catalog.entries) + 32, alloc)
+	} else {
+		clear(&list.rows)
+	}
 	list.count = 0
 	query := rename_text(&b.filter)
+	if query != "" {
+		// Searching shows flat instant matches across all subfolders.
+		for item, i in list.catalog.entries {
+			if lib.matches(item, query) {
+				k := strings.last_index_byte(item.path, '/')
+				name := item.path[k + 1:max(k + 1, len(item.path) - 4)]
+				append(
+					&list.rows,
+					Browser_Row {
+						is_dir = false,
+						depth = 0,
+						entry_idx = i,
+						label = name,
+						path = item.path,
+					},
+				)
+				list.matches[list.count] = i
+				list.count += 1
+			}
+		}
+		return
+	}
+
+	// Build a collapsible folder tree from the sorted catalog entries!
+	// Flat root-level files (no '/') emit depth 0 rows with zero folder headers.
+	seen_dirs := make(map[string]bool, 32, context.temp_allocator)
 	for item, i in list.catalog.entries {
-		if lib.matches(item, query) {
-			list.matches[list.count] = i
-			list.count += 1
+		slash := strings.last_index_byte(item.path, '/')
+		if slash >= 0 {
+			dir_full := item.path[:slash]
+			// Emit any unseen ancestor directory rows in order.
+			pos := 0
+			depth := 0
+			for pos < len(dir_full) {
+				next := strings.index_byte(dir_full[pos:], '/')
+				end := len(dir_full) if next < 0 else pos + next
+				prefix := dir_full[:end]
+				parent := "" if pos == 0 else dir_full[:pos - 1]
+				if !(prefix in seen_dirs) {
+					seen_dirs[prefix] = true
+					if !dir_ancestors_collapsed(b, parent) {
+						append(
+							&list.rows,
+							Browser_Row {
+								is_dir = true,
+								depth = depth,
+								entry_idx = -1,
+								label = dir_full[pos:end],
+								path = prefix,
+							},
+						)
+					}
+				}
+				pos = end + 1
+				depth += 1
+			}
+			if dir_ancestors_collapsed(b, dir_full) {continue}
+			name := item.path[slash + 1:max(slash + 1, len(item.path) - 4)]
+			append(
+				&list.rows,
+				Browser_Row {
+					is_dir = false,
+					depth = depth,
+					entry_idx = i,
+					label = name,
+					path = item.path,
+				},
+			)
+		} else {
+			name := item.path[:max(0, len(item.path) - 4)]
+			append(
+				&list.rows,
+				Browser_Row {
+					is_dir = false,
+					depth = 0,
+					entry_idx = i,
+					label = name,
+					path = item.path,
+				},
+			)
 		}
 	}
+	list.count = len(list.rows)
 }
 
 @(private)
 browser_selected :: proc(b: ^Browser) -> string {
-	if b.list == nil || b.row < 0 || b.row >= b.list.count {return ""}
-	return b.list.catalog.entries[b.list.matches[b.row]].path
+	if b.list == nil || b.row < 0 || b.row >= len(b.list.rows) {return ""}
+	r := b.list.rows[b.row]
+	if r.is_dir {return ""}
+	return r.path
+}
+
+@(private)
+browser_toggle_dir :: proc(b: ^Browser, row_idx: int) {
+	if b.list == nil || row_idx < 0 || row_idx >= len(b.list.rows) {return}
+	r := b.list.rows[row_idx]
+	if !r.is_dir {return}
+	if b.collapsed_dirs[r.path] {
+		old_key := ""
+		for k in b.collapsed_dirs {if k == r.path {old_key = k; break}}
+		delete_key(&b.collapsed_dirs, r.path)
+		if old_key != "" {delete(old_key)}
+	} else {
+		key := strings.clone(r.path)
+		b.collapsed_dirs[key] = true
+	}
+	filter_sounds(b)
 }
 
 // Decode off-thread into a private arena. After joining, the UI moves its
@@ -204,6 +331,8 @@ browser_close :: proc(e: ^Editor) {
 	}
 	release_list(b.list)
 	delete(b.dir)
+	for k in b.collapsed_dirs {delete(k)}
+	delete(b.collapsed_dirs)
 	b^ = {}
 }
 
@@ -232,16 +361,44 @@ hear_library :: proc(e: ^Editor, row: int, reveal := true) {
 }
 
 @(private = "file")
+browser_convolver_open :: proc(e: ^Editor) -> bool {
+	if e.mix.page != .Effect || e.current == nil {return false}
+	ch := mix_channel(e)
+	idx := mix_stage(e, &ch)
+	return idx >= 0 && e.current.project.effects[idx].kind == "convolver"
+}
+
+@(private = "file")
 use_sound :: proc(e: ^Editor) {
 	b := &e.browser
+	if b.list != nil && b.row >= 0 && b.row < len(b.list.rows) && b.list.rows[b.row].is_dir {
+		browser_toggle_dir(b, b.row)
+		return
+	}
 	path := browser_selected(b)
 	if path == "" || b.job.list != nil || b.rescan {return}
-	id := fresh_id(e.current.project.samples, "sample", e.current.revision)
+	load_into_convolver := browser_convolver_open(e)
+	id := fresh_id(
+		e.current.project.samples,
+		"ir" if load_into_convolver else "sample",
+		e.current.revision,
+	)
 	args := encode(struct {
-		path, id:          string,
-		expected_revision: int,
-	}{path, id, e.current.revision})
+			path, id:          string,
+			expected_revision: int,
+		}{path, id, e.current.revision})
 	if commit(e, "library_use", args, {library_dir = b.dir}) {
+		if load_into_convolver {
+			ch := mix_channel(e)
+			if stage_idx := mix_stage(e, &ch);
+			   stage_idx >= 0 && e.current.project.effects[stage_idx].kind == "convolver" {
+				edit(e, encode(struct {
+						op, id, asset: string,
+					}{"effect.asset", e.current.project.effects[stage_idx].id, id}))
+				notice(e, fmt.tprintf("Loaded IR %s into Convolver", path))
+				return
+			}
+		}
 		e.grid.row = max(0, len(e.grid.rows) - 1)
 		e.first_sound = max(0, e.grid.row - max(1, e.sound_rows) + 1)
 		browser_blur(e)
@@ -328,6 +485,12 @@ browser_action :: proc(e: ^Editor, a: Action) {
 		hear_library(e, a.row, reveal = false)
 	case .Use:
 		use_sound(e)
+	case .Toggle_Dir:
+		browser_toggle_dir(b, a.row)
+	case .Pick_Folder:
+		if !show_dialog(e.window, .LibraryDir) {
+			notice(e, "Could not open folder picker", true)
+		}
 	}
 }
 
@@ -554,17 +717,17 @@ draw_library :: proc(c: ^Canvas, e: ^Editor, a: ^Action, footer: int) {
 	b := &e.browser
 	scanning := b.rescan || b.job.list != nil
 	if footer <= 33 {return}
-	search := Box{5, 4, c.w - 37, 25}
+	search := Box{5, 4, max(40, c.w - 65), 25}
 	fill(c, search, c.theme.focus if over(c, search) || b.searching else c.theme.bg)
 	if b.searching {fill(c, {search.x, search.y + search.h - 1, search.w, 1}, c.theme.accent)}
 	icon(c, {6, 4, 24, 24}, .Search, c.theme.accent if b.searching else c.theme.soft)
 	text := rename_text(&b.filter)
-	field := Box{31, 4, search.w - 50, 24}
+	field := Box{31, 4, max(10, search.w - 50), 24}
 	if b.filter.selected {fill(c, field, c.theme.armed)}
 	label(
 		c,
 		field,
-		text if text != "" else "Search WAVs",
+		text if text != "" else "Search folders & WAVs",
 		c.theme.fg if text != "" else c.theme.soft,
 		.Body,
 	)
@@ -578,7 +741,11 @@ draw_library :: proc(c: ^Canvas, e: ^Editor, a: ^Action, footer: int) {
 			delta = int(Browser_Op.Clear),
 		}
 	}
-	if tool(c, {c.w - 30, 4, 26, 24}, .Redo, false, !scanning) {a^ = {
+	if tool(c, {c.w - 56, 4, 26, 24}, .Folder, false, !scanning) {a^ = {
+			op    = .BrowserAction,
+			delta = int(Browser_Op.Pick_Folder),
+		}}
+	if tool(c, {c.w - 29, 4, 26, 24}, .Redo, false, !scanning) {a^ = {
 			op    = .BrowserAction,
 			delta = int(Browser_Op.Refresh),
 		}}
@@ -588,56 +755,95 @@ draw_library :: proc(c: ^Canvas, e: ^Editor, a: ^Action, footer: int) {
 	b.rows = max(1, r.view.h / SOUND_HEIGHT)
 	d := rows_begin(c, r)
 	for i in d.first ..< d.end {
-		item := b.list.catalog.entries[b.list.matches[i]]
+		br: Browser_Row
+		if i < len(b.list.rows) {
+			br = b.list.rows[i]
+		} else if i < len(b.list.matches) {
+			mi := b.list.matches[i]
+			br = {
+				entry_idx = mi,
+				label     = b.list.catalog.entries[mi].path,
+				path      = b.list.catalog.entries[mi].path,
+			}
+		} else {
+			continue
+		}
 		y := d.y + (i - d.first) * SOUND_HEIGHT
 		row := Box{0, y, d.w, SOUND_HEIGHT}
 		hot, selected := over(c, row), i == b.row
 		if i % 2 == 0 {fill(c, row, c.theme.panel)}
 		if hot || selected {fill(c, row, c.theme.rule if selected else c.theme.focus)}
 		if selected {fill(c, {0, y + 2, 2, row.h - 4}, c.theme.accent)}
-		if hot {a^ = {
-				op    = .BrowserAction,
-				delta = int(Browser_Op.Hear),
-				row   = i,
-			}}
-		icon(
-			c,
-			{4, y, 24, row.h},
-			.Play if hot || selected else .Sample,
-			c.theme.accent if hot || selected else c.theme.soft,
-		)
-		k := strings.last_index_byte(item.path, '/')
-		name := item.path[k + 1:len(item.path) - 4]
-		suffix := fmt.tprintf("%d KB", max(1, item.bytes / 1024))
-		if k >= 0 {suffix = item.path[:k]}
-		width := clamp(d.w / 4, 44, 115)
-		label(
-			c,
-			{30, y, d.w - 45 - width, row.h},
-			name,
-			c.theme.fg if selected || hot else c.theme.dim,
-			.Body,
-		)
-		label(c, {d.w - 9 - width, y, width, row.h}, suffix, c.theme.soft, .Small, true)
+		indent := min(br.depth * 12, max(0, d.w - 80))
+		if br.is_dir {
+			if hot {a^ = {
+					op    = .BrowserAction,
+					delta = int(Browser_Op.Toggle_Dir),
+					row   = i,
+				}}
+			collapsed := b.collapsed_dirs[br.path]
+			icon(
+				c,
+				{4 + indent, y, 22, row.h},
+				.Right if collapsed else .Down,
+				c.theme.accent if hot || selected else c.theme.dim,
+			)
+			icon(
+				c,
+				{22 + indent, y, 20, row.h},
+				.Folder,
+				c.theme.accent if !collapsed else c.theme.soft,
+			)
+			fitted_label(
+				c,
+				{44 + indent, y, max(20, d.w - 50 - indent), row.h},
+				br.label,
+				c.theme.fg if hot || selected || !collapsed else c.theme.dim,
+				.Bold,
+			)
+		} else {
+			if hot {a^ = {
+					op    = .BrowserAction,
+					delta = int(Browser_Op.Hear),
+					row   = i,
+				}}
+			icon(
+				c,
+				{4 + indent, y, 24, row.h},
+				.Play if hot || selected else .Sample,
+				c.theme.accent if hot || selected else c.theme.soft,
+			)
+			item := b.list.catalog.entries[br.entry_idx]
+			suffix := fmt.tprintf("%d KB", max(1, item.bytes / 1024))
+			if text != "" {
+				if k := strings.last_index_byte(item.path, '/'); k >= 0 {suffix = item.path[:k]}
+			}
+			width := clamp(d.w / 4, 40, 92)
+			fitted_label(
+				c,
+				{28 + indent, y, max(20, d.w - 40 - indent - width), row.h},
+				br.label,
+				c.theme.fg if selected || hot else c.theme.dim,
+				.Body,
+			)
+			label(c, {d.w - 8 - width, y, width, row.h}, suffix, c.theme.soft, .Small, true)
+		}
 	}
 	rows_end(c, r, d)
 	if n == 0 && footer >= 62 {
-		message := "Library is empty"
+		message := "Click Folder icon to choose samples"
 		if scanning {message = "Scanning…"} else if text != "" {message = "No matches"}
 		label(c, {5, 33, c.w - 10, footer - 33}, message, c.theme.dim, .Body, true)
 	}
-	count := fmt.tprintf("%d sounds", n)
-	if n == 1 {count = "1 sound"}
-	if b.list != nil && b.list.catalog.truncated {count = fmt.tprintf("%d · partial", n)}
-	label(c, {10, footer + 3, c.w - 95, 26}, count, c.theme.dim, .Small)
-	if sound_button(
-		c,
-		{c.w - 80, footer + 4, 76, 24},
-		.Plus,
-		"Add",
-		b.row >= 0 && b.row < n,
-		true,
-	) {
+	total_files := len(b.list.catalog.entries) if b.list != nil else 0
+	count := fmt.tprintf("%d sounds", total_files)
+	if total_files == 1 {count = "1 sound"}
+	if b.list != nil &&
+	   b.list.catalog.truncated {count = fmt.tprintf("%d · partial", total_files)}
+	label(c, {10, footer + 3, c.w - 98, 26}, count, c.theme.dim, .Small)
+	can_use := b.row >= 0 && b.row < n && (b.row >= len(b.list.rows) || !b.list.rows[b.row].is_dir)
+	btn_title := "Load IR" if browser_convolver_open(e) else "Add"
+	if sound_button(c, {c.w - 84, footer + 4, 80, 24}, .Plus, btn_title, can_use, true) {
 		a^ = {
 			op    = .BrowserAction,
 			delta = int(Browser_Op.Use),
@@ -660,7 +866,11 @@ browser_help :: proc(a: Action) -> string {
 	case .Hear:
 		return "Audition without editing   ·   Enter to copy this WAV into the project"
 	case .Use:
-		return "Copy the selected WAV into the project   ·   Enter"
+		return "Load into open Convolver or copy into project   ·   Enter"
+	case .Toggle_Dir:
+		return "Expand or collapse this folder"
+	case .Pick_Folder:
+		return "Choose sample / impulse response root folder"
 	}
 	return ""
 }

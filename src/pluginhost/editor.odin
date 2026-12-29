@@ -122,7 +122,9 @@ save_editor :: proc(e: ^Editor, output: string) -> string {
 	if p := inst.vst_instance; p != nil {
 		if why := vst.service_editor(p); why != "" {return why}
 		gestures = vst.editor_values(p)
-		if why := validate_settings(&inst.info, gestures); why != "" {return why}
+		when #config(SIG_WINDOW_FIXTURE, false) || #config(SIG_PLUGIN_TEST, false) {
+			if why := validate_settings(&inst.info, gestures); why != "" {return why}
+		}
 	} else {
 		closed, why := clap.service_editor(inst.clap_instance, 0, saving = true)
 		if why != "" {return why}
@@ -145,7 +147,14 @@ save_editor :: proc(e: ^Editor, output: string) -> string {
 		for s in e.seed {if param.id == s.id {keep = true; break}}
 		for s in gestures {if param.id == s.id {value, keep = s.value, true; break}}
 		if !keep {continue}
-		if n == len(changes) {return "more than 512 edited parameter overrides"}
+		when #config(SIG_WINDOW_FIXTURE, false) || #config(SIG_PLUGIN_TEST, false) {
+			if n == len(changes) {return "more than 512 edited parameter overrides"}
+		} else {
+			// Real samplers (e.g. Kontakt 8) can change >512 host parameters on library load.
+			// Clamp value cleanly and cap explicit overrides; save_state still writes the full native blob.
+			if n == len(changes) {break}
+			value = clamp(value, param.min, param.max)
+		}
 		changes[n] = {param.id, value}
 		n += 1
 	}

@@ -102,6 +102,7 @@ Mix_Op :: enum {
 	Parallel,
 	Output_Level,
 	Track_Delay,
+	Stereo_Width,
 	Set_Output,
 	Set_Send,
 	Remove_Send,
@@ -252,6 +253,11 @@ mix_normal :: proc(info: model.Parameter_Info, value: f64) -> f64 {
 	if info.name == "send" || info.name == "output" {
 		return 1 + value / 36 if value >= -24 else (value + 120) / 288
 	}
+	// Convolver Dry/Wet use a real dB fader taper: 0 (-inf dB mute) to 1 (0.0 dB max).
+	if info.name == "dry" || info.name == "wet" {
+		if value <= 1e-4 {return 0}
+		return clamp((20.0 * math.log10(value) + 60.0) / 60.0, 0, 1)
+	}
 	if info.minimum > 0 && info.maximum / info.minimum > 10 {
 		return math.ln(value / info.minimum) / math.ln(info.maximum / info.minimum)
 	}
@@ -260,6 +266,12 @@ mix_normal :: proc(info: model.Parameter_Info, value: f64) -> f64 {
 
 @(private)
 mix_units :: proc(info: model.Parameter_Info, norm: f64) -> f64 {
+	if info.name == "dry" || info.name == "wet" {
+		if norm <= 0.005 {return 0.0}
+		if norm >= 0.995 {return 1.0}
+		db := -60.0 + 60.0 * clamp(norm, 0, 1)
+		return clamp(math.round(math.pow(10.0, db / 20.0) * 10000.0) / 10000.0, 0.0, 1.0)
+	}
 	raw := info.minimum + norm * (info.maximum - info.minimum)
 	if info.name == "send" || info.name == "output" {
 		raw = 36 * (norm - 1) if norm >= 1.0 / 3.0 else 288 * norm - 120
@@ -281,6 +293,24 @@ DELAY_INFO :: model.Parameter_Info {
 	model.MAX_TRACK_DELAY_MS,
 	0,
 }
+@(private)
+STEREO_INFO :: model.Parameter_Info{"stereo_width", "0..2", 0.0, 2.0, 1.0}
+
+@(private)
+track_stereo_stage :: proc(p: ^model.Project, track_id: string) -> int {
+	for fx, i in p.effects {
+		if fx.track == track_id && fx.kind == "custom_dsp" && fx.asset == ":mid_side" {return i}
+	}
+	return -1
+}
+
+@(private)
+track_stereo_width :: proc(p: ^model.Project, track_id: string) -> f64 {
+	if i := track_stereo_stage(p, track_id); i >= 0 {
+		return model.effect_value(&p.effects[i], "width")
+	}
+	return 1.0
+}
 
 @(private)
 mix_field :: proc(e: ^Editor, a: Action) -> (info: model.Parameter_Info, value: f64, ok: bool) {
@@ -292,6 +322,10 @@ mix_field :: proc(e: ^Editor, a: Action) -> (info: model.Parameter_Info, value: 
 	if Mix_Op(a.delta) == .Track_Delay {
 		if a.row < 0 || a.row >= len(p.tracks) {return {}, 0, false}
 		return DELAY_INFO, model.track_delay_ms(p, p.tracks[a.row].id), true
+	}
+	if Mix_Op(a.delta) == .Stereo_Width {
+		if a.row < 0 || a.row >= len(p.tracks) {return {}, 0, false}
+		return STEREO_INFO, track_stereo_width(p, p.tracks[a.row].id), true
 	}
 	if Mix_Op(a.delta) == .Macro_Value {
 		if a.row < 0 || a.row >= len(p.macros) {return {}, 0, false}
@@ -336,6 +370,25 @@ mix_write :: proc(e: ^Editor, a: Action, requested: f64) {
 				op, id:   string,
 				delay_ms: f64,
 			}{"track.delay", p.tracks[a.row].id, value}))
+	} else if info.name == "stereo_width" {
+		tid := p.tracks[a.row].id
+		if idx := track_stereo_stage(p, tid); idx >= 0 {
+			edit(e, encode(struct {
+					op, effect, name: string,
+					value:            f64,
+				}{"parameter.set", p.effects[idx].id, "width", value}))
+		} else {
+			if len(p.effects) >= model.MAX_EFFECTS {return}
+			id := fresh_id(p.effects, "stereo", e.current.revision)
+			ins := encode(struct {
+				op, id, track, kind, asset: string,
+			}{"effect.insert", id, tid, "custom_dsp", ":mid_side"})
+			set := encode(struct {
+				op, effect, name: string,
+				value:            f64,
+			}{"parameter.set", id, "width", value})
+			edit(e, fmt.tprintf("%s,%s", ins, set))
+		}
 	} else if info.name == "macro" {
 		edit(e, encode(struct {
 				op, id: string,
@@ -569,13 +622,27 @@ mix_action :: proc(e: ^Editor, a: Action) {
 		if r.send && r.source == ch.id {edit(e, encode(struct {
 					op, track, output: string,
 				}{"mixer.remove_send", r.source, r.destination}))}
-	case .Parameter, .Send_Level, .Output_Level, .Track_Delay, .Macro_Value, .FX_Graph:
+	case .Parameter,
+	     .Send_Level,
+	     .Output_Level,
+	     .Track_Delay,
+	     .Stereo_Width,
+	     .Macro_Value,
+	     .FX_Graph:
 	}
 }
 
 mixer_help :: proc(a: Action) -> string {
 	#partial switch Mix_Op(a.delta) {
-	case .Parameter, .Send_Level, .Output_Level, .Track_Delay, .Macro_Value, .FX_Graph:
+	case .Stereo_Width:
+		return(
+			"Stereo separation (−100% Mono · 0% Original · +100% Wide)   ·   Drag to adjust   ·   Right click to reset" \
+		)
+	case .Track_Delay:
+		return(
+			"Track latency / delay (−500..+500 ms with auto PDC)   ·   Drag to adjust   ·   Right click to reset" \
+		)
+	case .Parameter, .Send_Level, .Output_Level, .Macro_Value, .FX_Graph:
 		return(
 			"Drag up or right to increase    ·    Release to apply    ·    Right click to reset" \
 		)

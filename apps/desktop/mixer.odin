@@ -23,6 +23,7 @@ MIXER_WIDE_MAX_STEP :: 176
 
 Mixer_Layout :: struct {
 	y, h:               int,
+	rail_y, rail_h:     int,
 	fader_top:          int,
 	fader_len:          int,
 	master_x, master_w: int,
@@ -43,6 +44,7 @@ Mixer_Strip_Parts :: struct {
 	listen:     Box,
 	pan_read:   Box,
 	pan_bar:    Box,
+	stereo_bar: Box,
 	clip_l:     Box,
 	clip_r:     Box,
 	meter_well: Box,
@@ -55,17 +57,21 @@ Mixer_Strip_Parts :: struct {
 	fader_hit:  Box,
 	readout:    Box,
 	output:     Box,
+	latency:    Box,
 }
 
-// Leave a fixed output selector below the gain readout on every strip.
+// Leave fixed output and track-latency selectors below the gain readout on every strip,
+// plus a 24px FL-style visual routing cable & send-knob rail along the bottom.
 mixer_layout :: proc(
 	c_w, split, bottom, track_count, first_track: int,
 	density: pref.Mixer_Density = .Normal,
 ) -> Mixer_Layout {
-	y := split + 52
-	h := max(180, bottom - y - 8)
+	y := split + 48
+	rail_h := 22
+	h := max(180, bottom - y - rail_h - 2)
+	rail_y := y + h + 1
 	fader_top := y + 110
-	fader_len := max(1, h - 178)
+	fader_len := max(1, h - 186)
 	min_step, max_step := MIXER_MIN_STEP, MIXER_MAX_STEP
 	switch density {
 	case .Compact:
@@ -89,6 +95,8 @@ mixer_layout :: proc(
 	return {
 		y = y,
 		h = h,
+		rail_y = rail_y,
+		rail_h = rail_h,
 		fader_top = fader_top,
 		fader_len = fader_len,
 		master_x = master_x,
@@ -124,22 +132,23 @@ mixer_strip_parts :: proc(ml: Mixer_Layout, col: int) -> Mixer_Strip_Parts {
 
 	pan_x := sx + (5 if compact else 8)
 	pan_w := max(1, sw - (10 if compact else 16))
-	btn_y := y + 40
+	btn_y := y + 36
 	btn_w := max(14, (sw - 8) / 3 - 1) if compact else 18
-	mute := Box{sx + 4, btn_y, btn_w, 20}
-	solo := Box{mute.x + btn_w + 1, btn_y, btn_w, 20}
-	listen := Box{solo.x + btn_w + 1, btn_y, btn_w, 20}
-	pan_read_w := 0 if compact else max(22, min(38, sw - (listen.x + listen.w - sx) - 6))
-	pan_read := Box{sx + sw - 4 - pan_read_w, btn_y, pan_read_w, 20}
+	mute := Box{sx + 4, btn_y, btn_w, 18}
+	solo := Box{mute.x + btn_w + 1, btn_y, btn_w, 18}
+	listen := Box{solo.x + btn_w + 1, btn_y, btn_w, 18}
+	pan_read_w := 0 if compact else max(22, min(42, sw - (listen.x + listen.w - sx) - 6))
+	pan_read := Box{sx + sw - 4 - pan_read_w, btn_y, pan_read_w, 18}
 
 	return {
 		strip = {sx, y, sw, ml.h},
-		header = {sx + 1, y + 3, sw - 2, 30},
+		header = {sx + 1, y + 3, sw - 2, 28},
 		mute = mute,
 		solo = solo,
 		listen = listen,
 		pan_read = pan_read,
-		pan_bar = {pan_x, y + 63, pan_w, 24},
+		pan_bar = {pan_x, y + 56, pan_w, 16},
+		stereo_bar = {pan_x, y + 74, pan_w, 16},
 		clip_l = {meter_x, top - 10, mw, 5},
 		clip_r = {meter_x + mw + 2, top - 10, mw, 5},
 		meter_well = {meter_x - 2, top - 1, meters_w + 4, length + 2},
@@ -150,8 +159,9 @@ mixer_strip_parts :: proc(ml: Mixer_Layout, col: int) -> Mixer_Strip_Parts {
 		fader_x = fader_x,
 		cap_w = cap_w,
 		fader_hit = {sx, top - 12, sw, length + 24},
-		readout = {sx + 4, bot + 16, sw - 8, 21},
-		output = {sx + 4, y + ml.h - 27, sw - 8, 22},
+		readout = {sx + 4, bot + 13, sw - 8, 19},
+		output = {sx + 4, y + ml.h - 42, sw - 8, 20},
+		latency = {sx + 4, y + ml.h - 21, sw - 8, 19},
 	}
 }
 
@@ -492,22 +502,23 @@ mixer_master :: proc(
 	label(c, {meters_x, bot + 3, bar_w, 12}, "L", c.theme.soft, .Small, true)
 	label(c, {meters_x + bar_w + bar_gap, bot + 3, bar_w, 12}, "R", c.theme.soft, .Small, true)
 
-	foot := Box{mx + 12, bot + 16, mw - 24, 21}
+	foot := Box{mx + 12, bot + 13, mw - 24, 19}
 	if paging {mixer_pager(c, e, ml, foot, a); return}
+	pdc_ms := 0.0
+	if plan := e.current.plan; plan != nil && plan.latency > 0 && plan.rate > 0 {
+		pdc_ms = f64(plan.latency) * 1000.0 / f64(plan.rate)
+	}
 	frame_box(
 		c,
 		foot,
 		c.theme.warn if clipped else c.theme.bg,
-		c.theme.warn if clipped else c.theme.rule,
+		c.theme.warn if clipped else (c.theme.caution if pdc_ms >= 0.05 else c.theme.rule),
 	)
-	label(
-		c,
-		foot,
-		"CLIPPING" if clipped else "STEREO",
-		c.theme.ink if clipped else c.theme.dim,
-		.Small,
-		true,
-	)
+	foot_txt :=
+		"CLIPPING" if clipped else (fmt.tprintf("PDC %.1f ms", pdc_ms) if pdc_ms >= 0.05 else "STEREO")
+	foot_ink: u32 =
+		c.theme.ink if clipped else (c.theme.caution if pdc_ms >= 0.05 else c.theme.dim)
+	label(c, foot, foot_txt, foot_ink, .Small, true)
 }
 
 mixer :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
@@ -629,15 +640,39 @@ mixer :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		}
 		pan, pan_on, dragging_pan := strip_reading(e, i, true)
 		gain, gain_on, dragging_fader := strip_reading(e, i, false)
+		stereo_act := Action {
+			op    = .MixDrag,
+			row   = i,
+			delta = int(Mix_Op.Stereo_Width),
+		}
+		dragging_stereo := e.drag.action == stereo_act
+		stereo_val :=
+			mix_units(STEREO_INFO, f64(e.drag.value) / MIX_RESOLUTION) if dragging_stereo else track_stereo_width(p, t.id)
+		stereo_hot := over(c, parts.stereo_bar) || dragging_stereo
 		pan_col: u32 =
 			c.theme.accent if dragging_pan || pan_on else (c.theme.soft if pan == 0 else c.theme.dim)
 		if parts.pan_read.w > 0 {
-			automation_readout(c, a, parts.pan_read, i, true, pan_on, dragging_pan)
-			// Pin the L/R suffix and the units column during a sweep.
-			value_box := parts.pan_read
-			value_box.w -= (value_box.w - 31) / 2
-			if pan ==
-			   0 {label(c, parts.pan_read, "C", pan_col, .Small, true)} else {figures(c, value_box, pan_text(pan), pan_col)}
+			if stereo_hot ||
+			   abs(stereo_val - 1.0) > 0.005 && !dragging_pan && !over(c, parts.pan_bar) {
+				scol: u32 =
+					c.theme.accent if dragging_stereo || abs(stereo_val - 1.0) > 0.005 else c.theme.dim
+				stxt :=
+					"Mono" if stereo_val <= 0.005 else ("0%" if abs(stereo_val - 1.0) < 0.005 else fmt.tprintf("%+.0f%%", (stereo_val - 1.0) * 100.0))
+				frame_box(
+					c,
+					parts.pan_read,
+					c.theme.bg,
+					c.theme.accent if dragging_stereo else c.theme.rule,
+				)
+				label(c, parts.pan_read, stxt, scol, .Small, true)
+			} else {
+				automation_readout(c, a, parts.pan_read, i, true, pan_on, dragging_pan)
+				// Pin the L/R suffix and the units column during a sweep.
+				value_box := parts.pan_read
+				value_box.w -= (value_box.w - 31) / 2
+				if pan ==
+				   0 {label(c, parts.pan_read, "C", pan_col, .Small, true)} else {figures(c, value_box, pan_text(pan), pan_col)}
+			}
 		}
 
 		// Precision bipolar pan slider with center detent.
@@ -645,23 +680,23 @@ mixer :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 		pan_hot := over(c, pb) || dragging_pan
 		cx := pb.x + pb.w / 2
 		tx := pb.x + pb.w * (100 + pan) / 200
-		fill(c, {pb.x, pb.y + 10, pb.w, 4}, c.theme.bg)
-		fill(c, {pb.x, pb.y + 9, pb.w, 1}, c.theme.rule)
-		fill(c, {pb.x, pb.y + 14, pb.w, 1}, c.theme.rule)
+		fill(c, {pb.x, pb.y + 6, pb.w, 4}, c.theme.bg)
+		fill(c, {pb.x, pb.y + 5, pb.w, 1}, c.theme.rule)
+		fill(c, {pb.x, pb.y + 10, pb.w, 1}, c.theme.rule)
 		// End ticks and center detent.
-		fill(c, {pb.x, pb.y + 6, 1, 12}, c.theme.rule)
-		fill(c, {pb.x + pb.w - 1, pb.y + 6, 1, 12}, c.theme.rule)
-		fill(c, {cx, pb.y + 5, 1, 14}, c.theme.keyline if pan == 0 else c.theme.soft)
+		fill(c, {pb.x, pb.y + 3, 1, 10}, c.theme.rule)
+		fill(c, {pb.x + pb.w - 1, pb.y + 3, 1, 10}, c.theme.rule)
+		fill(c, {cx, pb.y + 2, 1, 12}, c.theme.keyline if pan == 0 else c.theme.soft)
 		if pan != 0 {
 			fill_x := min(cx, tx)
 			fill_w := max(1, abs(tx - cx))
-			fill(c, {fill_x, pb.y + 10, fill_w, 4}, c.theme.accent if dragging_pan else col_ink)
+			fill(c, {fill_x, pb.y + 6, fill_w, 4}, c.theme.accent if dragging_pan else col_ink)
 		}
 		if pan_on {
 			x := pb.x + int(math.round(f64(pb.w) * (1 + t.pan) / 2))
-			fill(c, {x - 1, pb.y + 1, 3, 4}, c.theme.accent)
+			fill(c, {x - 1, pb.y, 3, 3}, c.theme.accent)
 		}
-		thumb := Box{clamp(tx - 3, pb.x, pb.x + pb.w - 6), pb.y + 5, 6, 14}
+		thumb := Box{clamp(tx - 3, pb.x, pb.x + pb.w - 6), pb.y + 2, 6, 12}
 		frame_box(
 			c,
 			thumb,
@@ -676,7 +711,37 @@ mixer :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 			}
 		}
 
-		fill(c, {sbox.x + 1, sbox.y + 91, sbox.w - 2, 1}, c.theme.line)
+		// Bipolar Stereo Separation slider (-100% Mono .. 0% .. +100% Wide).
+		sb := parts.stereo_bar
+		scx := sb.x + sb.w / 2
+		stx := sb.x + int(math.round(f64(sb.w) * clamp(stereo_val / 2.0, 0, 1)))
+		fill(c, {sb.x, sb.y + 6, sb.w, 4}, c.theme.bg)
+		fill(c, {sb.x, sb.y + 5, sb.w, 1}, c.theme.rule)
+		fill(c, {sb.x, sb.y + 10, sb.w, 1}, c.theme.rule)
+		fill(c, {sb.x, sb.y + 3, 1, 10}, c.theme.rule)
+		fill(c, {sb.x + sb.w - 1, sb.y + 3, 1, 10}, c.theme.rule)
+		fill(
+			c,
+			{scx, sb.y + 2, 1, 12},
+			c.theme.keyline if abs(stereo_val - 1.0) < 0.005 else c.theme.soft,
+		)
+		if abs(stereo_val - 1.0) >= 0.005 {
+			sfill_x := min(scx, stx)
+			sfill_w := max(1, abs(stx - scx))
+			sfill_col: u32 =
+				c.theme.accent if dragging_stereo else (c.theme.caution if stereo_val < 1.0 else c.theme.positive)
+			fill(c, {sfill_x, sb.y + 6, sfill_w, 4}, sfill_col)
+		}
+		sthumb := Box{clamp(stx - 3, sb.x, sb.x + sb.w - 6), sb.y + 2, 6, 12}
+		frame_box(
+			c,
+			sthumb,
+			c.theme.accent if dragging_stereo else (c.theme.fg if stereo_hot else c.theme.soft),
+			c.theme.line,
+		)
+		if over(c, sb) {a^ = stereo_act}
+
+		fill(c, {sbox.x + 1, sbox.y + 92, sbox.w - 2, 1}, c.theme.line)
 
 		// Live stereo L/R meters with framed clip LEDs and shared hardware dB scale.
 		ch_l := e.channels[i].x
@@ -761,38 +826,55 @@ mixer :: proc(c: ^Canvas, e: ^Editor, l: Layout, a: ^Action) {
 			}
 		}
 
-		label(
-			c,
-			{parts.meter_l.x - 1, bot + 3, parts.meter_l.w + 1, 12},
-			"L",
-			c.theme.soft,
-			.Small,
-			true,
-		)
-		label(
-			c,
-			{parts.meter_r.x, bot + 3, parts.meter_r.w + 1, 12},
-			"R",
-			c.theme.soft,
-			.Small,
-			true,
-		)
+		if compact_strip {
+			label(
+				c,
+				{parts.meter_well.x, bot + 2, parts.meter_well.w, 12},
+				"LR",
+				c.theme.soft,
+				.Small,
+				true,
+			)
+		} else {
+			label(
+				c,
+				{parts.meter_l.x - 1, bot + 2, parts.meter_l.w + 1, 12},
+				"L",
+				c.theme.soft,
+				.Small,
+				true,
+			)
+			label(
+				c,
+				{parts.meter_r.x, bot + 2, parts.meter_r.w + 1, 12},
+				"R",
+				c.theme.soft,
+				.Small,
+				true,
+			)
+		}
 
 		mixer_output_strip(c, e, parts.output, i, channel.row == i && e.mix.page == .Output, a)
+		mixer_latency_strip(c, e, parts.latency, i, a)
 
-		// Recessed digital dB readout.
+		// Recessed digital dB readout (compact strips use crisp short readout so nothing clips).
 		automation_readout(c, a, parts.readout, i, false, gain_on, dragging_fader)
-		level_readout(
-			c,
-			parts.readout,
-			f64(gain) / 10,
-			c.theme.accent if dragging_fader || gain_on else (c.theme.fg if audible else c.theme.soft),
-		)
+		readout_ink: u32 =
+			c.theme.accent if dragging_fader || gain_on else (c.theme.fg if audible else c.theme.soft)
+		if compact_strip {
+			db := f64(gain) / 10.0
+			txt :=
+				fmt.tprintf("+%.0f", db) if db >= 0.05 else (fmt.tprintf("%.0f", db) if db <= -9.95 else fmt.tprintf("%.1f", db))
+			label(c, parts.readout, txt, readout_ink, .Small, true)
+		} else {
+			level_readout(c, parts.readout, f64(gain) / 10, readout_ink)
+		}
 	}
 
 	restore_rows(c, clip)
 	mixer_empty_bay(c, ml, a)
 	mixer_master(c, e, ml, a, inspect && channel.row < 0, paging)
+	mixer_routing_rail(c, e, ml, &channel, vis_tracks[:vis_count], a)
 	if inspect {
 		if over(c, panel) {a^ = {}}
 		mix_inspector(c, e, panel, &channel, a)
@@ -853,6 +935,12 @@ mixer_output_strip :: proc(c: ^Canvas, e: ^Editor, b: Box, row: int, active: boo
 		c.theme.focus if hot || active else c.theme.strip,
 		ink if active else c.theme.rule,
 	)
+	if b.w < 72 {
+		short := "Mst" if target < 0 else fmt.tprintf("%02d", target + 1)
+		if extra > 0 {short = fmt.tprintf("%s+%d", short, extra)}
+		label(c, b, short, c.theme.accent if extra > 0 || active else c.theme.fg, .Small, true)
+		return
+	}
 	icon(c, {b.x + 1, b.y, 21, b.h}, .Route, ink)
 	name := p.tracks[target].name if target >= 0 else "Master"
 	right := b.x + b.w - 20
@@ -871,4 +959,227 @@ mixer_output_strip :: proc(c: ^Canvas, e: ^Editor, b: Box, row: int, active: boo
 	}
 	fitted_label(c, {b.x + 24, b.y, right - b.x - 26, b.h}, name, c.theme.fg, .Caption)
 	icon(c, {b.x + b.w - 20, b.y, 20, b.h}, .Down, ink)
+}
+
+// Per-track latency / auto-PDC indicator right at the bottom of each mixer strip.
+// Amber = this track adds plugin/lookahead/manual latency; Teal = auto-compensated by PDC.
+@(private)
+mixer_latency_strip :: proc(c: ^Canvas, e: ^Editor, b: Box, row: int, a: ^Action) {
+	act := Action {
+		op    = .MixDrag,
+		row   = row,
+		delta = int(Mix_Op.Track_Delay),
+	}
+	dragging := e.drag.action == act
+	hot := over(c, b) || dragging
+	if over(c, b) {a^ = act}
+	p := e.current.project
+	manual_ms :=
+		mix_units(DELAY_INFO, f64(e.drag.value) / MIX_RESOLUTION) if dragging else model.track_delay_ms(p, p.tracks[row].id)
+	own_pdc_ms, total_pdc_ms := 0.0, 0.0
+	if plan := e.current.plan; plan != nil && plan.rate > 0 {
+		total_pdc_ms = f64(plan.latency) * 1000.0 / f64(plan.rate)
+		if plan.inserts != nil &&
+		   row >= 0 &&
+		   row < len(plan.inserts.tracks) &&
+		   plan.inserts.tracks[row] != nil {
+			own_pdc_ms = f64(plan.inserts.tracks[row].latency) * 1000.0 / f64(plan.rate)
+		}
+	}
+	has_manual := abs(manual_ms) >= 0.05
+	has_own_pdc := own_pdc_ms >= 0.05
+	has_comp_pdc := !has_own_pdc && total_pdc_ms >= 0.05
+	ink: u32 = c.theme.soft
+	border: u32 = c.theme.rule
+	if dragging || has_manual {
+		ink, border = c.theme.accent, c.theme.accent
+	} else if has_own_pdc {
+		// Amber clock when this track's compressor/limiter/convolver adds latency.
+		ink, border = c.theme.caution, c.theme.caution
+	} else if has_comp_pdc {
+		// Teal clock when Sig automatically delays this track to compensate another track's latency.
+		ink, border = c.theme.positive, c.theme.positive
+	} else if hot {
+		ink = c.theme.fg
+	}
+	frame_box(c, b, c.theme.focus if hot else c.theme.bg, border)
+	if b.w >= 76 {
+		txt := "0.0 ms"
+		if dragging || has_manual {
+			txt = fmt.tprintf("%+.1f ms", manual_ms)
+		} else if has_own_pdc {
+			txt = fmt.tprintf("PDC %.1f", own_pdc_ms)
+		} else if has_comp_pdc {
+			txt = fmt.tprintf("+%.1f ms", total_pdc_ms)
+		}
+		icon(c, {b.x + 2, b.y, 18, b.h}, .Clock, ink)
+		label(c, {b.x + 20, b.y, b.w - 24, b.h}, txt, ink, .Small, true)
+	} else {
+		txt := "0ms"
+		if dragging || has_manual {
+			txt = fmt.tprintf("%+.0f", manual_ms)
+		} else if has_own_pdc {
+			txt = fmt.tprintf("%.1f", own_pdc_ms)
+		} else if has_comp_pdc {
+			txt = fmt.tprintf("+%.1f", total_pdc_ms)
+		}
+		label(c, b, txt, ink, .Small, true)
+	}
+}
+
+@(private = "file")
+draw_routing_cable :: proc(c: ^Canvas, x0, x1, y_top, y_dip: int, col: u32, thickness: f32) {
+	steps :: 16
+	cx := f64(x0 + x1) * 0.5
+	px, py := x0, y_top
+	for s in 1 ..= steps {
+		t := f64(s) / f64(steps)
+		u := 1.0 - t
+		nx := int(math.round(u * u * f64(x0) + 2.0 * u * t * cx + t * t * f64(x1)))
+		ny := int(math.round(u * u * f64(y_top) + 2.0 * u * t * f64(y_dip) + t * t * f64(y_top)))
+		line(c, px, py, nx, ny, col, thickness)
+		px, py = nx, ny
+	}
+}
+
+@(private = "file")
+draw_route_knob :: proc(c: ^Canvas, cx, cy, r: int, norm: f64, col: u32, hot: bool) {
+	// 270-degree rotary dial arc (-225 deg to +45 deg), matching FL Studio routing send dials.
+	start_ang := math.PI * 0.75
+	sweep := math.PI * 1.5
+	segs :: 12
+	bg_col: u32 = c.theme.keyline if hot else c.theme.rule
+	fill(c, {cx - 2, cy - 2, 4, 4}, col if hot else bg_col)
+	for i in 0 ..< segs {
+		t0 := f64(i) / f64(segs)
+		t1 := f64(i + 1) / f64(segs)
+		a0 := start_ang + t0 * sweep
+		a1 := start_ang + t1 * sweep
+		x0 := cx + int(math.round(math.cos(a0) * f64(r)))
+		y0 := cy + int(math.round(math.sin(a0) * f64(r)))
+		x1 := cx + int(math.round(math.cos(a1) * f64(r)))
+		y1 := cy + int(math.round(math.sin(a1) * f64(r)))
+		lit := t0 < clamp(norm, 0.0, 1.0)
+		line(c, x0, y0, x1, y1, col if lit else bg_col, 2.0 if lit else 1.2)
+	}
+}
+
+// Visual FL-style routing cable & send-knob rail beneath all mixer strips + Master.
+// Shows what the selected channel routes into, cable strength, and draggable send-level dials.
+@(private)
+mixer_routing_rail :: proc(
+	c: ^Canvas,
+	e: ^Editor,
+	ml: Mixer_Layout,
+	ch: ^Mixer_Channel,
+	vis_tracks: []int,
+	a: ^Action,
+) {
+	rail := Box{SIDE + 10, ml.rail_y, ml.master_x + ml.master_w - (SIDE + 10), ml.rail_h}
+	if rail.w <= 0 || rail.h < 16 {return}
+	frame_box(c, rail, c.theme.bg, c.theme.rule)
+	if ch.row < 0 {return}
+	p := e.current.project
+
+	// Locate the selected channel's X anchor on the routing rail (clamp to bank edge if scrolled off).
+	src_x := SIDE + 14
+	for col in 0 ..< ml.count {
+		vi := ml.first + col
+		if vi >= 0 && vi < len(vis_tracks) && vis_tracks[vi] == ch.row {
+			parts := mixer_strip_parts(ml, col)
+			src_x = parts.strip.x + parts.strip.w / 2
+			break
+		}
+	}
+	node_y := rail.y + 9
+	dip_y := rail.y + rail.h - 2
+	// Highlight source anchor under the selected strip.
+	fill(c, {src_x - 3, node_y - 3, 7, 7}, c.theme.accent)
+
+	// Draw cables + interactive rotary send/output dials under every visible destination strip.
+	for col in 0 ..< ml.count {
+		vi := ml.first + col
+		if vi < 0 || vi >= len(vis_tracks) {continue}
+		dst := vis_tracks[vi]
+		if dst == ch.row {continue}
+		parts := mixer_strip_parts(ml, col)
+		dx := parts.strip.x + parts.strip.w / 2
+		hit := Box{dx - 11, rail.y + 1, 22, rail.h - 2}
+		hot := over(c, hit)
+		send_idx := mix_send_index(p, ch, dst)
+		if ch.output == dst {
+			out_act := Action {
+				op    = .MixDrag,
+				row   = ch.row,
+				delta = int(Mix_Op.Output_Level),
+			}
+			dragging := e.drag.action == out_act
+			val :=
+				mix_units({"output", "dB", -120, 0, 0}, f64(e.drag.value) / MIX_RESOLUTION) if dragging else p.tracks[ch.row].output_gain_db
+			norm := clamp(mix_normal({"output", "dB", -120, 0, 0}, val), 0.0, 1.0)
+			col_wire: u32 = c.theme.accent
+			draw_routing_cable(c, src_x, dx, node_y, dip_y, col_wire, f32(1.2 + norm * 1.3))
+			draw_route_knob(c, dx, node_y, 7, norm, col_wire, hot || dragging)
+			if hot {a^ = out_act}
+		} else if send_idx >= 0 {
+			send_act := Action {
+				op    = .MixDrag,
+				row   = send_idx,
+				delta = int(Mix_Op.Send_Level),
+			}
+			dragging := e.drag.action == send_act
+			val :=
+				mix_units(SEND_INFO, f64(e.drag.value) / MIX_RESOLUTION) if dragging else p.routes[send_idx].gain_db
+			norm := clamp(mix_normal(SEND_INFO, val), 0.0, 1.0)
+			col_wire: u32 = c.theme.accent if dragging else c.theme.positive
+			draw_routing_cable(c, src_x, dx, node_y, dip_y, col_wire, f32(1.1 + norm * 1.2))
+			draw_route_knob(c, dx, node_y, 7, norm, col_wire, hot || dragging)
+			// 1-click unroute pill directly beside the send knob.
+			unroute := Box{dx + 9, rail.y + 3, 13, rail.h - 6}
+			uhot := over(c, unroute)
+			label(c, unroute, "×", c.theme.warn if uhot else c.theme.soft, .Small, true)
+			if uhot {
+				a^ = mix_button(.Parallel, dst)
+			} else if hot {
+				a^ = send_act
+			}
+		} else {
+			can_route := mix_route_status(e, ch, dst, .Parallel) == .Ready
+			tri_col: u32 =
+				c.theme.accent if (hot && can_route) else (c.theme.soft if can_route else c.theme.rule)
+			tri(c, dx, node_y - 3, dx - 4, node_y + 4, dx + 4, node_y + 4, tri_col)
+			if hot && can_route {a^ = mix_button(.Parallel, dst)}
+		}
+	}
+
+	// Master destination cable + draggable output dial on the right side of the rail.
+	mx := ml.master_x + ml.master_w / 2
+	mhit := Box{mx - 14, rail.y + 1, 28, rail.h - 2}
+	mhot := over(c, mhit)
+	if ch.output < 0 {
+		out_act := Action {
+			op    = .MixDrag,
+			row   = ch.row,
+			delta = int(Mix_Op.Output_Level),
+		}
+		dragging := e.drag.action == out_act
+		val :=
+			mix_units({"output", "dB", -120, 0, 0}, f64(e.drag.value) / MIX_RESOLUTION) if dragging else p.tracks[ch.row].output_gain_db
+		norm := clamp(mix_normal({"output", "dB", -120, 0, 0}, val), 0.0, 1.0)
+		draw_routing_cable(c, src_x, mx, node_y, dip_y, c.theme.accent, f32(1.2 + norm * 1.3))
+		draw_route_knob(c, mx, node_y, 7, norm, c.theme.accent, mhot || dragging)
+		if mhot {a^ = out_act}
+	} else {
+		tri(
+			c,
+			mx,
+			node_y - 3,
+			mx - 4,
+			node_y + 4,
+			mx + 4,
+			node_y + 4,
+			c.theme.accent if mhot else c.theme.soft,
+		)
+		if mhot {a^ = mix_button(.Parallel, -1)}
+	}
 }

@@ -2,6 +2,7 @@ package main
 
 import "../../src/model"
 import "core:fmt"
+import "core:math"
 
 @(private)
 mix_button :: proc(op: Mix_Op, row := 0, col := 0) -> Action {
@@ -193,14 +194,16 @@ mix_channel_view :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, a: 
 	icon(c, {b.x + main.w - 26, y, 24, row}, .Down, c.theme.dim)
 	mix_control(c, e, {right - 82, y, 82, row}, "", .Output_Level, ch.row, 0, a)
 	y += row
-	// Native per-track negative/positive delay (-500..+500 ms) + Macros/Rack button.
-	macro_btn_w := min(104, max(76, b.w / 3))
+	// Native per-track negative/positive delay (-500..+500 ms), Stereo Separation, + Macros/Rack button.
+	macro_btn_w := min(92, max(68, b.w / 4))
+	ctrl_w := (b.w - macro_btn_w - 8) / 2
+	mix_control(c, e, {b.x, y + 1, ctrl_w, row - 1}, "Delay", .Track_Delay, ch.row, 0, a)
 	mix_control(
 		c,
 		e,
-		{b.x, y + 1, b.w - macro_btn_w - 4, row - 1},
-		"Delay",
-		.Track_Delay,
+		{b.x + ctrl_w + 4, y + 1, b.w - macro_btn_w - ctrl_w - 8, row - 1},
+		"Stereo",
+		.Stereo_Width,
 		ch.row,
 		0,
 		a,
@@ -420,7 +423,22 @@ mix_field_name :: proc(name: string) -> string {
 }
 
 @(private)
-mix_value_text :: proc(info: model.Parameter_Info, value: f64) -> string {
+mix_value_text :: proc(info: model.Parameter_Info, value: f64, raw_ms := 0.0) -> string {
+	// Convolver musical units: dB for Dry/Wet levels, ms/s for IR Start/End bounds!
+	if info.name == "dry" || info.name == "wet" {
+		if value <= 1e-4 {return "-inf dB"}
+		return fmt.tprintf("%.1f dB", 20.0 * math.log10(value))
+	}
+	if info.name == "stereo_width" {
+		if value <= 0.005 {return "Mono"}
+		if abs(value - 1.0) < 0.005 {return "0 %"}
+		return fmt.tprintf("%+.0f %%", (value - 1.0) * 100.0)
+	}
+	if info.name == "ir_start" || info.name == "ir_end" {
+		ms := value * max(100.0, raw_ms)
+		if ms >= 1000.0 {return fmt.tprintf("%.2f s", ms / 1000.0)}
+		return fmt.tprintf("%.0f ms", ms)
+	}
 	switch info.unit {
 	case "bool":
 		return "On" if value > 0 else "Off"
@@ -487,7 +505,7 @@ mix_control :: proc(
 		label(
 			c,
 			{b.x + b.w - 77, b.y, 76, b.h - 3},
-			mix_value_text(info, value),
+			mix_value_text(info, value, e.mix.ir_wave.raw_ms),
 			value_ink,
 			.Caption,
 			true,
@@ -530,12 +548,22 @@ mix_effect_view :: proc(c: ^Canvas, e: ^Editor, b: Box, index, ch_row: int, a: ^
 	}
 	specs := model.effect_parameters(fx.kind)
 	e.mix.field = clamp(e.mix.field, 0, len(specs) - 1)
-	columns := 2 if area.h < len(specs) * 32 else 1
-	rows := (len(specs) + columns - 1) / columns
+	visible: [model.MAX_EFFECT_PARAMS]int
+	vis_n := 0
+	for spec, i in specs {
+		// Convolver multipoint envelope breakpoints are edited directly on the waveform graph.
+		if fx.kind == "convolver" && len(spec.name) == 6 && spec.name[:3] == "env" {continue}
+		visible[vis_n] = i
+		vis_n += 1
+	}
+	columns := 2 if area.h < vis_n * 32 else 1
+	rows := (vis_n + columns - 1) / columns
 	h := min(46, area.h / max(1, rows))
 	w := (area.w + 4) / columns
-	for spec, i in specs {
-		box := Box{area.x + (i % columns) * w, area.y + (i / columns) * h, w - 4, h - 3}
+	for vi in 0 ..< vis_n {
+		i := visible[vi]
+		spec := specs[i]
+		box := Box{area.x + (vi % columns) * w, area.y + (vi / columns) * h, w - 4, h - 3}
 		mix_control(c, e, box, mix_field_name(spec.name), .Parameter, index, i, a)
 	}
 }
@@ -686,7 +714,7 @@ mix_output_row :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, dst: 
 	level := Box{right - 82, b.y, 82, b.h}
 	if current {
 		fill(c, role, tint(c.theme.strip, c.theme.accent, 15))
-		label(c, role, "Main", c.theme.accent, .Caption, true)
+		label(c, role, "Routed", c.theme.accent, .Caption, true)
 		mix_control(c, e, level, "", .Output_Level, ch.row, dst + 1, a)
 	} else if feed >= 0 {
 		hot := over(c, role)
@@ -694,7 +722,7 @@ mix_output_row :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, dst: 
 		label(
 			c,
 			role,
-			"Remove" if hot else "Feed",
+			"Unroute" if hot else "Routed",
 			c.theme.warn if hot else c.theme.accent,
 			.Caption,
 			true,
@@ -710,7 +738,7 @@ mix_output_row :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, dst: 
 			c.theme.focus if wants_main else c.theme.strip,
 			c.theme.accent if wants_main else c.theme.rule,
 		)
-		label(c, role, "Main", c.theme.fg if main == .Ready else c.theme.disabled, .Caption, true)
+		label(c, role, "Only", c.theme.fg if main == .Ready else c.theme.disabled, .Caption, true)
 		frame_box(
 			c,
 			{level.x, b.y + 2, level.w, b.h - 4},
@@ -720,7 +748,7 @@ mix_output_row :: proc(c: ^Canvas, e: ^Editor, b: Box, ch: ^Mixer_Channel, dst: 
 		label(
 			c,
 			level,
-			"+ Feed",
+			"+ Route",
 			c.theme.accent if parallel == .Ready else c.theme.disabled,
 			.Caption,
 			true,

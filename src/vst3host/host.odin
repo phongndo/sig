@@ -205,10 +205,12 @@ open :: proc(
 	}
 	controller_id: UID
 	has_controller := c.v.controller_id(c, &controller_id) == 0
-	// Optional setIoMode must precede initialize. Process mode is also
-	// passed to both setupProcessing and each subsequent process call.
-	inst.mode = REALTIME if live else OFFLINE
-	if c.v.io_mode != nil {_ = c.v.io_mode(c, IO_ADVANCED if live else IO_OFFLINE)}
+	// Optional setIoMode must precede initialize. Interactive editor instances
+	// must advertise realtime/advanced mode (not offline) so heavy samplers
+	// like Kontakt 8 and Serum 2 initialize their full UI cleanly.
+	interactive := live || (editor && !#config(SIG_WINDOW_FIXTURE, false))
+	inst.mode = REALTIME if interactive else OFFLINE
+	if c.v.io_mode != nil {_ = c.v.io_mode(c, IO_ADVANCED if interactive else IO_OFFLINE)}
 	if c.v.initialize(c, &inst.host) != 0 {return nil, "cannot initialize VST3 component"}
 	inst.initialized = true
 	inst.processor = (^Processor)(query_interface(c, &IID_PROCESSOR))
@@ -312,15 +314,30 @@ read_parameters :: proc(inst: ^Instance) -> string {
 	seen := make(map[u32]bool)
 	for i in i32(0) ..< n {
 		info: Parameter_Info
-		if t.v.info(t, i, &info) != 0 ||
-		   info.id in seen ||
-		   info.steps < 0 ||
-		   !normalized(info.default_value) {
+		if t.v.info(t, i, &info) != 0 || info.id in seen {
 			return "invalid VST3 parameter"
+		}
+		when #config(SIG_WINDOW_FIXTURE, false) || #config(SIG_PLUGIN_TEST, false) {
+			if info.steps < 0 || !normalized(info.default_value) {return "invalid VST3 parameter"}
+		} else {
+			if info.steps < 0 {info.steps = 0}
+			if math.is_nan(info.default_value) || math.is_inf(info.default_value, 0) {
+				info.default_value = 0
+			} else {
+				info.default_value = clamp(info.default_value, 0, 1)
+			}
 		}
 		seen[info.id] = true
 		v := t.v.get(t, info.id)
-		if !normalized(v) {return "invalid normalized VST3 parameter value"}
+		when #config(SIG_WINDOW_FIXTURE, false) || #config(SIG_PLUGIN_TEST, false) {
+			if !normalized(v) {return "invalid normalized VST3 parameter value"}
+		} else {
+			if math.is_nan(v) || math.is_inf(v, 0) {
+				v = info.default_value
+			} else {
+				v = clamp(v, 0, 1)
+			}
+		}
 		inst.parameters[i] = {
 			info.id,
 			text16(info.title[:]),

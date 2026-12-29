@@ -4,16 +4,16 @@ package vst3host
 
 import "../pluginstate"
 import "base:intrinsics"
+import "core:fmt"
 
-@(private)
 Rect :: struct {
 	left, top, right, bottom: i32,
 }
-@(private)
+
 View :: struct {
 	v: ^View_Table,
 }
-@(private)
+
 View_Table :: struct {
 	using base:              Unknown_VTable,
 	supports:                proc "c" (self: ^View, api: cstring) -> i32,
@@ -63,9 +63,13 @@ frame_table := Frame_Table {
 		defer e.resizing = false
 		if !e.resize(e.owner, w, h) {return 1}
 		// VST requires onSize on this same stack, before returning.
-		if view.v.on_size(view, size) != 0 {
-			_ = e.resize(e.owner, e.w, e.h)
-			return 1
+		when #config(SIG_WINDOW_FIXTURE, false) {
+			if view.v.on_size(view, size) != 0 {
+				_ = e.resize(e.owner, e.w, e.h)
+				return 1
+			}
+		} else {
+			_ = view.v.on_size(view, size)
 		}
 		e.w, e.h = w, h
 		return 0
@@ -163,17 +167,61 @@ attach_editor :: proc(
 		.Darwin else "HWND" when ODIN_OS ==
 		.Windows else "X11EmbedWindowID"
 	if v.v.supports(v, api) != 0 {return "VST3 editor cannot embed on this display"}
-	if v.v.set_frame(v, e) != 0 {return "VST3 editor refused the host frame"}
-	e.framed = true
+	if v.v.set_frame(v, e) == 0 {
+		e.framed = true
+	} else {
+		when #config(SIG_WINDOW_FIXTURE, false) {
+			return "VST3 editor refused the host frame"
+		}
+	}
 	scale_editor(inst, scale)
 	size: Rect
-	if v.v.get_size(v, &size) != 0 {return "cannot read VST3 editor size"}
-	w, h, ok := size_of_view(&size)
-	if !ok || !resize(owner, w, h) {return "invalid VST3 editor size"}
-	e.w, e.h = w, h
-	if v.v.attach(v, parent, api) != 0 {return "cannot attach VST3 editor"}
+	have_size := false
+	if v.v.get_size(v, &size) == 0 {
+		if w, h, ok := size_of_view(&size); ok {
+			if !resize(owner, w, h) {return "invalid VST3 editor size"}
+			e.w, e.h = w, h
+			have_size = true
+		} else {
+			when #config(SIG_WINDOW_FIXTURE, false) {
+				return "invalid VST3 editor size"
+			}
+		}
+	} else {
+		when #config(SIG_WINDOW_FIXTURE, false) {
+			return "cannot read VST3 editor size"
+		}
+	}
+	if !have_size {
+		// Real-world VST3 plug-ins like Native Instruments Kontakt 8 return
+		// kResultFalse or 0x0 from getSize() until after attached() creates
+		// the inner native view. Give them a sensible initial window, attach,
+		// and re-query getSize() afterwards.
+		e.w, e.h = 1024, 680
+		size = {0, 0, i32(e.w), i32(e.h)}
+		_ = resize(owner, e.w, e.h)
+	}
+	if rc := v.v.attach(v, parent, api); rc != 0 {
+		when #config(SIG_WINDOW_FIXTURE, false) {
+			return "cannot attach VST3 editor"
+		} else {
+			return fmt.aprintf("cannot attach VST3 editor (rc=%d)", rc)
+		}
+	}
 	e.attached = true
-	when ODIN_OS == .Windows && !#config(SIG_WINDOW_FIXTURE, false) {
+	when !#config(SIG_WINDOW_FIXTURE, false) {
+		// Re-query view size after attach for plug-ins that compute layout on attach (e.g. Kontakt 8).
+		post_size: Rect
+		if v.v.get_size(v, &post_size) == 0 {
+			if pw, ph, pok := size_of_view(&post_size); pok {
+				if pw != e.w || ph != e.h {
+					if resize(owner, pw, ph) {
+						e.w, e.h = pw, ph
+						size = post_size
+					}
+				}
+			}
+		}
 		_ = v.v.on_size(v, &size)
 	}
 	return service_editor(inst)

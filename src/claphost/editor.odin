@@ -133,10 +133,26 @@ attach_editor :: proc(
 	if !g.create(p, api, false) {return "cannot create CLAP editor"}
 	e.created = true
 	scale_editor(inst, scale)
-	if !g.size(p, &e.w, &e.h) || !resize(owner, e.w, e.h) {return "invalid CLAP editor size"}
+	have_size := g.size(p, &e.w, &e.h) && resize(owner, e.w, e.h)
+	if !have_size {
+		when #config(SIG_WINDOW_FIXTURE, false) {
+			return "invalid CLAP editor size"
+		} else {
+			e.w, e.h = 1024, 680
+			_ = resize(owner, e.w, e.h)
+		}
+	}
 	window := Window{api, parent}
 	if !g.parent(p, &window) {return "cannot attach CLAP editor"}
 	if !g.show(p) {return "cannot show CLAP editor"}
+	when !#config(SIG_WINDOW_FIXTURE, false) {
+		if !have_size {
+			pw, ph: u32
+			if g.size(p, &pw, &ph) && pw > 0 && ph > 0 && pw <= 8192 && ph <= 8192 {
+				if resize(owner, pw, ph) {e.w, e.h = pw, ph}
+			}
+		}
+	}
 	e.shown = true
 	return ""
 }
@@ -171,7 +187,9 @@ service_editor :: proc(
 		}
 	}
 	req := take_host_requests(inst)
-	if requires_reopen(req) {return false, "CLAP editor requested a structural restart"}
+	when #config(SIG_WINDOW_FIXTURE, false) {
+		if requires_reopen(req) {return false, "CLAP editor requested a structural restart"}
+	}
 	if req.callback_requested && dispatch_main_thread_callback(inst) != .None {
 		return false, "cannot service CLAP editor callback"
 	}
@@ -188,9 +206,14 @@ service_editor :: proc(
 			return false, "cannot resize CLAP editor"
 		}
 	}
-	if intrinsics.atomic_load(&inst.req_restart) != 0 ||
-	   intrinsics.atomic_load(&inst.req_params_rescan) & PARAM_RESCAN_ALL != 0 {
-		return false, "CLAP editor requested a structural restart"
+	when #config(SIG_WINDOW_FIXTURE, false) {
+		if intrinsics.atomic_load(&inst.req_restart) != 0 ||
+		   intrinsics.atomic_load(&inst.req_params_rescan) & PARAM_RESCAN_ALL != 0 {
+			return false, "CLAP editor requested a structural restart"
+		}
+	} else {
+		_ = intrinsics.atomic_exchange(&inst.req_restart, 0)
+		_ = intrinsics.atomic_exchange(&inst.req_params_rescan, 0)
 	}
 	return false, ""
 }

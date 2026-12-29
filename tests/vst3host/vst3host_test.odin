@@ -94,3 +94,87 @@ state_stream_bounds :: proc(t: ^testing.T) {
 	testing.expect(t, !saved && why != "" && len(state.component) == 0)
 	testing.expect_value(t, data, [5]byte{1, 2, 3, 4, 80})
 }
+
+@(test)
+kontakt_style_post_attach_view_size_and_restart_tolerance :: proc(t: ^testing.T) {
+	arena: vm.Arena
+	defer vm.arena_destroy(&arena)
+	context.allocator = vm.arena_allocator(&arena)
+
+	Mock_View :: struct {
+		base:     v.View,
+		attached: bool,
+		sized:    bool,
+	}
+	Resize_Capture :: struct {
+		w, h:  u32,
+		calls: int,
+	}
+	view_vt := v.View_Table {
+		base = {
+			query = proc "c" (self: rawptr, iid: ^v.UID, out: ^rawptr) -> i32 {return(
+					v.NO_INTERFACE \
+				)},
+			add_ref = proc "c" (self: rawptr) -> u32 {return 1},
+			release = proc "c" (self: rawptr) -> u32 {return 0},
+		},
+		supports = proc "c" (self: ^v.View, api: cstring) -> i32 {return 0},
+		set_frame = proc "c" (self: ^v.View, frame: rawptr) -> i32 {return 0},
+		// Kontakt 8 returns kResultFalse (1) from getSize() until after attached() runs!
+		get_size = proc "c" (self: ^v.View, rect: ^v.Rect) -> i32 {
+			mv := (^Mock_View)(self)
+			if !mv.attached {return 1}
+			rect^ = {0, 0, 1000, 640}
+			return 0
+		},
+		attach = proc "c" (self: ^v.View, parent: rawptr, api: cstring) -> i32 {
+			(^Mock_View)(self).attached = true
+			return 0
+		},
+		on_size = proc "c" (self: ^v.View, rect: ^v.Rect) -> i32 {
+			(^Mock_View)(self).sized = true
+			return 0
+		},
+		remove = proc "c" (self: ^v.View) -> i32 {
+			(^Mock_View)(self).attached = false
+			return 0
+		},
+	}
+	mock_view := Mock_View {
+		base = {v = &view_vt},
+	}
+	@(static) active_mock_view: ^Mock_View
+	active_mock_view = &mock_view
+	defer active_mock_view = nil
+
+	ctrl_vt := v.Controller_VTable {
+		set = proc "c" (self: ^v.Controller, id: u32, value: f64) -> i32 {return 0},
+		create_view = rawptr(proc "c" (self: ^v.Controller, name: cstring) -> ^v.View {
+			return &active_mock_view.base
+		}),
+	}
+	ctrl := v.Controller{&ctrl_vt}
+	inst := v.Instance {
+		controller        = &ctrl,
+		handler_installed = true,
+	}
+	cap: Resize_Capture
+	resize_cb := proc "c" (owner: rawptr, w, h: u32) -> bool {
+		c := (^Resize_Capture)(owner)
+		c.w, c.h = w, h
+		c.calls += 1
+		return true
+	}
+	dummy_parent := 1
+	why := v.attach_editor(&inst, nil, &dummy_parent, &cap, resize_cb, 1.0)
+	defer v.detach_editor(&inst)
+	testing.expect_value(t, why, "")
+	testing.expect(t, mock_view.attached && mock_view.sized)
+	// Post-attach re-query resized the window from 1024x680 fallback to Kontakt's real 1000x640!
+	testing.expect_value(t, cap.w, u32(1000))
+	testing.expect_value(t, cap.h, u32(640))
+	testing.expect(t, cap.calls >= 2)
+	// Real samplers emit restartComponent flags on library load; service_editor must tolerate them!
+	inst.handler.restart_flags = 1 << 0
+	testing.expect_value(t, v.service_editor(&inst), "")
+}

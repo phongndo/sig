@@ -625,4 +625,23 @@ convolver_independent_dry_and_eq_response_curve :: proc(t: ^testing.T) {
 		"expected full wet=0.5 at frame 10, got %f",
 		buf[10].x,
 	)
+
+	// 3. Convolver multipoint custom envelope shapes IR preview & DSP cleanly!
+	shape := audio.Convolver_Shape {
+		ir_start = 0.0,
+		ir_end   = 1.0,
+		env_pts  = {{0.5, 0.25}, {0, -1}, {0, -1}},
+	}
+	peaks, raw_ms, werr := audio.convolver_waveform_info("", ":studio", 48000, shape, 128)
+	defer delete(peaks)
+	testing.expect(t, werr == "" && raw_ms > 50.0 && len(peaks) == 128)
+	// Same shape with flat envelope vs dipped mid-breakpoint (0.5, 0.25): mid peak must be attenuated!
+	flat_shape := audio.Convolver_Shape {
+		ir_start = 0.0,
+		ir_end   = 1.0,
+		env_pts  = {{0, -1}, {0, -1}, {0, -1}},
+	}
+	flat_peaks, _, ferr := audio.convolver_waveform_info("", ":studio", 48000, flat_shape, 128)
+	defer delete(flat_peaks)
+	testing.expect(t, ferr == "" && len(flat_peaks) == 128 && peaks[64] < flat_peaks[64])
 }

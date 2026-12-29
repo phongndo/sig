@@ -79,17 +79,22 @@ fx_eq_band_names :: proc(band: int) -> (freq_param, gain_param: string, fmin, fm
 convolver_visual_view :: proc(c: ^Canvas, e: ^Editor, b: Box, fx_idx: int, a: ^Action) {
 	fx := &e.current.project.effects[fx_idx]
 	m := &e.mix
-	m.fx_graph_box = b
 
-	wf := Box{b.x, b.y, b.w, max(64, b.h - 16)}
+	wf := Box{b.x, b.y, b.w, max(64, b.h - 20)}
+	m.fx_graph_box = wf
 	frame_box(c, wf, c.theme.bg, c.theme.rule)
 
-	// Read current shape (or live-dragged preview shape).
+	// Read current shape + multipoint custom envelope breakpoints (or live-dragged preview).
 	ir_start := model.effect_value(fx, "ir_start")
 	ir_end := model.effect_value(fx, "ir_end")
 	fade_in := model.effect_value(fx, "fade_in_ms")
 	fade_out := model.effect_value(fx, "fade_out_ms")
 	rev := model.effect_value(fx, "reverse") >= 0.5
+	env_pts := [3][2]f64 {
+		{model.effect_value(fx, "env1_x"), model.effect_value(fx, "env1_y")},
+		{model.effect_value(fx, "env2_x"), model.effect_value(fx, "env2_y")},
+		{model.effect_value(fx, "env3_x"), model.effect_value(fx, "env3_y")},
+	}
 	if m.fx_drag_kind == .IR_Handle && m.fx_drag_fx == fx_idx {
 		switch m.fx_drag_sub {
 		case 0:
@@ -100,6 +105,9 @@ convolver_visual_view :: proc(c: ^Canvas, e: ^Editor, b: Box, fx_idx: int, a: ^A
 			fade_out = m.fx_drag_x
 		case 3:
 			ir_end = m.fx_drag_x
+		case 4, 5, 6:
+			pi := m.fx_drag_sub - 4
+			env_pts[pi] = {m.fx_drag_x, m.fx_drag_y}
 		}
 	}
 
@@ -147,83 +155,69 @@ convolver_visual_view :: proc(c: ^Canvas, e: ^Editor, b: Box, fx_idx: int, a: ^A
 	// Compute envelope X positions in pixels along [0..1] of raw IR duration.
 	x_start := inner.x + int(math.round(ir_start * f64(inner.w)))
 	x_end := inner.x + int(math.round(ir_end * f64(inner.w)))
-	span_ms := max(1.0, (ir_end - ir_start) * raw_ms)
-	fi_frac := clamp(fade_in / raw_ms, 0.0, max(0.0, ir_end - ir_start))
-	fo_frac := clamp(fade_out / raw_ms, 0.0, max(0.0, ir_end - ir_start))
+	ir_span := max(0.01, ir_end - ir_start)
+	span_ms := ir_span * raw_ms
+	fi_frac := clamp(fade_in / raw_ms, 0.0, ir_span)
+	fo_frac := clamp(fade_out / raw_ms, 0.0, ir_span)
 	x_fi := inner.x + int(math.round((ir_start + fi_frac) * f64(inner.w)))
 	x_fo := inner.x + int(math.round((ir_end - fo_frac) * f64(inner.w)))
 
-	// Draw waveform: dimmed outside [ir_start, ir_end], shaped brightness inside!
+	eval_env := proc(frac, ir_start, ir_end, fi_frac, fo_frac: f64, pts: [3][2]f64) -> f64 {
+		if frac < ir_start || frac > ir_end {return 0.0}
+		env := 1.0
+		if fi_frac > 1e-5 && frac < ir_start + fi_frac {
+			u := (frac - ir_start) / fi_frac
+			env *= 0.5 - 0.5 * math.cos(math.PI * u)
+		}
+		if fo_frac > 1e-5 && frac > ir_end - fo_frac {
+			u := (ir_end - frac) / fo_frac
+			env *= 0.5 - 0.5 * math.cos(math.PI * u)
+		}
+		local_f := clamp((frac - ir_start) / max(0.01, ir_end - ir_start), 0.0, 1.0)
+		env *= audio.convolver_multipoint_gain(pts, local_f)
+		return env
+	}
+
+	// Draw waveform: dimmed ghost outside, shaped active waveform inside!
 	if cache.valid && inner.w > 4 {
 		max_h := max(2, (inner.h - 4) / 2)
 		for px in 0 ..< inner.w {
 			frac := f64(px) / f64(inner.w)
 			bin := px * len(cache.peaks) / inner.w
 			raw_amp := f64(cache.peaks[bin])
-			// Compute envelope gain at frac
-			env := 1.0
-			in_range := frac >= ir_start && frac <= ir_end
-			if !in_range {
-				env = 0.0
-			} else {
-				if fi_frac > 1e-5 && frac < ir_start + fi_frac {
-					u := (frac - ir_start) / fi_frac
-					env *= 0.5 - 0.5 * math.cos(math.PI * u)
-				}
-				if fo_frac > 1e-5 && frac > ir_end - fo_frac {
-					u := (ir_end - frac) / fo_frac
-					env *= 0.5 - 0.5 * math.cos(math.PI * u)
-				}
-			}
-			// Dimmed ghost of original IR
+			env := eval_env(frac, ir_start, ir_end, fi_frac, fo_frac, env_pts)
 			ghost_h := max(1, int(math.round(raw_amp * f64(max_h))))
 			fill(
 				c,
 				{inner.x + px, mid_y - ghost_h, 1, ghost_h * 2},
 				tint(c.theme.bg, c.theme.soft, 28),
 			)
-			// Bright shaped active waveform
-			if in_range && env > 0.01 {
+			if env > 0.01 {
 				sh_h := max(1, int(math.round(raw_amp * env * f64(max_h))))
 				fill(c, {inner.x + px, mid_y - sh_h, 1, sh_h * 2}, c.theme.fg)
 			}
 		}
 	}
 
-	// Draw smooth glowing orange amplitude envelope curve across the waveform (Fruity Convolver style!).
+	// Draw smooth glowing orange amplitude envelope curve across the waveform!
 	top_y := inner.y + 4
 	bot_y := inner.y + inner.h - 4
 	prev_x, prev_y := inner.x, bot_y
-	steps :: 64
+	steps :: 72
 	for si in 0 ..= steps {
 		frac := f64(si) / f64(steps)
 		px := inner.x + int(math.round(frac * f64(inner.w)))
-		env := 0.0
-		if frac >= ir_start && frac <= ir_end {
-			env = 1.0
-			if fi_frac > 1e-5 && frac < ir_start + fi_frac {
-				u := (frac - ir_start) / fi_frac
-				env *= 0.5 - 0.5 * math.cos(math.PI * u)
-			}
-			if fo_frac > 1e-5 && frac > ir_end - fo_frac {
-				u := (ir_end - frac) / fo_frac
-				env *= 0.5 - 0.5 * math.cos(math.PI * u)
-			}
-		}
+		env := eval_env(frac, ir_start, ir_end, fi_frac, fo_frac, env_pts)
 		py := bot_y - int(math.round(env * f64(bot_y - top_y)))
-		if si > 0 {
-			line(c, prev_x, prev_y, px, py, c.theme.accent, 2.0)
-		}
+		if si > 0 {line(c, prev_x, prev_y, px, py, c.theme.accent, 2.0)}
 		prev_x, prev_y = px, py
 	}
 
-	// 4 Draggable Envelope Handles:
-	//   0 = IR Start (bottom-left), 1 = Fade-In knee (top-left),
-	//   2 = Fade-Out / Decay knee (top-right), 3 = IR End (bottom-right)
-	handles := [4][2]int{{x_start, bot_y}, {x_fi, top_y}, {x_fo, top_y}, {x_end, bot_y}}
+	// 4 Core Handles (0..3) + up to 3 Custom Multipoint Breakpoints (4..6)!
 	hit_handle := -1
+	core_handles := [4][2]int{{x_start, bot_y}, {x_fi, top_y}, {x_fo, top_y}, {x_end, bot_y}}
 	for hi in 0 ..< 4 {
-		hx, hy := handles[hi][0], handles[hi][1]
+		hx, hy := core_handles[hi][0], core_handles[hi][1]
 		hb := Box{hx - 7, hy - 7, 14, 14}
 		hot :=
 			over(c, hb) ||
@@ -237,29 +231,62 @@ convolver_visual_view :: proc(c: ^Canvas, e: ^Editor, b: Box, fx_idx: int, a: ^A
 			c.theme.bg,
 		)
 	}
+	free_slot := -1
+	for pi in 0 ..< 3 {
+		if env_pts[pi][0] <= 0.001 || env_pts[pi][0] >= 0.999 {
+			if free_slot < 0 {free_slot = pi}
+			continue
+		}
+		frac := ir_start + env_pts[pi][0] * ir_span
+		hx := inner.x + int(math.round(frac * f64(inner.w)))
+		hy := bot_y - int(math.round(clamp(env_pts[pi][1], 0.0, 1.0) * f64(bot_y - top_y)))
+		hb := Box{hx - 8, hy - 8, 16, 16}
+		hi := 4 + pi
+		hot :=
+			over(c, hb) ||
+			(m.fx_drag_kind == .IR_Handle && m.fx_drag_fx == fx_idx && m.fx_drag_sub == hi)
+		if over(c, hb) {hit_handle = hi}
+		r := 6 if hot else 5
+		frame_box(
+			c,
+			{hx - r, hy - r, r * 2, r * 2},
+			c.theme.accent if hot else c.theme.tracks[pi % len(c.theme.tracks)],
+			c.theme.fg if hot else c.theme.bg,
+		)
+	}
 	if hit_handle >= 0 {
 		a^ = fx_graph_drag_action(fx_idx, hit_handle)
-	} else if over(c, wf) {
-		a^ = mix_button(.Import_IR)
+	} else if over(c, wf) && free_slot >= 0 {
+		// Clicking inside the waveform adds & drags a new custom envelope point!
+		a^ = fx_graph_drag_action(fx_idx, 4 + free_slot)
 	}
 
-	// Bottom status bar: real time duration in seconds + drop/click hint (no meaningless percentages!)
-	foot := Box{b.x, wf.y + wf.h + 2, b.w, 14}
+	// Clean bottom bar with real time in seconds + explicit Load IR button (no clipping!)
+	foot := Box{b.x, wf.y + wf.h + 3, b.w, 16}
 	dur_txt := fmt.tprintf(
-		"%.2fs  (in %.0fms · decay %.0fms)%s",
+		"%.2fs (in %.0fms · out %.0fms)%s",
 		span_ms / 1000.0,
 		fade_in,
 		fade_out,
 		" · REV" if rev else "",
 	)
-	label(c, {foot.x + 2, foot.y, foot.w / 2 + 24, foot.h}, dur_txt, c.theme.dim, .Small)
-	label(
+	load_b := Box{foot.x + foot.w - 64, foot.y, 64, 16}
+	lhot := over(c, load_b)
+	fitted_label(
 		c,
-		{foot.x + foot.w - 132, foot.y, 130, foot.h},
-		"Drop audio · Click IR",
-		c.theme.accent if over(c, wf) && hit_handle < 0 else c.theme.soft,
+		{foot.x + 2, foot.y, max(40, foot.w - 70), foot.h},
+		dur_txt,
+		c.theme.dim,
 		.Small,
 	)
+	frame_box(
+		c,
+		load_b,
+		c.theme.hover if lhot else c.theme.strip,
+		c.theme.accent if lhot else c.theme.rule,
+	)
+	label(c, load_b, "Load IR", c.theme.accent if lhot else c.theme.fg, .Small, true)
+	if lhot {a^ = mix_button(.Import_IR)}
 }
 
 // ============================================================================
@@ -707,20 +734,36 @@ fx_graph_begin :: proc(c: ^Canvas, e: ^Editor, d: ^Drag, right: bool) -> bool {
 
 	case "convolver":
 		h := d.action.col
-		if h < 0 || h > 3 {return false}
+		if h < 0 || h > 6 {return false}
 		if right {
-			names := [4]string{"ir_start", "fade_in_ms", "fade_out_ms", "ir_end"}
-			inits := [4]f64{0.0, 0.0, 0.0, 1.0}
-			edit(e, encode(struct {
+			if h < 4 {
+				names := [4]string{"ir_start", "fade_in_ms", "fade_out_ms", "ir_end"}
+				inits := [4]f64{0.0, 0.0, 0.0, 1.0}
+				edit(e, encode(struct {
+						op, effect, name: string,
+						value:            f64,
+					}{"parameter.set", fx.id, names[h], inits[h]}))
+			} else {
+				pi := h - 4
+				xnames := [3]string{"env1_x", "env2_x", "env3_x"}
+				ynames := [3]string{"env1_y", "env2_y", "env3_y"}
+				c1 := encode(struct {
 					op, effect, name: string,
 					value:            f64,
-				}{"parameter.set", fx.id, names[h], inits[h]}))
+				}{"parameter.set", fx.id, xnames[pi], 0.0})
+				c2 := encode(struct {
+					op, effect, name: string,
+					value:            f64,
+				}{"parameter.set", fx.id, ynames[pi], 1.0})
+				edit(e, fmt.tprintf("%s,%s", c1, c2))
+			}
 			return false
 		}
 		m.fx_drag_kind = .IR_Handle
 		m.fx_drag_fx = idx
 		m.fx_drag_sub = h
 		fx_graph_motion(c, e, d)
+		if h >= 4 {d.moved = true}
 		return true
 
 	case "compressor":
@@ -792,6 +835,13 @@ fx_graph_motion :: proc(c: ^Canvas, e: ^Editor, d: ^Drag) {
 			m.fx_drag_x = math.round(clamp(ms, 0.0, 5000.0))
 		case 3:
 			m.fx_drag_x = math.round(clamp(frac, max(0.05, cur_start + 0.02), 1.0) * 100.0) / 100.0
+		case 4, 5, 6:
+			ir_span := max(0.01, cur_end - cur_start)
+			local_x := clamp((frac - cur_start) / ir_span, 0.02, 0.98)
+			inner_h := max(1, b.h - 16)
+			local_y := clamp(1.0 - f64(c.my - (b.y + 8)) / f64(inner_h), 0.0, 1.0)
+			m.fx_drag_x = math.round(local_x * 100.0) / 100.0
+			m.fx_drag_y = math.round(local_y * 100.0) / 100.0
 		}
 	case .Comp_Thresh:
 		t := clamp(f64(c.my - (b.y + 3)) / f64(max(1, b.h - 6)), 0.0, 1.0)
@@ -835,11 +885,26 @@ fx_graph_finish :: proc(e: ^Editor, d: Drag, cancel: bool) {
 			edit(e, fmt.tprintf("%s,%s", c1, c2))
 		}
 	case .IR_Handle:
-		names := [4]string{"ir_start", "fade_in_ms", "fade_out_ms", "ir_end"}
-		edit(e, encode(struct {
+		if sub < 4 {
+			names := [4]string{"ir_start", "fade_in_ms", "fade_out_ms", "ir_end"}
+			edit(e, encode(struct {
+					op, effect, name: string,
+					value:            f64,
+				}{"parameter.set", fx.id, names[sub], vx}))
+		} else {
+			pi := sub - 4
+			xnames := [3]string{"env1_x", "env2_x", "env3_x"}
+			ynames := [3]string{"env1_y", "env2_y", "env3_y"}
+			c1 := encode(struct {
 				op, effect, name: string,
 				value:            f64,
-			}{"parameter.set", fx.id, names[sub], vx}))
+			}{"parameter.set", fx.id, xnames[pi], vx})
+			c2 := encode(struct {
+				op, effect, name: string,
+				value:            f64,
+			}{"parameter.set", fx.id, ynames[pi], vy})
+			edit(e, fmt.tprintf("%s,%s", c1, c2))
+		}
 	case .Comp_Thresh:
 		edit(e, encode(struct {
 				op, effect, name: string,

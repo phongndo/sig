@@ -24,15 +24,16 @@ mixer_geometry_and_drag_sync :: proc(t: ^testing.T) {
 					testing.expect(t, ml.master_x + ml.master_w <= cw)
 					testing.expect(t, ml.count >= 1 && ml.count <= ml.visible)
 
-					h_inter := bottom - split - 60
+					h_inter := bottom - split - 72
 					for my in ([?]int{ml.fader_top - 20, ml.fader_top, ml.fader_top + ml.fader_len / 6, ml.fader_top + ml.fader_len / 2, ml.fader_top + ml.fader_len, ml.fader_top + ml.fader_len + 20}) {
 						want := clamp(
-							120 - (my - split - 162) * 720 / max(1, h_inter - 178),
+							120 - (my - split - 158) * 720 / max(1, h_inter - 186),
 							-600,
 							120,
 						)
 						testing.expect_value(t, mixer_fader_gain(ml, my), want)
 					}
+					testing.expect(t, ml.rail_y >= ml.y + ml.h && ml.rail_y + ml.rail_h <= bottom)
 					testing.expect_value(t, mixer_fader_y(ml, 120), ml.fader_top)
 					testing.expect_value(t, mixer_fader_y(ml, -600), ml.fader_top + ml.fader_len)
 
@@ -61,6 +62,12 @@ mixer_geometry_and_drag_sync :: proc(t: ^testing.T) {
 							parts.pan_bar.x >= s.x &&
 							parts.pan_bar.x + parts.pan_bar.w <= s.x + s.w,
 						)
+						testing.expect(
+							t,
+							parts.stereo_bar.x >= s.x &&
+							parts.stereo_bar.x + parts.stereo_bar.w <= s.x + s.w &&
+							parts.stereo_bar.y >= parts.pan_bar.y + parts.pan_bar.h,
+						)
 						testing.expect(t, parts.meter_well.x >= s.x)
 						if parts.scale_w > 0 {
 							testing.expect(
@@ -76,7 +83,8 @@ mixer_geometry_and_drag_sync :: proc(t: ^testing.T) {
 						testing.expect(
 							t,
 							parts.readout.y + parts.readout.h < parts.output.y &&
-							parts.output.y + parts.output.h < s.y + s.h,
+							parts.output.y + parts.output.h < parts.latency.y &&
+							parts.latency.y + parts.latency.h < s.y + s.h,
 						)
 						testing.expect(
 							t,

@@ -49,8 +49,14 @@ LIMITER_PARAM_INFO := [5]Parameter_Info {
 }
 
 @(private = "file", rodata)
-CONVOLVER_PARAM_INFO := [9]Parameter_Info {
+CONVOLVER_PARAM_INFO := [15]Parameter_Info {
 	{name = "dry", unit = "0..1", minimum = 0.0, maximum = 1.0, initial = 0.75},
+	{name = "env1_x", unit = "0..1", minimum = 0.0, maximum = 1.0, initial = 0.0},
+	{name = "env1_y", unit = "0..1", minimum = 0.0, maximum = 1.0, initial = 1.0},
+	{name = "env2_x", unit = "0..1", minimum = 0.0, maximum = 1.0, initial = 0.0},
+	{name = "env2_y", unit = "0..1", minimum = 0.0, maximum = 1.0, initial = 1.0},
+	{name = "env3_x", unit = "0..1", minimum = 0.0, maximum = 1.0, initial = 0.0},
+	{name = "env3_y", unit = "0..1", minimum = 0.0, maximum = 1.0, initial = 1.0},
 	{name = "fade_in_ms", unit = "ms", minimum = 0.0, maximum = 2000.0, initial = 0.0},
 	{name = "fade_out_ms", unit = "ms", minimum = 0.0, maximum = 5000.0, initial = 0.0},
 	{name = "gain_db", unit = "dB", minimum = -24.0, maximum = 12.0, initial = 0.0},

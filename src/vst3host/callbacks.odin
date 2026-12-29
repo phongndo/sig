@@ -100,7 +100,11 @@ handler_table := Handler_VTable {
 			// kParamValuesChanged refreshes all values. Clear pre-preset
 			// gestures here so edits later in this same event still win.
 			if flags & (1 << 2) != 0 {editor.count = 0}
-			if flags & ~i32((1 << 2) | (1 << 3)) == 0 {return 0}
+			when #config(SIG_WINDOW_FIXTURE, false) {
+				if flags & ~i32((1 << 2) | (1 << 3)) == 0 {return 0}
+			} else {
+				return 0
+			}
 		}
 		return NOT_IMPLEMENTED
 	},

@@ -445,6 +445,35 @@ window. With one track on the same Mac at 1×, 360 frames after 20 warmups
 took 0.573 ms median, 0.603 ms p95, 0.635 ms p99 and 0.660 ms maximum.
 The [scan cost](loudness.md) is measured separately.
 
+### Metal scroll timing, 29 December 2026
+
+On macOS with an attached display, run `just bench-metal`. It creates a
+hidden 1440 × 900 Metal editor at 2×, enables synchronization on that
+window's layer, opens the command palette and posts two seconds of
+timestamped private SDL events per trial. Each trial checks packet count
+and final offset after a reversal. We measure from the most recent packet
+to return from presentation on the CPU, excluding ten warm-up frames.
+This does not measure the digitizer, AppKit delivery or screen scanout.
+
+During fast input the editor can spend part of the previous drawable
+stall gathering events before drawing. It requires four packets spanning
+less than 2.4 refresh periods and caps the shift at one third of a period.
+A key, click, resize, pending write or gap interrupts the wait.
+At 60 and 120 packets/s on this Mac's 120 Hz display, neither trial
+shifted a frame. At 240 packets/s the two paired runs gave the following
+results with and without continuous redraw. Units are milliseconds.
+
+| Redraw | Run | Baseline median / p95 | Paced median / p95 | Baseline / paced fps |
+| --- | ---: | ---: | ---: | ---: |
+| Events | 1 | 10.95 / 12.98 | 7.34 / 8.89 | 120.26 / 119.88 |
+| Events | 2 | 10.41 / 12.74 | 9.21 / 10.36 | 120.07 / 117.34 |
+| Continuous | 1 | 10.94 / 12.59 | 7.52 / 10.85 | 120.01 / 118.37 |
+| Continuous | 2 | 11.34 / 12.23 | 6.90 / 8.77 | 119.99 / 119.75 |
+
+Pacing reduced packet age at submission in these trials. Frame throughput
+also fell by up to 2.73 fps. The result depends on event phase, display
+and system load. Check both measures on visible windows before tuning.
+
 ### Preview input and output checks
 
 Use `just bench-recording` for the separate

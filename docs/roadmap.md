@@ -42,10 +42,11 @@ Professional device reliability needs sustained tests on real systems.
    exercise consumer Windows 10 and 11 with real controllers and devices.
    Check Linux display scaling, input and MIDI hotplug. Measure visible
    frame delivery and pointer latency on Apple silicon.
-3. **Interactive editing.** Move file work and compilation off the UI
-   thread. Keep pending work bounded, preserve order and reject stale
-   edits. Measure click to publication on the 10k fixture at history
-   depths 0, 8 and 16. Keep draft rollback, undo and audio results exact.
+3. **Interactive editing.** Extend the guarded edit worker to external
+   reload and specialized imports. Measure visible response, queued
+   gesture latency and actual block adoption alongside the existing
+   [10,000-note publication test](performance.md#ui-occupancy-during-a-save).
+   Keep draft rollback, undo and audio results exact.
 4. **Linear audio and composition.** Validate physical overdub placement
    with count-in. Add changes of meter and tempo within a song. Preserve musical
    positions for notes and source frames for recordings, including splits

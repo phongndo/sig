@@ -95,6 +95,12 @@ bench-depth:
     odin run benchmarks -o:speed -out:build/sig-depth -define:SIG_BENCH_DEPTH=true
     odin test apps/desktop -out:build/edit-latency -o:speed -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_TRACK_MEMORY=false -define:SIG_EDIT_BENCH=true -define:ODIN_TEST_NAMES=main.editor_publication
 
+# macOS only, with an attached display. Uses a private hidden window.
+[macos]
+bench-metal:
+    mkdir -p build
+    odin test apps/desktop -out:build/metal-scroll -o:speed -define:SIG_METAL_BENCH=true -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_TRACK_MEMORY=false -define:ODIN_TEST_NAMES=main.metal_scroll
+
 # Isolate the cost of mixing and track meters on sparse and dense loops.
 bench-tiles:
     mkdir -p build
@@ -102,7 +108,7 @@ bench-tiles:
 
 clean:
     # Build outputs only. The live workspace and other projects survive.
-    rm -f build/sig build/sig-editor build/*-tests build/sig-bench build/sig-depth build/edit-latency build/sig-tiles build/sig-effects build/sig-spectrum build/sig-recording build/frame-bench
+    rm -f build/sig build/sig-editor build/*-tests build/sig-bench build/sig-depth build/edit-latency build/metal-scroll build/sig-tiles build/sig-effects build/sig-spectrum build/sig-recording build/frame-bench
     rm -rf build/Sig.app
 
 # Create a fresh starter bundle and render a short reference signal.

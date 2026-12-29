@@ -184,11 +184,16 @@ run :: proc(
 	poll := s.GetTicks() + 250
 	when WATCH_BUILD {last_input := s.GetTicks(); started := last_input}
 	wait: i32
+	pace: Frame_Pace
+	metal := ODIN_OS == .Darwin && c.vsync && string(s.GetRendererName(c.renderer)) == "metal"
 	animate := true
 	prev_dark := dark_background(c.theme.bg)
 	for {
 		free_all(context.temp_allocator)
 		button := 0
+		scrolling := false
+		start: i64
+		if metal {start = i64(s.GetTicksNS())}
 		double_click := false
 		event: s.Event
 		if edit_busy(&e) && e.drag.action.op == .None && !e.rename.active {wait = min(wait, 1)}
@@ -205,11 +210,13 @@ run :: proc(
 			}
 			if event.type == bar.event &&
 			   bar.event != .FIRST {invoke_menu(&e, int(event.user.code))}
+			scrolling = event.type == .MOUSE_WHEEL
 			when ODIN_OS == .Darwin {
 				if c.chrome.precise != 0 &&
 				   u32(event.type) >= c.chrome.precise &&
 				   u32(event.type) < c.chrome.precise + 2 {
 					when WATCH_BUILD {last_input = s.GetTicks()}
+					scrolling = true
 					navigation_wheel(
 						&c,
 						&e,
@@ -219,6 +226,8 @@ run :: proc(
 					)
 				}
 			}
+			// A click, key, resize or display change ends any scroll wait.
+			if !scrolling {pace = {}} else if metal {pace_packet(&pace, event.wheel.timestamp)}
 			#partial switch event.type {
 			case .QUIT, .WINDOW_CLOSE_REQUESTED:
 				return 0
@@ -286,7 +295,7 @@ run :: proc(
 
 			}
 			if button != 0 || count == 127 {break}
-			has_event = s.PollEvent(&event)
+			has_event = pace_poll(&event, pace, wait)
 		}
 		now := s.GetTicks()
 		if e.drag.action.op == .None && !e.rename.active && button == 0 {
@@ -346,6 +355,7 @@ run :: proc(
 		   sync.atomic_load(&e.rt.peak[0]) == 0 &&
 		   sync.atomic_load(&e.rt.peak[1]) == 0 {
 			wait = 16
+			pace = {}
 			continue
 		}
 		if e.space.colors.loaded {c.theme = e.space.colors.current}
@@ -353,6 +363,7 @@ run :: proc(
 		   dark != prev_dark {sync_native_appearance(&c, dark); prev_dark = dark}
 		native_sync(&bar, &e)
 		visible := resize_canvas(&c)
+		submit, presented: i64
 		if visible {
 			c.secondary = button == 3
 			action := draw(&c, &e)
@@ -366,12 +377,21 @@ run :: proc(
 				action = draw(&c, &e)
 			}
 			set_pointer(&c, &e, action)
+			if metal && scrolling {submit = i64(s.GetTicksNS())}
 			s.RenderPresent(c.renderer)
+			if metal && scrolling {presented = i64(s.GetTicksNS())}
 		}
-		animate =
+		moving_list :=
 			visible &&
 			(lists_animating(&e) ||
-					e.palette.active && e.palette.viewport.goal != e.palette.viewport.offset ||
+					e.palette.active && e.palette.viewport.goal != e.palette.viewport.offset)
+		if metal && visible && button == 0 && !c.pressed && scrolling {
+			pace_display(&pace, c.window)
+			pace_present(&pace, start, submit, presented)
+		} else {pace = {}}
+		animate =
+			visible &&
+			(moving_list ||
 					transport_running(&e.rt) ||
 					sync.atomic_load(&e.rt.preview_frame) > 0 ||
 					max(e.meters.x, e.meters.y) > 0 ||
@@ -379,7 +399,10 @@ run :: proc(
 					e.level_ui.channels_active ||
 					spectrum_animating(e.rt.scope))
 		wait = 16
-		if animate {wait = 0 if c.vsync else 8}
+		if animate {
+			wait = 0 if c.vsync else 8
+			if pace.shift > 0 {wait = pace_wait(pace, i64(s.GetTicksNS()))}
+		}
 		if button != 0 {wait = 0}
 	}
 }
